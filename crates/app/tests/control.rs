@@ -8,6 +8,9 @@
 //! also the check that fails if anyone puts a `println!` on the startup path.
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -32,7 +35,11 @@ impl Drop for Zemacs {
 
 impl Zemacs {
     fn start() -> Zemacs {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_zemacs"))
+        Self::launch(Command::new(env!("CARGO_BIN_EXE_zemacs")))
+    }
+
+    fn launch(mut command: Command) -> Zemacs {
+        let mut child = command
             .arg("--control")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -58,18 +65,23 @@ impl Zemacs {
 
     /// Read frames until `f` answers. Every frame is JSON, and a frame that is
     /// not is the failure this mode exists to make impossible.
-    fn until<T>(&mut self, what: &str, mut f: impl FnMut(&serde_json::Value) -> Option<T>) -> T {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            let mut line = String::new();
-            let n = self.stdout.read_line(&mut line).expect("read stdout");
-            assert!(n > 0, "the editor closed stdout while waiting for {what}");
-            let frame: serde_json::Value = serde_json::from_str(&line)
-                .unwrap_or_else(|e| panic!("stdout carried something that is not a frame: {line:?} ({e})"));
-            if let Some(v) = f(&frame) {
-                return v;
-            }
+    fn until<T>(&mut self, what: &str, f: impl FnMut(&serde_json::Value) -> Option<T>) -> T {
+        until(&mut self.stdout, what, f)
+    }
+}
+
+/// Read frames off `from` until `f` answers — stdout, or an attached socket.
+fn until<T>(from: &mut impl BufRead, what: &str, mut f: impl FnMut(&serde_json::Value) -> Option<T>) -> T {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        let mut line = String::new();
+        let n = from.read_line(&mut line).expect("read a frame");
+        assert!(n > 0, "the editor hung up while waiting for {what}");
+        let frame: serde_json::Value = serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("the stream carried something that is not a frame: {line:?} ({e})"));
+        if let Some(v) = f(&frame) {
+            return v;
         }
     }
 }
@@ -559,4 +571,103 @@ fn opening_a_directory_leaves_the_file_you_were_in_alone() {
     visit(&mut z, r#"(switch-to-buffer "notes.txt")"#.into(), "notes.txt");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `(server-start)`: a second client attaches over the socket and speaks the
+/// same protocol, `eval_value` answers with the value, and the socket is the
+/// user's alone and goes away on `server-stop` and on a clean exit.
+///
+/// `$HOME` is a scratch directory, so the socket under test can never be — or
+/// replace — the one a real editor on this machine is listening on. Short,
+/// because a socket path is capped at ~104 bytes.
+#[test]
+fn an_attached_client_speaks_the_protocol_over_the_server_socket() {
+    let home = std::env::temp_dir().join(format!("zsrv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command
+        .env("HOME", &home)
+        .env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let mut id = 0;
+    let mut value = |z: &mut Zemacs, form: &str| {
+        id += 1;
+        let req = serde_json::json!({"id": id, "op": "eval_value", "form": form});
+        z.send(&req.to_string());
+        z.until("an eval_value reply", |f| (f["id"] == id).then(|| f.clone()))
+    };
+
+    // `server-start` lands a frame later, so ask until the reader says so.
+    value(&mut z, "(server-start)");
+    let deadline = Instant::now() + PATIENCE;
+    let path = loop {
+        let got = value(&mut z, "(server-socket)")["result"]["value"].as_str().unwrap_or_default().to_string();
+        if got != "NIL" {
+            break got.trim_matches('"').to_string();
+        }
+        assert!(Instant::now() < deadline, "the server never started");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(Path::new(&path), home.join(".zemacs.d/server/server.sock"));
+    let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+    assert_eq!(mode(Path::new(&path)), 0o600, "the socket is not the user's alone");
+    assert_eq!(mode(&home.join(".zemacs.d/server")), 0o700, "its directory is traversable by others");
+
+    let socket = UnixStream::connect(&path).expect("attach");
+    socket.set_read_timeout(Some(PATIENCE)).expect("timeout");
+    let mut peer = BufReader::new(socket.try_clone().expect("clone"));
+    let mut out = socket;
+    until(&mut peer, "ready on the socket", |f| (f["event"] == "ready").then_some(()));
+
+    let mut n = 100;
+    let mut ask = |peer: &mut BufReader<UnixStream>, out: &mut UnixStream, req: serde_json::Value| {
+        n += 1;
+        let mut req = req;
+        req["id"] = n.into();
+        writeln!(out, "{req}").expect("write to the socket");
+        until(peer, "a reply on the socket", |f| (f["id"] == n).then(|| f.clone()))
+    };
+    let state = ask(&mut peer, &mut out, serde_json::json!({"op": "state"}));
+    assert_eq!(state["ok"], true, "{state}");
+    assert!(state["result"]["buffer"].is_string(), "{state}");
+
+    // A value, printed output before it, and an error — each answered to the
+    // request that asked, not to the stdio client.
+    let three = ask(&mut peer, &mut out, serde_json::json!({"op": "eval_value", "form": "(+ 1 2)"}));
+    assert_eq!(three["result"]["value"], "3", "{three}");
+    let printed = ask(&mut peer, &mut out, serde_json::json!({"op": "eval_value", "form": "(princ \"hi\") :done"}));
+    assert_eq!(printed["result"]["value"], "hi:DONE", "{printed}");
+    let broken = ask(&mut peer, &mut out, serde_json::json!({"op": "eval_value", "form": "(car 1)"}));
+    assert_eq!(broken["ok"], false, "{broken}");
+    assert!(broken["error"].as_str().unwrap_or_default().contains("CAR"), "{broken}");
+
+    // Events reach an attached client too.
+    value(&mut z, "(message \"to everyone\")");
+    until(&mut peer, "the message event on the socket", |f| {
+        (f["event"] == "message" && f["text"] == "to everyone").then_some(())
+    });
+
+    // `server-stop` hangs the client up and takes the socket away.
+    value(&mut z, "(server-stop)");
+    let mut rest = String::new();
+    while peer.read_line(&mut rest).expect("read until hang-up") > 0 {
+        rest.clear();
+    }
+    assert!(!Path::new(&path).exists(), "server-stop left the socket behind");
+
+    // ...and so does a clean exit, which ends in `_exit` and runs no `Drop`.
+    value(&mut z, "(server-start)");
+    let deadline = Instant::now() + PATIENCE;
+    while !Path::new(&path).exists() {
+        assert!(Instant::now() < deadline, "the server never restarted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    z.send(r#"{"id":999,"op":"quit"}"#);
+    z.until("the exit event", |f| (f["event"] == "exit").then_some(()));
+    assert!(z.child.wait().expect("wait").success());
+    assert!(!Path::new(&path).exists(), "a clean exit left the socket behind");
+    let _ = std::fs::remove_dir_all(&home);
 }

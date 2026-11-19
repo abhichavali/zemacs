@@ -67,6 +67,7 @@ Three consequences of that graph decide where code can go:
 | =zemacs-watch=                        | =crates/app/src/watch.rs= (macOS)              | kqueue watcher that makes auto-revert immediate.                                                  |
 | auto-save writer                      | =autosave_queue= in =main.rs=                  | Writes auto-save files off the frame.                                                             |
 | =zemacs-control=                      | =crates/app/src/control.rs= (=--control= only) | Reads protocol requests from stdin and wakes the loop.                                            |
+| =zemacs-server=, =zemacs-peer-N-in= / =-out= | =crates/app/src/control.rs= (after =(server-start)=) | Accepts control clients on the server socket; per client, queues its requests and wakes the loop, and writes its replies. |
 | threads a config starts               | =mp:process-run-function= in Lisp              | Anything slow a config wants off the Lisp thread; see [[file:threading.org][threading.org]].                             |
 
 Only the main thread and Lisp (including threads a config starts) touch the

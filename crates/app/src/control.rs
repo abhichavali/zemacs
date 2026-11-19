@@ -47,18 +47,90 @@
 //! shortening the timeout into a poll tick — would have cost a wakeup, a lock
 //! and a frame's worth of drawing several hundred times a second to notice a
 //! pipe that is usually empty. Trading two lines of SDL for that was easy.
+//!
+//! # Attaching: `(server-start)`
+//!
+//! The same protocol on a Unix socket, so a program can drive the editor a
+//! person is sitting in rather than one it spawned. Off until the image asks —
+//! `server-start` in `runtime/library.lisp` is a `%do` verb that lands in
+//! [`Control::command`] — and every connection is one more client of the *same*
+//! op table: a line from a socket and a line from stdin are both an
+//! [`Incoming::Line`] tagged with who to answer, so there is no second protocol
+//! to drift. Each connection costs two threads, a reader that queues lines and
+//! wakes the loop exactly as stdin's does, and a writer fed by a channel — the
+//! main thread never writes to a socket itself, because a client that stops
+//! reading would otherwise stop the editor. Events go to every client.
+//!
+//! **Anything that can connect can evaluate any Lisp as the user.** That is the
+//! security model in one sentence, and why [`bind`] is as fussy as it is.
+//!
+//! `eval_value` is the one op whose answer comes from the image rather than
+//! from this thread: the form is queued with a token, and the image hands the
+//! token back with its answer through the `control-reply` verb, which reaches
+//! [`Control::command`] on the main loop's command channel like any app-bound
+//! `%do`. A form that never finishes is answered by [`Control::expire`] instead.
 
-use std::io::{BufRead, Write};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, TryRecvError};
+use anyhow::Context;
+use crossbeam_channel::{Receiver, Sender};
 use sdl3::event::Event;
 use serde_json::{json, Value};
 use zemacs_core::dashboard::Row;
-use zemacs_core::{normalize_keys, BufferKind, Editor, Key, MESSAGE_LIMIT};
+use zemacs_core::{normalize_keys, BufferKind, Editor, EditorCommand, Key, MESSAGE_LIMIT};
 use zemacs_lisp::Lisp;
 
 use crate::{App, Batch};
+
+/// Who sent a request, and so where its answer goes. stdin/stdout is
+/// [`STDIO`]; each socket connection takes the next number from [`NEXT_PEER`],
+/// process-wide so that a stopped server's late `Left` can never name a
+/// connection made after a restart.
+type Client = u64;
+const STDIO: Client = 0;
+static NEXT_PEER: AtomicU64 = AtomicU64::new(1);
+
+/// How long `eval_value` waits for the image when the request names no
+/// `timeout`, in seconds.
+const EVAL_TIMEOUT: f64 = 10.0;
+
+/// What the reader threads hand the main loop.
+enum Incoming {
+    Line(Client, String),
+    /// Sent by the accept thread *before* it starts the connection's reader, so
+    /// the main loop knows where to answer before the first request can arrive.
+    Joined(Client, Peer),
+    /// End of input. For [`STDIO`] that is the parent going away, which ends
+    /// the editor; for a socket it is one client hanging up.
+    Left(Client),
+}
+
+struct Peer {
+    /// Into the connection's writer thread, newline included.
+    out: Sender<String>,
+    /// Kept to shut the connection down on `server-stop`, which is what ends
+    /// its reader thread.
+    stream: UnixStream,
+}
+
+struct Listening {
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+/// An `eval_value` the image has not answered yet.
+struct Waiting {
+    client: Client,
+    id: Value,
+    deadline: Instant,
+}
 
 /// The message whose arrival means `init.lisp` has finished loading.
 ///
@@ -82,7 +154,17 @@ pub struct Control {
     /// Held only to keep the event subsystem alive: an `EventSender` does not,
     /// and a shut-down subsystem turns every wakeup into a silent error.
     _events: sdl3::EventSubsystem,
-    rx: Receiver<String>,
+    /// Kept so the channel never disconnects and so the accept thread has one
+    /// to clone; the end of stdin is an explicit [`Incoming::Left`] instead.
+    tx: Sender<Incoming>,
+    rx: Receiver<Incoming>,
+    /// Whether this is `--control`: stdin/stdout is a client. Without it the
+    /// only clients are sockets, and there may be none.
+    stdio: bool,
+    peers: HashMap<Client, Peer>,
+    server: Option<Listening>,
+    waiting: HashMap<u64, Waiting>,
+    next_token: u64,
     /// Every message the editor has produced, oldest first and **uncapped** —
     /// which is the whole reason it exists. [`Editor::messages`] drops its
     /// oldest at [`MESSAGE_LIMIT`], and a client asking "what happened since
@@ -99,71 +181,96 @@ pub struct Control {
     log: Vec<String>,
     /// Screenshots asked for this frame, answered after the draw. See
     /// [`Control::shoot`].
-    shots: Vec<(Value, PathBuf)>,
+    shots: Vec<(Client, Value, PathBuf)>,
     ready: bool,
     init: PathBuf,
 }
 
 impl Control {
-    /// Start reading stdin and queue the form whose message means "ready".
+    /// Start reading stdin if `stdio`, and queue the form that says "ready".
     ///
     /// Called before [`App::new`] takes the `Sdl` handle, and before the loop
     /// starts, so the probe is the first thing in the image's request queue and
-    /// no client request can overtake it.
-    pub fn start(sdl: &sdl3::Sdl, lisp: &Lisp, init: PathBuf) -> anyhow::Result<Self> {
+    /// no client request can overtake it. Made in every editor, `--control` or
+    /// not, because that ordering is the only way to know when the init file has
+    /// finished — and a server started *from* the init file has to know it
+    /// before it tells a client `ready`. Without `--control` it is otherwise
+    /// inert until `(server-start)`: no thread, and [`Control::stream`] keeps
+    /// no log.
+    pub fn start(sdl: &sdl3::Sdl, lisp: &Lisp, init: PathBuf, stdio: bool) -> anyhow::Result<Self> {
         let events = sdl
             .event()
             .map_err(|e| anyhow::anyhow!("SDL event subsystem: {e}"))?;
-        // Safe in spite of the signature. The only contract on
-        // `SDL_RegisterEvents` is that the number it hands back is used as an
-        // event type and as nothing else, which is all the reader thread does
-        // with it.
-        let wake = unsafe { events.register_event() }
-            .map_err(|e| anyhow::anyhow!("register the stdin wakeup event: {e}"))?;
-        let sender = events.event_sender();
         let (tx, rx) = crossbeam_channel::unbounded();
-        std::thread::Builder::new()
-            .name("zemacs-control".into())
-            .spawn(move || {
-                for line in std::io::stdin().lock().lines() {
-                    // A read error and end of input are the same thing here:
-                    // the parent is gone. Falling out of the loop drops `tx`,
-                    // and that is how the main loop finds out.
-                    let Ok(line) = line else { break };
-                    if tx.send(line).is_err() {
-                        break;
+        if stdio {
+            // Safe in spite of the signature. The only contract on
+            // `SDL_RegisterEvents` is that the number it hands back is used as
+            // an event type and as nothing else, which is all the reader thread
+            // does with it.
+            let wake = unsafe { events.register_event() }
+                .map_err(|e| anyhow::anyhow!("register the stdin wakeup event: {e}"))?;
+            let sender = events.event_sender();
+            let tx = tx.clone();
+            std::thread::Builder::new()
+                .name("zemacs-control".into())
+                .spawn(move || {
+                    let push = || {
+                        let _ = sender.push_event(Event::User {
+                            timestamp: 0,
+                            window_id: 0,
+                            type_: wake,
+                            code: 0,
+                            data1: std::ptr::null_mut(),
+                            data2: std::ptr::null_mut(),
+                        });
+                    };
+                    for line in std::io::stdin().lock().lines() {
+                        // A read error and end of input are the same thing
+                        // here: the parent is gone.
+                        let Ok(line) = line else { break };
+                        if tx.send(Incoming::Line(STDIO, line)).is_err() {
+                            break;
+                        }
+                        // Pushed *after* the send, so the loop that this wakes
+                        // always finds the line it is being woken for.
+                        push();
                     }
-                    // Pushed *after* the send, so the loop that this wakes
-                    // always finds the line it is being woken for.
-                    let _ = sender.push_event(Event::User {
-                        timestamp: 0,
-                        window_id: 0,
-                        type_: wake,
-                        code: 0,
-                        data1: std::ptr::null_mut(),
-                        data2: std::ptr::null_mut(),
-                    });
-                }
-            })?;
+                    let _ = tx.send(Incoming::Left(STDIO));
+                    push();
+                })?;
 
-        // Two things in one form, both of which have to happen before a client
-        // can see anything. The `setf` is the stdout discipline: ECL's
-        // `*standard-output*` is this process's stdout, so a stray `print` in a
-        // config or a command would splice garbage into the protocol stream.
-        // Sending it to stderr costs nothing — an agent reads stderr too — and
-        // makes the stream forgeable only by this module.
-        //
-        // ponytail: this runs *after* `init.lisp` has loaded, so a `print` in
-        // the init file itself still reaches stdout. Fixing that means binding
-        // the stream inside `load-init`, in the image, which is not this file.
-        lisp.eval(format!(
-            "(progn (setf *standard-output* *error-output*) (message {}))",
-            zemacs_rpc::lisp::string(READY)
-        ));
+            // Two things in one form, both of which have to happen before a
+            // client can see anything. The `setf` is the stdout discipline:
+            // ECL's `*standard-output*` is this process's stdout, so a stray
+            // `print` in a config or a command would splice garbage into the
+            // protocol stream. Sending it to stderr costs nothing — an agent
+            // reads stderr too — and makes the stream forgeable only by this
+            // module.
+            //
+            // ponytail: this runs *after* `init.lisp` has loaded, so a `print`
+            // in the init file itself still reaches stdout. Fixing that means
+            // binding the stream inside `load-init`, in the image, which is not
+            // this file.
+            lisp.eval(format!(
+                "(progn (setf *standard-output* *error-output*) (message {}))",
+                zemacs_rpc::lisp::string(READY)
+            ));
+        } else {
+            // The same ordering signal without the message: a person's editor
+            // should not open on "control mode ready". Token 0 is reserved for
+            // it in [`Control::reply`]; NIL so `eval-string` echoes nothing.
+            lisp.eval(r#"(progn (%do "control-reply" "" 0 0) nil)"#.into());
+        }
 
         Ok(Self {
             _events: events,
+            tx,
             rx,
+            stdio,
+            peers: HashMap::new(),
+            server: None,
+            waiting: HashMap::new(),
+            next_token: 0,
             log: Vec::new(),
             shots: Vec::new(),
             ready: false,
@@ -182,27 +289,146 @@ impl Control {
     /// drive and nobody can see is a process holding a font open.
     pub fn poll(&mut self, app: &mut App, editor: &mut Editor, batch: &mut Batch) -> bool {
         self.stream(editor);
-        let line = match self.rx.try_recv() {
-            Ok(line) => line,
-            Err(TryRecvError::Empty) => return true,
-            Err(TryRecvError::Disconnected) => return false,
+        self.expire();
+        // Comings and goings are bookkeeping, not requests, so they do not use
+        // up this frame's one request.
+        let (client, line) = loop {
+            match self.rx.try_recv() {
+                Ok(Incoming::Line(client, line)) => break (client, line),
+                Ok(Incoming::Joined(client, peer)) => {
+                    // Late joiners are told at once: the editor they attached
+                    // to was ready long ago, and the protocol says wait for it.
+                    if self.ready {
+                        let _ = peer.out.send(format!("{}\n", self.ready_frame()));
+                    }
+                    self.peers.insert(client, peer);
+                }
+                Ok(Incoming::Left(STDIO)) => return false,
+                Ok(Incoming::Left(client)) => {
+                    self.peers.remove(&client);
+                }
+                // Never `Disconnected`: `self.tx` is a sender.
+                Err(_) => return true,
+            }
         };
         let request: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                self.send(json!({"id": Value::Null, "ok": false, "error": format!("bad JSON: {e}")}));
+                self.send_to(client, &json!({"id": Value::Null, "ok": false, "error": format!("bad JSON: {e}")}));
                 return true;
             }
         };
         let id = request.get("id").cloned().unwrap_or(Value::Null);
-        match self.run(app, editor, batch, &id, &request) {
+        match self.run(app, editor, batch, client, &id, &request) {
             // `None` is a request whose answer is not ready yet — a screenshot,
-            // which has to wait for this frame to be drawn. It answers itself.
+            // which has to wait for this frame to be drawn, or an `eval_value`
+            // waiting on the image. Each answers itself.
             Ok(None) => {}
-            Ok(Some(result)) => self.send(json!({"id": id, "ok": true, "result": result})),
-            Err(e) => self.send(json!({"id": id, "ok": false, "error": e})),
+            Ok(Some(result)) => self.send_to(client, &json!({"id": id, "ok": true, "result": result})),
+            Err(e) => self.send_to(client, &json!({"id": id, "ok": false, "error": e})),
         }
         true
+    }
+
+    /// The commands the image sends this module, off the main loop's command
+    /// channel: `server-start`, `server-stop` and the answers to `eval_value`.
+    pub fn command(&mut self, editor: &mut Editor, cmd: EditorCommand) {
+        match cmd {
+            EditorCommand::Server(Some(name)) => self.start_server(editor, &name),
+            EditorCommand::Server(None) => {
+                let said = match self.stop() {
+                    true => "server: stopped",
+                    false => "server: not running",
+                };
+                editor.server_socket = None;
+                editor.apply(EditorCommand::Message(said.into()));
+            }
+            EditorCommand::ControlReply { token, text, error } => self.reply(token, text, error),
+            _ => {}
+        }
+    }
+
+    fn start_server(&mut self, editor: &mut Editor, name: &str) {
+        if let Some(s) = &self.server {
+            let said = format!("server: already listening on {}", s.path.display());
+            return editor.apply(EditorCommand::Message(said));
+        }
+        let (listener, path) = match bind(name) {
+            Ok(bound) => bound,
+            Err(e) => return editor.apply(EditorCommand::Message(format!("server-start: {e:#}"))),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let (flag, tx) = (stop.clone(), self.tx.clone());
+        if let Err(e) = std::thread::Builder::new()
+            .name("zemacs-server".into())
+            .spawn(move || accept(listener, flag, tx))
+        {
+            let _ = std::fs::remove_file(&path);
+            return editor.apply(EditorCommand::Message(format!("server-start: {e}")));
+        }
+        editor.server_socket = Some(path.display().to_string());
+        editor.apply(EditorCommand::Message(format!("server: listening on {}", path.display())));
+        self.server = Some(Listening { path, stop });
+    }
+
+    /// Close the listener, hang up every socket client and remove the socket.
+    /// `false` when there was no server.
+    fn stop(&mut self) -> bool {
+        let Some(server) = self.server.take() else { return false };
+        server.stop.store(true, Ordering::Release);
+        // `accept` blocks and nothing portable interrupts it, so the accept
+        // thread is woken the way any client would wake it, and finds the flag.
+        // Before the unlink, which would make it unreachable.
+        //
+        // ponytail: if something else already removed the socket file, this
+        // cannot connect and the accept thread is left parked until exit. One
+        // thread and one descriptor, and only after someone deleted our socket.
+        let _ = UnixStream::connect(&server.path);
+        let _ = std::fs::remove_file(&server.path);
+        for (_, peer) in self.peers.drain() {
+            let _ = peer.stream.shutdown(std::net::Shutdown::Both);
+        }
+        true
+    }
+
+    /// The image's answer to an `eval_value`, or — for token 0 — the probe
+    /// [`Control::start`] queued, saying the init file has loaded.
+    fn reply(&mut self, token: u64, text: String, error: bool) {
+        if token == 0 {
+            if !self.ready {
+                self.ready = true;
+                self.broadcast(&self.ready_frame());
+            }
+            return;
+        }
+        // Gone when it already timed out: that client has had its answer.
+        let Some(w) = self.waiting.remove(&token) else { return };
+        let frame = match error {
+            true => json!({"id": w.id, "ok": false, "error": text}),
+            false => json!({"id": w.id, "ok": true, "result": {"value": text}}),
+        };
+        self.send_to(w.client, &frame);
+    }
+
+    /// Answer every `eval_value` past its deadline with an error. The form is
+    /// still running and nothing can stop it (`docs/threading.org`); this only
+    /// frees the client. Checked once a frame, and the loop never parks for
+    /// longer than `MAX_PARK`, so a deadline is honoured to within a second.
+    fn expire(&mut self) {
+        let now = Instant::now();
+        let mut late = Vec::new();
+        self.waiting.retain(|_, w| {
+            let keep = w.deadline > now;
+            if !keep {
+                late.push((w.client, w.id.clone()));
+            }
+            keep
+        });
+        for (client, id) in late {
+            let error = "eval_value timed out: the form is still running in the image, \
+                         and everything queued behind it is waiting too";
+            self.send_to(client, &json!({"id": id, "ok": false, "error": error}));
+        }
     }
 
     /// One op. Errors are strings because every one of them is going straight
@@ -212,6 +438,7 @@ impl Control {
         app: &mut App,
         editor: &mut Editor,
         batch: &mut Batch,
+        client: Client,
         id: &Value,
         req: &Value,
     ) -> Result<Option<Value>, String> {
@@ -252,6 +479,27 @@ impl Control {
                 let form = req.get("form").and_then(Value::as_str).ok_or("no \"form\"")?;
                 app.lisp.eval(form.to_string());
                 ok(json!({"queued": true}))
+            }
+            // `eval` with an answer. The form goes to the image wrapped in
+            // `eval-to-string` (`runtime/library.lisp`), which comes back through
+            // the `control-reply` verb carrying `token` — so the image never
+            // learns which client asked — and lands in [`Control::reply`]. NIL at
+            // the end so `eval-string` has nothing to echo into the status line.
+            "eval_value" => {
+                let form = req.get("form").and_then(Value::as_str).ok_or("no \"form\"")?;
+                // `max` first: it also turns a NaN into 0, which `from_secs_f64`
+                // would panic on.
+                let secs = req.get("timeout").and_then(Value::as_f64).unwrap_or(EVAL_TIMEOUT);
+                let deadline = Instant::now() + Duration::from_secs_f64(secs.max(0.0).min(3600.0));
+                self.next_token += 1;
+                let token = self.next_token;
+                self.waiting.insert(token, Waiting { client, id: id.clone(), deadline });
+                app.lisp.eval(format!(
+                    "(multiple-value-bind (s e) (eval-to-string {}) \
+                       (%do \"control-reply\" (or e s) {token} (if e 1 0)) nil)",
+                    zemacs_rpc::lisp::string(form)
+                ));
+                Ok(None)
             }
             "state" => {
                 let b = &editor.buffer;
@@ -338,7 +586,7 @@ impl Control {
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or("no \"path\"")?;
-                self.shots.push((id.clone(), PathBuf::from(path)));
+                self.shots.push((client, id.clone(), PathBuf::from(path)));
                 Ok(None)
             }
             "quit" => {
@@ -364,10 +612,10 @@ impl Control {
     }
 
     pub fn shoot(&mut self, app: &mut App, editor: &Editor) {
-        for (id, path) in std::mem::take(&mut self.shots) {
+        for (client, id, path) in std::mem::take(&mut self.shots) {
             let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
             let Some(renderer) = app.renderers.get_mut(i) else {
-                self.send(json!({"id": id, "ok": false, "error": "no window to photograph"}));
+                self.send_to(client, &json!({"id": id, "ok": false, "error": "no window to photograph"}));
                 continue;
             };
             let area = renderer.content_area();
@@ -377,13 +625,19 @@ impl Control {
                 }}),
                 Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}")}),
             };
-            self.send(reply);
+            self.send_to(client, &reply);
         }
     }
 
     /// Everything appended to [`Editor::messages`] since the last look, as
     /// `message` events, and the `ready` event if this is where it belongs.
+    ///
+    /// Without `--control` this does nothing until a server is up: the log is
+    /// uncapped, and an editor nobody is attached to has no reason to keep one.
     fn stream(&mut self, editor: &Editor) {
+        if !self.stdio && self.server.is_none() {
+            return;
+        }
         let seen = &self.log[self.log.len().saturating_sub(MESSAGE_LIMIT)..];
         let fresh = appended(seen, &editor.messages);
         if fresh == 0 {
@@ -393,30 +647,165 @@ impl Control {
         self.log.extend_from_slice(&new);
         for text in new {
             let ready = !self.ready && text == READY;
-            self.send(json!({"event": "message", "text": text}));
+            self.broadcast(&json!({"event": "message", "text": text}));
             if ready {
                 self.ready = true;
-                self.send(json!({
-                    "event": "ready",
-                    "pid": std::process::id(),
-                    "init": self.init.display().to_string(),
-                }));
+                self.broadcast(&self.ready_frame());
             }
         }
     }
 
-    /// The last frame anyone gets. Emitted from `main` on every way out, so a
-    /// client waiting on it also hears about the window being closed.
-    pub fn exit(&mut self, code: i32) {
-        self.send(json!({"event": "exit", "code": code}));
+    fn ready_frame(&self) -> Value {
+        json!({
+            "event": "ready",
+            "pid": std::process::id(),
+            "init": self.init.display().to_string(),
+        })
     }
 
-    /// One frame, flushed. Write errors are dropped: a parent that has closed
-    /// its end of the pipe has also closed the other one, and the reader thread
-    /// is about to end the loop for a better reason than this.
-    fn send(&mut self, frame: Value) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{frame}").and_then(|()| out.flush());
+    /// The last frame anyone gets. Emitted from `main` on every way out, so a
+    /// client waiting on it also hears about the window being closed. Also
+    /// where the socket goes: `main` ends in `_exit`, so no `Drop` would.
+    ///
+    /// ponytail: a socket client's `exit` frame is queued to its writer thread
+    /// and races that `_exit`, so it may never be written. The client sees the
+    /// connection close either way; waiting on every writer is the upgrade.
+    pub fn exit(&mut self, code: i32) {
+        self.broadcast(&json!({"event": "exit", "code": code}));
+        if let Some(server) = &self.server {
+            let _ = std::fs::remove_file(&server.path);
+        }
+    }
+
+    /// Every client: stdout under `--control`, and every socket.
+    fn broadcast(&self, frame: &Value) {
+        self.send_to(STDIO, frame);
+        let line = format!("{frame}\n");
+        for peer in self.peers.values() {
+            let _ = peer.out.send(line.clone());
+        }
+    }
+
+    /// One frame to one client. stdout is written here and flushed; a socket is
+    /// handed to its writer thread, so a client that stops reading costs memory
+    /// rather than the main loop. Errors are dropped: a client that has gone
+    /// has its `Left` on the way, which is the better reason to stop.
+    fn send_to(&self, client: Client, frame: &Value) {
+        if client != STDIO {
+            if let Some(peer) = self.peers.get(&client) {
+                let _ = peer.out.send(format!("{frame}\n"));
+            }
+        } else if self.stdio {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{frame}").and_then(|()| out.flush());
+        }
+    }
+}
+
+/// Where `(server-start NAME)` listens: `~/.zemacs.d/server/NAME.sock`.
+///
+/// **One fixed name per server, probed before it is replaced** — Emacs's
+/// scheme, and chosen over a socket per pid plus a "latest" link for the case
+/// that matters most: the client. A tool that attaches finds the editor at a
+/// path it can know in advance, and a second editor cannot quietly take that
+/// path from the first (a "latest" link would, and would dangle the moment the
+/// newer one quit). So an existing socket that still answers is someone's live
+/// server and this refuses, naming the way out — `(server-start "other")`; one
+/// that refuses the connection was left by an editor that crashed, and is
+/// replaced. Anything else at that path is left alone.
+///
+/// **Anything that can connect can evaluate any Lisp as you**, so the directory
+/// is created 0700 and must be a real directory you own (a symlink is
+/// refused), and the socket is made 0600. The directory is the protection that
+/// counts — `bind` creates the socket under the umask and the `chmod` follows
+/// it, but nobody else can traverse to it in between. Peer credentials are not
+/// checked, as Emacs does not: the filesystem already decided who can connect.
+///
+/// ponytail: two editors starting the *same* name in the same instant can
+/// both see a stale socket and the later `bind` wins. Distinct names, or one
+/// `server-start` per editor, never meet it.
+fn bind(name: &str) -> anyhow::Result<(UnixListener, PathBuf)> {
+    anyhow::ensure!(
+        !name.is_empty() && !name.starts_with('.') && !name.contains('/'),
+        "{name:?} is not a server name"
+    );
+    let dir = crate::config_dir().context("no $HOME")?.join("server");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    let meta = std::fs::symlink_metadata(&dir)?;
+    // Safe: `getuid` cannot fail and touches nothing.
+    let me = unsafe { libc::getuid() };
+    anyhow::ensure!(
+        meta.is_dir() && meta.uid() == me,
+        "{} is not a directory you own",
+        dir.display()
+    );
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let path = dir.join(format!("{name}.sock"));
+    if let Ok(old) = std::fs::symlink_metadata(&path) {
+        anyhow::ensure!(
+            old.file_type().is_socket(),
+            "{} is in the way and is not a socket",
+            path.display()
+        );
+        anyhow::ensure!(
+            UnixStream::connect(&path).is_err(),
+            "another editor is already listening on {}; give this one its own name with (server-start \"NAME\")",
+            path.display()
+        );
+        std::fs::remove_file(&path)?;
+    }
+    let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((listener, path))
+}
+
+/// The accept loop, on its own thread for the life of one server. Each
+/// connection gets a writer thread fed by [`Peer::out`] and a reader thread
+/// that queues its lines and wakes the main loop through `zemacs_core::wake`.
+fn accept(listener: UnixListener, stop: Arc<AtomicBool>, tx: Sender<Incoming>) {
+    for stream in listener.incoming() {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        let Ok(stream) = stream else {
+            // Out of descriptors, most likely; back off rather than spin.
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        let (Ok(reader), Ok(mut writer)) = (stream.try_clone(), stream.try_clone()) else {
+            continue;
+        };
+        let id = NEXT_PEER.fetch_add(1, Ordering::Relaxed);
+        let (out, lines) = crossbeam_channel::unbounded::<String>();
+        if tx.send(Incoming::Joined(id, Peer { out, stream })).is_err() {
+            break;
+        }
+        zemacs_core::wake();
+        // Ends when the peer is dropped from `Control::peers`, which drops the
+        // only sender.
+        let _ = std::thread::Builder::new()
+            .name(format!("zemacs-peer-{id}-out"))
+            .spawn(move || {
+                for line in lines {
+                    if writer.write_all(line.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+            });
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("zemacs-peer-{id}-in"))
+            .spawn(move || {
+                for line in BufReader::new(reader).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(Incoming::Line(id, line)).is_err() {
+                        break;
+                    }
+                    zemacs_core::wake();
+                }
+                let _ = tx.send(Incoming::Left(id));
+                zemacs_core::wake();
+            });
     }
 }
 

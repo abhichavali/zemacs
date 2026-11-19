@@ -204,6 +204,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // Whether the notice is still up — Esc takes it down without telling the
         // image, so a stream deciding whether to keep redrawing has to ask.
         "notice-shown-p" => boolean(ed.notice.is_some()),
+        "server-socket" => ed.server_socket.as_deref().map_or("nil".into(), string),
 
         "window-scroll" => ed.scroll.to_string(),
         "window-height" => ed.viewport_lines.to_string(),

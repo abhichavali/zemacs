@@ -4,33 +4,38 @@
 ;;;; lines about where you are, and Claude answers by *doing it*: it evaluates
 ;;;; Lisp in this image, so "try rose-pine with a bigger font" changes the theme
 ;;;; and the font while you watch, and it edits `init.lisp' when the change is
-;;;; one to keep. The one-line answer lands in the status line; `SPC a l' shows
-;;;; the whole exchange.
+;;;; one to keep — after showing you the change and asking. The answer streams
+;;;; into a panel at the bottom right (the notice), progress goes to the status
+;;;; line, and `SPC a l' shows the whole exchange.
 ;;;;
 ;;;; This is not `ai.lisp'. That file runs coding agents — Claude Code among
 ;;;; them — as terminal buffers, to work on *your project*. This one is a
 ;;;; conversation with the editor about the editor, and it has no terminal: the
 ;;;; model is on the far side of a child process this file starts with
-;;;; `rpc-start' and talks JSON-RPC to: `runtime/claude_sdk_agent.py', on the
-;;;; Claude Agent SDK, when `*claude-venv*' exists, and `runtime/claude_agent.py',
-;;;; the Messages API by hand with nothing to install, when it does not. Both
-;;;; speak the same protocol, so nothing below knows which it started.
+;;;; `rpc-start' and talks JSON-RPC to, `runtime/claude_sdk_agent.py' on the
+;;;; Claude Agent SDK. The SDK lives in a venv of its own, `*claude-venv*', which
+;;;; `M-x claude-setup' makes.
 ;;;;
 ;;;; The division of labour is the one `docs/boundary.org' draws everywhere
 ;;;; else. The child owns the slow part — the HTTP round trips and the tool
-;;;; loop — so nothing here ever blocks the image. This file owns the two things
-;;;; only the image can do, and they are the whole of what the child may ask of
-;;;; the editor:
+;;;; loop — so nothing here ever blocks the image. This file owns what only the
+;;;; image can do, and that is the whole of what the child may ask of it:
 ;;;;
 ;;;;   eval          read and evaluate a string, answer what it printed
-;;;;   load-config   re-LOAD the init file, answer "ok" or the error
+;;;;   load-config   reload the init file, answer "ok" or the error
+;;;;   confirm-edit  show a proposed change to the init file, answer "yes"/"no"
+;;;;
+;;;; and the two things it tells the editor, which this file decides how to
+;;;; show: `status' (a progress line) and `say' (the answer so far, whole).
 ;;;;
 ;;;; **What you are trusting.** `eval' is unrestricted: Claude can call anything
 ;;;; you can, including `ext:run-program'. That is the feature — an assistant
 ;;;; that could only flip a fixed list of switches would not be able to write
 ;;;; you a command — and it is also why this talks only to the API with your own
 ;;;; key, why every form it evaluates is written to the log, and why you should
-;;;; not ask it to act on the contents of a file you do not trust.
+;;;; not ask it to act on the contents of a file you do not trust. Live changes
+;;;; are not confirmed, because they are gone on restart; a change to the file
+;;;; that runs at every start is, unless `*claude-confirm-edits*' is NIL.
 ;;;;
 ;;;; The key is read from `$ANTHROPIC_API_KEY', else from `*claude-key-file*',
 ;;;; which `M-x claude-set-key' writes with mode 600. It never enters the image
@@ -41,25 +46,25 @@
 (defparameter *claude-key-file* "~/.zemacs.d/anthropic-key"
   "Where the API key is kept when `$ANTHROPIC_API_KEY' is not set.")
 
-(defparameter *claude-python* "python3"
-  "The interpreter `claude_agent.py' is run with. It needs nothing installed.")
-
 (defparameter *claude-venv* "~/.zemacs.d/claude-venv"
-  "A Python environment with `claude-agent-sdk' in it, or a path where there is
-none. When it exists the agent is `claude_sdk_agent.py', which streams its
-answer, can be stopped mid-turn and survives a long conversation; when it does
-not, the agent is `claude_agent.py', which needs nothing and does none of those.
-The header of `claude_sdk_agent.py' has the two commands that make one.")
+  "The Python environment with `claude-agent-sdk' in it, which `SPC a c' runs
+on. `M-x claude-setup' makes it.")
+
+(defparameter *claude-confirm-edits* t
+  "When true, Claude shows you each change to your config file and applies it
+only if you answer yes. NIL lets it edit without asking. Live changes made by
+evaluating Lisp are never asked about: they last until restart.")
 
 (defun %claude-sdk-python ()
   "The venv's interpreter, or NIL when there is no venv."
   (let ((python (%expand-home (format nil "~a/bin/python" *claude-venv*))))
     (and (probe-file python) python)))
 
-;;; DEFVAR, all three, and that is load-bearing rather than habit: `edit_config'
-;;; ends with a `reload-config', which re-LOADs this file in the middle of the
-;;; conversation that asked for it. A DEFPARAMETER would forget the connection
-;;; the answer is about to come back on.
+;;; DEFVAR, all of them, and that is load-bearing rather than habit: an edit of
+;;; the config ends with `load-config', which re-LOADs the init file, whose
+;;; `(load-runtime-modules)' re-LOADs this file in the middle of the turn that
+;;; asked for it. A DEFPARAMETER would forget the connection the answer is about
+;;; to come back on, and the panel and prompt state of that turn.
 (defvar *claude-conn* nil
   "The running agent, or NIL. The conversation's memory lives in that process,
 so this is also what `claude-new' throws away.")
@@ -70,25 +75,38 @@ so this is also what `claude-new' throws away.")
 (defvar *claude-log* nil
   "The exchange so far, newest first, as strings. What `claude-log' prints.")
 
+(defvar *claude-said* ""
+  "This turn's answer so far, as the last `say' carried it.")
+
+(defvar *claude-panel* nil
+  "Where this turn's notice stands: NIL (not shown yet), :SHOWN, or :DISMISSED
+once it was shown and is gone — Escape takes it down without telling the image,
+so this is how a stream knows to stop putting it back.")
+
+(defvar *claude-confirm* nil
+  "(CONN . ID) of the `confirm-edit' waiting on your answer, or NIL.")
+
 (defun %claude-note (text)
   (push text *claude-log*))
+
+(defun %claude-panel (text)
+  "Show TEXT in the notice, unless you dismissed it this turn."
+  (case *claude-panel*
+    (:dismissed nil)
+    (:shown (if (notice-shown-p)
+                (notice-show text "Claude")
+                (setf *claude-panel* :dismissed)))
+    (t (notice-show text "Claude")
+       (setf *claude-panel* :shown))))
 
 (defun %claude-eval (code)
   "Evaluate every form in CODE and answer what was printed and the last value,
 as one string. An error is caught and answered as text beginning `ERROR:' — the
 model reads it and tries something else, which is the loop working."
   (%claude-note (format nil "  eval  ~a" code))
-  (let ((out (make-string-output-stream)))
-    (handler-case
-        (let ((*package* (find-package :zemacs))
-              (*standard-output* out)
-              (value nil))
-          (with-input-from-string (in code)
-            (loop for form = (read in nil in)
-                  until (eq form in)
-                  do (setf value (eval form))))
-          (format nil "~a~s" (get-output-stream-string out) value))
-      (error (e) (format nil "ERROR: ~a" e)))))
+  ;; `eval-to-string' in `library.lisp' is the one implementation; the control
+  ;; server's `eval_value' is its other caller.
+  (values (eval-to-string code)))
 
 (defun %claude-load-config ()
   "Re-read the init file and answer \"ok\" or \"ERROR: \" and what failed, with
@@ -104,21 +122,90 @@ file is what overwrites them."
                  "no config file is loaded")))
     (if err (format nil "ERROR: ~a" err) "ok")))
 
+(defun %claude-diff (old new)
+  "OLD and NEW as `- ' and `+ ' lines for the notice: five lines of each at most,
+each cut to the panel's width, so the question fits without scrolling.
+
+The notice wraps at 64 cells and shows the *tail* of anything taller than 14
+rows, which for a diff would hide the lines being removed — so this cuts it
+first, and the log keeps the whole of both."
+  (flet ((side (mark text)
+           (let* ((lines (split-string text #\Newline))
+                  (more (- (length lines) 5)))
+             (format nil "~{~a~%~}~@[  … and ~d more~%~]"
+                     (mapcar (lambda (line)
+                               (concatenate 'string mark
+                                            (if (> (length line) 58)
+                                                (concatenate 'string (subseq line 0 57) "…")
+                                                line)))
+                             (subseq lines 0 (min 5 (length lines))))
+                     (and (plusp more) more)))))
+    (string-right-trim '(#\Newline)
+                       (concatenate 'string (side "- " old) (side "+ " new)))))
+
+(defun %claude-confirm-edit (conn id params)
+  "Show the change the agent wants to make to the config and answer \"yes\" or
+\"no\" once you have said.
+
+The answer goes back from the prompt's callback, later: `completing-read'
+returns before you type, so the request is answered from there with the saved
+CONN and ID. The label names who is asking and what, because the prompt can
+come up while you are typing elsewhere, and keystrokes meant for something else
+must not read as consent — only \"yes\" applies the edit; anything else, Escape
+included, is a no."
+  (if (not *claude-confirm-edits*)
+      (rpc-respond conn id "yes")
+      (let ((file (file-namestring (or (jget params "file") "init.lisp")))
+            (old (or (jget params "old") ""))
+            (new (or (jget params "new") ""))
+            (key (cons conn id)))
+        (%claude-note (format nil "  edit? ~a~%- ~a~%+ ~a" file old new))
+        (setf *claude-confirm* key)
+        (notice-show (%claude-diff old new) (format nil "Claude wants to change ~a" file))
+        (completing-read
+         (format nil "Claude wants to change ~a (bottom right). Apply it? " file)
+         ;; "no" first, so an Enter meant for some other prompt declines.
+         '("no" "yes")
+         (lambda (answer)
+           ;; A stale prompt — the turn was stopped, or the agent restarted —
+           ;; has already been answered "no" by whoever cleared this.
+           (when (equal *claude-confirm* key)
+             (let ((yes (equal answer "yes")))
+               (setf *claude-confirm* nil)
+               (%claude-note (format nil "  you: ~a" (if yes "yes" "no")))
+               (rpc-respond conn id (if yes "yes" "no"))
+               (status-message "claude: thinking…") ; not "waiting for you" any more
+               ;; The diff replaced the answer in the notice; put it back.
+               (if (and (eq *claude-panel* :shown) (plusp (length *claude-said*)))
+                   (notice-show *claude-said* "Claude")
+                   (notice-hide)))))))))
+
 (defun %claude-request (conn id method params)
-  "The agent asking the editor to act. See the header for the two methods."
-  (rpc-respond conn id
-               (cond ((equal method "eval") (%claude-eval (or (jget params "code") "")))
-                     ((equal method "load-config") (%claude-load-config))
-                     (t (format nil "ERROR: ~a is not something the editor does" method)))))
+  "The agent asking the editor to act. See the header for the three methods."
+  (cond ((equal method "eval")
+         (rpc-respond conn id (%claude-eval (or (jget params "code") ""))))
+        ((equal method "load-config") (rpc-respond conn id (%claude-load-config)))
+        ((equal method "confirm-edit") (%claude-confirm-edit conn id params))
+        (t (rpc-respond conn id (format nil "ERROR: ~a is not something the editor does"
+                                        method)))))
 
 (defun %claude-notify (conn method params)
   (declare (ignore conn))
-  (when (equal method "status")
-    (message (or (jget params "text") ""))))
+  (let ((text (or (jget params "text") "")))
+    (cond ((equal method "status") (status-message text))
+          ((equal method "say") (setf *claude-said* text)
+                                (%claude-panel text)))))
+
+(defun %claude-drop-confirm ()
+  "Answer a pending `confirm-edit' with \"no\": nobody is waiting for yes."
+  (when *claude-confirm*
+    (rpc-respond (car *claude-confirm*) (cdr *claude-confirm*) "no")
+    (setf *claude-confirm* nil)
+    (notice-hide)))
 
 (defun %claude-exit (conn report)
   (declare (ignore conn))
-  (setf *claude-conn* nil)
+  (setf *claude-conn* nil *claude-confirm* nil)
   (when *claude-busy*
     (setf *claude-busy* nil)
     (message (format nil "claude: the agent stopped — ~a" report))))
@@ -127,10 +214,8 @@ file is what overwrites them."
   "The live agent, starting one if need be. NIL if it would not start."
   (or (and (rpc-live-p *claude-conn*) *claude-conn*)
       (setf *claude-conn*
-            (rpc-start (or (%claude-sdk-python) *claude-python*)
-                       :args (list (namestring (runtime-file (if (%claude-sdk-python)
-                                                                 "claude_sdk_agent.py"
-                                                                 "claude_agent.py")))
+            (rpc-start (%claude-sdk-python)
+                       :args (list (namestring (runtime-file "claude_sdk_agent.py"))
                                    (%expand-home *claude-key-file*)
                                    (if *config-file* (namestring *config-file*) "")
                                    (namestring *runtime-dir*))
@@ -154,18 +239,22 @@ never changes stays byte-identical and cacheable."
           (or *config-file* "none")))
 
 (defun claude-send (prompt)
-  "Send PROMPT to Claude. The answer arrives later, in the status line.
+  "Send PROMPT to Claude. The answer arrives later, in a panel at the bottom
+right, and is kept in the message log.
 
 What `claude-ask' calls once it has the text, and what a command of your own
 calls when the question is known in advance:
 
   (defun explain-key () (claude-send \"What does SPC p g do?\"))"
   (cond (*claude-busy* (message "claude: still working on the last one"))
+        ((null (%claude-sdk-python))
+         (message (format nil "claude: no agent at ~a — run M-x claude-setup to install it"
+                          *claude-venv*)))
         ((null (%claude-start))
-         (message (format nil "claude: could not start ~a" *claude-python*)))
-        (t (setf *claude-busy* t)
+         (message (format nil "claude: could not start ~a" (%claude-sdk-python))))
+        (t (setf *claude-busy* t *claude-said* "" *claude-panel* nil)
            (%claude-note (format nil "you: ~a" prompt))
-           (message "claude: thinking…")
+           (status-message "claude: thinking…")
            (rpc-request *claude-conn* "ask"
                         (jobj "prompt" prompt "context" (%claude-context))
                         (lambda (result error)
@@ -173,7 +262,9 @@ calls when the question is known in advance:
                           (let ((text (or (jget result "text")
                                           (format nil "error: ~a" (jget error "message")))))
                             (%claude-note (format nil "claude: ~a" text))
-                            ;; The status line is one line; the log has the rest.
+                            (%claude-panel text)
+                            ;; Logged once, as one line: the status line has no
+                            ;; room for more, and the panel and `SPC a l' have it.
                             (message (format nil "claude: ~a"
                                              (substitute #\Space #\Newline text)))))))))
 
@@ -182,8 +273,8 @@ calls when the question is known in advance:
 
 Say what you want in plain words — \"a warmer dark theme\", \"bind C-c g to
 magit\", \"why is my font small in org files\". Claude acts on the running
-editor and saves lasting changes to your init file. Follow-up questions
-continue the same conversation until `M-x claude-new'."
+editor and, once you say yes to the change, saves lasting ones to your init
+file. Follow-up questions continue the same conversation until `M-x claude-new'."
   (read-string "Ask Claude: "
                (lambda (prompt)
                  (when (and prompt (string/= "" (string-trim " " prompt)))
@@ -192,20 +283,31 @@ continue the same conversation until `M-x claude-new'."
 
 (defun claude-new ()
   "Forget the conversation and start a fresh one with the next question."
+  (%claude-drop-confirm)
   (when *claude-conn* (rpc-stop *claude-conn*))
   (setf *claude-conn* nil *claude-busy* nil)
   (message "claude: new conversation"))
 
 (defun claude-stop ()
-  "Stop Claude mid-answer.
-
-With the SDK agent the turn is interrupted and the conversation kept. Without
-it the agent is one blocking loop, so stopping is hanging up and the
-conversation goes too."
+  "Stop Claude mid-answer. The conversation is kept."
   (cond ((not *claude-busy*) (message "claude: nothing to stop"))
-        ((%claude-sdk-python) (rpc-notify *claude-conn* "interrupt")
-                              (message "claude: stopping…"))
-        (t (claude-new) (message "claude: stopped"))))
+        (t (%claude-drop-confirm)
+           (rpc-notify *claude-conn* "interrupt")
+           (status-message "claude: stopping…"))))
+
+(defun claude-setup ()
+  "Install what `SPC a c' runs on: a Python venv at `*claude-venv*' with the
+Claude Agent SDK in it, made with `uv'. The output is shown in a pane; `q'
+dismisses it."
+  (let ((venv (%expand-home *claude-venv*)))
+    (if (not (executable-find "uv"))
+        (message "claude: claude-setup needs uv on $PATH — brew install uv")
+        ;; `--allow-existing' so running it again over a half-made venv
+        ;; repairs it instead of stopping at a question nobody can answer.
+        (terminal (format nil "output:claude-setup:/bin/sh -c ~s"
+                          (format nil "uv venv --allow-existing '~a' && uv pip install --python '~a/bin/python' claude-agent-sdk && echo 'Done: SPC a c is ready.'"
+                                  venv venv)))))
+  nil)
 
 (defun claude-log ()
   "Show this session's exchange with Claude, every evaluated form included."

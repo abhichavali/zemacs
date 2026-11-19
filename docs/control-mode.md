@@ -9,6 +9,10 @@ script) drives and debugs the editor without a human at the keyboard.
 `zemacs --control --show` runs the same protocol but also opens a real
 window, for when you want to watch it work.
 
+`(server-start)` in your init file serves the same protocol on a Unix socket,
+so a program can attach to the editor you are actually sitting in — see
+[Attaching to a running editor](#attaching-to-a-running-editor).
+
 ## Protocol
 
 ```
@@ -29,6 +33,7 @@ independently and interleaved with responses — a slow `eval` doesn't block a
 | `keys` | `{"keys": "SPC p m"}` | `{"fed": <int>}` | key sequence in the editor's token vocabulary: `SPC`, `<ret>`, `<tab>`, `<esc>`, `C-c`, `M-x`, `C-M-p`, bare chars |
 | `action` | `{"name": "project-make"}` | `{"ok": true}` | run a named command, same door a keybinding or M-x uses |
 | `eval` | `{"form": "(+ 1 2)"}` | `{"queued": true}` | **asynchronous** — the value or error arrives later as a `message` event, never in this response |
+| `eval_value` | `{"form": "(+ 1 2)", "timeout": 10}` (`timeout` optional, seconds, default 10) | `{"value": "3"}` | **synchronous**: the forms run in package `ZEMACS`; `value` is what they printed followed by the last value printed with `~s` (`(princ "hi") :done` answers `"hi:DONE"`). A Lisp error is an error response whose `error` is the condition's text. Past `timeout` the answer is an error saying the form is still running — it cannot be stopped, and everything queued behind it in the image waits too |
 | `state` | — | `{"mode","buffer","path","major_mode","line","col","lines","modified","status","frames","windows"}` | `mode` is upper-case (`"NORMAL"`, `"DASHBOARD"`); `status` is the status line, which is where a `message` lands |
 | `text` | `{"buffer": "<name>"}` optional | `{"text": "..."}` | defaults to current buffer |
 | `messages` | `{"since": <int>}` optional, default 0 | `{"messages": [...], "total": <int>}` | the *Messages* log; Lisp errors and init.lisp load failures show up here as `"lisp error: ..."` / `"init.lisp error: ..."` |
@@ -41,7 +46,7 @@ independently and interleaved with responses — a slow `eval` doesn't block a
 
 | event | fields | notes |
 |---|---|---|
-| `ready` | `pid`, `init` (path to init.lisp) | emitted once, after init.lisp has loaded. A client MUST wait for this before sending anything |
+| `ready` | `pid`, `init` (path to init.lisp) | emitted once per client, after init.lisp has loaded (at once to a client that attaches later). A client MUST wait for this before sending anything |
 | `message` | `text` | every editor/Lisp message, as it happens — this is where `eval` results land |
 | `exit` | `code` | editor process is going down |
 
@@ -77,6 +82,10 @@ with Zemacs() as z:              # spawns ./target/release/zemacs (or debug/), w
 - Requests time out after 10s by default and raise `ZemacsError` rather than
   hanging.
 - `with` block: `__exit__` sends `quit`, waits briefly, then `terminate()`.
+- `Zemacs.attach(path=None)` connects to a running editor's socket instead
+  (below), with the same methods; leaving its `with` block hangs up and never
+  quits. `eval_value(form, timeout=None)` returns the value string and raises
+  `ZemacsError` with the Lisp error.
 
 Shell one-liners — each spawns, waits for `ready`, runs one op, prints the
 JSON result, quits:
@@ -84,11 +93,70 @@ JSON result, quits:
 ```
 scripts/zemacs-ctl keys "SPC p m"
 scripts/zemacs-ctl eval '(+ 1 2)'
+scripts/zemacs-ctl eval-value '(buffer-name)'
+scripts/zemacs-ctl --attach state   # the running editor's, instead of a new one
 scripts/zemacs-ctl state
 scripts/zemacs-ctl messages 0
 scripts/zemacs-ctl screen
 scripts/zemacs-ctl repl          # interactive: type {"op": ...} lines, watch events stream
 ```
+
+## Attaching to a running editor
+
+```lisp
+(server-start)          ; in ~/.zemacs.d/init.lisp, e.g. at the end
+```
+
+The editor then listens on `~/.zemacs.d/server/server.sock`, and every
+connection speaks exactly the protocol above: it gets `ready`, sends requests,
+and receives every event (`message`, `exit`) the editor emits. Several clients
+may be attached at once. `(server-start "work")` listens on `work.sock`
+instead — a second editor needs its own name, because `server-start` refuses a
+socket another editor is still answering on, and replaces one left behind by an
+editor that crashed. `(server-stop)` closes the socket and hangs up every
+client; quitting the editor removes it too. `(server-socket)` names the path
+while it is listening and `(server-running-p)` says whether it is (both a frame
+after `server-start`, like any app-bound command).
+
+**Anything that can connect can evaluate any Lisp as you** — read and write
+your files, run programs, see what you are editing. The socket is created mode
+0600 in a directory (`~/.zemacs.d/server`) made 0700, and `server-start`
+refuses a directory that is a symlink or not yours; no other check is made.
+Do not loosen those permissions, and do not run `server-start` on a machine
+whose other users you would not hand a shell to.
+
+Clients find the socket at `$ZEMACS_SERVER` if set, else the default path:
+
+```python
+from zemacs_ctl import Zemacs
+with Zemacs.attach() as z:                 # or Zemacs.attach("/path/to/work.sock")
+    print(z.eval_value("(buffer-name)"))   # '"init.lisp"'
+    print(z.state()["mode"])
+```
+
+- An attached client is driving *your* editor: `keys` types into it, and
+  `quit` quits it.
+- Socket paths are capped at about 104 bytes, so a very long `$HOME` makes
+  `server-start` fail with a message saying so.
+
+### MCP: letting a coding agent drive it
+
+`scripts/zemacs_mcp.py` is a stdio [MCP](https://modelcontextprotocol.io)
+server (standard library only) that attaches per tool call and exposes
+`eval_lisp` (`eval_value`), `editor_state` (`state`), `messages` (the last
+`last` log entries, default 50) and `screenshot` (writes a PNG to `path` or a
+temp file, returns the path). With no editor listening, each tool answers an
+error saying to put `(server-start)` in init.lisp. It implements MCP revision
+2025-11-25 with the `initialize` handshake, and answers clients asking for
+2025-06-18, 2025-03-26 or 2024-11-05 in their own version. Register it with
+Claude Code:
+
+```
+claude mcp add zemacs -- python3 /path/to/zemacs/scripts/zemacs_mcp.py
+```
+
+(`-e ZEMACS_SERVER=/path/to/work.sock` before the `--` to aim it at a named
+server.)
 
 ## Worked example: reproducing a bug
 
@@ -126,12 +194,14 @@ without a window ever appearing, and all scriptable from an agent loop.
 
 ## Gotchas
 
-- **stdout is the protocol.** Never `print()` into it from Lisp or anywhere
+- **stdout is the protocol** (under `--control`; a socket client has its own
+  stream). Never `print()` into it from Lisp or anywhere
   else in this pipeline — it corrupts the stream. Debug output belongs on
   stderr.
 - **`eval` is asynchronous.** Its response is just `{"queued": true}`; the
   actual value or error shows up later as a `message` event. Poll `messages`
-  or use `wait_for_message`, don't expect it in the `eval` response.
+  or use `wait_for_message`, don't expect it in the `eval` response — or use
+  `eval_value`, which answers with the value.
 - **Always wait for `ready`** before sending anything — `Zemacs.start()` /
   the `with` block does this for you; don't skip it if you're talking to the
   process directly.

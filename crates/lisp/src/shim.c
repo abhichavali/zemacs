@@ -890,7 +890,7 @@ static const char *QUERIES_FORM =
     "              \"relative-line-numbers-p\" \"line-overflow\""
     "              \"scroll-past-end-p\""
     "              \"completion-style\" \"modeline-relief\" \"modeline-pad\""
-    "              \"line-spacing\""
+    "              \"line-spacing\" \"server-socket\""
     "     \"background\" \"foreground\"))"
     /* LET* so each closure captures its own binding: DOLIST is allowed to
      * reuse one for the whole loop, which would leave every reader asking the

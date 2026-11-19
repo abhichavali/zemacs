@@ -1648,48 +1648,75 @@ buffer that saved it.
 
 * Claude — asking the editor to change itself
 
-=runtime/modes/claude.lisp=, over one of two agent processes (below). Not AI mode: that runs
-coding agents in terminals to work on your project, and this is a conversation
-with the editor about the editor.
+=runtime/modes/claude.lisp=, over an agent process on the Claude Agent SDK
+(below). Not AI mode: that runs coding agents in terminals to work on your
+project, and this is a conversation with the editor about the editor.
 
 | Form / command         | Key     | Effect                                                    |
 |------------------------+---------+-----------------------------------------------------------|
 | =claude-ask=             | =SPC a c= | Prompt for a request and send it.                         |
 | =(claude-send prompt)=   | —       | The same with the text in hand, for commands of your own. |
-| =claude-log=             | =SPC a l= | The session's exchange in =*claude-log*=, every evaluated form included. |
+| =claude-log=             | =SPC a l= | The session's exchange in =*claude-log*=, every evaluated form and proposed edit included. |
 | =claude-new=             | —       | Forget the conversation.                                  |
-| =claude-stop=            | —       | Stop mid-answer. The conversation is kept with the SDK agent and lost without it. |
+| =claude-stop=            | —       | Stop mid-answer. The conversation is kept.                |
+| =claude-setup=           | —       | Make =*claude-venv*= and install the SDK into it, with =uv=, in an output pane. |
 | =claude-set-key=         | —       | Save the API key to =*claude-key-file*=, mode 600.          |
 
-The answer is one line in the status line; progress (=claude: eval …=) is shown
-there while it works. Follow-ups continue the same conversation until
-=claude-new=, because the history is the agent process's memory.
+The answer streams into the notice (see [[*The notice][The notice]]), titled =Claude=, and stays
+there when it is done; it is also logged once, as one line, with =message=.
+Progress (=claude: thinking…=, =claude: eval …=, =claude: read …=) goes to the
+status line through =status-message=, so it never enters the message log.
+=Esc= dismisses the panel, and it stays down for the rest of that answer.
+Follow-ups continue the same conversation until =claude-new=, because the
+history is the agent process's memory.
 
-*Two agents, one protocol.* When =*claude-venv*= (=~/.zemacs.d/claude-venv=) exists,
-the agent is =runtime/claude_sdk_agent.py=, on the Claude Agent SDK: the answer
-streams into the status line, =claude-stop= interrupts a turn without losing the
-conversation, long conversations are compacted, and files are read and edited
-with the SDK's own Read, Grep, Glob and Edit, fenced by a hook to =docs/=,
-=runtime/= and the init file. It runs a bundled Claude Code binary with every
-settings source off and a config directory of its own, so none of your Claude
-Code setup reaches it. Making the venv is two commands:
+*The agent.* =runtime/claude_sdk_agent.py=, run by the Python in =*claude-venv*=
+(=~/.zemacs.d/claude-venv=): the SDK runs the tool loop, so the answer streams,
+=claude-stop= interrupts a turn without losing the conversation, long
+conversations are compacted, and files are read and edited with the SDK's own
+Read, Grep, Glob and Edit, fenced by a hook to =docs/=, =runtime/= and the init
+file. It runs a bundled Claude Code binary with every settings source off and a
+config directory of its own (=claude-agent/= beside the key file), so none of
+your Claude Code setup reaches it. Without the venv, =SPC a c= says so and names
+=M-x claude-setup=, which runs these two (and needs =uv= on =$PATH=):
 
 : uv venv ~/.zemacs.d/claude-venv
 : uv pip install --python ~/.zemacs.d/claude-venv/bin/python claude-agent-sdk
 
-Without the venv the agent is =runtime/claude_agent.py=: the Messages API by hand
-on the standard library, nothing to install, and none of those four things.
-=claude.lisp= cannot tell which it started.
-
 *How it acts.* The agent is a JSON-RPC child (see the next-but-one section). It
-runs the tool loop and may ask the image for exactly two things:
-=eval= — read and evaluate a string in package =ZEMACS=, answering what was printed
-and the last value, or =ERROR: …= — and =load-config=, a checked reload of the init
-file (see [[*Evaluating][Evaluating]]) answering ="ok"= or =ERROR: …= with the line that failed. Its other tools never reach the image: it reads
-=docs/=, =runtime/= and your init file itself, and edits the init file by exact
-replacement. Every edit is followed by a reload, and an edit the file does not
-survive is undone before Claude is told. The file as it stood before the
-session's first edit is kept beside it as =init.lisp.before-claude=.
+runs the tool loop and may ask the image for exactly three things: =eval= —
+read and evaluate a string in package =ZEMACS=, answering what was printed and
+the last value, or =ERROR: …= — =load-config=, a checked reload of the init file
+(see [[*Evaluating][Evaluating]]) answering ="ok"= or =ERROR: …= with the line that failed, and
+=confirm-edit=, below. It tells the editor two things, as notifications, and
+=claude.lisp= decides how to show them: =status= (a progress line) and =say= (the
+answer so far, whole, a few times a second). Its other tools never reach the
+image: it reads =docs/=, =runtime/= and your init file itself, and edits the init
+file by exact replacement.
+
+| Direction       | Message                         | Answer                                         |
+|-----------------+---------------------------------+------------------------------------------------|
+| editor → agent | =ask {prompt, context}=           | ={text}=, the final answer                       |
+| editor → agent | =interrupt= (notification)        | —                                              |
+| agent → editor | =eval {code}=                     | what was printed and the value, or =ERROR: …=    |
+| agent → editor | =load-config {}=                  | ="ok"= or =ERROR: …=                              |
+| agent → editor | =confirm-edit {file, old, new}=   | ="yes"= applies the edit; anything else refuses it |
+| agent → editor | =status {text}= (notification)    | —                                              |
+| agent → editor | =say {text}= (notification)       | —                                              |
+
+*Edits are confirmed.* Before an Edit of the init file is applied, the notice
+shows it — the old text on lines marked =-=, the new on lines marked =+=, five
+of each at most and each cut to the panel's width, the whole of both in =SPC a l=
+— and a prompt asks
+=Claude wants to change init.lisp (bottom right). Apply it?= over =no= and =yes=,
+in that order, so an Enter meant for some other prompt declines. Only =yes=
+applies it; =no=, anything else typed, =Esc= or =claude-stop= refuses it, and
+Claude is told the user declined. Live =eval= is never confirmed: it is gone on
+restart, and acting on the running editor is the point.
+=(setf *claude-confirm-edits* nil)= edits without asking. An applied edit is
+followed by a reload, and an edit the file does not survive is undone before
+Claude is told. The file as it stood before the session's first edit is kept
+beside it as =init.lisp.before-claude=.
 
 *What it knows.* The system prompt is [[file:config.org][config.org]], whole. Each question carries
 the buffer, mode, theme and font you are in. Everything else it looks up.
@@ -1699,14 +1726,16 @@ Do not ask it to act on the contents of a file you would not run.
 
 *Settings.* =$ANTHROPIC_API_KEY=, else the file =*claude-key-file*= names
 (=~/.zemacs.d/anthropic-key=). =$ZEMACS_CLAUDE_MODEL= picks the model
-(=claude-opus-5-5=). =*claude-python*= is the interpreter; nothing needs
-installing. =$ZEMACS_CLAUDE_URL= points the agent at another endpoint, which is
-how it is tested.
+(=claude-opus-5-5=). =$ANTHROPIC_BASE_URL= (the SDK's own) points the agent at
+another endpoint, which is how =scripts/test_claude.py= tests it.
 
-*Ceilings.* One question at a time. The streamed answer is written through
-=message=, so it is also in the message log, a few lines a second. The fallback
-agent does not stream at all. The reply is cut to the width of the modeline —
-=SPC a l= has the rest.
+*Ceilings.* One question at a time. The notice collapses runs of spaces, so an
+indented line of a proposed edit loses its indentation, and the system prompt
+asks for plain text without tables or code blocks for the same reason. The
+confirm prompt takes the editor's one prompt slot: one opened while you are in
+another prompt replaces it (the label says who is asking, and only =yes=
+applies), and a turn stopped while it is up leaves it on screen, already
+answered =no=.
 
 * Undo, the register and the clipboard
 
@@ -1839,6 +1868,32 @@ reload.
 Startup does not go through this. The init file is loaded at boot by
 =load-init=, which is plain =LOAD=, so a slip there still leaves the forms above it
 applied.
+
+| Form                    | Answers                                                         |
+|-------------------------+-----------------------------------------------------------------|
+| =(eval-to-string code)= | What the forms in =code= printed, then the last value printed with =~s=, as one string — evaluated in ZEMACS. On an error, ="ERROR: "= and the condition as the first value and the condition's text as the second (=NIL= on success). |
+
+=eval-to-string= is what the control protocol's =eval_value= runs. It echoes
+nothing and writes no log, so it is the one to call when a program, not a
+person, wants the value.
+
+** The control server
+
+=(server-start)= lets another program on this machine attach to the running
+editor over a Unix socket and drive it with the =--control= protocol
+(=docs/control-mode.md=): =scripts/zemacs_ctl.py= (=Zemacs.attach()=, =zemacs-ctl
+--attach=) and the MCP server =scripts/zemacs_mcp.py=. *Anything that can connect
+can evaluate any Lisp as you.*
+
+| Form                        |   | Effect                                                    |
+|-----------------------------+---+-----------------------------------------------------------|
+| =(server-start &optional name)= | H | Listen on =~/.zemacs.d/server/NAME.sock= (=NAME= defaults to ="server"=). The directory is made 0700 and the socket 0600. Refuses a socket another editor still answers on; replaces one a crashed editor left. Says where it listens in the message log. |
+| =(server-stop)=             | H | Stop listening, hang up every client, remove the socket. Quitting the editor removes it too. |
+| =(server-socket)=           | R | The socket's path while listening, else =NIL=.                |
+| =(server-running-p)=        |   | =T= while listening.                                          |
+
+Both readers answer a frame after =server-start= or =server-stop=, like any
+app-bound command. A second editor that wants a server needs its own name.
 
 * Subprocesses and JSON-RPC
 
@@ -2138,6 +2193,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="list-fonts"= ="clipboard-image"=             | —     | —          | —   |
 | ="term-key"=                                 | key token | —      | —   |
 | ="call"=                                     | command name | —   | —   |
+| ="server-start"= ="server-stop"=               | server name, =NIL= for ="server"= | — | — |
+| ="control-reply"=                            | an =eval_value= answer | the request's token | 1 for an error |
 
 Nearly every verb has a named door, and that is the one to call — it validates
 the value, spells the arguments and survives the envelope changing. The ones

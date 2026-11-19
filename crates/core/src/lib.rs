@@ -1193,6 +1193,16 @@ pub enum EditorCommand {
     Notice(Option<Notice>),
 
     // --- end of the lisp-api block -------------------------------------------
+
+    /// Start listening for control clients on `~/.zemacs.d/server/NAME.sock`,
+    /// or with `None` stop. The app's, because a socket is IO and core has none;
+    /// see `crates/app/src/control.rs`.
+    Server(Option<String>),
+    /// The answer to a control client's `eval_value`, from the image back to the
+    /// connection waiting on it. `token` is the one the app handed the form, so
+    /// the image never sees a client or a request id; token 0 is the probe that
+    /// says the init file has finished loading.
+    ControlReply { token: u64, text: String, error: bool },
 }
 
 /// One change to the in-buffer completion popup.
@@ -1482,6 +1492,8 @@ impl EditorCommand {
                 | EditorCommand::TermKey(_)
                 | EditorCommand::CallLisp(_)
                 | EditorCommand::CloseFrame
+                | EditorCommand::Server(_)
+                | EditorCommand::ControlReply { .. }
         )
     }
 }
@@ -2850,6 +2862,9 @@ pub struct Editor {
     pub tooltip: Option<Tooltip>,
     /// The image's floating text box, if one is up. See [`Notice`].
     pub notice: Option<Notice>,
+    /// The socket `(server-start)` is listening on, written by the app and read
+    /// back by the `server-socket` reader. `None` when no server is running.
+    pub server_socket: Option<String>,
     /// Column a run of `j`/`k` is trying to hold.
     ///
     /// Without it, passing through a short line permanently forgets how far
@@ -2957,6 +2972,7 @@ impl Editor {
             context_menu: None,
             tooltip: None,
             notice: None,
+            server_socket: None,
             desired_col: None,
             register: String::new(),
             register_linewise: false,
@@ -3933,6 +3949,9 @@ impl Editor {
                 None => self.which_key.clear(),
             },
             EditorCommand::Notice(n) => self.notice = n,
+            // Only reachable with no app under core, and so no socket to open.
+            EditorCommand::Server(_) => self.status = "no server here".into(),
+            EditorCommand::ControlReply { .. } => {}
             EditorCommand::Modeline(seg) => match seg {
                 Some((right, spec)) => self.modeline.push(right, spec),
                 None => self.modeline.clear(),

@@ -19,16 +19,21 @@ spacing, a bevelled modeline, and a four-pixel divider painted solid.
 - Themes: =github-dark=, =one-dark=, =catppuccin-macchiato=, =flexoki-dark=,
   =flexoki-light=, =vitesse-dark=, =night-owl=. Palettes written from memory of the
   published ones — worth a diff against upstream before anyone calls them exact.
-- =SPC a c=: =runtime/modes/claude.lisp= + =runtime/claude_agent.py=, and
+- =SPC a c=: =runtime/modes/claude.lisp= + an agent process, and
   =docs/config.org= as both the one-page config reference and its system prompt.
 
-Then moved onto the Claude Agent SDK (=claude_sdk_agent.py=, used when
-=~/.zemacs.d/claude-venv= exists): streaming, interrupt, compaction and the SDK's
-own file tools replace the hand-written loop's ceilings, and the stdlib agent
-stays as the no-install fallback. Two agents is two system prompts to keep in
-step — if the fallback stops earning that, delete it.
+Then moved onto the Claude Agent SDK (=claude_sdk_agent.py=, in
+=~/.zemacs.d/claude-venv=): streaming, interrupt, compaction and the SDK's own
+file tools replaced the hand-written loop's ceilings. The stdlib fallback agent
+was then deleted rather than kept in step — two system prompts and two fences
+for an install that =M-x claude-setup= now does in one command.
 
-Open: neither agent has been run against the real API from this checkout, only
+The answer streams into the notice (=say=), progress goes to an unlogged status
+line (=status-message=), and an edit of the config is shown and asked about
+before it is applied (=confirm-edit=, =*claude-confirm-edits*=).
+=scripts/test_claude.py= runs all of it end to end against a fake API.
+
+Open: the agent has not been run against the real API from this checkout, only
 fakes — the first real question is the test. Since closed: a Lisp-drawable panel
 for the reply (=notice-show= / =notice-hide= / =notice-shown-p=), a status line
 that is not logged (=status-message=), box-drawing glyphs stretching with line

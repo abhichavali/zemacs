@@ -15,6 +15,7 @@ test without it passing for the wrong reason.
 | Unit tests matching a name             | =cargo test -p zemacs-core --lib -- navigation_block=            |
 | One crate, unit and integration        | =cargo test -p zemacs-git=                                       |
 | The control protocol end to end        | =cargo test -p zemacs-app --test control=                        |
+| =SPC a c= end to end                     | =python3 scripts/test_claude.py= (below)                          |
 | Everything                             | =cargo test --workspace= — 10+ minutes on an 8 GB machine; leave it to the end, or to someone with the RAM |
 
 A Lisp integration file compiles once and then runs in seconds. Every
@@ -36,6 +37,7 @@ run on a machine without the tool proves nothing about that feature.
 | =#[cfg(test)] mod tests= inside =crates/*/src= | Unit tests. =crates/core/src/evil.rs= holds most of the vim grammar's; =crates/gui/src/layout.rs= measures text with a fake =len() * 8= font so layout runs with no window. |
 | =crates/lisp/tests/*.rs=                     | About fifty files, each booting a real ECL image against a real =Editor= and driving it through Lisp — one feature or runtime module per file. |
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
+| =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and the SDK, against a fake API. |
 | =crates/dired/tests/dir.rs=, =crates/git/tests/repo.rs=, =remote.rs=, =crates/project/tests/project.rs=, =crates/term/tests/pty.rs=, =crates/tramp/tests/live.rs= | The crate against a real filesystem, repository, PTY or host. |
 
 =crates/core/tests/= and =crates/figure/tests/= exist and are empty.
@@ -87,6 +89,35 @@ one test instead.
 
 Most files define =says(shared, lisp, form, want)=: evaluate
 =(message (format nil "~a" FORM))= and wait until *some* message equals =want=.
+
+* The Claude agent, end to end
+
+=crates/lisp/tests/claude.rs= pins the image's half of =SPC a c=; the rest — the
+agent process, the SDK's tool loop and hooks, the editor drawing what it is
+told — only runs in the real editor, so =scripts/test_claude.py= drives it there:
+
+: python3 scripts/test_claude.py        # ZEMACS_BIN=... for another binary
+
+It starts the built editor headless through =scripts/zemacs_ctl.py= on a temp
+copy of the shipped =runtime/init.lisp= (so the agent's edits land in the copy and
+nothing of your own config is read), with =ANTHROPIC_API_KEY= a dummy and
+=ANTHROPIC_BASE_URL= an HTTP server in the script that speaks the streaming
+Messages API. Each question's replies — tool calls, then text, streamed a word at
+a time — are scripted in =TURNS=, and every request the fake receives is kept, so
+the checks read both the editor (through tagged messages) and what the model was
+told. It covers the missing-venv and missing-=uv= messages, live =eval_lisp=, the
+fence (Read inside it allowed, outside denied, Bash absent), the confirm prompt
+answered =yes= and =no= by typing, a confirmed edit that breaks the config being
+undone, the answer streaming into the notice, =Esc= keeping it down, the answer
+logged once and progress not at all, =claude-stop= mid-stream with the
+conversation surviving, =*claude-confirm-edits*= =NIL=, and that nothing under
+=~/.claude= reaches a request. =ZEMACS_SHOTS=DIR= also saves screenshots of the
+confirm prompt, the stream and the final answer there.
+
+It needs only the standard library and a built editor, prints one =ok= / =FAIL=
+line per check, exits 1 on a failure, and skips with exit 0 when
+=~/.zemacs.d/claude-venv= is missing (=M-x claude-setup= makes it). About ten
+seconds; the first turn waits a few for the SDK's bundled CLI to start.
 
 * Pitfalls
 

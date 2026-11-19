@@ -36,12 +36,14 @@ below. It is kept true by the rule in
   calls; holds `*runtime-modules*`), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
-  `mathsync_transcribe.py`, `claude_sdk_agent.py` and `claude_agent.py` (the child behind `SPC a c`: the
-  first on the Claude Agent SDK when `~/.zemacs.d/claude-venv` exists, the second
-  its stdlib fallback).
+  `mathsync_transcribe.py`, `claude_sdk_agent.py` (the child behind `SPC a c`,
+  on the Claude Agent SDK in `~/.zemacs.d/claude-venv`, which `M-x
+  claude-setup` makes).
 - `docs/` — see the [Documentation map](#documentation-map).
 - `scripts/` — `install.sh`, `bundle.sh` (the `.app`), `zemacs_ctl.py` and its
-  CLI `zemacs-ctl` (control-mode client).
+  CLI `zemacs-ctl` (control-mode client; `--attach` for a running editor),
+  `zemacs_mcp.py` (MCP server over the running editor's socket), `test_claude.py` (`SPC a c` end to end
+  against a fake API).
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the app icon `bundle.sh` uses.
@@ -115,6 +117,7 @@ Features also shell out to `git`, `rg`, `mutool` (PDF), `latex` + `dvipng`
 | Build (debug) | `cargo build` → `target/debug/zemacs` |
 | Run | `cargo run -p zemacs-app` (or `cargo run --bin zemacs`), `-- FILE` to open one |
 | Headless / scripted | `target/debug/zemacs --control` (add `--show` for a real window) |
+| Attach to a running editor | `(server-start)` in its init, then `scripts/zemacs-ctl --attach state` or `Zemacs.attach()` |
 | Install | `scripts/install.sh` → release build, `~/.local/bin/zemacs`, `~/Applications/zemacs.app` |
 | App bundle only | `scripts/bundle.sh [--release]` → `target/zemacs.app` |
 
@@ -128,8 +131,10 @@ and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_SSH` (ssh
-client), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ZEMACS_CLAUDE_URL` (the
-`SPC a c` agent; the last points it at a fake endpoint for testing), `ZEMACS_BIN` (for `zemacs_ctl.py`), `ZEMACS_TRAMP_TEST_HOST` /
+client), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ANTHROPIC_BASE_URL` (the
+`SPC a c` agent; the last is the SDK's own and points it at a fake endpoint for
+testing), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
+(the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 
 ## Test
@@ -138,6 +143,8 @@ client), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ZEMACS_CLAUDE_URL` (the
   `cargo test -p zemacs-lisp --test pdf_mode`
 - One crate's unit tests: `cargo test -p zemacs-core --lib [-- name_filter]`
 - Protocol end to end: `cargo test -p zemacs-app --test control`
+- `SPC a c` end to end (agent, SDK, fake API, real editor):
+  `python3 scripts/test_claude.py` — skips without `~/.zemacs.d/claude-venv`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run
   what the change touches.
 
@@ -164,7 +171,8 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
 ```
 
 - `eval` is asynchronous (answers `{'queued': True}`): read a value through a
-  tagged `message`, with `wait_for_message` or `state()["status"]`.
+  tagged `message`, with `wait_for_message` or `state()["status"]` — or use
+  `z.eval_value(form)`, which returns the printed value (raises on a Lisp error).
 - `keys` takes space-separated tokens (`<esc>`, `<ret>`, `<tab>`, `SPC`, `C-x`);
   a bare `"ESC"` is split into the letters `E S C`.
 - It loads the owner's real `~/.zemacs.d/init.lisp`; set
@@ -195,6 +203,9 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
   later hook and binding (not input or drawing), and nothing can interrupt it.
   Never use `mp:interrupt-process` (SIGBUS); see `docs/threading.org`.
 - **stdout is the protocol under `--control`.** Diagnostics go to stderr.
+- **Testing the control server**: set `$HOME` to a short scratch directory so
+  the socket is never the owner's real `~/.zemacs.d/server/server.sock`;
+  socket paths are capped at ~104 bytes, so a deep scratch path fails to bind.
 - **Tests:** untagged `says` can pass vacuously; `tutor.rs` flakes under load
   (3 s answer timeout). Both in `docs/testing.org`.
 

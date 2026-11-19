@@ -1,34 +1,42 @@
 #!/usr/bin/env python3
 """Claude, as a child of the editor — on the Claude Agent SDK.
 
-The same job as `claude_agent.py` and the same pipe to the editor (JSON-RPC 2.0,
+The agent behind `SPC a c`. One pipe to the editor (JSON-RPC 2.0,
 `Content-Length` framed, on this process's own stdin and stdout):
 
-    editor -> here   ask {prompt, context}  -> {text}
+    editor -> here   ask {prompt, context}  -> {text}  (the final answer)
                      interrupt              (notification: stop the turn)
     here -> editor   eval {code}            -> printed value, or "ERROR: ..."
-                     load-config {}         -> "ok", or the error LOAD signalled
+                     load-config {}         -> "ok", or "ERROR: ..." with the
+                                               line that failed
+                     confirm-edit {file, old, new}
+                                            -> "yes" to apply an Edit of the
+                                               config, anything else to refuse
                      status {text}          (notification: one line of progress)
+                     say {text}             (notification: the answer so far,
+                                               whole, as it streams)
 
-What differs is who runs the loop. `claude_agent.py` is the Messages API by
-hand: its own tool loop, its own file tools, no streaming, no way to stop a turn
-short of killing it. Here the SDK runs the loop, and that buys the four things
-the hand-written one lists as ceilings — the answer streams, a turn can be
-interrupted with its conversation intact, a long conversation is compacted
-rather than overflowing, and reading and editing files are the SDK's own Read,
-Grep, Glob and Edit instead of three reimplementations of them.
+`load-config` is `%load-file-checked` in runtime/library.lisp: the file is read
+whole before any of it runs, so a syntax error applies nothing. The editor
+decides how to show `status` and `say` (the status line and a panel); this
+file only says what is happening.
 
-So this file is only what is particular to the editor:
+The SDK runs the loop: the answer streams, a turn can be interrupted with its
+conversation intact, a long conversation is compacted rather than
+overflowing, and reading and editing files are the SDK's own Read, Grep, Glob
+and Edit. So this file is only what is particular to the editor:
 
   * one tool of its own, `eval_lisp`, which is a round trip to the image;
   * a fence (`fence`, a PreToolUse hook) around the built-in tools: they may
     read `docs/`, `runtime/` and the config file, and edit the config file, and
-    nothing else — in particular not the rest of ~/.zemacs.d, where keys live;
+    nothing else — in particular not the rest of ~/.zemacs.d, where keys live.
+    An Edit of the config is first shown to the user (`confirm-edit`) and
+    refused if they do not say yes;
   * the reload after an edit (`reloaded`, a PostToolUse hook), which puts the
     file back if it no longer loads and tells the model why.
 
-The SDK is the one thing in `runtime/` that has to be installed, so it lives in
-a venv of its own and `claude.lisp' uses this file only when that venv exists:
+The SDK has to be installed, so it lives in a venv of its own, which
+`M-x claude-setup` makes by running
 
     uv venv ~/.zemacs.d/claude-venv
     uv pip install --python ~/.zemacs.d/claude-venv/bin/python claude-agent-sdk
@@ -90,9 +98,12 @@ in their config file, %(config)s, with Edit. Change the existing line that sets 
 the thing rather than appending a second one; a setting stated twice is a bug \
 the user finds months later. Match the file's commenting style — comments there \
 explain why.
-- Every Edit of the config is followed by a reload, and the file is put back if \
-it no longer loads; you are told when that happens. New commands go above the \
-final (refresh-commands).
+- Every Edit of the config is shown to the user first and applied only if they \
+say yes; when they decline you are told, so do not retry the same edit — ask \
+what they want instead. Keep each Edit small and to the point, since the user \
+reads it in a small panel. An applied Edit is followed by a reload, and the \
+file is put back if it no longer loads; you are told when that happens. New \
+commands go above the final (refresh-commands).
 - The configuration reference below is complete for everyday settings. For \
 anything else, Read and Grep the full documentation in %(docs)s and the shipped \
 Lisp in %(runtime)s. Those two directories and the config file are the only \
@@ -109,9 +120,11 @@ old state. Check in a second `eval_lisp` call.
 - Buffer offsets are character indices from 0. `replace-region` is the atomic edit.
 - Never read or print key files in ~/.zemacs.d.
 
-When you are done, answer in one or two plain sentences: what changed, and \
-whether it was saved to the config. The reply is shown in a status line, so no \
-markdown and no lists.
+When you are done, answer briefly in plain text: what changed, and whether it \
+was saved to the config. A question about the editor gets a short direct answer. \
+The reply is shown in a small panel about 60 characters wide and 14 lines tall \
+that collapses runs of spaces, so keep it to a few sentences, and use no \
+markdown: no headings, tables or code fences. A short dash list is fine.
 
 # Configuration reference (docs/config.org)
 
@@ -173,6 +186,10 @@ def status(text):
     send({"jsonrpc": "2.0", "method": "status", "params": {"text": text}})
 
 
+def say(text):
+    send({"jsonrpc": "2.0", "method": "say", "params": {"text": text}})
+
+
 # --- the one tool, and the two hooks ----------------------------------------
 
 @tool(
@@ -215,7 +232,20 @@ async def fence(input_data, tool_use_id, context):
         if not CONFIG or os.path.realpath(args.get("file_path", "")) != CONFIG:
             return deny("Only the config file, %s, may be edited." % CONFIG)
         with open(CONFIG, encoding="utf-8") as f:
-            before_edit[tool_use_id] = f.read()
+            before = f.read()
+        old = args.get("old_string", "")
+        if not old or old not in before:
+            return {}  # the Edit fails on its own and says why; nothing to ask about
+        # Asked here rather than by a permission prompt because the editor is
+        # the only one who can ask: there is no terminal. The editor answers
+        # "yes" at once when the user has turned confirmation off.
+        status("claude: waiting for you to confirm the edit")
+        answer = await editor("confirm-edit", {"file": CONFIG, "old": old,
+                                               "new": args.get("new_string", "")})
+        if answer != "yes":
+            return deny("The user declined this edit, so the config is unchanged. "
+                        "Do not make it again; ask what they would like instead.")
+        before_edit[tool_use_id] = before
         if not backed_up:  # once a session: the file before Claude first touched it
             shutil.copyfile(CONFIG, CONFIG + ".before-claude")
             backed_up = True
@@ -277,7 +307,11 @@ def options():
         allowed_tools=["Read", "Grep", "Glob", "Edit", EVAL],
         permission_mode="dontAsk",  # nothing outside that list, and nobody to ask
         hooks={
-            "PreToolUse": [HookMatcher(hooks=[fence])],
+            # A day, not the default minute, because `fence` waits on the
+            # user's answer to `confirm-edit`; and "block", because by default
+            # a hook that times out or fails counts as no objection — which
+            # for this one would apply the edit nobody said yes to.
+            "PreToolUse": [HookMatcher(hooks=[fence], timeout=86400, on_failure="block")],
             "PostToolUse": [HookMatcher(matcher="Edit", hooks=[reloaded])],
         },
         include_partial_messages=True,
@@ -295,7 +329,7 @@ def options():
 
 
 async def answer(client, prompt, context):
-    """One question, start to finish. Answers the text for the status line."""
+    """One question, start to finish. Answers the final text."""
     await client.query("<editor-state>\n%s\n</editor-state>\n\n%s" % (context, prompt))
     said, shown, final = "", 0.0, None
     async for message in client.receive_response():
@@ -306,11 +340,12 @@ async def answer(client, prompt, context):
             delta = event.get("delta") or {}
             if delta.get("type") == "text_delta":
                 said += delta.get("text", "")
-                # Every status is also a line in the message log, so a few a
-                # second and not one per token.
-                if time.monotonic() - shown > 0.3:
+                # The whole text each time, because the editor redraws the
+                # panel from it in one step; ten a second is smooth enough and
+                # keeps a long answer from being sent once per token.
+                if time.monotonic() - shown > 0.1:
                     shown = time.monotonic()
-                    status("claude: %s" % " ".join(said.split())[-160:])
+                    say(said.strip())
         elif isinstance(message, ResultMessage):
             final = message
     if final is None:

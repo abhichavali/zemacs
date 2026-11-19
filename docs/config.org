@@ -190,11 +190,17 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*org-agenda-files*=      | Files the org agenda scans; unset means the current buffer.    |
 | =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
 | =*claude-key-file*=       | Anthropic key for =SPC a c=. Set *below* =(load-runtime-modules)=. |
-| =*claude-venv*=           | Python venv holding =claude-agent-sdk=; when it exists =SPC a c= uses the SDK agent. Same placement. |
+| =*claude-venv*=           | Python venv holding =claude-agent-sdk=, which =SPC a c= runs on; =M-x claude-setup= makes it. Same placement. |
+| =*claude-confirm-edits*=  | =T= (default): =SPC a c= shows each change to your config and applies it only on =yes=. =NIL= edits without asking. Same placement. |
 | =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
 
 Language servers: =(lsp-register-server 'rust-mode "rust-analyzer")=, below
 =(load-runtime-modules)=.
+
+=(server-start)= (off by default) lets a program attach to this editor over a
+socket in =~/.zemacs.d/server/= — =zemacs-ctl --attach=, or the MCP server
+=scripts/zemacs_mcp.py= for a coding agent; anything that connects can run any
+Lisp as you. See "The control server" in reference.org.
 
 * The dashboard
 
@@ -219,4 +225,5 @@ The rest of these, with reasons, are in [[file:threading.org][threading.org]] an
 
 =ZEMACS_INIT= (config path), =ZEMACS_RUNTIME= (the shipped Lisp), =ZEMACS_FONT=,
 =ZEMACS_PROSE_FONT=, =ANTHROPIC_API_KEY= (=SPC a c=; else =*claude-key-file*=),
-=ZEMACS_CLAUDE_MODEL= (default =claude-opus-5-5=).
+=ZEMACS_CLAUDE_MODEL= (default =claude-opus-5-5=), =ANTHROPIC_BASE_URL= (another
+endpoint for =SPC a c=; how its test reaches a fake).

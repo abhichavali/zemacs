@@ -7,6 +7,9 @@
         z.eval('(message "hi")')
         print(z.state())
 
+    with Zemacs.attach() as z:   # the editor you are sitting in, after (server-start)
+        print(z.eval_value("(buffer-name)"))
+
 See docs/control-mode.md for the full protocol. This module is also a CLI;
 run `zemacs-ctl --help`.
 """
@@ -14,6 +17,7 @@ run `zemacs-ctl --help`.
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
@@ -26,6 +30,13 @@ class ZemacsError(Exception):
     pass
 
 
+def default_socket():
+    """Where `(server-start)` listens: $ZEMACS_SERVER, else the default name."""
+    return os.environ.get("ZEMACS_SERVER") or os.path.expanduser(
+        "~/.zemacs.d/server/server.sock"
+    )
+
+
 class Zemacs:
     def __init__(self, binary=None, args=None, timeout=DEFAULT_TIMEOUT):
         self.binary = binary or os.environ.get("ZEMACS_BIN") or self._default_binary()
@@ -34,6 +45,8 @@ class Zemacs:
         self.pid = None
         self.init_path = None
         self._proc = None
+        self._sock = None
+        self._wfile = None
         self._next_id = 1
         self._id_lock = threading.Lock()
         self._pending = {}  # request id -> queue.Queue(maxsize=1) for its response
@@ -57,16 +70,52 @@ class Zemacs:
             text=True,
             bufsize=1,
         )
-        threading.Thread(target=self._read_stdout, daemon=True).start()
+        self._wfile = self._proc.stdin
+        threading.Thread(target=self._read_lines, args=(self._proc.stdout,), daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
         self._wait_ready(self.timeout)
         return self
 
+    @classmethod
+    def attach(cls, path=None, timeout=DEFAULT_TIMEOUT):
+        """Connect to a running editor's `(server-start)` socket instead of
+        spawning one. Same methods; closing (or leaving the `with` block) hangs
+        up and leaves the editor running."""
+        path = path or default_socket()
+        z = cls(binary=path, timeout=timeout)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.connect(path)
+        except OSError as e:
+            sock.close()
+            raise ZemacsError(
+                f"no editor is listening on {path} ({e.strerror or e}); "
+                "put (server-start) in ~/.zemacs.d/init.lisp, or run M-x server-start"
+            ) from None
+        z._sock = sock
+        z._wfile = sock.makefile("w", encoding="utf-8", newline="\n")
+        rfile = sock.makefile("r", encoding="utf-8", newline="\n")
+        threading.Thread(target=z._read_lines, args=(rfile,), daemon=True).start()
+        z._wait_ready(timeout)
+        return z
+
+    def close(self):
+        """Hang up an attached connection. The editor keeps running."""
+        if self._sock:
+            try:
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self._sock.close()
+            self._sock = None
+
     def __enter__(self):
-        return self.start()
+        return self if self._sock else self.start()
 
     def __exit__(self, *exc_info):
-        if self._proc and self._proc.poll() is None:
+        if self._sock:
+            self.close()  # never `quit`: this is somebody's editor
+        elif self._proc and self._proc.poll() is None:
             try:
                 self.quit()
             except Exception:
@@ -97,7 +146,7 @@ class Zemacs:
             stash.append(evt)
         for e in stash:
             self._events.put(e)
-        code = self._proc.poll()
+        code = self._proc.poll() if self._proc else None
         if code is not None:
             raise ZemacsError(
                 f"{self.binary} exited (code={code}) before emitting 'ready'; check stderr"
@@ -105,8 +154,8 @@ class Zemacs:
         raise ZemacsError("timed out waiting for 'ready' event")
 
     # -- background readers
-    def _read_stdout(self):
-        for line in self._proc.stdout:
+    def _read_lines(self, stream):
+        for line in stream:
             line = line.strip()
             if not line:
                 continue
@@ -129,22 +178,22 @@ class Zemacs:
 
     # -- request/response
     def _write(self, req):
-        self._proc.stdin.write(json.dumps(req) + "\n")
-        self._proc.stdin.flush()
+        self._wfile.write(json.dumps(req) + "\n")
+        self._wfile.flush()
 
     def _next_req_id(self):
         with self._id_lock:
             self._next_id += 1
             return self._next_id - 1
 
-    def _send(self, op, **kwargs):
+    def _send(self, op, _wait=None, **kwargs):
         req_id = self._next_req_id()
         resp_q = queue.Queue(maxsize=1)
         with self._pending_lock:
             self._pending[req_id] = resp_q
         self._write({"id": req_id, "op": op, **kwargs})
         try:
-            resp = resp_q.get(timeout=self.timeout)
+            resp = resp_q.get(timeout=self.timeout if _wait is None else _wait)
         except queue.Empty:
             with self._pending_lock:
                 self._pending.pop(req_id, None)
@@ -163,6 +212,14 @@ class Zemacs:
     def eval(self, form):
         """Async: the value/error arrives later as a `message` event, not here."""
         return self._send("eval", form=form)
+
+    def eval_value(self, form, timeout=None):
+        """Evaluate FORM (one or more forms) in package ZEMACS and return what
+        it printed followed by its last value printed with ~s, as a string.
+        A Lisp error, or the editor giving up after TIMEOUT seconds, raises
+        ZemacsError with the reason."""
+        t = self.timeout if timeout is None else timeout
+        return self._send("eval_value", form=form, timeout=t, _wait=t + 5)["value"]
 
     def state(self):
         return self._send("state")
@@ -187,10 +244,12 @@ class Zemacs:
         return self._send("screen")
 
     def screenshot(self, path):
-        return self._send("screenshot", path=path)
+        # Absolute, because the editor resolves it and starts in $HOME.
+        return self._send("screenshot", path=os.path.abspath(path))
 
     def quit(self):
-        """Fire-and-forget: the process may exit before a response is written."""
+        """Fire-and-forget: the process may exit before a response is written.
+        Attached, this quits the editor you attached to."""
         self._write({"id": self._next_req_id(), "op": "quit"})
 
     # -- events
@@ -230,11 +289,16 @@ class Zemacs:
 
 
 # -- CLI
-USAGE = """usage: zemacs-ctl <command> [args]
+USAGE = """usage: zemacs-ctl [--attach] <command> [args]
+
+  --attach                 talk to a running editor's (server-start) socket
+                           ($ZEMACS_SERVER, else ~/.zemacs.d/server/server.sock)
+                           instead of spawning one
 
   keys <sequence>        feed a key sequence, e.g. "SPC p m"
   action <name>           run a named command/action
   eval <form>              evaluate Lisp (result arrives async, via messages)
+  eval-value <form>        evaluate Lisp and print its value (or fail with the error)
   state                    editor state as JSON
   text [buffer]            buffer contents
   messages [since]         *Messages* log entries
@@ -272,6 +336,8 @@ def _repl(z):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    attach = bool(argv) and argv[0] == "--attach"
+    argv = argv[1:] if attach else argv
     if not argv or argv[0] in ("-h", "--help"):
         print(USAGE, end="")
         return
@@ -280,6 +346,7 @@ def main(argv=None):
         "keys": lambda z: z.keys(" ".join(rest)),
         "action": lambda z: z.action(" ".join(rest)),
         "eval": lambda z: z.eval(" ".join(rest)),
+        "eval-value": lambda z: z.eval_value(" ".join(rest)),
         "state": lambda z: z.state(),
         "text": lambda z: z.text(rest[0] if rest else None),
         "messages": lambda z: z.messages(int(rest[0]) if rest else 0),
@@ -293,8 +360,12 @@ def main(argv=None):
     if cmd == "screenshot" and not rest:
         print("usage: zemacs-ctl screenshot <path>", file=sys.stderr)
         sys.exit(1)
-    with Zemacs() as z:
-        _repl(z) if cmd == "repl" else print(json.dumps(ops[cmd](z)))
+    try:
+        with (Zemacs.attach() if attach else Zemacs()) as z:
+            _repl(z) if cmd == "repl" else print(json.dumps(ops[cmd](z)))
+    except ZemacsError as e:
+        print(f"zemacs-ctl: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

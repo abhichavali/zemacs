@@ -936,6 +936,54 @@ a config edit made in another editor."
         (%eval-file path)
         (message "nothing to evaluate: no scratch file and no config file"))))
 
+(defun eval-to-string (code)
+  "Evaluate every form in the string CODE in package ZEMACS and answer what was
+printed followed by the last value printed with ~S, as one string. An error is
+caught: the answer is then \"ERROR: \" and the condition, and the second value
+is the condition's text (NIL on success) so a caller can tell the two apart."
+  (let ((out (make-string-output-stream)))
+    (handler-case
+        (let ((*package* (find-package :zemacs))
+              (*standard-output* out)
+              (value nil))
+          (with-input-from-string (in code)
+            (loop for form = (read in nil in)
+                  until (eq form in)
+                  do (setf value (eval form))))
+          (values (format nil "~a~s" (get-output-stream-string out) value) nil))
+      (error (e)
+        ;; ECL reports some conditions (DIVISION-BY-ZERO) only as `#<a ...>';
+        ;; the type's name says more than the address.
+        (let* ((shown (format nil "~a" e))
+               (text (if (and (> (length shown) 1) (string= shown "#<" :end1 2))
+                         (string (type-of e))
+                         shown)))
+          (values (format nil "ERROR: ~a" text) text))))))
+
+;;; ---------------------------------------------------------------------------
+;;; The control server
+;;;
+;;; `(server-start)' in init.lisp lets another program on this machine attach to
+;;; the editor you are sitting in and speak the `--control' protocol to it
+;;; (`docs/control-mode.md'): `scripts/zemacs_ctl.py --attach', or the MCP server
+;;; in `scripts/zemacs_mcp.py'. Anything that can connect can run any Lisp, so
+;;; the socket is the user's alone — see `bind' in `crates/app/src/control.rs'.
+
+(defun server-start (&optional name)
+  "Listen for control clients on ~/.zemacs.d/server/NAME.sock (NAME defaults to
+\"server\"). Anything that connects can evaluate any Lisp as you, so the socket
+and its directory are readable by you alone. A second editor wanting its own
+server needs another NAME; a socket left behind by a crash is replaced."
+  (%do "server-start" name 0 0))
+
+(defun server-stop ()
+  "Stop the control server, disconnect its clients and remove its socket."
+  (%do "server-stop" nil 0 0))
+
+(defun server-running-p ()
+  "True while a control server is listening. Lands a frame after `server-start'."
+  (and (server-socket) t))
+
 ;;; ---------------------------------------------------------------------------
 ;;; M-x
 ;;;
@@ -963,7 +1011,7 @@ config may add to rather than replace.")
           ;; exactly what Emacs' `C-x k' does.
           '("make-marker" "point-marker" "theme-names" "runtime-file"
             "buffer-lines" "buffer-names" "beginning-of-line" "end-of-line"
-            "check-required-primitives"
+            "check-required-primitives" "server-running-p"
             ;; Zero-argument only in the sense that calling it with none means
             ;; "stop waiting for a keystroke". The useful call takes the function
             ;; the key goes to, and a bare one is a no-op — see `avy.lisp', which
@@ -1877,10 +1925,11 @@ buffer."
 ;;;                   so a fifth tool is one line and no Rust.
 ;;;   claude.lisp     `SPC a c' — ask Claude to change the running editor or
 ;;;                   your config. The model is a child process
-;;;                   (`claude_sdk_agent.py', or `claude_agent.py' with no SDK
-;;;                   installed) spoken to over `rpc.lisp'; this file is
-;;;                   the two things it may ask the image to do, evaluate a form
-;;;                   and re-LOAD the config. After `ai.lisp', whose `SPC a'
+;;;                   (`claude_sdk_agent.py', on the Claude Agent SDK in
+;;;                   `*claude-venv*') spoken to over `rpc.lisp'; this file is
+;;;                   the three things it may ask the image to do — evaluate a
+;;;                   form, reload the config, ask you before editing it — and
+;;;                   how its answer is shown. After `ai.lisp', whose `SPC a'
 ;;;                   group it adds two keys to.
 ;;;   tutor.lisp      `SPC h t' — the tutorial, as a buffer that marks your
 ;;;                   homework rather than a page of prose that trusts you.

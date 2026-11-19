@@ -1232,6 +1232,14 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
             None => EditorCommand::Message(format!("no such key: {arg}")),
         },
         // --- end of the lisp-api block ---------------------------------------
+
+        // The control server (`crates/app/src/control.rs`). An empty name is
+        // the default one, so `(server-start)` and `(server-start nil)` agree.
+        "server-start" => EditorCommand::Server(Some(if arg.is_empty() { "server".into() } else { arg })),
+        "server-stop" => EditorCommand::Server(None),
+        // An `eval_value` answer on its way back to the connection that asked:
+        // `a` is the app's token for that request and `b` is 1 for an error.
+        "control-reply" => EditorCommand::ControlReply { token: a.max(0) as u64, text: arg, error: b != 0 },
         _ => return None,
     })
 }

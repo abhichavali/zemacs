@@ -674,10 +674,8 @@ fn main() -> anyhow::Result<()> {
     // Immediately after `spawn` and before the loop: the probe it queues has to
     // be the first thing in the image's request channel, or a client's own
     // `eval` could be answered before the config it depends on has loaded.
-    let mut control = args
-        .control
-        .then(|| control::Control::start(&sdl, &lisp, init_path.clone()))
-        .transpose()?;
+    // Made without `--control` too, for `(server-start)` — see its docs.
+    let mut control = control::Control::start(&sdl, &lisp, init_path.clone(), args.control)?;
 
     // Thread three: highlighting. The main thread owns input and drawing, the
     // Lisp thread owns the image, and neither ever waits on a parse.
@@ -723,7 +721,7 @@ fn main() -> anyhow::Result<()> {
         // SDL event, so the *first* of a burst always arrives at once; this is
         // what keeps the second through tenth from each costing a wakeup.
         let idle = Instant::now();
-        let queued = control.as_ref().is_some_and(control::Control::pending);
+        let queued = control.pending();
         let waited = (!presented && !queued)
             .then(|| pump.wait_event_timeout_ms(app.park_ms()))
             .flatten();
@@ -781,10 +779,8 @@ fn main() -> anyhow::Result<()> {
         // request that feeds keystrokes puts them in `batch.keys` and they go
         // through `handle_key` and `dispatch` on the next four lines, exactly
         // as the ones SDL produced do.
-        if let Some(c) = &mut control {
-            if !c.poll(&mut app, &mut editor, &mut batch) {
-                break 'main;
-            }
+        if !control.poll(&mut app, &mut editor, &mut batch) {
+            break 'main;
         }
 
         for key in batch.keys.drain(..) {
@@ -793,7 +789,15 @@ fn main() -> anyhow::Result<()> {
             }
         }
         while let Ok(cmd) = rx.try_recv() {
-            app.dispatch(&mut editor, cmd);
+            match cmd {
+                // The control server's, and only ever sent by the image, so
+                // they are taken off here rather than given to `App`, which
+                // does not hold `control`.
+                cmd @ (EditorCommand::Server(_) | EditorCommand::ControlReply { .. }) => {
+                    control.command(&mut editor, cmd)
+                }
+                cmd => app.dispatch(&mut editor, cmd),
+            }
         }
 
         app.sync_text_input(&editor);
@@ -831,7 +835,7 @@ fn main() -> anyhow::Result<()> {
         // behind another window is a window that is right again the moment it
         // comes forward, because a focus event invalidates the renderer anyway.
         let due = app.focused && app.last_draw.elapsed() >= DRAW_AT_LEAST;
-        let shooting = control.as_ref().is_some_and(control::Control::shooting);
+        let shooting = control.shooting();
         let drew = editor.generation != app.drawn_generation || due || shooting;
 
         let drawing = Instant::now();
@@ -869,9 +873,7 @@ fn main() -> anyhow::Result<()> {
         // frame being asked for exists in a buffer that can be read back — see
         // `Renderer::save_png`, which presents on the caller's behalf for
         // exactly this reason.
-        if let Some(c) = &mut control {
-            c.shoot(&mut app, &editor);
-        }
+        control.shoot(&mut app, &editor);
 
         // Drawing is done; the editor is nobody's until the next iteration.
         // Presenting parks this thread until the next vertical blank, which is
@@ -909,9 +911,7 @@ fn main() -> anyhow::Result<()> {
     // Every way out of the loop, not just the `quit` op: a client waiting on
     // this also hears about the window being closed and about the editor
     // quitting itself.
-    if let Some(c) = &mut control {
-        c.exit(0);
-    }
+    control.exit(0);
     // Everything the protocol promised is on the wire before the process is
     // taken down without running a single `atexit` handler.
     {

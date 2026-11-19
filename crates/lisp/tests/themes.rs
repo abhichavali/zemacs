@@ -1,4 +1,8 @@
-//! Every shipped theme names every face.
+//! Every shipped theme names every face, writes its palette floats to match
+//! their hex, and keeps its text legible: each text face's WCAG contrast
+//! against the background (and the modeline text's against both bars) clears a
+//! floor per kind of face, unless the theme is named in `BELOW_FLOOR` with the
+//! ratio its upstream chose.
 //!
 //! Loading a theme does not reset the one before it: the face table is a table,
 //! and a theme is a pile of assignments into it. So a face a theme forgets keeps
@@ -7,7 +11,9 @@
 //! appears only when you switch themes in one particular order, which is about
 //! as hard to catch by looking as a bug gets.
 //!
-//! Hence a text scan rather than an evaluation. Loading eleven themes into a
+//! Hence a text scan rather than an evaluation, and the contrast check reads
+//! the same source the same way: palette bindings, `set-background`, and the
+//! name each `set-face` is given. Loading eleven themes into a
 //! real ECL image would prove more, but it would also need an editor to load
 //! them into; what actually goes wrong here is a face name left out or misspelt,
 //! and that is visible in the source. ponytail: a theme that computed its face
@@ -193,4 +199,204 @@ fn every_palette_float_matches_the_hex_beside_it() {
         // does not is a day to decide on purpose, not to find out from a screen.
         assert!(checked >= 8, "{name}: only {checked} palette lines had a hex to check against");
     }
+}
+
+/// A theme's palette and faces, read back out of its source: every
+/// `(name '(r g b))` binding, the one `set-background` names, and what each
+/// `set-face` resolves to. Line-based on the code half of each line, which is
+/// the shape the hex test above already holds every palette to. A `set-face`
+/// whose colour is anything but a palette name panics rather than being
+/// skipped, for the same reason that test counts its lines: a scan that
+/// silently stops seeing a theme is a test that has quietly stopped existing.
+struct Resolved {
+    background: [f64; 3],
+    faces: std::collections::HashMap<String, [f64; 3]>,
+}
+
+fn resolve(name: &str, src: &str) -> Resolved {
+    let mut palette = std::collections::HashMap::new();
+    let mut background = None;
+    let mut faces = std::collections::HashMap::new();
+    for line in src.lines() {
+        let code = line.split(';').next().unwrap();
+        if let Some((head, rest)) = code.split_once("'(") {
+            let var = head.rsplit('(').next().unwrap().trim();
+            let nums: Vec<f64> = rest
+                .split(')')
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .filter_map(|w| w.parse().ok())
+                .collect();
+            if !var.is_empty() && nums.len() == 3 {
+                palette.insert(var.to_string(), [nums[0], nums[1], nums[2]]);
+            }
+        }
+        if let Some((_, rest)) = code.split_once("set-background ") {
+            let var = rest.trim_end().trim_end_matches(')');
+            background = Some(*palette.get(var).unwrap_or_else(|| panic!("{name}: background {var:?} is not in the palette")));
+        }
+        if let Some((_, rest)) = code.split_once("(set-face \"") {
+            let (face, rest) = rest.split_once('"').unwrap();
+            let var = rest.split_whitespace().next().unwrap_or("").trim_end_matches(')');
+            let rgb = *palette
+                .get(var)
+                .unwrap_or_else(|| panic!("{name}: face {face:?} is {var:?}, which is not a palette name"));
+            faces.insert(face.to_string(), rgb);
+        }
+    }
+    Resolved { background: background.unwrap_or_else(|| panic!("{name}: no set-background")), faces }
+}
+
+/// WCAG 2's contrast ratio: relative luminance of the sRGB-linearised colour,
+/// (lighter + 0.05) / (darker + 0.05), from 1 (none) to 21 (black on white).
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    fn luminance(c: [f64; 3]) -> f64 {
+        let lin = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    }
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// What each text face is drawn on, and the least contrast it may have there.
+///
+/// * Body text, 7:1 — WCAG's AAA for normal text. It is the one face that is
+///   most of every screen, and every dark theme here but one clears it.
+/// * Syntax and markup text, 3:1 — WCAG's floor for large text and for UI
+///   components, not the 4.5 of AA. At 4.5, eleven of the thirty-two published
+///   palettes fail somewhere, gruvbox's keywords and Rosé Pine's among them: a
+///   token's colour says *what kind* of word it is, and the word is the body
+///   weight beside it, so these palettes trade some contrast for distinct
+///   hues on purpose. Under 3, only the three pastel light themes fail, and
+///   those failures are listed below by name.
+/// * Comments, punctuation and markup delimiters, 2.5:1 — dim on purpose, the
+///   point of all three being to recede, but still meant to be read.
+/// * Line numbers, 2:1 — wayfinding rather than reading, and fourteen of the
+///   published themes put their gutter under 2.5. 2:1 is where text stops being
+///   legible at all, so it is the floor nobody gets under without a line below.
+/// * The modeline's text, 4.5:1 on both bars — AA, since it is real information
+///   at body size, and every bar here clears 3.5 anyway.
+const FLOORS: &[(&[&str], f64)] = &[
+    (&["default"], 7.0),
+    (
+        &[
+            "keyword", "function", "type", "string", "number", "constant", "operator", "variable",
+            "heading-1", "heading-2", "heading-3", "bold", "italic", "link", "code",
+        ],
+        3.0,
+    ),
+    (&["comment", "punctuation", "markup"], 2.5),
+    (&["line-number"], 2.0),
+];
+const BAR_FLOOR: f64 = 4.5;
+
+/// The faces that sit under their floor because their upstream put them there:
+/// theme, face, and the ratio measured when the entry was written. A port is a
+/// port, and "more legible than the original" is a different theme. Each entry
+/// pins its ratio to the hundredth, so the face cannot get any *worse* without
+/// failing, and a theme fixed upstream fails too, until its line here goes.
+/// `modeline-text` is measured against `modeline`.
+const BELOW_FLOOR: &[(&str, &str, f64)] = &[
+    // Atom's #abb2bf on #282c34; Everforest's light `fg` on `bg0`.
+    ("one-dark", "default", 6.56),
+    ("everforest-light", "default", 5.17),
+    // Catppuccin Latte: Yellow, Peach, Sky, Green and Lavender on Base, as the
+    // style guide assigns them.
+    ("catppuccin-latte", "type", 2.31),
+    ("catppuccin-latte", "string", 2.96),
+    ("catppuccin-latte", "number", 2.64),
+    ("catppuccin-latte", "constant", 2.64),
+    ("catppuccin-latte", "operator", 2.47),
+    ("catppuccin-latte", "heading-2", 2.64),
+    ("catppuccin-latte", "heading-3", 2.31),
+    ("catppuccin-latte", "link", 2.82),
+    ("catppuccin-latte", "code", 2.96),
+    // Everforest light's accents (`autoload/everforest.vim`) on `bg0`.
+    ("everforest-light", "function", 2.70),
+    ("everforest-light", "type", 2.13),
+    ("everforest-light", "string", 2.79),
+    ("everforest-light", "number", 2.83),
+    ("everforest-light", "constant", 2.83),
+    ("everforest-light", "operator", 2.48),
+    ("everforest-light", "heading-2", 2.48),
+    ("everforest-light", "heading-3", 2.13),
+    ("everforest-light", "code", 2.70),
+    ("everforest-light", "markup", 2.09),
+    // Rosé Pine Dawn's Gold and Rose on Base (`rose-pine/palette`).
+    ("rose-pine-dawn", "function", 2.60),
+    ("rose-pine-dawn", "string", 2.05),
+    ("rose-pine-dawn", "number", 2.05),
+    ("rose-pine-dawn", "constant", 2.05),
+    ("rose-pine-dawn", "heading-3", 2.60),
+    // Comments and delimiters at the faint end of their published palettes.
+    ("one-dark", "comment", 2.31),
+    ("one-dark", "markup", 2.31),
+    ("nord", "comment", 2.43),
+    ("nord", "markup", 2.43),
+    ("oxocarbon", "comment", 2.32),
+    ("oxocarbon", "markup", 2.32),
+    ("tokyo-night-storm", "comment", 2.36),
+    ("kanagawa-wave", "markup", 2.22),
+    ("flexoki-light", "markup", 2.00),
+    // Gutters each upstream draws fainter than 2:1.
+    ("ayu-mirage", "line-number", 1.91),
+    ("dracula", "line-number", 1.98),
+    ("nord", "line-number", 1.69),
+    ("poimandres", "line-number", 1.52),
+    ("tokyo-night", "line-number", 1.74),
+    ("tokyo-night-storm", "line-number", 1.48),
+    // Flexoki's tx-3, "faint text" in its guide; kepano's own VS Code port
+    // draws the gutter fainter still, in ui-3.
+    ("flexoki-light", "line-number", 2.00),
+    // Mode lines: gruvbox's and Nord's Emacs `mode-line' pairs, and Latte's
+    // Surface 1 bar, this port's choice, whose text is bold.
+    ("gruvbox-dark", "modeline-text", 3.80),
+    ("gruvbox-light", "modeline-text", 4.05),
+    ("nord", "modeline-text", 3.69),
+    ("catppuccin-latte", "modeline-text", 4.39),
+];
+
+#[test]
+fn every_text_face_is_legible_against_what_it_is_drawn_on() {
+    let hundredths = |r: f64| (r * 100.0).round() as i64;
+    let mut used = vec![false; BELOW_FLOOR.len()];
+    let mut failures = Vec::new();
+    for path in themes() {
+        let src = std::fs::read_to_string(&path).unwrap();
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let t = resolve(&name, &src);
+        let face = |f: &str| *t.faces.get(f).unwrap_or_else(|| panic!("{name}: no {f:?} face"));
+        let mut checks: Vec<(&str, f64, f64)> = Vec::new();
+        for &(names, floor) in FLOORS {
+            for &f in names {
+                checks.push((f, contrast(face(f), t.background), floor));
+            }
+        }
+        let text = face("modeline-text");
+        checks.push(("modeline-text", contrast(text, face("modeline")), BAR_FLOOR));
+        checks.push(("modeline-text on modeline-inactive", contrast(text, face("modeline-inactive")), BAR_FLOOR));
+        for (f, ratio, floor) in checks {
+            let entry = BELOW_FLOOR.iter().position(|&(n, e, _)| n == name && e == f);
+            match entry {
+                Some(i) => {
+                    used[i] = true;
+                    let want = BELOW_FLOOR[i].2;
+                    if ratio >= floor {
+                        failures.push(format!("{name} {f}: {ratio:.2} now clears {floor}; delete its BELOW_FLOOR line"));
+                    } else if hundredths(ratio) != hundredths(want) {
+                        failures.push(format!("{name} {f}: {ratio:.2}, BELOW_FLOOR says {want:.2}"));
+                    }
+                }
+                None if ratio < floor => failures.push(format!("{name} {f}: {ratio:.2}, floor {floor}")),
+                None => {}
+            }
+        }
+    }
+    for (i, &(n, f, _)) in BELOW_FLOOR.iter().enumerate() {
+        if !used[i] {
+            failures.push(format!("BELOW_FLOOR names {n} {f}, which no theme has"));
+        }
+    }
+    assert!(failures.is_empty(), "\n  {}", failures.join("\n  "));
 }

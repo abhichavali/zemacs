@@ -91,17 +91,18 @@ model reads it and tries something else, which is the loop working."
       (error (e) (format nil "ERROR: ~a" e)))))
 
 (defun %claude-load-config ()
-  "Re-LOAD the init file and answer \"ok\" or the error, as a string.
+  "Re-read the init file and answer \"ok\" or \"ERROR: \" and what failed, with
+its line, as a string.
 
 `reload-config' with the outcome returned instead of shown, because the agent
-has to *decide* on it: a config that no longer loads is put back as it was."
-  (cond ((null *config-file*) "ERROR: no config file is loaded")
-        (t (handler-case
-               (let ((*package* (find-package :zemacs)))
-                 (load *config-file* :verbose nil :print nil)
-                 (refresh-commands)
-                 "ok")
-             (error (e) (format nil "ERROR: ~a" e))))))
+has to *decide* on it: a config that no longer loads is put back as it was. A
+syntax error applied nothing, so putting the file back and reloading is exact;
+after an evaluation error the forms above it ran, and the reload of the restored
+file is what overwrites them."
+  (let ((err (if *config-file*
+                 (%load-file-checked *config-file*)
+                 "no config file is loaded")))
+    (if err (format nil "ERROR: ~a" err) "ok")))
 
 (defun %claude-request (conn id method params)
   "The agent asking the editor to act. See the header for the two methods."

@@ -361,6 +361,10 @@ pub struct Renderer {
     /// baseline (images, LaTeX) moves with the text.
     line_pct: i32,
     lead: i32,
+    /// All of that extra, `line_h` minus the font's own height — what a box-
+    /// drawing glyph is stretched by so that it still meets the next row. Not
+    /// `2 * lead`, which is a pixel short whenever the extra is odd.
+    grow: i32,
     /// Pixels from the top of a cell down to the text baseline. Only images need
     /// it — a glyph is blitted at the cell origin — but an inline LaTeX preview
     /// is *positioned* against the baseline, which is what makes `$x_1$` hang
@@ -498,6 +502,7 @@ impl Renderer {
             line_h,
             line_pct: 100,
             lead: 0,
+            grow: 0,
             ascent,
             caret: None,
         })
@@ -559,14 +564,14 @@ impl Renderer {
         self.symbols.clear();
         let (cell_w, natural) = metrics(&self.body.font);
         self.cell_w = cell_w;
-        // ponytail: the row grows and the glyphs do not, so box-drawing
-        // characters in a terminal stop joining vertically past 100. Ceiling:
-        // TUIs with borders look dashed. Upgrade path: stretch U+2500..259F to
-        // the cell in `draw_glyph`, which is what terminals with a line-height
-        // setting do.
+        // The row grows and most glyphs do not, which is what centres text in
+        // it. Box drawing and block elements are the exception, stretched over
+        // the extra in `draw_glyph` — otherwise a TUI's borders stop joining
+        // past 100 and every frame in a terminal looks dashed.
         self.line_pct = pct;
         self.line_h = (natural * pct / 100).max(1);
-        self.lead = (self.line_h - natural) / 2;
+        self.grow = (self.line_h - natural).max(0);
+        self.lead = self.grow / 2;
         self.ascent = self.body.font.ascent() + self.lead;
         // Images are rasterised to match the *text*, so a font change makes
         // every one of them the wrong size — but they are core's, produced by
@@ -850,6 +855,9 @@ impl Renderer {
         // are drawn once over everything — and only on the frame that owns the
         // keyboard, or every open frame would show the same M-x box.
         if focused {
+            // Under everything else here: it is the one surface that stays up
+            // while you work, so whatever you summon next lands on top of it.
+            self.draw_notice(editor, area.w, area.h, status_h);
             self.draw_which_key(editor, area.w, area.h, status_h);
             // corfu, between the two: over the document (it floats), under the
             // minibuffer's box (which is modal and dims everything anyway).
@@ -1818,7 +1826,14 @@ impl Renderer {
         let foot_c = rgb(mix(bg, fg, 0.45));
         let sel_bg = rgb(mix(bg, accent, 0.18));
 
-        let rows = editor.dashboard.rows();
+        let logo = editor.dashboard.logo.and_then(|id| Some((id, editor.image(id)?)));
+        let logo_rows = logo.map_or(0, |(_, im)| {
+            (im.height as usize).div_ceil(self.line_h.max(1) as usize)
+        });
+        let fit = (doc.h / self.line_h.max(1)).max(0) as usize;
+        let (rows, logo_rows) = dashboard_fit(editor.dashboard.rows(), logo_rows, fit);
+        let logo = logo.filter(|_| logo_rows > 0);
+        let logo_rows = logo_rows as i32;
 
         // The menu is laid out as a *block*: one left edge for every heading,
         // key and label, with the hints flush against one right edge. Centring
@@ -1833,10 +1848,7 @@ impl Renderer {
         // The logo claims whole rows, so the block below it stays on the text
         // grid and the whole arrangement is still centred as one thing rather
         // than as a picture with a list under it.
-        let logo = editor.dashboard.logo.and_then(|id| Some((id, editor.image(id)?)));
-        let logo_rows = logo.map_or(0, |(_, im)| {
-            (im.height as i32 + self.line_h - 1) / self.line_h.max(1)
-        });
+        //
         // One blank row between the picture and the text, when there is one.
         let gap = if logo_rows > 0 { 1 } else { 0 };
         let total = (rows.len() as i32 + logo_rows + gap) * self.line_h;
@@ -2678,6 +2690,58 @@ impl Renderer {
         }
     }
 
+    // --- the image's notice ---------------------------------------------------
+
+    /// The [`Notice`](zemacs_core::Notice): prose from the image in a box at the
+    /// bottom-right of the frame, above the modeline.
+    ///
+    /// The tooltip's body with two differences. It shows the **tail** when the
+    /// text is taller than the box, because the caller is a stream and the
+    /// newest words are the ones being waited for — a thumb says there is more
+    /// above. And it has the completion popup's border rather than the tooltip's
+    /// plain one, because this box was put up on purpose to be read.
+    ///
+    /// Re-wrapped every frame rather than cached: a reply is a few kilobytes and
+    /// a frame is drawn only when something changed, so a cache would be a
+    /// second copy of the text to keep in step for no measurable saving.
+    ///
+    /// ponytail: [`wrap_text`] collapses runs of spaces, so a code block in an
+    /// answer loses its indentation. Upgrade path: wrap a line that starts with
+    /// whitespace by cutting at `cols` instead of at words.
+    fn draw_notice(&mut self, editor: &Editor, w: i32, h: i32, status_h: i32) {
+        let Some(n) = editor.notice.as_ref() else {
+            return;
+        };
+        let cols = (((w - 2 * NOTICE_MARGIN - 2 * PAD) / self.cell_w.max(1)).max(1) as usize)
+            .min(NOTICE_COLS);
+        let rows = wrap_text(n.text.trim_end(), cols);
+        let title = truncate(n.title.trim(), cols);
+        let head = usize::from(!title.is_empty());
+        let widest = rows.iter().map(|r| str_cells(r)).chain([str_cells(&title)]).max();
+        let want = head + rows.len();
+        let (cw, lh) = (self.cell_w, self.line_h);
+        let b = notice_box(widest.unwrap_or(0), want, w, h, status_h, cw, lh);
+        if b.rows <= head {
+            return;
+        }
+
+        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
+        self.drop_shadow(b.x, b.y, b.w, b.h);
+        let (fill, border) = (popup_bg(editor, 0.04), popup_border(editor, 0.45));
+        self.panel(b.x, b.y, b.w, b.h, rgb(fill), rgb(border));
+        let x = b.x + PAD;
+        if head == 1 {
+            self.draw_weighted(&title, x, b.y + PADV, rgb(accent(editor)), true);
+        }
+        let shown = b.rows - head;
+        let first = rows.len() - shown;
+        for (i, row) in rows[first..].iter().enumerate() {
+            let ry = b.y + PADV + (head + i) as i32 * self.line_h;
+            self.draw_str(row, x, ry, rgb(mix(bg, fg, 0.88)));
+        }
+        self.scrollbar(&b, first, shown, rows.len(), rgb(mix(bg, fg, 0.35)));
+    }
+
     /// A translucent smear under a floating box, so it reads as being *over* the
     /// code rather than cut into it.
     ///
@@ -3023,9 +3087,21 @@ impl Renderer {
     /// too. That is a few thousand cycles across a whole screenful, against a
     /// `copy` per glyph on the line below it — which is the trade that makes one
     /// road to the cache affordable rather than merely tidy.
+    ///
+    /// U+2500..U+259F — box drawing and block elements — are the one range set
+    /// differently on a row taller than the font: blitted from the row's top
+    /// and stretched over the whole extra, so `│` meets the `│` below it the
+    /// way a terminal with a line-height setting draws it. Here and not in
+    /// [`Renderer::draw_glyph_in`], so a scene, which places its own glyphs and
+    /// has no rows, never sees it.
     fn draw_glyph(&mut self, c: char, x: i32, y: i32, color: Color, cut: Cut) {
-        let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
-        self.draw_glyph_in(c, x, y, color, self.glyph_face(self.cut_key(cut), c));
+        let key = self.glyph_face(self.cut_key(cut), c);
+        if self.grow > 0 && ('\u{2500}'..='\u{259F}').contains(&c) {
+            self.draw_glyph_in(c, x, y, color, key, scaled(self.grow, cut.pct));
+        } else {
+            let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
+            self.draw_glyph_in(c, x, y, color, key, 0);
+        }
     }
 
     /// [`Renderer::draw_glyph`] with the face already resolved, and the one
@@ -3048,7 +3124,10 @@ impl Renderer {
     /// The body cuts are fields and everything else is opened on demand, which is
     /// the whole of the three-way shape this used to be spelled out as. The map's
     /// two bounds are enforced here and in [`cached_face`]; see [`Renderer::faces`].
-    fn draw_glyph_in(&mut self, c: char, x: i32, y: i32, color: Color, key: FaceKey) {
+    ///
+    /// `grow` is pixels added to the blit's height — nonzero only for
+    /// [`Renderer::draw_glyph`]'s box-drawing case.
+    fn draw_glyph_in(&mut self, c: char, x: i32, y: i32, color: Color, key: FaceKey, grow: i32) {
         if c == ' ' || c == '\t' {
             return;
         }
@@ -3115,7 +3194,7 @@ impl Renderer {
             return;
         };
         tex.set_color_mod(color.r, color.g, color.b);
-        let _ = canvas.copy(&*tex, None, Rect::new(x, y, *w, *h));
+        let _ = canvas.copy(&*tex, None, Rect::new(x, y, *w, *h + grow.max(0) as u32));
         // The key and not only the character, and that is what lets one word
         // shape serve all three faces: a glyph's pixels are a function of the
         // face it came out of, and only the *body* size is implied by the frame
@@ -4810,6 +4889,37 @@ fn tooltip_box(
     Popup { x, y, w: box_w, h: box_h, rows }
 }
 
+/// Where the notice sits: its bottom-right corner [`NOTICE_MARGIN`] in from the
+/// window's right edge and from the top of the bottom modeline, which it never
+/// covers. `want` rows are asked for and at most [`NOTICE_ROWS`] are given —
+/// fewer when the window is short, `0` when not even padding fits.
+fn notice_box(
+    widest: usize,
+    want: usize,
+    w: i32,
+    h: i32,
+    status_h: i32,
+    cell_w: i32,
+    line_h: i32,
+) -> Popup {
+    let box_w = (widest.clamp(1, NOTICE_COLS) as i32 * cell_w + 2 * PAD)
+        .min((w - 2 * NOTICE_MARGIN).max(1));
+    let bottom = h - status_h - NOTICE_MARGIN;
+    let fits = ((bottom - NOTICE_MARGIN - 2 * PADV) / line_h.max(1)).max(0) as usize;
+    let rows = want.min(NOTICE_ROWS).min(fits);
+    let box_h = 2 * PADV + rows as i32 * line_h;
+    Popup { x: (w - NOTICE_MARGIN - box_w).max(0), y: bottom - box_h, w: box_w, h: box_h, rows }
+}
+
+/// Widest the notice gets, in cells — [`TOOLTIP_COLS`]' argument about prose,
+/// a little wider because an answer is paragraphs rather than a sentence.
+const NOTICE_COLS: usize = 64;
+/// Tallest it gets. A third of a laptop screen at the default size: enough to
+/// read an answer in, short enough that the code you asked about stays visible.
+const NOTICE_ROWS: usize = 14;
+/// Gap between the notice and the window edge and modeline it sits against.
+const NOTICE_MARGIN: i32 = 10;
+
 /// `text` broken into rows of at most `cols` cells: on its own newlines first —
 /// a server that sent two paragraphs meant two — and then on spaces.
 ///
@@ -4934,6 +5044,46 @@ const WHICH_KEY_GUTTER: usize = 2;
 fn which_key_rows(widest: usize, n: usize, cols: usize, max_rows: usize) -> usize {
     let columns = (cols / (widest + WHICH_KEY_GUTTER).max(1)).max(1);
     n.div_ceil(columns).clamp(1, max_rows.max(1))
+}
+
+/// What of the dashboard fits in `fit` rows: the rows to draw, and how many
+/// rows the logo keeps (`0` when it was dropped).
+///
+/// Least important first: the logo, then every blank gap (a blank banner line
+/// is one), then the banner,
+/// then the footer — so the menu, which is the part you act on, is the last
+/// thing a short window loses. Since `line_spacing` made rows taller a 760px
+/// window was already losing the bottom of START and the footer. When even the
+/// menu does not fit, it is windowed to keep the selection on screen, because
+/// a dashboard whose highlighted row is below the edge picks a file you cannot
+/// see.
+fn dashboard_fit(mut rows: Vec<Dash>, logo_rows: usize, fit: usize) -> (Vec<Dash>, usize) {
+    // The logo's rows plus the blank one under it.
+    if rows.len() + logo_rows + usize::from(logo_rows > 0) <= fit {
+        return (rows, logo_rows);
+    }
+    let shed: [fn(&Dash) -> bool; 3] = [
+        // A banner's own empty lines are gaps too: a config spaces its
+        // epigraph out with them, and they should go before its words do.
+        |r| matches!(r, Dash::Blank) || matches!(r, Dash::Banner(s) if s.trim().is_empty()),
+        |r| matches!(r, Dash::Banner(_)),
+        |r| matches!(r, Dash::Footer(_)),
+    ];
+    for drop in shed {
+        if rows.len() <= fit {
+            break;
+        }
+        rows.retain(|r| !drop(r));
+    }
+    if rows.len() > fit {
+        let sel = rows
+            .iter()
+            .position(|r| matches!(r, Dash::Item { selected: true, .. }))
+            .unwrap_or(0);
+        let first = sel.saturating_sub(fit.saturating_sub(1));
+        rows = rows.into_iter().skip(first).take(fit).collect();
+    }
+    (rows, 0)
 }
 
 /// `s` cut to `cols` characters, ellipsised when anything was lost.
@@ -6282,7 +6432,7 @@ impl Renderer {
                                 } else {
                                     self.face_ascent(face, cut.pct)
                                 };
-                            self.draw_glyph_in(ch, x, top, c, face);
+                            self.draw_glyph_in(ch, x, top, c, face, 0);
                             x += w;
                         }
                     }
@@ -9120,6 +9270,67 @@ mod truncate_invariant {
         // vertical punctuation the box has.
         assert_eq!(wrap_text("a b c", 3), ["a b", "c"]);
         assert_eq!(wrap_text("one\n\ntwo", 40), ["one", "", "two"]);
+    }
+
+    /// The notice never reaches the modeline, is capped, and gives up rather
+    /// than drawing a negative box in a window too short for it.
+    #[test]
+    fn the_notice_stays_above_the_modeline_and_caps_its_height() {
+        let (w, h, status_h, cw, lh) = (1200, 800, 30, 10, 24);
+        let b = notice_box(200, 100, w, h, status_h, cw, lh);
+        assert_eq!(b.rows, NOTICE_ROWS);
+        assert!(b.y + b.h <= h - status_h);
+        assert!(b.x + b.w <= w && b.x >= 0);
+        assert_eq!(b.w, NOTICE_COLS as i32 * cw + 2 * PAD);
+        assert_eq!(notice_box(5, 3, w, h, status_h, cw, lh).rows, 3);
+        assert_eq!(notice_box(5, 3, w, 40, status_h, cw, lh).rows, 0);
+    }
+
+    /// A short window sheds the logo, the gaps, the banner and the footer, in
+    /// that order, before it loses a single menu row — and when even the menu
+    /// does not fit, the selection is the row that stays.
+    #[test]
+    fn a_short_dashboard_drops_decoration_before_the_menu() {
+        let item = |selected| Dash::Item {
+            key: 'x',
+            label: "l".into(),
+            hint: String::new(),
+            selected,
+        };
+        let rows = vec![
+            Dash::Banner("b1".into()),
+            Dash::Banner(String::new()),
+            Dash::Banner("b2".into()),
+            Dash::Blank,
+            Dash::Heading("START"),
+            item(false),
+            item(false),
+            item(true),
+            Dash::Blank,
+            Dash::Footer("f".into()),
+        ];
+        let menu = |r: &[Dash]| {
+            r.iter().filter(|r| matches!(r, Dash::Item { .. } | Dash::Heading(_))).count()
+        };
+        // Room for everything: nothing changes.
+        assert_eq!(dashboard_fit(rows.clone(), 3, 14), (rows.clone(), 3));
+        // Room for the text but not the logo.
+        assert_eq!(dashboard_fit(rows.clone(), 3, 10), (rows.clone(), 0));
+        // Gaps go (the banner's empty line with them), then the banner, then
+        // the footer; the menu is whole each time.
+        let (r, _) = dashboard_fit(rows.clone(), 3, 7);
+        assert_eq!(r.len(), 7);
+        assert_eq!(menu(&r), 4);
+        assert_eq!(r.iter().filter(|r| matches!(r, Dash::Banner(_))).count(), 2);
+        let (r, _) = dashboard_fit(rows.clone(), 0, 5);
+        assert!(r.iter().all(|r| !matches!(r, Dash::Banner(_))) && menu(&r) == 4);
+        let (r, _) = dashboard_fit(rows.clone(), 0, 4);
+        assert_eq!(r.len(), 4);
+        assert_eq!(menu(&r), 4);
+        // Two rows: a window that ends on the selection.
+        let (r, _) = dashboard_fit(rows, 0, 2);
+        assert_eq!(r.len(), 2);
+        assert!(matches!(r[1], Dash::Item { selected: true, .. }));
     }
 }
 

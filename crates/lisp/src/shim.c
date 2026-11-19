@@ -1213,6 +1213,26 @@ static const char *LIBRARY_FORM =
     " (defun zemacs::grab-key (&optional function)"
     "   (zemacs::%do \"grab-key\""
     "                (and function (string-downcase (string function))) 0 0))"
+    /* A floating box of prose over the bottom-right of the frame, for an answer
+     * the one-line status area cannot hold. Calling it again replaces the whole
+     * thing, which is how a stream redraws; the renderer wraps it and shows the
+     * tail when it is taller than the box. It owns no keys: typing goes on
+     * underneath, and Esc takes it down. The title rides in the same string as
+     * its length, so one call is one frame — see `notice' in `command_for'. */
+    " (defun zemacs::notice-show (text &optional title)"
+    "   (let ((title (if title (string title) \"\")) (text (if text (string text) \"\")))"
+    "     (if (and (string= title \"\") (string= text \"\"))"
+    "         (zemacs::notice-hide)"
+    "         (zemacs::%do \"notice\" (concatenate 'string title text) (length title) 0))))"
+    " (defun zemacs::notice-hide () (zemacs::%do \"notice\" nil 0 0))"
+    " (defun zemacs::notice-shown-p () (zemacs::%query \"notice-shown-p\" 0 0))"
+    " (pushnew \"notice-shown-p\" zemacs::*readers* :test #'string=)"
+    " (pushnew \"notice-hide\" zemacs::*readers* :test #'string=)"
+    /* `message' for progress: shown in the status line, kept out of the log
+     * (`messages', `SPC h m'), so a stream's running count does not bury the
+     * line you went to the log to find. NIL clears the status line. */
+    " (defun zemacs::status-message (text)"
+    "   (zemacs::%do \"status-message\" (and text (string text)) 0 0))"
     /* The one verb a scene needs. PAGE is a *printed* node — `(block :pad 48
      * (text (run \"hi\")))' — because a scene crosses the boundary as source,
      * like every other structure; NIL takes the page down and gives the buffer
@@ -1360,7 +1380,8 @@ static const char *LIBRARY_FORM =
     "              \"SET-BUFFER-READ-ONLY\" \"CALL-WITH-INHIBITED-READ-ONLY\""
     "              \"SET-INDENT-OPENERS\""
     "              \"WITH-INHIBITED-READ-ONLY\""
-    "              \"CALL-COMMAND\" \"TERM-SEND-KEY\" \"GRAB-KEY\"))"
+    "              \"CALL-COMMAND\" \"TERM-SEND-KEY\" \"GRAB-KEY\""
+    "              \"NOTICE-SHOW\" \"NOTICE-HIDE\" \"NOTICE-SHOWN-P\" \"STATUS-MESSAGE\"))"
     "   (export (intern n \"ZEMACS\") \"ZEMACS\")))";
 
 /* --- overlays ------------------------------------------------------------ */

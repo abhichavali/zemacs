@@ -1311,7 +1311,7 @@ Every setting now has both halves. Writers are primitives, readers are readers.
 | =(set-indent-openers list)=             | —                           | Line endings that mean the next line is *inside* something, so `Enter' indents a step further: ='(":")= for Python, ='("{" "(" "[")= for the C family, =NIL= for only copying the previous indent. |
 | =(set-text-width n)=                    | =(text-width)=                | Columns to hold the text column to, centred in the pane — =olivetti-mode=. =0= is off and means the pane's full width. Claimed by =org-mode= at 80. *Stamped on the buffer it is called for* as well as on the editor, so a split keeps its measure when another pane takes the keyboard; the reader answers the editor's. |
 | =(set-line-overflow mode)=              | =(line-overflow)=             | ="truncate"= or ="wrap"=.            |
-| =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200; the extra is split above and below the glyphs. Box-drawing characters stop joining vertically past 100, which a bordered TUI in a terminal buffer shows as dashes. |
+| =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) are stretched over it instead, so a bordered TUI still joins. |
 | =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. |
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On.* Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=. |
@@ -1386,6 +1386,11 @@ markup, dired and magit:
 
 Those twenty-two are about *text*, and a theme is expected to name all of them —
 =crates/lisp/tests/themes.rs= fails the build for a shipped theme that does not.
+The same test holds every shipped theme to a WCAG contrast floor per kind of
+face — 7:1 for =default=, 3:1 for syntax and markup text, 2.5:1 for comments
+and delimiters, 2:1 for line numbers, 4.5:1 for =modeline-text= on both bars —
+so a theme that ports a lower ratio from its upstream has to say so by name in
+that file's =BELOW_FLOOR= list.
 Twelve more are about the *editor*, and are optional:
 
 : region cursor current-line line-number line-number-current divider
@@ -1679,8 +1684,8 @@ on the standard library, nothing to install, and none of those four things.
 *How it acts.* The agent is a JSON-RPC child (see the next-but-one section). It
 runs the tool loop and may ask the image for exactly two things:
 =eval= — read and evaluate a string in package =ZEMACS=, answering what was printed
-and the last value, or =ERROR: …= — and =load-config=, a re-LOAD of the init file
-answering ="ok"= or the error. Its other tools never reach the image: it reads
+and the last value, or =ERROR: …= — and =load-config=, a checked reload of the init
+file (see [[*Evaluating][Evaluating]]) answering ="ok"= or =ERROR: …= with the line that failed. Its other tools never reach the image: it reads
 =docs/=, =runtime/= and your init file itself, and edits the init file by exact
 replacement. Every edit is followed by a reload, and an edit the file does not
 survive is undone before Claude is told. The file as it stood before the
@@ -1740,6 +1745,7 @@ would be aliases for the one that already is the clipboard.
 | Form              |   | Effect                                                   |
 |-------------------+---+----------------------------------------------------------|
 | =(message text)=    | P | Status line, and appended to the log.                    |
+| =(status-message text)= | H | Status line only, *not* the log — for progress. =NIL= clears the status line. |
 | =(messages &optional n)= | R | The last =n= messages, or all of them. Capped at 500.  |
 | =(status)=          | R | What the status line last said.                          |
 | =(which-key-row &optional row)= | H | Append one ="KEY LABEL"= row to the which-key panel; no argument empties it. |
@@ -1747,6 +1753,9 @@ would be aliases for the one that already is the clipboard.
 | =(completion-row &optional row)= | H | Append one candidate; no argument empties the list. |
 | =(completion-at)=   | R | Where the *live* popup is anchored, or NIL.              |
 | =(grab-key &optional function)= | H | The *next* keystroke goes to =function= as =(function "a")= instead of to the editor; no argument stops waiting. |
+| =(notice-show text &optional title)= | H | A floating box of =text= at the frame's bottom-right, =title= bold above it. Replaces any notice already up. |
+| =(notice-hide)=     | H | Take the notice down.                                    |
+| =(notice-shown-p)=  | R | =T= while a notice is on screen — =Esc= takes it down without telling the image. |
 | =(quit)=            | P | Quit the editor.                                         |
 
 =message= takes a string, so =format= does the work:
@@ -1761,6 +1770,31 @@ replaced was ever produced at all. =runtime/library.lisp= puts it in a buffer wi
 =messages-buffer=, bound to =SPC h m= and written in five lines over
 =create-buffer= — there is nothing in Rust behind it.
 
+=status-message= is for what is true for half a second — a stream's running
+count, "thinking…" — which as =message= would bury the log in progress lines.
+It is invisible to =--control='s =message= events too, which read the log: a
+script waits for it by polling =state()["status"]=, not with =wait_for_message=.
+
+** The notice
+
+=(notice-show text title)= puts a block of prose in a rounded panel over the
+bottom-right of the frame, above the modeline, in the =popup= / =popup-border=
+faces every other floating box uses. It is for an answer that does not fit the
+status line and does not deserve a buffer: nothing takes focus, typing goes on
+underneath, and =Esc= takes it down on its way to doing whatever =Esc= does.
+
+The renderer wraps =text= to the panel (64 cells at most) and caps it at 14 rows;
+when the text is taller it shows the *tail*, with a thumb to say there is more
+above. Calling =notice-show= again replaces the whole notice in one step, so a
+streamed answer is redrawn by resending all of it — no clear between updates,
+and no frame with a new title over old text. Runs of spaces collapse, so an
+indented code block loses its indentation.
+
+#+begin_src lisp
+(notice-show (format nil "first paragraph~%~%second") "Claude")
+(when (notice-shown-p) (notice-hide))
+#+end_src
+
 * Evaluating
 
 | Form                    |   | Effect                                                    |
@@ -1770,7 +1804,41 @@ replaced was ever produced at all. =runtime/library.lisp= puts it in a buffer wi
 
 These are what the editor calls; you rarely call them yourself. The config-level
 =%eval-file=, =reload-config=, =edit-config=, =lisp-scratch= and =eval-file-dwim= live in
-=runtime/init.lisp= and are yours to replace.
+=runtime/library.lisp=; a config can redefine any of them.
+
+| Form                         | Answers                                                         |
+|------------------------------+-----------------------------------------------------------------|
+| =(%load-file-checked path)=    | =NIL= when every form ran, else a one-line string: the file, the line, what failed. |
+| =(%eval-file path)=            | =%load-file-checked=, with the outcome in the status line (=evaluated NAME= on success). |
+| =(reload-config)=              | =%eval-file= on =*config-file*=. =SPC h r=.                          |
+
+=%load-file-checked= is what =reload-config=, =eval-file-dwim= and Claude's
+=load-config= (=%claude-load-config=, which answers ="ok"= or ="ERROR: "= and that
+string) share. It differs from =LOAD= in two ways:
+
+1. *The file is read before it runs.* Every top-level form is read first with
+   =*read-suppress*= bound to =T=. Parens, strings and comments must balance, and
+   no stray =)= or unknown =#<= may appear. No symbol is interned, no package
+   looked up and no =#.= evaluated, so a file that defines a package and uses
+   =pkg::sym= below it, or switches =in-package=, passes. If the check fails,
+   nothing in the file runs, and the report names the line: =init.lisp line 203,
+   nothing applied: this form is never closed (a missing `)' or `"')=.
+2. *An evaluation error names its form.* The forms are then read and evaluated
+   one at a time, with =*package*= starting at ZEMACS and =*load-truename*= bound as
+   =LOAD= binds it. The first error stops the file: =init.lisp line 203
+   (no-such-function), the forms above it applied and the rest not: The function
+   NO-SUCH-FUNCTION is undefined.= Whatever the outcome, =refresh-commands= runs
+   afterwards, so =M-x= matches what was defined.
+
+What the check lets through (an unknown package, an undefined =#= dispatch
+character, a bad character name) fails on the second read, with its line, after
+the forms above it ran. Nothing is rolled back after an evaluation error: the
+settings, keys and theme the earlier forms set stay set. Fix the file and
+reload.
+
+Startup does not go through this. The init file is loaded at boot by
+=load-init=, which is plain =LOAD=, so a slip there still leaves the forms above it
+applied.
 
 * Subprocesses and JSON-RPC
 
@@ -2061,6 +2129,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="completion-row"= ="completion-doc"=          | one row / one doc line, =NIL= empties | — | — |
 | ="which-key"=                                | one ="KEY LABEL"= row, =NIL= empties | — | — |
 | ="grab-key"=                                 | function to call with the next key, =NIL= stops | — | — |
+| ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | — |
+| ="status-message"=                           | status-line text, not logged | — | — |
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
 | ="modeline-clear"=                           | —     | —          | —   |
 | ="modeline-segment"=                         | template | side\vert bold\vert filled | face |

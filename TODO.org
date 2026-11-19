@@ -28,10 +28,12 @@ own file tools replace the hand-written loop's ceilings, and the stdlib agent
 stays as the no-install fallback. Two agents is two system prompts to keep in
 step — if the fallback stops earning that, delete it.
 
-Open: the reply is one status line (a panel wants a Lisp-drawable popup, which
-does not exist); neither agent has been run against the real API from this
-checkout, only fakes — the first real question is the test. Box-drawing glyphs do not stretch with
-line spacing.
+Open: neither agent has been run against the real API from this checkout, only
+fakes — the first real question is the test. Since closed: a Lisp-drawable panel
+for the reply (=notice-show= / =notice-hide= / =notice-shown-p=), a status line
+that is not logged (=status-message=), box-drawing glyphs stretching with line
+spacing, and a dashboard that sheds decoration instead of its menu in a short
+window.
 
 * BLOCKING — one hole, many features
 

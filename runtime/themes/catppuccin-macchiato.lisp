@@ -15,7 +15,9 @@
 ;;;; rather than for the bevelled strip the older ports were tuned against.
 ;;;;
 ;;;; Where it differs from the Mocha port: the modeline takes Surface 0 and Mantle
-;;;; instead of Surface 1 and Surface 0, one step closer to the ground each.
+;;;; instead of Surface 1 and Surface 0, one step closer to the ground each, and
+;;;; `modeline-text' is regular weight, since a flat bar already reads as chrome.
+;;;; The values are `catppuccin/palette' (palette.json), Macchiato.
 
 (in-package :zemacs)
 
@@ -73,7 +75,7 @@
   (set-face "current-line"         surface0)              ; #363a4f
   (set-face "line-number"          overlay1)              ; #8087a2
   (set-face "line-number-current"  lavender)              ; #b7bdf8
-  (set-face "divider"              surface1)              ; #494d64
+  (set-face "divider"              overlay0)              ; #6e738d
   (set-face "error"                red)                   ; #ed8796
   (set-face "warning"              yellow)                ; #eed49f
   (set-face "match"                surface2)              ; #5b6078

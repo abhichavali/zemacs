@@ -2,9 +2,10 @@
 ;;;;
 ;;;; Steph Ango's Flexoki: an inky palette built to feel like print, with accents
 ;;;; that keep their relationships across the light and dark variants. The syntax
-;;;; assignments are the ones its README gives — green keywords, orange functions,
-;;;; cyan strings, purple numbers, yellow constants, magenta for the language's own
-;;;; features, which is where `type' lands.
+;;;; assignments are the ones stephango.com/flexoki gives — green keywords, orange
+;;;; functions, cyan strings, purple numbers, yellow constants — and, where it is
+;;;; silent, the ones in kepano's own VS Code port (`kepano/flexoki', vscode/):
+;;;; types yellow, links blue, inline code cyan, comments upright.
 ;;;;
 ;;;; Load it from your init.lisp, or pick it with `M-x theme' / `SPC t t':
 ;;;;
@@ -15,10 +16,11 @@
 ;;;; step off the ground for the focused window, and a quieter one for the rest —
 ;;;; rather than for the bevelled strip the older ports were tuned against.
 ;;;;
-;;;; Two mappings are not upstream's. `comment' is tx-2 rather than tx-3: Flexoki
-;;;; puts comments at its faintest text step, which is a contrast ratio under 3 and
-;;;; this codebase is half comments. `variable' is the body colour rather than blue,
-;;;; for the reason `one-dark.lisp' gives.
+;;;; Two mappings are not the guide's, and both are the VS Code port's.
+;;;; `comment' is tx-2 rather than tx-3: the guide puts comments at its faintest
+;;;; text step, which is a contrast ratio under 3 and this codebase is half
+;;;; comments. `variable' is the body colour rather than blue, for the reason
+;;;; `one-dark.lisp' gives.
 
 (in-package :zemacs)
 
@@ -38,7 +40,6 @@
       (cyan    '(0.227 0.663 0.624))  ; #3aa99f
       (blue    '(0.263 0.522 0.745))  ; #4385be
       (purple  '(0.545 0.494 0.784))  ; #8b7ec8
-      (magenta '(0.808 0.365 0.592))  ; #ce5d97
       )
 
   (apply #'set-background bg)
@@ -48,10 +49,10 @@
   (set-face "default"              tx)                    ; #cecdc3
   (set-face "keyword"              green)                 ; #879a39
   (set-face "function"             orange)                ; #da702c
-  (set-face "type"                 magenta)               ; #ce5d97
+  (set-face "type"                 yellow)                ; #d0a215
   (set-face "string"               cyan)                  ; #3aa99f
   (set-face "number"               purple)                ; #8b7ec8
-  (set-face "comment"              tx2 :italic t)         ; #878580
+  (set-face "comment"              tx2)                   ; #878580
   (set-face "constant"             yellow)                ; #d0a215
   (set-face "variable"             tx)                    ; #cecdc3
   (set-face "operator"             tx2)                   ; #878580

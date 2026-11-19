@@ -793,6 +793,12 @@ pub enum EditorCommand {
     SetMode(Mode),
     ShowDashboard,
     Message(String),
+    /// What the status line shows, *without* a line in [`Editor::messages`].
+    /// For progress — a stream's running count, a spinner's word — which is
+    /// true for half a second and would otherwise flood the log a reader opens
+    /// to find out what went wrong. `--control`'s `message` events read the
+    /// log, so this is also invisible to `wait_for_message`; poll `status`.
+    Status(String),
     /// Set the `%N` modeline note. Empty takes it down.
     SetModelineNote(String),
     Quit,
@@ -1178,6 +1184,14 @@ pub enum EditorCommand {
     /// label means, and this is the second caller's door as well as the first's.
     GrabKey(Option<String>),
 
+    /// Put up, replace or — with `None` — take down the [`Notice`].
+    ///
+    /// Replaced whole rather than appended to, unlike which-key's rows: the
+    /// caller is a stream that resends its growing answer, and a replace is one
+    /// command per update with no half-filled frame between a clear and the
+    /// last row arriving.
+    Notice(Option<Notice>),
+
     // --- end of the lisp-api block -------------------------------------------
 }
 
@@ -1387,6 +1401,27 @@ pub struct Tooltip {
     pub frame: usize,
     pub x: i32,
     pub y: i32,
+    pub text: String,
+}
+
+/// A block of text the image put up over the frame — a Claude answer that does
+/// not fit the one-line status area.
+///
+/// The fifth floating surface, and the first whose *content* is free prose
+/// from Lisp: which-key is rows of keys, a [`Tooltip`] belongs to the pointer.
+/// This belongs to nothing on screen, so it is anchored to the frame's
+/// bottom-right corner and the renderer wraps it, for [`Tooltip`]'s reason —
+/// where prose breaks is a fact about cells.
+///
+/// **Not a buffer**, which was the alternative: a buffer takes a window, and
+/// a window takes focus or a split, and the whole point is an answer you can
+/// read while you go on typing. **Not a prompt**, for which-key's reason. So it
+/// owns no keys at all; Esc takes it down on its way to doing whatever Esc
+/// does ([`Editor::handle_key`]), and so does the image.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notice {
+    /// Drawn bold above the text. Empty for none.
+    pub title: String,
     pub text: String,
 }
 
@@ -2813,6 +2848,8 @@ pub struct Editor {
     /// The box under the pointer, if it is resting on something that has
     /// anything to say. See [`Tooltip`].
     pub tooltip: Option<Tooltip>,
+    /// The image's floating text box, if one is up. See [`Notice`].
+    pub notice: Option<Notice>,
     /// Column a run of `j`/`k` is trying to hold.
     ///
     /// Without it, passing through a short line permanently forgets how far
@@ -2919,6 +2956,7 @@ impl Editor {
             grab_key: None,        // avy
             context_menu: None,
             tooltip: None,
+            notice: None,
             desired_col: None,
             register: String::new(),
             register_linewise: false,
@@ -3571,6 +3609,7 @@ impl Editor {
                 }
                 self.status = m;
             }
+            EditorCommand::Status(m) => self.status = m,
             EditorCommand::Quit => self.should_quit = true,
 
             EditorCommand::SetFontSize(s) => self.settings.font_size = s.clamp(4.0, 400.0),
@@ -3893,6 +3932,7 @@ impl Editor {
                 Some(r) => self.which_key.push(r),
                 None => self.which_key.clear(),
             },
+            EditorCommand::Notice(n) => self.notice = n,
             EditorCommand::Modeline(seg) => match seg {
                 Some((right, spec)) => self.modeline.push(right, spec),
                 None => self.modeline.clear(),
@@ -4907,6 +4947,29 @@ mod tests {
         ed.buffer = Buffer::from_str(text);
         ed.status.clear();
         ed
+    }
+
+    /// The notice survives typing and is taken down by Esc, which still leaves
+    /// Insert — one key, both jobs.
+    #[test]
+    fn a_notice_outlives_typing_and_esc_takes_it_down_and_leaves_insert() {
+        let mut ed = fresh("");
+        ed.apply(EditorCommand::Notice(Some(Notice { title: "t".into(), text: "x".into() })));
+        feed(&mut ed, &[Key::Char('i'), Key::Char('a')]);
+        assert!(ed.notice.is_some());
+        assert_eq!(ed.mode, Mode::Insert);
+        feed(&mut ed, &[Key::Esc]);
+        assert!(ed.notice.is_none());
+        assert_eq!(ed.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn a_status_is_shown_but_not_logged() {
+        let mut ed = fresh("");
+        let logged = ed.messages.len();
+        ed.apply(EditorCommand::Status("12 tokens".into()));
+        assert_eq!(ed.status, "12 tokens");
+        assert_eq!(ed.messages.len(), logged);
     }
 
     /// The menu is the window verbs everywhere, plus the one gesture a listing

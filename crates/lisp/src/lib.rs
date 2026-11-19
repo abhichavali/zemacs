@@ -1212,6 +1212,18 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // its clear and reads the same way here — `(grab-key)` with no argument.
         "grab-key" => EditorCommand::GrabKey((!arg.is_empty()).then_some(arg)),
 
+        // The notice: title and text in the one string the envelope has, the
+        // title being its first `a` *characters* — Lisp's `length`, which is
+        // why this cuts at a char index and not a byte one. One verb rather than
+        // a title verb and a text verb, so a streamed redraw can never land a
+        // frame showing the new title over the old text. Empty takes it down.
+        "notice" => EditorCommand::Notice((!arg.is_empty()).then(|| {
+            let cut = arg.char_indices().nth(a.max(0) as usize).map_or(arg.len(), |(i, _)| i);
+            zemacs_core::Notice { title: arg[..cut].to_string(), text: arg[cut..].to_string() }
+        })),
+        // `message` without the log. See `EditorCommand::Status`.
+        "status-message" => EditorCommand::Status(arg),
+
         // A keystroke for the shell. `Key::from_token` is the inverse of the
         // spelling `key-bindings` already reports, so the string a config reads
         // out of one is the string it can send — no second vocabulary.

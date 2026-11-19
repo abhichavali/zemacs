@@ -23,9 +23,16 @@ exit. If it is not in =init.lisp=, it does not survive a restart.
   editor the moment it is called — from =M-x=, =C-c C-c= on the form, or Claude.
 - *For good:* put the form in =init.lisp=. =SPC h r= (=reload-config=) re-loads the
   file without restarting; =C-c i= opens it.
-- A form that signals while the file loads stops the load *there*: the editor
-  still runs, the error is in the status line and =SPC h m=, and everything
-  below that form did not happen.
+- =reload-config= reads the whole file before it runs any of it. A syntax slip
+  (an unbalanced paren, an unclosed string, a stray =)=) applies *nothing*, and
+  the status line names the line: =init.lisp line 203, nothing applied: ...=.
+- A form that signals stops the file *there*. The status line (and =SPC h m=)
+  names its line and its first symbol. The forms above it stay applied and the
+  forms below it did not happen. =M-x= is refreshed either way. Fix the line and
+  reload.
+- At startup the file is plain =LOAD=ed: a syntax slip there still applies
+  everything above it. The editor still starts and the error is in the status
+  line.
 - Change the line that already sets a thing. Two =(load-theme ...)= lines both
   run, and the second wins silently.
 

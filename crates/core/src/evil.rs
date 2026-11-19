@@ -506,6 +506,13 @@ impl Editor {
         // pointer that has not moved, and a box left up would then be describing
         // whatever line slid under it.
         self.tooltip = None;
+        // The image's notice is the opposite case: it is up because something
+        // is *talking to you*, so ordinary typing must not take it away — only
+        // Esc, which then goes on to do what Esc does. Not consumed, because a
+        // box that cost an Esc to dismiss would cost one more to leave Insert.
+        if key == Key::Esc {
+            self.notice = None;
+        }
         let cmds = self.dispatch_key(key);
         self.note_change(key, &cmds);
         if self.pending.keys.is_empty() {

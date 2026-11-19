@@ -652,20 +652,140 @@ build is still typeable here — and the upgrade is a `language-list' reader.")
 (defvar *config-file* nil
   "Truename of the init file that was loaded at startup.")
 
-(defun %eval-file (path)
-  "LOAD PATH, republish the M-x list, and report the outcome in the status line.
-*PACKAGE* is bound to ZEMACS around the LOAD so a file that never says
-`(in-package :zemacs)' — the scratch buffer — can still call `message' and the
-rest of the primitives unqualified."
+;;; Reloading a config is not LOAD, because LOAD applies a file as it reads it:
+;;; a slip on line 600 left lines 1–599 in force — keys rebound, the theme
+;;; changed — and everything below missing, `(load-runtime-modules)' and the
+;;; final `(refresh-commands)' among them. So the file is read twice. First as
+;;; a pure syntax check, which applies nothing; only if that passes is it read
+;;; again and evaluated form by form, the way LOAD would, but knowing which form
+;;; is running so an error can name its line.
+;;;
+;;; The check reads with `*read-suppress*' bound to T. A real READ with
+;;; `*package*' pinned to ZEMACS would be wrong for a file that switches
+;;; package or defines one and uses `pkg::sym' further down — it would intern
+;;; into the wrong package, or fail on a package that does not exist *yet* —
+;;; and it would run every `#.' at check time. Suppressed, the reader still
+;;; matches parens, strings, `|...|' and `#|...|#', and still refuses a stray
+;;; `)' or an unknown `#<', but interns nothing, resolves no package and
+;;; evaluates no `#.'. What it lets through — an unknown package or `#'
+;;; dispatch character, a bad character name, `(a . b . c)' — fails on the
+;;; second read instead, with its line, after the forms above it ran.
+;;;
+;;; ponytail: an evaluation error stops the file and leaves the forms above it
+;;; applied; nothing is rolled back. A config is mostly writes into the Rust
+;;; editor (settings, keymaps, faces), and snapshotting all of that is a feature
+;;; of its own. The one repair made is `refresh-commands', always, so M-x is
+;;; never left stale. Upgrade: a Rust-side settings/keymap snapshot that
+;;; `%load-file-checked' takes before the second read and puts back on error.
+
+(defun %line-at (text pos)
+  "The 1-based line of TEXT that character index POS is on."
+  (1+ (count #\Newline text :end (min pos (length text)))))
+
+(defun %form-start (text pos)
+  "The first index at or after POS that is neither blank nor inside a comment:
+where the next form starts, so the line reported is the form's own and not the
+comment above it. An unterminated `#|' answers its own start."
+  (let ((n (length text)))
+    (loop
+      (setf pos (or (position-if-not (lambda (c) (member c '(#\Space #\Tab #\Newline
+                                                             #\Return #\Page)))
+                                     text :start pos)
+                    n))
+      (cond ((and (< pos n) (char= (char text pos) #\;))
+             (setf pos (or (position #\Newline text :start pos) n)))
+            ((and (< (1+ pos) n) (string= "#|" text :start2 pos :end2 (+ pos 2)))
+             ;; ponytail: the first `|#' closes it; a nested `#|' miscounts the
+             ;; line of a later error, nothing else.
+             (let ((end (search "|#" text :start2 (+ pos 2))))
+               (if end (setf pos (+ end 2)) (return pos))))
+            (t (return pos))))))
+
+(defun %condition-text (e)
+  "E as one line for the status line. ECL opens a reader error with `Reader
+error in file #<string-input stream ...>, position N:', which names a stream the
+user never saw and an offset already turned into a line, so that line is cut."
+  (let ((s (princ-to-string e)))
+    (if (typep e 'reader-error)
+        (subseq s (1+ (or (position #\Newline s) -1)))
+        s)))
+
+(defun %file-text (path)
+  (with-open-file (in path :external-format :utf-8)
+    (let* ((buf (make-string (file-length in)))
+           (n (read-sequence buf in)))
+      (subseq buf 0 n))))
+
+(defun %syntax-error (text name)
+  "NIL if every top-level form of TEXT reads, else what failed and where.
+Reads with `*read-suppress*', so it interns, resolves and evaluates nothing."
+  (with-input-from-string (in text)
+    (let ((*read-suppress* t) (pos 0))
+      (handler-case
+          (loop (setf pos (file-position in))
+                (when (eq (read in nil in) in) (return nil)))
+        ;; Before ERROR, which it is a kind of. Running out of file means a form
+        ;; never closed, and the line worth showing is where it opened, not the
+        ;; last line of the file where the reader noticed.
+        (end-of-file ()
+          (format nil "~a line ~d, nothing applied: this form is never closed ~
+                       (a missing `)' or `\"')"
+                  name (%line-at text (%form-start text pos))))
+        (error (e)
+          (format nil "~a line ~d, nothing applied: ~a"
+                  name (%line-at text (file-position in)) (%condition-text e)))))))
+
+(defun %eval-forms (text path)
+  "Read and evaluate TEXT's forms in order, as LOAD of PATH would. NIL when all
+ran, else the first error with the line and head of the form that raised it.
+Stops there: a later form may lean on the one that failed."
+  (let ((*package* (find-package :zemacs))
+        (*readtable* *readtable*)
+        (*load-pathname* (pathname path))
+        (*load-truename* (truename path))
+        (eof (list nil))
+        (form nil)
+        (pos 0))
+    (with-input-from-string (in text)
+      (handler-case
+          (loop (setf pos (file-position in) form eof)
+                (setf form (read in nil eof))
+                (when (eq form eof) (return nil))
+                (eval form))
+        (error (e)
+          ;; FORM is still EOF when the error was the read's own, so no head.
+          ;; The condition goes last so its own punctuation ends the line.
+          (format nil "~a line ~d~@[ (~(~a~))~], the forms above it applied and ~
+                       the rest not: ~a"
+                  (file-namestring path) (%line-at text (%form-start text pos))
+                  (and (consp form) (symbolp (car form)) (car form))
+                  (%condition-text e)))))))
+
+(defun %load-file-checked (path)
+  "LOAD PATH safely: NIL on success, else a one-line string saying what failed
+and on which line. A file that does not read is not run at all; one that reads
+runs until its first error. `refresh-commands' runs whenever anything did.
+
+*PACKAGE* starts as ZEMACS, so a file that never says `(in-package :zemacs)' —
+the scratch buffer — can still call `message' and the rest unqualified; an
+`in-package' inside the file holds until the file ends, as under LOAD."
   (handler-case
-      (let ((*package* (find-package :zemacs)))
-        (load path :verbose nil :print nil)
-        (refresh-commands)
-        (message (format nil "evaluated ~a" (file-namestring path))))
-    (error (e) (message (format nil "~a: ~a" (file-namestring path) e)))))
+      (let ((text (%file-text path)))
+        (or (%syntax-error text (file-namestring path))
+            (prog1 (%eval-forms text path)
+              (refresh-commands))))
+    (error (e) (format nil "~a: ~a" (file-namestring path) (%condition-text e)))))
+
+(defun %eval-file (path)
+  "Load PATH with `%load-file-checked' and say in the status line how it went."
+  (message (or (%load-file-checked path)
+               (format nil "evaluated ~a" (file-namestring path)))))
 
 (defun reload-config ()
-  "Re-LOAD the init file, picking up edits without restarting the editor."
+  "Re-read the init file, picking up edits without restarting the editor.
+A file that does not read (an unbalanced paren, a bad `#') is reported with its
+line and nothing in it is applied. A form that signals stops the reload there,
+with its line; the forms above it stay applied."
   (if *config-file*
       (%eval-file *config-file*)
       (message "no config file to reload")))

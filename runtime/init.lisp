@@ -23,7 +23,12 @@
 ;;;;
 ;;;; Host primitives live in the ZEMACS package.
 ;;;;
+;;;; Every setting, key and command a config can use is on one page,
+;;;; `docs/config.org'. The short list:
+;;;;
 ;;;;   (set-font-size n)                       point size
+;;;;   (set-font "Family")                     a monospace family; M-x choose-font
+;;;;   (set-line-spacing percent)              row height, 100 is the font's own
 ;;;;   (set-background r g b)                  components 0.0 .. 1.0
 ;;;;   (set-foreground r g b)
 ;;;;   (set-syntax-color "keyword" r g b)      keyword function type string
@@ -133,6 +138,16 @@
 ;;; boot wants.
 (setf *font-size* 16)
 (set-font-size *font-size*)
+
+;;; The face itself is whichever monospace font the editor finds first. To pick
+;;; one, `M-x choose-font' scrolls every family installed with the editor set in
+;;; each as you go, and the name it shows is what goes here:
+;;;   (set-font "JetBrains Mono")
+
+;;; Row height, as a percentage of the font's own line spacing. 100 is what a
+;;; terminal draws and reads as cramped in an editor; most of the difference
+;;; between that and a page with air in it is these twenty points.
+(set-line-spacing 120)
 (set-line-numbers t)
 
 ;;; ...and then the exceptions, buffer by buffer.
@@ -213,9 +228,11 @@
 
 ;;; The modeline. Relief is Emacs' `:box :line-width': the magnitude is the
 ;;; bevel in pixels and the *sign* picks which way it goes — 2 raises the bar
-;;; off the buffer, -2 sinks it into the window. 0 is flat.
-(set-modeline-relief 2)
-(set-modeline-pad 8)
+;;; off the buffer, -2 sinks it into the window. 0 is flat, and flat is the
+;;; default: a bevel is a second light source on a screen whose theme already
+;;; chose one. The padding is what makes the bar a bar rather than a text row.
+(set-modeline-relief 0)
+(set-modeline-pad 12)
 
 ;;; Its faces go through `set-syntax-color' like any other: the modeline lives
 ;;; in the same colour table, so there is nothing new to learn.

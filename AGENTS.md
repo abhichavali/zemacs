@@ -36,7 +36,9 @@ below. It is kept true by the rule in
   calls; holds `*runtime-modules*`), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
-  `mathsync_transcribe.py`.
+  `mathsync_transcribe.py`, `claude_sdk_agent.py` and `claude_agent.py` (the child behind `SPC a c`: the
+  first on the Claude Agent SDK when `~/.zemacs.d/claude-venv` exists, the second
+  its stdlib fallback).
 - `docs/` — see the [Documentation map](#documentation-map).
 - `scripts/` — `install.sh`, `bundle.sh` (the `.app`), `zemacs_ctl.py` and its
   CLI `zemacs-ctl` (control-mode client).
@@ -126,7 +128,8 @@ and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_SSH` (ssh
-client), `ZEMACS_BIN` (for `zemacs_ctl.py`), `ZEMACS_TRAMP_TEST_HOST` /
+client), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ZEMACS_CLAUDE_URL` (the
+`SPC a c` agent; the last points it at a fake endpoint for testing), `ZEMACS_BIN` (for `zemacs_ctl.py`), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 
 ## Test
@@ -224,6 +227,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | New or changed primitive, reader, `%do` verb or Lisp helper | `docs/reference.org` (its feature's section; new verbs also in the `%do` table under "The escape hatch"); `docs/boundary.org` if it moves the Lisp/Rust line or opens or closes a ceiling |
 | New runtime module | its entry in the comment above `*runtime-modules*` in `runtime/library.lisp`, plus a `docs/reference.org` section |
 | User-facing command or key | its `docs/reference.org` section, the command's docstring, and `README.org` if it is in the key table there |
+| A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists |
 | Scenes / pixel GUI | `docs/gui.org` |
 | Threads, locking, the Lisp thread's contract | `docs/threading.org`, and the thread table in `docs/architecture.org` |
 | Crate graph, keypress path, dispatch, boot order | `docs/architecture.org` |
@@ -244,6 +248,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/threading.org` | writing any Lisp command longer than a line; changing the Lisp thread or locking |
 | `docs/model.org` | working with buffers, windows, frames, major/minor modes, modal states or hooks |
 | `docs/reference.org` | looking up or documenting a Lisp primitive, reader or helper |
+| `docs/config.org` | changing or adding a setting: every knob a config has, on one page |
 | `docs/recipes.org` | writing config-style Lisp: commands, hooks, minor modes, themes, prompts |
 | `docs/gui.org` | working on scenes (`runtime/gui.lisp`, `crates/gui`, scene drawing) |
 | `docs/curriculum.org` | touching `runtime/modes/math*.lisp` or curriculum files |

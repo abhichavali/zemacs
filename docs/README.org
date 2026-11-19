@@ -25,6 +25,7 @@ cannot, and why the line is where it is.
 | [[file:model.org][model.org]]              | What a buffer, window, frame, major mode and modal state are, and how they relate. |
 | [[file:threading.org][threading.org]]          | Why Lisp never freezes the editor, and what that costs you.            |
 | [[file:reference.org][reference.org]]          | Every primitive, reader and helper: arguments, return value, example.  |
+| [[file:config.org][config.org]]             | Every setting, key form and config variable, on one page.             |
 | [[file:recipes.org][recipes.org]]            | The things people actually write, end to end.                         |
 | [[file:boundary.org][boundary.org]]           | What belongs in Lisp, what belongs in Rust, and every known ceiling.   |
 | [[file:curriculum.org][curriculum.org]]         | The curriculum format: a whole interactive course as one .org file.    |

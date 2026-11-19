@@ -354,6 +354,13 @@ pub struct Renderer {
     draws: u32,
     cell_w: i32,
     line_h: i32,
+    /// `Settings::line_spacing` as last synced, and the pixels it puts *above*
+    /// the glyphs of a body row — half the extra, so text sits centred in a row
+    /// taller than its font. [`Renderer::draw_glyph`] is the one place it is
+    /// spent; `ascent` already includes it, so everything placed off the
+    /// baseline (images, LaTeX) moves with the text.
+    line_pct: i32,
+    lead: i32,
     /// Pixels from the top of a cell down to the text baseline. Only images need
     /// it — a glyph is blitted at the cell origin — but an inline LaTeX preview
     /// is *positioned* against the baseline, which is what makes `$x_1$` hang
@@ -489,6 +496,8 @@ impl Renderer {
             draws: 0,
             cell_w,
             line_h,
+            line_pct: 100,
+            lead: 0,
             ascent,
             caret: None,
         })
@@ -511,7 +520,8 @@ impl Renderer {
             Some(p) => PathBuf::from(p),
             None => find_font()?,
         };
-        if want == self.point_size && path == self.font_path {
+        let pct = editor.settings.line_spacing;
+        if want == self.point_size && path == self.font_path && pct == self.line_pct {
             return Ok(());
         }
         // Both faces before either is installed: a family with a regular but no
@@ -547,10 +557,17 @@ impl Renderer {
         // pixels. This is also what keeps the map's bound honest — see the
         // field, whose "between two clears" is this line.
         self.symbols.clear();
-        let (cell_w, line_h) = metrics(&self.body.font);
+        let (cell_w, natural) = metrics(&self.body.font);
         self.cell_w = cell_w;
-        self.line_h = line_h;
-        self.ascent = self.body.font.ascent();
+        // ponytail: the row grows and the glyphs do not, so box-drawing
+        // characters in a terminal stop joining vertically past 100. Ceiling:
+        // TUIs with borders look dashed. Upgrade path: stretch U+2500..259F to
+        // the cell in `draw_glyph`, which is what terminals with a line-height
+        // setting do.
+        self.line_pct = pct;
+        self.line_h = (natural * pct / 100).max(1);
+        self.lead = (self.line_h - natural) / 2;
+        self.ascent = self.body.font.ascent() + self.lead;
         // Images are rasterised to match the *text*, so a font change makes
         // every one of them the wrong size — but they are core's, produced by
         // whoever asked for them, so this only drops the uploads. The next
@@ -793,8 +810,15 @@ impl Renderer {
 
         let div_c = rgb(divider_shade(editor));
         for d in &dividers {
+            // A hairline down the middle of the strip rather than the strip
+            // itself: `d.rect` is sized to be *grabbed*, and a seam that wide
+            // reads as a second bar beside the modeline.
             let r = area_of(d.rect);
-            self.fill(r.x, r.y, r.w, r.h, div_c);
+            if r.w < r.h {
+                self.fill(r.x + r.w / 2, r.y, 1, r.h, div_c);
+            } else {
+                self.fill(r.x, r.y + r.h / 2, r.w, 1, div_c);
+            }
         }
 
         // Ace labels: one big letter per pane, drawn over everything so it is
@@ -3000,6 +3024,7 @@ impl Renderer {
     /// `copy` per glyph on the line below it — which is the trade that makes one
     /// road to the cache affordable rather than merely tidy.
     fn draw_glyph(&mut self, c: char, x: i32, y: i32, color: Color, cut: Cut) {
+        let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
         self.draw_glyph_in(c, x, y, color, self.glyph_face(self.cut_key(cut), c));
     }
 

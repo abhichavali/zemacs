@@ -841,6 +841,8 @@ pub enum EditorCommand {
     /// Negative sinks the modeline instead of raising it.
     SetModelineRelief(i32),
     SetModelinePad(i32),
+    /// Percent; see [`Settings::line_spacing`].
+    SetLineSpacing(i32),
     /// `"truncate"` or `"wrap"`.
     SetLineOverflow(String),
     SetRelativeLineNumbers(bool),
@@ -1494,6 +1496,12 @@ pub struct Settings {
     pub modeline_relief: i32,
     /// Padding inside the modeline, in pixels.
     pub modeline_pad: i32,
+    /// Row height as a percentage of the font's own line spacing — CSS
+    /// `line-height`, Emacs' `line-spacing`. 100 is the font's metric and what
+    /// every terminal draws; 120–140 is what a modern editor ships, and is most
+    /// of the difference between a page that reads as cramped and one that does
+    /// not. The extra is split above and below the glyphs by the renderer.
+    pub line_spacing: i32,
     /// Truncate a too-wide line with a marker, or wrap it.
     pub line_overflow: LineOverflow,
     /// Count from the cursor rather than from the top of the file. Orthogonal
@@ -1532,6 +1540,7 @@ impl Default for Settings {
             completion_style: CompletionStyle::default(),
             modeline_relief: 2,
             modeline_pad: 8,
+            line_spacing: 100,
             line_overflow: LineOverflow::default(),
             relative_line_numbers: false,
             text_width: 0,
@@ -3623,6 +3632,7 @@ impl Editor {
                 self.settings.modeline_relief = n.clamp(-16, 16)
             }
             EditorCommand::SetModelinePad(n) => self.settings.modeline_pad = n.clamp(0, 64),
+            EditorCommand::SetLineSpacing(n) => self.settings.line_spacing = n.clamp(100, 200),
             EditorCommand::SetRelativeLineNumbers(on) => self.settings.relative_line_numbers = on,
             EditorCommand::SetScrollPastEnd(on) => self.settings.scroll_past_end = on,
             EditorCommand::SetLineOverflow(name) => match LineOverflow::from_name(&name) {

@@ -1,0 +1,215 @@
+#+TITLE: Configuring zemacs — every knob on one page
+
+Everything a config can set, where it is set, and how a change takes effect.
+This page is the short one: [[file:reference.org][reference.org]] has every primitive with its edge
+cases and [[file:recipes.org][recipes.org]] has worked examples. It is also what Claude is handed when
+you ask it to change the editor (=SPC a c=), so a setting that is not on this page
+is a setting it has to go looking for — keep it complete.
+
+* Where configuration lives
+
+| What                    | Where                              | Notes                                   |
+|-------------------------+------------------------------------+-----------------------------------------|
+| Your config             | =~/.zemacs.d/init.lisp=              | *One file.* Ordinary Common Lisp, loaded at startup in package =ZEMACS=. =$ZEMACS_INIT= names another. |
+| The library it calls    | =runtime/library.lisp=, =runtime/modes/= | Shipped and upgraded with the editor. Not for personal settings. |
+| Themes                  | =runtime/themes/NAME.lisp=           | One file per theme; =(theme-names)= lists them. |
+
+There is no second settings store: no customize file, no JSON, no state saved on
+exit. If it is not in =init.lisp=, it does not survive a restart.
+
+* How a change takes effect
+
+- *Now, until restart:* evaluate the form. Every setter below acts on the running
+  editor the moment it is called — from =M-x=, =C-c C-c= on the form, or Claude.
+- *For good:* put the form in =init.lisp=. =SPC h r= (=reload-config=) re-loads the
+  file without restarting; =C-c i= opens it.
+- A form that signals while the file loads stops the load *there*: the editor
+  still runs, the error is in the status line and =SPC h m=, and everything
+  below that form did not happen.
+- Change the line that already sets a thing. Two =(load-theme ...)= lines both
+  run, and the second wins silently.
+
+Order inside the file matters in four places:
+
+1. =(load ... "library.lisp")= comes first; nothing else exists before it.
+2. Appearance settings and global keys go *above* =(load-runtime-modules)=.
+3. Keys for a *mode* (=define-key "org-mode" ...=, =define-mode-key=) go *below* it:
+   a mode's keymap is last-writer-wins and the module defines its own first.
+4. =(refresh-commands)= is the last form, so =M-x= sees every command defined above.
+
+* Appearance
+
+| Setting              | Write                                | Read                      | Values                                  |
+|----------------------+--------------------------------------+---------------------------+-----------------------------------------|
+| Theme                | =(load-theme "tokyo-night")=           | =*current-theme*=           | Any of =(theme-names)=. Replaces every colour and weight. |
+| Font                 | =(set-font "JetBrainsMono NFM")=       | =*current-font*=            | A monospace family from =(list-fonts)=; =NIL= for the built-in search. =M-x choose-font= previews them. |
+| Font size            | =(setf *font-size* 15) (set-font-size *font-size*)= | =(font-size)=   | Points, 4–400. Set both: =*font-size*= is what zooming steps from. Interactively, =(set-scale 15)= does both. |
+| Line spacing         | =(set-line-spacing 120)=               | =(line-spacing)=            | Row height as a percentage of the font's own, 100–200. |
+| Line numbers         | =(set-line-numbers t)=                 | =(line-numbers-p)=          | The editor-wide default.                |
+| …except in           | =(set-no-gutter-modes '("org-mode"))=  | —                         | Major modes with no gutter. Replaces the list. |
+| Relative numbers     | =(set-relative-line-numbers t)=        | =(relative-line-numbers-p)= | Count from the cursor, in visual rows.  |
+| Tab width            | =(set-tab-width 4)=                    | =(tab-width)=               | 1–16.                                   |
+| Text column          | =(set-text-width 0)=                   | =(text-width)=              | Columns, centred in the pane; 0 is full width. |
+| Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= or ="truncate"=.                   |
+| Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       |                                         |
+| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating box), ="bottom"=, ="minibuffer"=. |
+| Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, ±16. 0 is flat, positive raised, negative sunk. |
+| Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64. Makes the bar taller.     |
+| Bold code            | =(setf *bold-constructs* nil)=         | =*bold-constructs*=         | Face names made bold on top of any theme; set it *before* =load-theme=. =NIL= is the theme as published. |
+| Background, text     | =(set-background r g b)= =(set-foreground r g b)= | =(background)= =(foreground)= | Floats 0–1. A theme sets both. |
+
+** Faces
+
+A face is a named colour plus weight and slant. One call sets all three:
+
+#+begin_src lisp
+(set-face "comment" '(0.42 0.46 0.58) :italic t)   ; RGB floats 0-1
+(set-face "keyword" nil :bold t)                   ; NIL keeps the colour
+(syntax-color "keyword")                           ; => (R G B)
+#+end_src
+
+Text faces, which every theme sets:
+
+: default keyword function type string number comment constant variable
+: operator punctuation heading-1 heading-2 heading-3 bold italic link code
+: markup modeline modeline-inactive modeline-text
+
+Editor faces, optional, derived from the ground and text colour when unset:
+
+: region cursor current-line line-number line-number-current divider
+: error warning match popup popup-border accent
+
+=modeline= and =modeline-inactive= are the bar's fill in the focused and unfocused
+window; =accent= is the colour of the editor's own chrome. Face tweaks go *after*
+=(load-theme ...)=, which resets every face first.
+
+** A theme of your own
+
+A theme is a file of =set-background=, =set-foreground= and =set-face= calls in
+=runtime/themes/=. Copy the nearest one, rename it, change the palette at the top;
+it is offered by =M-x theme= as soon as the file exists. Name all twenty-two text
+faces — =cargo test -p zemacs-lisp --test themes= fails for a theme that does not.
+
+** The modeline's contents
+
+#+begin_src lisp
+(clear-modeline)
+(modeline-segment :left  " %m " :face :mode :bold t :filled t)
+(modeline-segment :left  "  %b" :bold t)
+(modeline-segment :right "%l:%c" :bold t)
+#+end_src
+
+=:face= is a face name, or =:mode= for the colour of the current modal state;
+=:filled= paints the segment as a block. Codes: =%m= state, =%b= buffer, =%f= path,
+=%+= modified, =%r= read-only, =%s= last message, =%k= pending keys, =%P= permissions,
+=%M= major mode, =%n= minor modes, =%l= line, =%c= column, =%p= position. A segment
+whose codes are all empty is dropped. =(default-modeline)= restores the shipped one.
+
+* Keys
+
+| Form                                        | Binds                                              |
+|---------------------------------------------+----------------------------------------------------|
+| =(define-leader "SPC g g" "magit-status")=    | A =SPC= sequence, in normal and the visual states.   |
+| =(define-key-everywhere "C-c d" "dired")=     | A chord in every state, insert included.           |
+| =(define-key "normal" "g d" "lsp-goto-definition")= | One sequence in one keymap.                  |
+| =(define-mode-key 'org-mode "SPC m b" "org-bold")= | In a major mode and the modes derived from it. |
+
+- Keymaps: ="normal"= ="insert"= ="visual"= ="visual-line"= ="visual-block"= ="dashboard"=
+  ="magit"= ="dired"= ="terminal"=, or a major mode's name such as ="org-mode"=.
+- A sequence is space-separated tokens: a literal key, =SPC=, =C-x=, =M-x= (⌘, else
+  Option), =C-M-j=, =<esc>=, =<ret>=, =<tab>=, =<bs>=.
+- The command is a *string*, resolved when the key is pressed: a built-in verb
+  or any zero-argument Lisp function. So a binding may be made before the
+  function exists.
+- Config bindings are consulted before the built-in vim grammar, so they win.
+- Insert state looks up single keys only; a two-key sequence there never fires.
+- A sequence that is bound whole cannot also be a prefix: binding =C-c= hides
+  every =C-c x=.
+- =(key-bindings)= lists every binding as =(MODE KEYS COMMAND)=; =(where-is "command")=
+  finds one command's keys. Check before binding — rebinding replaces silently.
+
+* Commands
+
+A command is a zero-argument function. Its docstring is what =M-x= and which-key
+show, so write one.
+
+#+begin_src lisp
+(defun insert-date ()
+  "Insert today's date at point."
+  (multiple-value-bind (s m h day month year) (get-decoded-time)
+    (declare (ignore s m h))
+    (insert (format nil "~d-~2,'0d-~2,'0d" year month day))))
+
+(define-leader "SPC i d" "insert-date")
+#+end_src
+
+For one that takes an argument, declare how =M-x= should ask:
+=(interactive rename-thing ("New name: "))= — see "interactive" in reference.org.
+A command that needs an answer mid-way uses =(read-string "Label: " callback)= or
+=(completing-read "Label: " candidates callback)=; the answer arrives at the
+callback later, never as a return value.
+
+* Modes
+
+#+begin_src lisp
+(set-mode-local 'org-mode 'text-width 80)        ; a setting, only while in the mode
+(add-auto-mode ".md" 'markdown-mode)             ; which files get which mode
+(define-derived-mode markdown-mode text-mode     ; a new mode
+  (message "markdown"))
+#+end_src
+
+Settings are global in the editor, so a mode claims one with =set-mode-local=
+rather than calling the setter in a hook; the claim is undone on the way out.
+Never hand-write =(defun X-mode-hook ...)= for a shipped mode: it replaces the
+generated one and detaches the machinery. Wrap it instead — recipes.org, "A
+mode hook".
+
+* Which features load
+
+=*runtime-modules*= in =runtime/library.lisp= is the shipped set, in load order.
+Drop one above =(load-runtime-modules)=:
+
+#+begin_src lisp
+(setf *runtime-modules* (remove "modes/tutor.lisp" *runtime-modules* :test #'string=))
+#+end_src
+
+Per-feature variables, set anywhere above that call unless noted:
+
+| Variable                | Feature                                                        |
+|-------------------------+----------------------------------------------------------------|
+| =*bold-constructs*=       | Faces bolded over any theme.                                   |
+| =*todo-file*=             | What =open-todo= opens.                                          |
+| =*project-directory*=     | Where =project-clone= puts checkouts.                            |
+| =*org-agenda-files*=      | Files the org agenda scans; unset means the current buffer.    |
+| =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
+| =*claude-key-file*=       | Anthropic key for =SPC a c=. Set *below* =(load-runtime-modules)=. |
+| =*claude-venv*=           | Python venv holding =claude-agent-sdk=; when it exists =SPC a c= uses the SDK agent. Same placement. |
+| =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
+
+Language servers: =(lsp-register-server 'rust-mode "rust-analyzer")=, below
+=(load-runtime-modules)=.
+
+* The dashboard
+
+#+begin_src lisp
+(dashboard-banner "text under the logo")
+(clear-dashboard-items)
+(dashboard-item #\f "Find file" "find-file")     ; key, label, command
+#+end_src
+
+* What a config cannot do
+
+- *Block.* The image runs one form at a time; a form that loops or waits stalls
+  every later hook and binding, and nothing can interrupt it.
+- *Assume a sequence is atomic.* A keystroke can land between two forms. Use the
+  single primitive that does the whole job (=replace-region=).
+- *Read back an application command at once.* =find-file=, =save-file=, git, dired
+  and terminals take effect a frame later.
+
+The rest of these, with reasons, are in [[file:threading.org][threading.org]] and [[file:boundary.org][boundary.org]].
+
+* Environment
+
+=ZEMACS_INIT= (config path), =ZEMACS_RUNTIME= (the shipped Lisp), =ZEMACS_FONT=,
+=ZEMACS_PROSE_FONT=, =ANTHROPIC_API_KEY= (=SPC a c=; else =*claude-key-file*=),
+=ZEMACS_CLAUDE_MODEL= (default =claude-opus-5-5=).

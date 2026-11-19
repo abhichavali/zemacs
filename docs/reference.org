@@ -1311,6 +1311,8 @@ Every setting now has both halves. Writers are primitives, readers are readers.
 | =(set-indent-openers list)=             | —                           | Line endings that mean the next line is *inside* something, so `Enter' indents a step further: ='(":")= for Python, ='("{" "(" "[")= for the C family, =NIL= for only copying the previous indent. |
 | =(set-text-width n)=                    | =(text-width)=                | Columns to hold the text column to, centred in the pane — =olivetti-mode=. =0= is off and means the pane's full width. Claimed by =org-mode= at 80. *Stamped on the buffer it is called for* as well as on the editor, so a split keeps its measure when another pane takes the keyboard; the reader answers the editor's. |
 | =(set-line-overflow mode)=              | =(line-overflow)=             | ="truncate"= or ="wrap"=.            |
+| =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200; the extra is split above and below the glyphs. Box-drawing characters stop joining vertically past 100, which a bordered TUI in a terminal buffer shows as dashes. |
+| =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. |
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On.* Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=. |
 | =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped ±16. |
@@ -1638,6 +1640,68 @@ buffer four times a second rather than the live one every five seconds. A buffer
 with unsaved changes is never clobbered — it gets one message and keeps its
 text — and the comparison is on content, so saving a file does not revert the
 buffer that saved it.
+
+* Claude — asking the editor to change itself
+
+=runtime/modes/claude.lisp=, over one of two agent processes (below). Not AI mode: that runs
+coding agents in terminals to work on your project, and this is a conversation
+with the editor about the editor.
+
+| Form / command         | Key     | Effect                                                    |
+|------------------------+---------+-----------------------------------------------------------|
+| =claude-ask=             | =SPC a c= | Prompt for a request and send it.                         |
+| =(claude-send prompt)=   | —       | The same with the text in hand, for commands of your own. |
+| =claude-log=             | =SPC a l= | The session's exchange in =*claude-log*=, every evaluated form included. |
+| =claude-new=             | —       | Forget the conversation.                                  |
+| =claude-stop=            | —       | Stop mid-answer. The conversation is kept with the SDK agent and lost without it. |
+| =claude-set-key=         | —       | Save the API key to =*claude-key-file*=, mode 600.          |
+
+The answer is one line in the status line; progress (=claude: eval …=) is shown
+there while it works. Follow-ups continue the same conversation until
+=claude-new=, because the history is the agent process's memory.
+
+*Two agents, one protocol.* When =*claude-venv*= (=~/.zemacs.d/claude-venv=) exists,
+the agent is =runtime/claude_sdk_agent.py=, on the Claude Agent SDK: the answer
+streams into the status line, =claude-stop= interrupts a turn without losing the
+conversation, long conversations are compacted, and files are read and edited
+with the SDK's own Read, Grep, Glob and Edit, fenced by a hook to =docs/=,
+=runtime/= and the init file. It runs a bundled Claude Code binary with every
+settings source off and a config directory of its own, so none of your Claude
+Code setup reaches it. Making the venv is two commands:
+
+: uv venv ~/.zemacs.d/claude-venv
+: uv pip install --python ~/.zemacs.d/claude-venv/bin/python claude-agent-sdk
+
+Without the venv the agent is =runtime/claude_agent.py=: the Messages API by hand
+on the standard library, nothing to install, and none of those four things.
+=claude.lisp= cannot tell which it started.
+
+*How it acts.* The agent is a JSON-RPC child (see the next-but-one section). It
+runs the tool loop and may ask the image for exactly two things:
+=eval= — read and evaluate a string in package =ZEMACS=, answering what was printed
+and the last value, or =ERROR: …= — and =load-config=, a re-LOAD of the init file
+answering ="ok"= or the error. Its other tools never reach the image: it reads
+=docs/=, =runtime/= and your init file itself, and edits the init file by exact
+replacement. Every edit is followed by a reload, and an edit the file does not
+survive is undone before Claude is told. The file as it stood before the
+session's first edit is kept beside it as =init.lisp.before-claude=.
+
+*What it knows.* The system prompt is [[file:config.org][config.org]], whole. Each question carries
+the buffer, mode, theme and font you are in. Everything else it looks up.
+
+*What you are trusting.* =eval= is unrestricted — it can call anything you can.
+Do not ask it to act on the contents of a file you would not run.
+
+*Settings.* =$ANTHROPIC_API_KEY=, else the file =*claude-key-file*= names
+(=~/.zemacs.d/anthropic-key=). =$ZEMACS_CLAUDE_MODEL= picks the model
+(=claude-opus-5-5=). =*claude-python*= is the interpreter; nothing needs
+installing. =$ZEMACS_CLAUDE_URL= points the agent at another endpoint, which is
+how it is tested.
+
+*Ceilings.* One question at a time. The streamed answer is written through
+=message=, so it is also in the message log, a few lines a second. The fallback
+agent does not stream at all. The reply is cut to the width of the modeline —
+=SPC a l= has the rest.
 
 * Undo, the register and the clipboard
 
@@ -1975,6 +2039,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="set-language"=                             | language, =NIL= for none | — | — |
 | ="set-read-only"=                            | —     | on?        | —   |
 | ="scroll-past-end"=                          | —     | on?        | —   |
+| ="line-spacing"=                             | —     | percent    | —   |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
 | ="overlay-face"= ="overlay-background"= ="overlay-line-background"= | face name; unknown or =NIL= clears | overlay | — |
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |

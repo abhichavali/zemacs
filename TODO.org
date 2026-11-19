@@ -5,6 +5,34 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE A flatter look, seven more themes, and Claude inside the editor
+The complaint was that the editor did not look good and could not say why. Three
+things were doing it, and none was a colour: rows at the font's own line
+spacing, a bevelled modeline, and a four-pixel divider painted solid.
+
+- =set-line-spacing= (percent, a =%do= verb): the renderer grows the row and
+  centres the glyphs in it; =ascent= carries the offset so images and LaTeX
+  follow the baseline. Shipped config says 120.
+- The divider is a hairline in the middle of its grab strip.
+- Shipped modeline is flat (=relief 0=, =pad 12=). The bevel code is untouched.
+- =set-font= works from an init file: it asks for the font scan when there is none.
+- Themes: =github-dark=, =one-dark=, =catppuccin-macchiato=, =flexoki-dark=,
+  =flexoki-light=, =vitesse-dark=, =night-owl=. Palettes written from memory of the
+  published ones — worth a diff against upstream before anyone calls them exact.
+- =SPC a c=: =runtime/modes/claude.lisp= + =runtime/claude_agent.py=, and
+  =docs/config.org= as both the one-page config reference and its system prompt.
+
+Then moved onto the Claude Agent SDK (=claude_sdk_agent.py=, used when
+=~/.zemacs.d/claude-venv= exists): streaming, interrupt, compaction and the SDK's
+own file tools replace the hand-written loop's ceilings, and the stdlib agent
+stays as the no-install fallback. Two agents is two system prompts to keep in
+step — if the fallback stops earning that, delete it.
+
+Open: the reply is one status line (a panel wants a Lisp-drawable popup, which
+does not exist); neither agent has been run against the real API from this
+checkout, only fakes — the first real question is the test. Box-drawing glyphs do not stretch with
+line spacing.
+
 * BLOCKING — one hole, many features
 
 ** DONE Overlays

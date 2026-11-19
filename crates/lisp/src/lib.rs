@@ -1094,6 +1094,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // envelope; a bool fits it exactly, so this costs one arm and one
         // `defun` instead of an extern, an `f_`, a `defprim` and an export.
         "scroll-past-end" => EditorCommand::SetScrollPastEnd(a != 0),
+        "line-spacing" => EditorCommand::SetLineSpacing(a as i32),
 
         // `read-string` and `completing-read`. `a` is the continuation id the
         // image parked its closure under, and the candidates themselves follow

@@ -890,6 +890,7 @@ static const char *QUERIES_FORM =
     "              \"relative-line-numbers-p\" \"line-overflow\""
     "              \"scroll-past-end-p\""
     "              \"completion-style\" \"modeline-relief\" \"modeline-pad\""
+    "              \"line-spacing\""
     "     \"background\" \"foreground\"))"
     /* LET* so each closure captures its own binding: DOLIST is allowed to
      * reuse one for the whole loop, which would leave every reader asking the
@@ -1040,6 +1041,10 @@ static const char *LIBRARY_FORM =
     " (defun zemacs::set-scroll-past-end (on)"
     "   (zemacs::%do \"scroll-past-end\" nil (if on 1 0) 0)"
     "   on)"
+    /* Row height as a percentage of the font's own; see Settings::line_spacing. */
+    " (defun zemacs::set-line-spacing (percent)"
+    "   (zemacs::%do \"line-spacing\" nil percent 0)"
+    "   percent)"
     /* The unnamed register, which `p' pastes from. */
     " (defun zemacs::copy-region (beg end &optional linewise)"
     "   (zemacs::%do (if linewise \"yank-lines\" \"yank\") nil beg end))"

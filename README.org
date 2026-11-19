@@ -79,6 +79,7 @@ Environment overrides, useful for trying things without touching your config:
 | =ZEMACS_FONT=       | path to a monospace =.ttf= / =.ttc=               |
 | =ZEMACS_PROSE_FONT= | path to the proportional font scenes set prose in |
 | =ZEMACS_PERF=       | seconds between frame-timing reports on stderr    |
+| =ANTHROPIC_API_KEY= | the key =SPC a c= (ask Claude) uses; else =M-x claude-set-key= |
 
 =ZEMACS_PERF=1= puts a line a second on stderr saying where the frame went —
 time waiting for you, handling input, drawing and presenting, plus draw calls

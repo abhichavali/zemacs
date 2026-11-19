@@ -571,14 +571,20 @@ The scan costs a few hundred file opens, so it is done once a session. `(setf
 
 The editor is handed a *path*: it has no font library to resolve a name with,
 and the name-to-path table is the scan this file already holds. NIL goes back to
-whichever font the editor finds for itself, which is what an empty path means."
-  (if (null family)
-      (progn (setf *current-font* nil) (%do "font-path" "" 0 0))
-      (let ((hit (assoc (string family) *fonts* :test #'string-equal)))
-        (cond ((null hit) (message (format nil "no such font: ~a" family)))
-              (t (setf *current-font* (car hit))
-                 (%do "font-path" (cdr hit) 0 0)
-                 (message (format nil "font: ~a" (car hit))))))))
+whichever font the editor finds for itself, which is what an empty path means.
+
+Safe to call from an init file: before the scan has run this asks for it and
+sets the font when it lands, a frame or two after startup."
+  (cond ((null family) (setf *current-font* nil) (%do "font-path" "" 0 0))
+        ;; Asked before the scan exists, which is every `(set-font ...)' in an
+        ;; init file. Fetch the list and come back, rather than answering "no
+        ;; such font" about a font nobody has looked for yet.
+        ((null *fonts*) (list-fonts (lambda () (when *fonts* (set-font family)))))
+        (t (let ((hit (assoc (string family) *fonts* :test #'string-equal)))
+             (cond ((null hit) (message (format nil "no such font: ~a" family)))
+                   (t (setf *current-font* (car hit))
+                      (%do "font-path" (cdr hit) 0 0)
+                      (message (format nil "font: ~a" (car hit)))))))))
 
 (defun choose-font ()
   "Scroll the installed monospace fonts, with the editor set in each as you go.
@@ -1749,6 +1755,13 @@ buffer."
 ;;;                   ordinary buffers, on the terminal the editor already has.
 ;;;                   `C-a' is the menu. The harness list is *data* in that file,
 ;;;                   so a fifth tool is one line and no Rust.
+;;;   claude.lisp     `SPC a c' — ask Claude to change the running editor or
+;;;                   your config. The model is a child process
+;;;                   (`claude_sdk_agent.py', or `claude_agent.py' with no SDK
+;;;                   installed) spoken to over `rpc.lisp'; this file is
+;;;                   the two things it may ask the image to do, evaluate a form
+;;;                   and re-LOAD the config. After `ai.lisp', whose `SPC a'
+;;;                   group it adds two keys to.
 ;;;   tutor.lisp      `SPC h t' — the tutorial, as a buffer that marks your
 ;;;                   homework rather than a page of prose that trusts you.
 ;;;                   After `repl.lisp' (`%eval-source') and `ai.lisp'
@@ -1787,7 +1800,7 @@ buffer."
     ;; After `org-modern.lisp', which is where `*org-mode-functions*' is
     ;; declared and therefore where the hook this adds itself to has to exist.
     "modes/mathsync.lisp"
-    "modes/math.lisp" "modes/ai.lisp" "modes/tutor.lisp"
+    "modes/math.lisp" "modes/ai.lisp" "modes/claude.lisp" "modes/tutor.lisp"
     "modes/math-code.lisp" "modes/math-written.lisp")
   "The shipped runtime, in load order. `modes/modes.lisp' is not here: it comes
 up at the top of this file, because everything in it is needed before anything

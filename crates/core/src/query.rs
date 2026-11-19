@@ -293,6 +293,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "scroll-past-end-p" => boolean(ed.settings.scroll_past_end),
         "modeline-relief" => ed.settings.modeline_relief.to_string(),
         "modeline-pad" => ed.settings.modeline_pad.to_string(),
+        "line-spacing" => ed.settings.line_spacing.to_string(),
         "line-overflow" => string(match ed.settings.line_overflow {
             LineOverflow::Truncate => "truncate",
             LineOverflow::Wrap => "wrap",

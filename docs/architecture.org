@@ -28,7 +28,7 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 |------------------+------------------------------+-----------------------------------------------------------------------+-----------------------------------------------------|
 | =zemacs-app=     | =crates/app/src/main.rs=     | The =zemacs= binary: SDL3 loop, windows, =App::dispatch=, file IO, auto-save, revert, =--control= (=control.rs=), dired/magit/terminal/project glue (=dired.rs=, =magit.rs=, =term.rs=, =project.rs=) | everything below                                    |
 | =zemacs-core=    | =crates/core/src/lib.rs=     | The pure model: =Buffer= (ropey), =Editor=, =EditorCommand=, =Editor::apply=; =evil/= (keys → commands; =run_action= in =evil/actions.rs=); =query.rs= (readers); frames, markers, overlays, minibuffer, modeline | =zemacs-gui=                                        |
-| =zemacs-render=  | =crates/render/src/lib.rs=   | Drawing a frame: glyph cache, panes, gutter, modeline, overlays, scenes, terminal grids, =save_png= | =zemacs-core=, =zemacs-term=, =zemacs-gui=          |
+| =zemacs-render=  | =crates/render/src/lib.rs=   | Drawing a frame: glyph cache, panes, gutter, modeline, overlays, scenes, terminal grids, =save_png=; one file per surface (=frame.rs= has =Renderer::render=), mapped in =lib.rs='s header | =zemacs-core=, =zemacs-term=, =zemacs-gui=          |
 | =zemacs-lisp=    | =crates/lisp/src/lib.rs=, =shim.c= | The ECL image: boot, the Lisp thread, every primitive's Rust half, =command_for=, =ask_here=; =scene.rs= reads a printed scene | core, rpc, latex, syntax, figure, gui, project, git, tramp |
 | =zemacs-syntax=  | =crates/syntax/src/lib.rs=   | tree-sitter highlighting on a worker thread; =org.rs= scans org by hand; =*.scm= queries | =zemacs-core=                                       |
 | =zemacs-gui=     | =crates/gui/src/lib.rs=      | Scene tree and pixel layout (=layout.rs=); no dependencies at all      | —                                                   |
@@ -119,7 +119,7 @@ from anywhere else must touch too, or the change sits undrawn.
    JSON-RPC messages into Lisp forms; =App::housekeep= does auto-save, revert and
    the other timers.
 5. *Draw.* If the generation moved, =App::draw= calls =Renderer::render= for each
-   frame (=crates/render/src/lib.rs=; invariant: =renderers[i]= draws
+   frame (=crates/render/src/frame.rs=; invariant: =renderers[i]= draws
    =editor.frames[i]=). The renderer also *parks measurements* on the =Editor=
    (=font_px=, =viewport_px=, pane sizes) that readers such as
    =window-pixel-size= answer from. The lock is dropped, then =App::present=.

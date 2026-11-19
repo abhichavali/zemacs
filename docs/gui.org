@@ -47,7 +47,7 @@ Three crates, and the reason there are three:
   tree names, from the image table core already keeps, and carries the outgoing
   scene's scroll onto the incoming one. Both need something the writer of the
   scene does not know.
-- =crates/render= — paint. It already owns the fonts, the glyph caches, the image
+- =crates/render= (=src/scene.rs=) — paint. It already owns the fonts, the glyph caches, the image
   uploads and the frame digest, so it implements =Measure= and walks the laid-out
   tree. **A scene adds no second font stack.** It does add a second font *file* —
   see [[* Two families, and why not a font name][the family]] — and the difference is the whole point: one more bit in the

@@ -1,0 +1,107 @@
+//! Unit tests for the renderer, by topic. The helpers more than one topic
+//! uses live here.
+//!
+//! - `lines.rs` — spans across lines, wide characters, wrapping and
+//!   truncation, viewport lines, the gutter, panes and terminals.
+//! - `overlays.rs` — display strings, overlay faces, images and the rows they
+//!   claim, folds, type scale and line attributes.
+//! - `hit.rs` — clicks, the wheel, mouse coordinates and the modeline click.
+//! - `chrome.rs` — popups and panels, the dashboard menu, the modeline and its
+//!   bevel, truncation of chrome text.
+//! - `window.rs` — what needs a font or a window: the headless screenshot,
+//!   finding and opening faces, DPI, corner masks, colour conversion.
+//! - `truncate_invariant.rs`, `scenes.rs` and `window_zoom.rs` — modules of
+//!   their own before the split, kept whole.
+
+mod chrome;
+mod hit;
+mod lines;
+mod overlays;
+/// What can be tested about scenes with no window open.
+///
+/// Painting cannot: every primitive under `draw_scene` ends at a `WindowCanvas`,
+/// and there is no canvas without a window. Measuring almost entirely can, which
+/// is the half that matters — it is the arithmetic a document's whole layout
+/// hangs off, and its failures are silent rather than loud.
+mod scenes;
+mod truncate_invariant;
+mod window;
+mod window_zoom;
+
+use super::*;
+use super::{dashboard::*, frame::*, hit::*};
+
+fn span(start: usize, end: usize, kind: HlKind) -> Span {
+    Span { start, end, kind }
+}
+
+fn overlay(id: u64, start: usize, end: usize) -> Overlay {
+    Overlay {
+        id,
+        start,
+        end,
+        face: None,
+        background: None,
+        fg_rgb: None,
+        bg_rgb: None,
+        display: None,
+        image: None,
+        scale: None,
+        bold: None,
+        italic: None,
+        line_background: None,
+        line_prefix: None,
+        gutter: None,
+        help_echo: None,
+        fold: false,
+    }
+}
+
+/// A pane's [`Metrics`] for the three counting functions, in the 20/15 em
+/// box every image test below measures in: a row 20 pixels tall offering 15
+/// of them above the baseline, roughly a 14pt monospace face.
+///
+/// `line_h` and `ascent` reach nothing but [`image_rows`], so a buffer with
+/// nothing rasterised counts exactly the same rows whatever they are — which
+/// is why the tests that predate images pass an `Editor::new()` and ignore
+/// them.
+fn pane_metrics(ed: &Editor, cell_w: i32) -> Metrics<'_> {
+    Metrics { editor: ed, cell_w, line_h: 20, ascent: 15 }
+}
+
+/// The same, in the `LH`/`CW` cell the click tests point into.
+fn click_metrics(ed: &Editor) -> Metrics<'_> {
+    Metrics { editor: ed, cell_w: CW, line_h: LH, ascent: LH * 3 / 4 }
+}
+
+/// An org buffer with a display equation typeset on line 1: 55 pixels tall
+/// with no depth, which in the 20/15 em box [`pane_metrics`] measures in is
+/// three rows.
+fn typeset(source: &str, height: u32, over: (usize, usize)) -> Editor {
+    let mut ed = Editor::new();
+    ed.buffer = Buffer::from_str(source);
+    ed.buffer.line_numbers = Some(false); // no gutter: a column is a column
+    ed.add_image(1, zemacs_core::Image { width: 40, height, depth: 0, rgba: Vec::new() });
+    let ov = ed.make_overlay(over.0, over.1);
+    ed.apply(zemacs_core::EditorCommand::Overlay(
+        zemacs_core::OverlayEdit::Image(ov, Some(1)),
+    ));
+    ed
+}
+
+/// The rows of a real cell list, which is what the draw loop walks.
+fn rows_of(cells: &[(char, usize)], cols: usize) -> Vec<(usize, usize)> {
+    wrap_rows(&wrap_breaks(cells, cols), cells.len()).collect()
+}
+
+// A plausible 1100x760 window at 2x DPI, in the units the popup math uses.
+const LH: i32 = 22;
+
+const CW: i32 = 11;
+
+const STATUS: i32 = LH + PAD;
+
+/// The strip a pane reserves with the stock settings: 34px.
+fn mh() -> i32 {
+    modeline_h(LH, &Settings::default())
+}

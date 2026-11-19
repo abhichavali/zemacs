@@ -280,7 +280,8 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "text-width" => ed.settings.text_width.to_string(),
         // The gutter went per buffer, so this answers the *buffer's* effective
         // value — its override, falling back to the editor-wide setting — which
-        // is the pair `gutter_on` in `crates/render` draws from. Emacs' own
+        // is the pair `gutter_on` in `crates/render/src/lines.rs` draws from.
+        // Emacs' own
         // semantics: `display-line-numbers` is buffer-local with a global
         // default, and reading it gives you the buffer you are in. Reading only
         // `settings.line_numbers` told a mode `t` in an org buffer on the

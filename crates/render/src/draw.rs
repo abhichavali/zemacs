@@ -1,0 +1,601 @@
+//! The draw primitives: the frame digest every one of them folds into, the
+//! clip, fills, rounded panels and strokes, glyph and image blits, and the
+//! textures (glyphs, corner masks, images) they draw from.
+
+use super::*;
+
+impl Renderer {
+    // --- primitives -------------------------------------------------------
+
+    /// Fold one draw call's parameters into this frame's digest. FNV-1a: an xor
+    /// and a multiply per word, four words per call. A full screen is three or
+    /// four thousand calls, so the whole frame's digest costs tens of
+    /// microseconds against a 16 ms budget — and buys back a 16 ms present.
+    ///
+    /// It does not have to be collision-proof, only cheap and total: every
+    /// parameter that reaches the canvas goes in, so two frames with the same
+    /// digest drew the same picture short of a 64-bit accident.
+    #[inline]
+    pub(crate) fn mark(&mut self, words: [u64; 4]) {
+        let mut h = self.drawn;
+        for w in words {
+            h = (h ^ w).wrapping_mul(FNV_PRIME);
+        }
+        self.drawn = h;
+    }
+
+    /// Confine every following draw to `a`. Nothing else in the renderer knows
+    /// about pane boundaries — this is what keeps a long line, a wide selection
+    /// or an overhanging glyph inside the window it belongs to.
+    pub(crate) fn set_clip(&mut self, a: Area) {
+        let r = Rect::new(a.x, a.y, a.w.max(0) as u32, a.h.max(0) as u32);
+        self.canvas.set_clip_rect(Some(r));
+        // In the digest even though it draws nothing: it decides what the calls
+        // after it are *allowed* to draw, so two frames whose panes moved can
+        // otherwise issue the identical list of blits.
+        self.mark([TAG_CLIP, pack(a.x, a.y), pack(a.w, a.h), 0]);
+    }
+
+    pub(crate) fn clear_clip(&mut self) {
+        self.canvas.set_clip_rect(None);
+        self.mark([TAG_CLIP, 0, 0, 1]);
+    }
+
+    /// A cursor rect, trimmed to `pane`. The cursor legitimately sits one cell
+    /// *past* the last column — end of line in insert mode, see [`cursor_pos`] —
+    /// and a whole cell there overhangs the neighbouring pane. The clip rect
+    /// would hide it; trimming means we never ask SDL to draw it at all.
+    ///
+    /// `h` rather than [`Renderer::line_h`] because a line an overlay has scaled
+    /// owns several rows, and a cursor one row tall on a heading looks like a
+    /// cursor on the line above it.
+    pub(crate) fn draw_cursor(&mut self, x: i32, y: i32, w: i32, h: i32, pane: Area, color: Color) {
+        self.fill(x, y, w.min(pane.x + pane.w - x), h, color);
+    }
+
+    /// Blit an overlay image into the row whose top-left is `(x, y)`.
+    ///
+    /// Uploaded once and kept — the id is a hash of the job that produced the
+    /// pixels, so previewing the same equation again is a cache hit rather than
+    /// a second texture. Straight (unpremultiplied) alpha, which is what
+    /// [`BlendMode::Blend`] expects and what `zemacs-latex` promises.
+    ///
+    /// Vertical placement is the whole point of `Image::depth`, and there is now
+    /// one rule for every size: **the image's baseline lands on the baseline of
+    /// the last row it needs**. `$x_1$` is shorter than the ascent, needs one
+    /// row, and so hangs its `depth` pixels below the text baseline exactly as
+    /// the surrounding descenders do. A display equation needs several, and
+    /// claims them *upward* from that baseline — which is safe only because
+    /// [`Renderer::draw_document`] has grown the line it starts on to hold them,
+    /// so upward means into rows the fragment owns rather than over the text
+    /// above. Before rows could vary in height this had to hang from the top of
+    /// its single row and hope the fragment's own blank source lines caught it.
+    ///
+    /// ponytail: no *horizontal* reflow. Nothing to the right of an image moves,
+    /// so an image wider than the cells its substitution reserved paints over
+    /// the text after it — which is only ever a rounding cell, since the
+    /// reservation is `ceil(width / cell_w)`. The clip rect keeps it inside the
+    /// pane. Upgrade path is a per-line table of cell advances.
+    pub(crate) fn draw_image(&mut self, editor: &Editor, id: ImageId, x: i32, y: i32) {
+        let Some(image) = editor.image(id) else {
+            return;
+        };
+        let (w, h, depth) = (image.width, image.height, image.depth as i32);
+        let rows = image_rows(h, image.depth, self.line_h, self.ascent) as i32;
+        let iy = y + (rows - 1) * self.line_h + self.ascent + depth - h as i32;
+        self.blit_image(id, image, x, iy, w, h);
+    }
+
+    /// Upload if this is the first sighting, then blit into `(x, y, w, h)`.
+    ///
+    /// The whole of the texture cache's use, shared by the cell grid above and
+    /// by [`Renderer::draw_scene`] below. Where the box comes from is the
+    /// caller's business — a grid works it out from `line_h` and `ascent`, a
+    /// scene was handed it by the layout engine — but the cache, the failure
+    /// contract and the digest fold are one thing and belong in one place.
+    pub(crate) fn blit_image(&mut self, id: ImageId, image: &Image, x: i32, y: i32, w: u32, h: u32) {
+        if w == 0 || h == 0 {
+            return; // SDL rejects an empty destination and there is nothing to see
+        }
+        // Split borrows: the cache needs `&mut images` while uploading needs the
+        // creator, and blitting needs `&mut canvas`.
+        let Renderer {
+            images,
+            textures,
+            canvas,
+            ..
+        } = self;
+        let slot = images
+            .entry(id)
+            .or_insert_with(|| image_texture(textures, image));
+        let Some(tex) = slot else { return };
+        let _ = canvas.copy(tex, None, Rect::new(x, y, w, h));
+        self.mark([id, pack(x, y), pack(w as i32, h as i32), 0]);
+        self.draws += 1;
+    }
+
+    /// [`Renderer::fill`] with its corners taken off.
+    ///
+    /// Three rectangles and four blits. The rectangles are the box minus its
+    /// corner squares — a full-width band through the middle, and a narrowed
+    /// band at the top and at the bottom — and the four blits are the quadrants
+    /// of one cached alpha mask, tinted to `color` on the way down. The mask is
+    /// the only antialiased thing in this renderer that is not a glyph, and it
+    /// is antialiased for the same reason: a stair-stepped curve at this size is
+    /// not a rounded corner, it is a chipped one.
+    ///
+    /// Falls back to a square [`Renderer::fill`] when the radius is zero, when
+    /// the box is too small to hold one, or when the mask will not upload. A
+    /// panel that draws square is a panel that draws.
+    pub(crate) fn fill_rounded(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32, color: Color) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        // Never more than half the shorter side, or the two corners on that side
+        // would overlap and the bands between them would have negative width.
+        let r = radius.min(w / 2).min(h / 2);
+        if r <= 0 {
+            return self.fill(x, y, w, h, color);
+        }
+
+        // Split borrows, as `blit_image` does: the cache needs `&mut corners`
+        // and the blit needs `&mut canvas`.
+        let Renderer {
+            corners,
+            textures,
+            canvas,
+            ..
+        } = self;
+        let Some(tex) = corners.entry(r).or_insert_with(|| corner_texture(textures, r)) else {
+            return self.fill(x, y, w, h, color);
+        };
+        tex.set_color_mod(color.r, color.g, color.b);
+        tex.set_alpha_mod(color.a);
+        let rw = r as u32;
+        for (sx, sy, dx, dy) in [
+            (0, 0, x, y),                            // top-left
+            (r, 0, x + w - r, y),                    // top-right
+            (0, r, x, y + h - r),                    // bottom-left
+            (r, r, x + w - r, y + h - r),            // bottom-right
+        ] {
+            let _ = canvas.copy(tex, Rect::new(sx, sy, rw, rw), Rect::new(dx, dy, rw, rw));
+        }
+        self.draws += 4;
+        // The colour goes in the digest by hand. `fill` folds its own in, but
+        // these four blits do not go through `fill` — and a parameter that
+        // reaches the canvas without reaching `mark` does not produce a wrong
+        // pixel, it produces a frame that is never presented. See `mark`.
+        self.mark([
+            pack(x, y),
+            pack(w, h),
+            r as u64,
+            u32::from_be_bytes([color.r, color.g, color.b, color.a]) as u64,
+        ]);
+
+        // The three bands, after the corners so their own `mark` calls fold in
+        // too — and it does not matter which order the pixels land in, since
+        // none of these four regions overlaps another.
+        self.fill(x, y + r, w, h - 2 * r, color);
+        self.fill(x + r, y, w - 2 * r, r, color);
+        self.fill(x + r, y + h - r, w - 2 * r, r, color);
+    }
+
+    /// A floating box: a rounded panel with a one-pixel rounded border.
+    ///
+    /// Two fills rather than a fill and a [`Renderer::stroke`], because a stroke
+    /// is four straight rectangles and would leave four square tabs sticking out
+    /// past a rounded fill's corners. Painting the border colour at the full
+    /// size and the panel colour one pixel inside it gives a border that follows
+    /// the curve, antialiased, for the price of one extra rounded fill — and it
+    /// is the same trick as knocking a glyph out of a pill: the outline is what
+    /// is left of the larger shape.
+    pub(crate) fn panel(&mut self, x: i32, y: i32, w: i32, h: i32, fill: Color, border: Color) {
+        self.fill_rounded(x, y, w, h, PANEL_RADIUS, border);
+        self.fill_rounded(x + 1, y + 1, w - 2, h - 2, PANEL_RADIUS - 1, fill);
+    }
+
+    pub(crate) fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: Color) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        self.canvas.set_draw_color(color);
+        let _ = self.canvas.fill_rect(Rect::new(x, y, w as u32, h as u32));
+        self.mark([TAG_FILL, pack(x, y), pack(w, h), bits(color)]);
+        self.draws += 1;
+    }
+
+    /// A hairline around `(x, y, w, h)`, as four fills — the outline three
+    /// popups and a scene's `Block::border` all wanted, drawn once.
+    ///
+    /// Inside the rect rather than around it, so a border on a block flush with
+    /// the pane's edge is visible rather than clipped away. It takes no part in
+    /// layout — see `Block::border` — so a child pushed in only by `pad` may run
+    /// under it, which is the ceiling that field already writes down.
+    pub(crate) fn stroke(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        self.fill(x, y, w, 1, c);
+        self.fill(x, y + h - 1, w, 1, c);
+        self.fill(x, y, 1, h, c);
+        self.fill(x + w - 1, y, 1, h, c);
+    }
+
+    /// Returns the x just past the last cell, so callers can chain / place a bar.
+    pub(crate) fn draw_str(&mut self, s: &str, x: i32, y: i32, color: Color) -> i32 {
+        self.draw_weighted(s, x, y, color, false)
+    }
+
+    /// `draw_str`, optionally in the bold face. Returns the x just past the
+    /// last cell. Bold is *metrically* the same — the cell width never changes,
+    /// so a bold run cannot shift the columns after it.
+    ///
+    /// A wide character advances two cells and a combining mark none, exactly as
+    /// in the document: a buffer named `日本語.txt` has to measure the same on the
+    /// modeline as it does in the switcher, or one of them wraps early.
+    ///
+    /// The body cut of [`Renderer::draw_run`] and nothing else. `scaled(cw, 100)`
+    /// is `cw`, so the chrome steps by exactly the cells it always did; what it
+    /// buys is that chrome and document text reach the glyph cache by one road.
+    pub(crate) fn draw_weighted(&mut self, s: &str, x: i32, y: i32, color: Color, bold: bool) -> i32 {
+        self.draw_run(s, x, y, color, Cut { bold, ..Cut::plain(100) })
+    }
+
+    /// `draw_str`, but `x` is where the text should *end*. Same glyph path.
+    pub(crate) fn draw_right(&mut self, s: &str, x: i32, y: i32, color: Color) {
+        let w = str_cells(s) as i32 * self.cell_w;
+        self.draw_str(s, x - w, y, color);
+    }
+
+    /// One character of chrome in the body face — a terminal cell, a line of a
+    /// docstring. [`Renderer::draw_str`] for the callers that already own the
+    /// column.
+    pub(crate) fn draw_char(&mut self, c: char, x: i32, y: i32, color: Color) {
+        self.draw_glyph(c, x, y, color, Cut::plain(100));
+    }
+
+    // --- typeset text -----------------------------------------------------
+
+    /// One glyph in whatever face `cut` names.
+    ///
+    /// The cut names a face; [`Renderer::glyph_face`] says whether *this
+    /// character* is really set in it, and is the same call the measure makes.
+    ///
+    /// Resolving a face costs an integer multiply and a clamp per glyph, and
+    /// every character of every frame comes through here now that the chrome does
+    /// too. That is a few thousand cycles across a whole screenful, against a
+    /// `copy` per glyph on the line below it — which is the trade that makes one
+    /// road to the cache affordable rather than merely tidy.
+    ///
+    /// U+2500..U+259F — box drawing and block elements — are the one range set
+    /// differently on a row taller than the font: blitted from the row's top
+    /// and stretched over the whole extra, so `│` meets the `│` below it the
+    /// way a terminal with a line-height setting draws it. Here and not in
+    /// [`Renderer::draw_glyph_in`], so a scene, which places its own glyphs and
+    /// has no rows, never sees it.
+    pub(crate) fn draw_glyph(&mut self, c: char, x: i32, y: i32, color: Color, cut: Cut) {
+        let key = self.glyph_face(self.cut_key(cut), c);
+        if self.grow > 0 && ('\u{2500}'..='\u{259F}').contains(&c) {
+            self.draw_glyph_in(c, x, y, color, key, scaled(self.grow, cut.pct));
+        } else {
+            let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
+            self.draw_glyph_in(c, x, y, color, key, 0);
+        }
+    }
+
+    /// [`Renderer::draw_glyph`] with the face already resolved, and the one
+    /// place a glyph reaches the canvas.
+    ///
+    /// Two callers need the split form. `draw_text_frame` places the blit against
+    /// the resolved face's *own* ascent, so it asks first and passes the answer
+    /// down rather than asking twice; everything else comes through `draw_glyph`.
+    ///
+    /// **Which face holds the cut is decided by [`Renderer::body_face`], the same
+    /// function [`Renderer::face_font`] asks when it is deciding which handle
+    /// *measures* the character.** That is not tidiness: the test was once
+    /// written out twice, against `(pct, bold, italic)`, and a family added
+    /// underneath one copy and not the other set prose in the monospace face
+    /// while spacing it in the proportional one — every glyph a Menlo glyph,
+    /// stepped by a Charter advance, with a hole after every `m` and no gap at
+    /// all between some words. Two copies of "which face is this" is exactly one
+    /// copy too many, and there is now one blit as well as one answer.
+    ///
+    /// The body cuts are fields and everything else is opened on demand, which is
+    /// the whole of the three-way shape this used to be spelled out as. The map's
+    /// two bounds are enforced here and in [`cached_face`]; see [`Renderer::faces`].
+    ///
+    /// `grow` is pixels added to the blit's height — nonzero only for
+    /// [`Renderer::draw_glyph`]'s box-drawing case.
+    pub(crate) fn draw_glyph_in(&mut self, c: char, x: i32, y: i32, color: Color, key: FaceKey, grow: i32) {
+        if c == ' ' || c == '\t' {
+            return;
+        }
+        // Asked before the destructure below, because it reads the renderer whole
+        // and that borrow has to be finished before the fields are split out.
+        let body = self.body_face(key);
+        // Split borrows: the cache needs `&mut` on a face while rasterising needs
+        // `&` on its font, and blitting needs `&mut canvas`.
+        let Renderer {
+            body: plain,
+            bold,
+            faces,
+            symbols,
+            symbol_paths,
+            font_path,
+            prose_path,
+            textures,
+            canvas,
+            ..
+        } = self;
+        let face = match body {
+            Some(false) => plain,
+            Some(true) => bold,
+            None => {
+                let path = face_file(key, font_path, prose_path.as_deref());
+                let Some(face) = cached_face(faces, path, key) else {
+                    return;
+                };
+                // Emptied rather than evicted one by one: there is no access
+                // order to evict by without keeping one, and a face that has
+                // drawn this many distinct characters is a document whose
+                // repertoire is the whole cache anyway. Costs a re-rasterisation
+                // of what is on screen, once.
+                if face.glyphs.len() >= MAX_FACE_GLYPHS && !face.glyphs.contains_key(&c) {
+                    face.glyphs.clear();
+                }
+                face
+            }
+        };
+        // The face the key names may simply not have this character, and asking
+        // is the whole of the terminal-icon fix: SDL_ttf answers a missing glyph
+        // with a tofu box rather than with a refusal, so a face that is never
+        // asked draws one and nobody downstream can tell. See [`symbol_face`],
+        // and [`SYMBOL_CANDIDATES`] for what Claude Code's `⏺` and `⎿` were
+        // landing on before there was a chain to fall through to.
+        //
+        // The ASCII gate is [`substituted`]'s, kept for [`substituted`]'s
+        // reason: this runs for every visible character of every frame, and
+        // `find_glyph` is a C call into FreeType's character map. It is sound
+        // here on a narrower argument than the one written there — the monospace
+        // face is what *every cell of every buffer* is drawn in, so a font
+        // without printable ASCII is not a font this editor can be set in at
+        // all, and the gate hides nothing that was ever going to be legible.
+        let mine = c.is_ascii() || face.font.find_glyph(c).is_some();
+        let tex = if mine {
+            face.glyph(textures, c)
+        } else {
+            symbol_face(symbols, symbol_paths, key.point_size, c)
+                .and_then(|face| face.glyph(textures, c))
+        };
+        // Nothing anywhere has it, or the upload failed. A blank cell, which is
+        // what the whole of this used to be.
+        let Some((tex, w, h)) = tex else {
+            return;
+        };
+        tex.set_color_mod(color.r, color.g, color.b);
+        let _ = canvas.copy(&*tex, None, Rect::new(x, y, *w, *h + grow.max(0) as u32));
+        // The key and not only the character, and that is what lets one word
+        // shape serve all three faces: a glyph's pixels are a function of the
+        // face it came out of, and only the *body* size is implied by the frame
+        // seed. Two frames differing only in a heading's scale, or in which
+        // family a substituted symbol landed in, would otherwise hash the same
+        // and the second would never be presented.
+        self.mark([
+            TAG_GLYPH ^ u64::from(c),
+            pack(x, y),
+            pack(i32::from(key.point_size), i32::from(key.style)),
+            bits(color),
+        ]);
+        self.draws += 1;
+    }
+
+    /// [`Renderer::draw_weighted`] for a typeset run: draws `s` at `pct` of body
+    /// size and answers the x just past it.
+    ///
+    /// Advances by the *arithmetic* cell width rather than by the face's own,
+    /// for the same reason bold does not measure itself: layout is a grid, and a
+    /// run that measured itself would put the column its neighbour starts in out
+    /// of the renderer's hands. A face opened at 150% of the point size has an
+    /// advance within a pixel of 150% of the cell, so the visible effect is
+    /// slightly loose or tight tracking on a scaled line — never a wrong column.
+    pub(crate) fn draw_run(&mut self, s: &str, x: i32, y: i32, color: Color, cut: Cut) -> i32 {
+        let cw = scaled(self.cell_w, cut.pct);
+        let mut x = x;
+        for c in s.chars() {
+            self.draw_glyph(c, x, y, color, cut);
+            x += char_cells(c) as i32 * cw;
+        }
+        x
+    }
+}
+
+/// FNV-1a's constants, and tags that keep one kind of draw call from colliding
+/// with another. A glyph's tag carries the code point in its low bits — every
+/// scalar value is below `TAG_GLYPH`, so the xor cannot reach the tag above it.
+pub(crate) const FNV_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+const TAG_GLYPH: u64 = 1 << 24;
+
+pub(crate) const TAG_FRAME: u64 = 1 << 25;
+
+pub(crate) const TAG_CLEAR: u64 = 1 << 26;
+
+const TAG_FILL: u64 = 1 << 27;
+
+const TAG_CLIP: u64 = 1 << 28;
+
+pub(crate) const TAG_SCENE: u64 = 1 << 30;
+
+/// Two coordinates in one word, so a draw call is four folds rather than six.
+#[inline]
+pub(crate) fn pack(a: i32, b: i32) -> u64 {
+    (u64::from(a as u32) << 32) | u64::from(b as u32)
+}
+
+#[inline]
+pub(crate) fn bits(c: Color) -> u64 {
+    u64::from(u32::from_be_bytes([c.r, c.g, c.b, c.a]))
+}
+
+/// How much to darken glyph stems. 1.0 is off; higher is heavier.
+///
+/// FreeType hands back linear coverage, and blending that straight onto a dark
+/// background is what makes light-on-dark text look thin and washed out next to
+/// the same font in a native macOS application. CoreText applies a gamma to the
+/// coverage before blending — this is that, and it is the single biggest reason
+/// text here did not look like text in Emacs.
+const STEM_GAMMA: f32 = 1.45;
+
+/// `None` when the font has no glyph for `c` — cached so we don't retry it.
+pub(crate) fn glyph_texture(
+    textures: &'static TextureCreator<WindowContext>,
+    font: &Font,
+    c: char,
+) -> Option<(Texture<'static>, u32, u32)> {
+    // Render as a one-char *string* rather than via `render_char`: the string
+    // path applies the glyph's left bearing for us, so blitting at the cell
+    // origin lines up.
+    let mut buf = [0u8; 4];
+    let surface = font.render(c.encode_utf8(&mut buf)).blended(Color::WHITE).ok()?;
+    // A known layout to walk: `blended` picks its own, and the alpha byte is
+    // not in the same place in all of them.
+    let mut surface = surface.convert_format(PixelFormat::ARGB8888).ok()?;
+    darken_stems(&mut surface);
+
+    let mut tex = textures.create_texture_from_surface(&surface).ok()?;
+    tex.set_blend_mode(BlendMode::Blend);
+    Some((tex, surface.width(), surface.height()))
+}
+
+/// Upload an overlay bitmap. `None` records a failure so it is not retried on
+/// every frame — the same contract [`glyph_texture`] has for a missing glyph.
+///
+/// `ABGR8888` is SDL's spelling of *byte order* `R G B A` on a little-endian
+/// machine (it is what `SDL_PIXELFORMAT_RGBA32` expands to there), which is the
+/// layout `zemacs_latex::Preview` documents. No `darken_stems`: dvipng already
+/// antialiased against the colour it was given, and a gamma meant for a font
+/// rasteriser's linear coverage would only smear an equation.
+/// The alpha mask a rounded corner is cut with: a white disc of radius `r`,
+/// centred in a `2r × 2r` square.
+///
+/// One texture holds all four corners, because the four corners of a rounded
+/// box *are* the four quadrants of one circle — so `fill_rounded` blits four
+/// sub-rects of this rather than needing four masks or a rotation the canvas
+/// does not offer. White so that `set_color_mod` supplies the colour, exactly as
+/// it does for a glyph; the shape lives in the alpha channel alone.
+///
+/// Coverage is the distance from the centre, clamped across one pixel: a pixel
+/// whose centre is a full pixel inside the disc is opaque, one a full pixel
+/// outside is clear, and the band between them ramps. Not an exact area
+/// integral — the error is a fraction of one pixel on a curve four to eight
+/// pixels long — and visibly better than the alternative, which is a staircase.
+/// No [`darken_stems`]: that gamma is tuned for a font rasteriser's stem
+/// coverage and would fatten a curve that is already the right weight.
+fn corner_texture(
+    textures: &'static TextureCreator<WindowContext>,
+    r: i32,
+) -> Option<Texture<'static>> {
+    let side = (r * 2) as u32;
+    let mut pixels = corner_mask(r);
+    let surface = Surface::from_data(&mut pixels, side, side, side * 4, PixelFormat::ABGR8888).ok()?;
+    let mut tex = textures.create_texture_from_surface(&surface).ok()?;
+    tex.set_blend_mode(BlendMode::Blend);
+    Some(tex)
+}
+
+/// The pixels of [`corner_texture`], as `RGBA` rows of a `2r × 2r` square.
+///
+/// Split out from the upload so it can be tested: a mask whose quadrants come
+/// out mirrored uploads perfectly happily and draws a panel with four bites
+/// taken out of it, which is a bug you can only find by looking at a screen —
+/// and only if you happen to have a panel on it.
+pub(crate) fn corner_mask(r: i32) -> Vec<u8> {
+    let side = (r * 2) as u32;
+    let mut pixels = vec![0u8; (side * side * 4) as usize];
+    let rf = r as f32;
+    for py in 0..side {
+        for px in 0..side {
+            // Pixel *centres*, which is what puts the disc's edge between
+            // samples rather than on one and keeps the ramp symmetric.
+            let (dx, dy) = (px as f32 + 0.5 - rf, py as f32 + 0.5 - rf);
+            let coverage = (rf - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+            let i = ((py * side + px) * 4) as usize;
+            pixels[i] = 255;
+            pixels[i + 1] = 255;
+            pixels[i + 2] = 255;
+            pixels[i + 3] = (coverage * 255.0).round() as u8;
+        }
+    }
+    pixels
+}
+
+fn image_texture(
+    textures: &'static TextureCreator<WindowContext>,
+    image: &zemacs_core::Image,
+) -> Option<Texture<'static>> {
+    // `Surface::from_data` borrows, and it wants `&mut` even to read — the copy
+    // is one frame's worth of pixels once per image, never per frame.
+    let mut pixels = image.rgba.clone();
+    let surface = Surface::from_data(
+        &mut pixels,
+        image.width,
+        image.height,
+        image.width * 4,
+        PixelFormat::ABGR8888,
+    )
+    .ok()?;
+    let mut tex = textures.create_texture_from_surface(&surface).ok()?;
+    tex.set_blend_mode(BlendMode::Blend);
+    Some(tex)
+}
+
+/// Drop the textures for bitmaps core no longer holds.
+///
+/// The counterpart of [`image_texture`], and the whole of the cache's eviction:
+/// core owns the pixels, so core owns the answer to "is this id still a thing",
+/// and this asks rather than re-deriving it. That is not tidiness. Core keeps a
+/// bitmap alive from three separate roots — a buffer's overlays, a buffer's
+/// *scene*, and the dashboard's logo — and any retain written here from a
+/// narrower reading of "live" would be *stricter* than core's and would throw
+/// away a texture whose bitmap is still on screen. The failure is not a crash:
+/// the image simply stops being drawn, which is `Editor::prune_images`'s own
+/// warning inherited one crate downstream. So there is exactly one predicate,
+/// and it is core's.
+///
+/// Safe to run whenever, because a cache entry is only ever reachable *through*
+/// core: every [`Renderer::blit_image`] caller gets its `&Image` out of
+/// `editor.image`, so an id core has dropped can no longer be drawn and its
+/// texture is unreachable VRAM. Once a frame is soon enough — a texture outlives
+/// its bitmap by at most one frame — and a hash lookup per cached image against
+/// a frame that is already uploading and blitting them does not show up.
+pub(crate) fn evict_images(cache: &mut HashMap<ImageId, Option<Texture<'static>>>, editor: &Editor) {
+    cache.retain(|id, _| editor.has_image(*id));
+}
+
+/// Apply [`STEM_GAMMA`] to a glyph's coverage.
+///
+/// Done once per glyph, on the way into the cache, so this costs nothing per
+/// frame. Fully opaque and fully transparent pixels are already correct and are
+/// left alone; it is the partial coverage along a stem's edge that is too light.
+fn darken_stems(surface: &mut Surface) {
+    // A 256-entry table beats a `powf` per pixel, and a glyph is thousands of
+    // pixels.
+    static CURVE: OnceLock<[u8; 256]> = OnceLock::new();
+    let curve = CURVE.get_or_init(|| {
+        let mut table = [0u8; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let linear = i as f32 / 255.0;
+            *slot = (linear.powf(1.0 / STEM_GAMMA) * 255.0).round() as u8;
+        }
+        table
+    });
+    let _ = surface.with_lock_mut(|pixels: &mut [u8]| {
+        // ARGB8888 is little-endian in memory, so the alpha byte is the last of
+        // each four.
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = curve[pixel[3] as usize];
+        }
+    });
+}

@@ -659,7 +659,8 @@ pub struct Span {
 /// `FaceStyle` and not `Style`, which is the name it wants: `zemacs_gui::Style`
 /// already exists and the renderer already imports it, and a third same-named
 /// type in one namespace is how a blit ends up in the wrong coordinate space —
-/// the comment on `Rect` over in `crates/render` tells that story at length.
+/// the comment on `Rect` over in `crates/render/src/lib.rs` tells that story at
+/// length.
 ///
 /// Both bits false is the default and is the whole of backward compatibility: a
 /// theme that never mentions weight gets exactly the faces it got before this

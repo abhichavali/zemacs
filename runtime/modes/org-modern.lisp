@@ -55,7 +55,8 @@
 ;;; obvious constraint and was not obeyed: this file was written against Emacs's
 ;;; org-modern, whose glyphs come from whatever font your Emacs falls back
 ;;; through, and this editor falls back through nothing at all. `FONT_CANDIDATES'
-;;; in `crates/render' picks the first monospace face that exists and draws every
+;;; in `crates/render/src/font.rs' picks the first monospace face that exists
+;;; and draws every
 ;;; character out of it; SFNSMono is first on every modern macOS, and SFNSMono has
 ;;; no `◉', no `✸', no `✿', no `❀', no `✜' and no `☐'. Six of the eleven glyphs
 ;;; below drew *nothing* — a blank where the bullet should be, on every heading

@@ -309,7 +309,7 @@ a second bug.
 
 ** Visual lines reach core through one integer
 
-=crates/render/src/lib.rs=, =Renderer::render=. Where a line wraps depends on the
+=crates/render/src/frame.rs=, =Renderer::render=. Where a line wraps depends on the
 font, the pane and the gutter, none of which core can see — so the renderer parks
 =wrap_cols= on each =Window= and on the =Editor= every frame, exactly as it does
 =viewport_lines=, and core does the row arithmetic itself over
@@ -622,7 +622,7 @@ That is now a line of Lisp rather than a hole in the boundary.
 
 ** Folding does not follow the scroll position exactly
 
-=crates/render/src/lib.rs=, =visible_lines=. A folded line counts as a *line* and
+=crates/render/src/lines.rs=, =visible_lines=. A folded line counts as a *line* and
 costs no *row*, which is what lets =scroll= step over a fold — but the pane's row
 budget is checked before each line is charged, so a run of folds at the very
 bottom of the count is not reached. =viewport_lines= then under-reports slightly,
@@ -666,7 +666,8 @@ off them.
 
 ** Inline images
 
-=crates/render/src/lib.rs=. An image substitutes =ceil(width / cell_w)= blank cells
+=crates/render/src/lines.rs= (=image_cells=) and =draw.rs= (=Renderer::draw_image=).
+An image substitutes =ceil(width / cell_w)= blank cells
 and is blitted over them; nothing to its right moves. So a wide inline image
 overhangs by at most a rounding cell, and a =display= string longer than what it
 replaced pushes nothing — it paints over it.
@@ -752,7 +753,7 @@ variant cannot express at all.
 
 ** A type size scales the line, not the run
 
-=crates/render/src/lib.rs=, =line_box=. This is what closed "emphasis is
+=crates/render/src/lines.rs=, =line_box=. This is what closed "emphasis is
 colour-only": an overlay carries =weight=, =slant= and =scale=, the renderer opens a
 face per size and style, and =org-modern= sets all three. Weight and slant are per
 *cell*; the size is not.
@@ -776,7 +777,7 @@ derives.
 
 ** Two render colours are not settable
 
-=crates/render/src/lib.rs=: the modeline highlight and shadow shades, and the
+=crates/render/src/mode_line.rs=: the modeline highlight and shadow shades, and the
 window divider seam, are hardcoded. A theme that wants a coloured seam has no
 reader or writer for it.
 

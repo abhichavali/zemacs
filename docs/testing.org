@@ -34,7 +34,7 @@ run on a machine without the tool proves nothing about that feature.
 
 | Place                                        | What it pins                                                              |
 |----------------------------------------------+---------------------------------------------------------------------------|
-| =#[cfg(test)] mod tests= inside =crates/*/src= | Unit tests. =crates/core/src/evil/tests/= holds most of the vim grammar's, one file per topic; =crates/gui/src/layout.rs= measures text with a fake =len() * 8= font so layout runs with no window. |
+| =#[cfg(test)] mod tests= inside =crates/*/src= | Unit tests. =crates/core/src/evil/tests/= holds most of the vim grammar's and =crates/render/src/tests/= the renderer's, one file per topic; =crates/gui/src/layout.rs= measures text with a fake =len() * 8= font so layout runs with no window. |
 | =crates/lisp/tests/*.rs=                     | About fifty files, each booting a real ECL image against a real =Editor= and driving it through Lisp — one feature or runtime module per file. |
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and the SDK, against a fake API. |

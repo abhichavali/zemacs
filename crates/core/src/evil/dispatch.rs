@@ -1,0 +1,394 @@
+//! The way in: `handle_key`, the bookkeeping that turns a run of keys into
+//! the change `.` repeats, `run_keys` (the one place a replay applies as it
+//! goes), the switch on mode, keymap lookup, and the two layers that answer
+//! before the grammar — a terminal and the dashboard.
+
+use super::*;
+
+impl Editor {
+    /// Translate one key into zero or more commands.
+    ///
+    /// A wrapper around [`Editor::dispatch_key`] for one reason: the which-key
+    /// panel is a picture of a *half-typed sequence*, so it has to be retired
+    /// when the sequence is, and the sequence can end at a dozen places inside
+    /// the dispatch. Asking afterwards — "is anything still pending?" — is one
+    /// site instead of a dozen, and it is the right question at every one of
+    /// them: a binding that fired, an `Esc`, a key that was not a prefix after
+    /// all, all leave `pending.keys` empty.
+    ///
+    /// Only ever *emptied* here. A key that lengthens a sequence leaves the old
+    /// rows up until the image sends the new ones, which is what stops the panel
+    /// blinking once per keystroke on the Lisp round trip.
+    pub fn handle_key(&mut self, key: Key) -> Vec<EditorCommand> {
+        // A keystroke always redraws. Most of what it does never reaches
+        // `apply` — the prompt's text, the pending sequence, the visual
+        // selection, a mode change — so the draw loop learns about it here or
+        // not at all. See [`Editor::generation`].
+        self.touch();
+        // corfu, and *before* the dispatch rather than after it, which is the
+        // opposite of which-key below and is explained on `retire_completion`:
+        // what makes a completion popup stale is the mode and the cursor, and
+        // this key's effect on those is still sitting in a command list.
+        self.retire_completion();
+        // A menu opened by the pointer is dismissed by the keyboard, which is
+        // what every menu on every platform does. Unconditional and not a key
+        // test: there is no keystroke that means "keep the menu up", since the
+        // menu is not on the keyboard's path at all.
+        self.context_menu = None;
+        // ...and so is a box the pointer opened. Here rather than in a hook for
+        // `retire_completion`'s reason turned inside out: a completion popup is
+        // retired by a *predicate* because whether it is still true is a question
+        // about the cursor, and this one has no such question to ask — nothing
+        // about the editor can tell you the pointer is still on the mark. So the
+        // rule is the blunt one every platform uses, and it has to fire *before*
+        // the dispatch: a key that scrolls moves the text out from under a
+        // pointer that has not moved, and a box left up would then be describing
+        // whatever line slid under it.
+        self.tooltip = None;
+        // The image's notice is the opposite case: it is up because something
+        // is *talking to you*, so ordinary typing must not take it away — only
+        // Esc, which then goes on to do what Esc does. Not consumed, because a
+        // box that cost an Esc to dismiss would cost one more to leave Insert.
+        if key == Key::Esc {
+            self.notice = None;
+        }
+        let cmds = self.dispatch_key(key);
+        self.note_change(key, &cmds);
+        if self.pending.keys.is_empty() {
+            self.which_key.clear();
+        }
+        cmds
+    }
+
+    /// Note `key` against `.`, and decide whether the change it belongs to has
+    /// finished.
+    ///
+    /// Called before the key is interpreted, because whether a change is *under
+    /// way* is answered by the mode we are in now and whether one has *ended*
+    /// by the mode we are in after — so the recording brackets the dispatch
+    /// rather than sitting inside it.
+    ///
+    /// What counts as a change is decided by what the key produced: a batch
+    /// that mutates the document starts one, and it runs until the grammar is
+    /// back in Normal mode with nothing pending. That is what folds an insert
+    /// session into the change that opened it, so `.` after `cwfoo<esc>` types
+    /// `foo` over the next word instead of only re-entering Insert.
+    fn note_change(&mut self, key: Key, cmds: &[EditorCommand]) {
+        if self.vim.repeating || std::mem::take(&mut self.vim.just_repeated) {
+            return;
+        }
+        // `u` and `C-r` are not changes to repeat: `.` after an undo means the
+        // edit you undid, which is what every vim user expects and is why this
+        // is not simply "the last thing that touched the buffer".
+        if matches!(
+            cmds.first(),
+            Some(EditorCommand::Undo | EditorCommand::Redo)
+        ) {
+            self.vim.candidate.clear();
+            self.vim.dirty = false;
+            return;
+        }
+        // Every key joins the candidate, because whether it turns out to be
+        // part of a change is not knowable when it arrives: the `d` of `dw`
+        // mutates nothing and produces no commands at all. Recording only from
+        // the first mutation is what made `.` repeat the *motion*.
+        self.vim.candidate.push(key);
+        if cmds.iter().any(EditorCommand::mutates_document) {
+            self.vim.dirty = true;
+        }
+        // The mode this batch *lands* in, which is not `self.mode`: the commands
+        // have not been applied yet, so the `SetMode(Insert)` that `ciw` just
+        // produced is still in the list rather than in the editor. Reading the
+        // live mode here ended the change the instant it began — and, for the
+        // Esc that closes one, never ended it at all.
+        let after = cmds
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                EditorCommand::SetMode(m) => Some(*m),
+                _ => None,
+            })
+            .unwrap_or(self.mode);
+        // At rest: Normal mode with the grammar holding nothing. That is what
+        // folds an insert session into the change that opened it — `cwfoo<esc>`
+        // stays incomplete until the Esc, so `.` types `foo` over the next word
+        // rather than merely re-entering Insert.
+        let resting = after == Mode::Normal
+            && self.pending.op.is_none()
+            && self.pending.object.is_none()
+            && self.pending.find.is_none()
+            && self.pending.literal.is_none()
+            && self.pending.count.is_none()
+            && !self.pending.replace
+            && self.pending.keys.is_empty();
+        if resting {
+            if self.vim.dirty {
+                self.vim.change = std::mem::take(&mut self.vim.candidate);
+            }
+            self.vim.candidate.clear();
+            self.vim.dirty = false;
+        }
+    }
+
+    /// Feed `keys` back through [`Editor::handle_key`], `n` times over,
+    /// applying what each one produced before the next arrives.
+    ///
+    /// The one place in this file that mutates the document, and it is the
+    /// engine of *both* `.` and `@` — one function rather than the two copies
+    /// it was, because they are the same mechanism twice: a macro and a repeat
+    /// are recordings of **decisions**, so every key after the first has to see
+    /// what the one before it did. The second `dw` of a replay deletes the word
+    /// under the cursor *now*. Handing the whole batch back to the caller
+    /// instead would compute every offset against the text as it stood before
+    /// the replay started, and a two-line macro would delete the same word
+    /// twice.
+    ///
+    /// Still not a crack in "`apply` is the only writer": it is `apply` doing
+    /// the writing, with the replay driving the loop instead of the app.
+    /// Commands core cannot carry out itself travel back up as usual, so a
+    /// macro can still open a file or call Lisp.
+    pub(super) fn run_keys(&mut self, keys: &[Key], n: usize) -> Vec<EditorCommand> {
+        let mut out = Vec::new();
+        for _ in 0..n {
+            for key in keys.iter().copied() {
+                for cmd in self.handle_key(key) {
+                    if cmd.needs_app() {
+                        out.push(cmd);
+                    } else {
+                        self.apply(cmd);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `.` — the last change, again, `n` times.
+    pub(super) fn repeat_change(&mut self, n: usize) -> Vec<EditorCommand> {
+        let keys = self.vim.change.clone();
+        if keys.is_empty() {
+            return vec![EditorCommand::Message("no change to repeat".into())];
+        }
+        if self.vim.repeating {
+            return vec![];
+        }
+        // The `.` itself is still sitting in the pending key sequence — this is
+        // reached from inside `builtin`, which clears it only on the way out.
+        // Replaying on top of that made the first key of the change read as
+        // `. d` rather than `d`, and matched nothing at all.
+        self.pending.clear();
+        self.vim.repeating = true;
+        let out = self.run_keys(&keys, n);
+        self.vim.repeating = false;
+        self.vim.just_repeated = true;
+        out
+    }
+
+    fn dispatch_key(&mut self, key: Key) -> Vec<EditorCommand> {
+        // `q` ends a recording, and is the one key a macro must never contain —
+        // replaying it would start a recording over the top of itself. Checked
+        // before anything else looks at the key, and only where `q` could have
+        // *started* one: in a prompt or in Insert it is just a letter.
+        if key == Key::Char('q') && self.recording_here() {
+            return self.stop_recording();
+        }
+        // Record the keys, not the commands. A replay then re-runs the
+        // *decisions* — the second `dw` deletes whatever word the cursor is on
+        // now, which is the whole reason anyone records a macro.
+        //
+        // Nothing is recorded during a replay: `@a` typed while recording must
+        // go in as `@a` and not as its expansion, or the macro grows by its own
+        // length every time it runs.
+        if self.vim.depth == 0 {
+            if let Some((_, keys)) = self.vim.recording.as_mut() {
+                keys.push(key);
+            }
+        }
+
+        // Ace labels are up: this keystroke picks a window and nothing else.
+        if let Some(labels) = self.ace.take() {
+            let picked = match key {
+                Key::Char(c) => labels.iter().find(|(l, _)| *l == c).map(|(_, id)| *id),
+                _ => None,
+            };
+            return match picked {
+                Some(id) => vec![EditorCommand::FocusWindow(id)],
+                // Anything else cancels, rather than falling through and doing
+                // something surprising with a key you aimed at a label.
+                None => vec![EditorCommand::Message(String::new())],
+            };
+        }
+        // avy: the image has labels up and asked for this keystroke. `take`, so
+        // the grab is spent whatever the key turns out to be — a key that names
+        // no label is a *cancel*, and the image has to be told about it or it is
+        // left holding a screenful of overlays nothing will remove. Ace's rule
+        // ("anything else cancels") one layer up, where the labels live.
+        //
+        // Nothing is resolved here. The key is spelled the way `key-bindings`
+        // spells one and handed straight over; see `EditorCommand::GrabKey` for
+        // why core deliberately keeps no label table of its own.
+        if let Some(f) = self.grab_key.take() {
+            return vec![EditorCommand::CallLisp(format!(
+                "({f} {})",
+                crate::query::lisp_string(&key.token())
+            ))];
+        }
+        if self.prompt.is_some() {
+            return self.prompt_key(key);
+        }
+        if self.mode == Mode::Dashboard {
+            return self.dashboard_key(key);
+        }
+        if self.mode == Mode::Insert {
+            return self.insert_key(key);
+        }
+        if self.mode == Mode::Terminal {
+            return self.terminal_key(key);
+        }
+        self.normal_key(key)
+    }
+
+    // --- Terminal --------------------------------------------------------
+
+    /// In a terminal the shell owns the keyboard, so this is the one mode whose
+    /// keymap is consulted *instead of* the Evil grammar rather than before it:
+    /// `j` has to type a `j`, and `d` has to type a `d`.
+    ///
+    /// Three ways an editor binding still fires. The buffer's own modes are
+    /// asked first, which is the precedence `normal_key` already gives them:
+    /// `"terminal"` is every session there will ever be, `ai-mode` is *this*
+    /// one, and the narrower map wins. Then the Terminal keymap, so anything at
+    /// all can still be reclaimed by binding it in `"terminal"`. Failing both,
+    /// keys a terminal has no use for — the ones carrying Command, plus the two
+    /// modified Enters — fall through to the *Normal* keymap, which is what
+    /// keeps `M-x`, `C-M-j`, `M-o` and the window splits alive inside a shell.
+    ///
+    /// Ctrl is deliberately not in that last set. `C-c`, `C-a`, `C-d`, `C-r` and
+    /// `C-w` are the shell's, and a `C-c` that stopped here would mean never
+    /// being able to interrupt a running program.
+    ///
+    /// Exact bindings only, with none of `normal_key`'s `mode_prefix` dance. A
+    /// prefix *waits*, and waiting costs nothing in a file buffer but the whole
+    /// keystroke here: the first key of a `C-c C-e` would be held back from a
+    /// program running right now, and released — late, and after whatever the
+    /// second key turned out to be — or dropped. There is no ordering of that
+    /// which is safe, so a session binding is one chord, and the multi-key ones
+    /// live in the Normal buffer you step out to.
+    fn terminal_key(&mut self, key: Key) -> Vec<EditorCommand> {
+        let token = key.token();
+        if let Some(action) = self
+            .mode_binding(&token)
+            .or_else(|| self.keymap_lookup(&token))
+        {
+            return self.run_action(&action);
+        }
+        if key.is_editor_key() {
+            if let Some(action) = self.keymap.get(&(Mode::Normal, token)).cloned() {
+                return self.run_action(&action);
+            }
+        }
+        vec![EditorCommand::TermKey(key)]
+    }
+
+    /// A binding from the buffer's minor modes, then its major mode.
+    ///
+    /// Minor modes are checked first, and most recently enabled first, which is
+    /// the Emacs precedence: a minor mode is something you switched on *for*
+    /// this buffer, so it should be able to override the major mode's idea of a
+    /// key.
+    pub(super) fn mode_binding(&self, seq: &str) -> Option<String> {
+        self.buffer
+            .minor_modes
+            .iter()
+            .rev()
+            .chain(std::iter::once(&self.buffer.major_mode))
+            .find_map(|m| self.mode_keymap.get(&(m.clone(), seq.to_string())).cloned())
+    }
+
+    /// The keymaps a lookup tries, nearest first.
+    ///
+    /// One entry for an editing mode. Two for dired, magit and the dashboard,
+    /// which *layer over* Normal: their own binding wins, and anything they do
+    /// not claim falls through, so `M-x` and the leader key work in a listing
+    /// exactly as they do in a file.
+    pub(crate) fn keymaps(&self) -> impl Iterator<Item = Mode> {
+        std::iter::once(self.mode).chain(self.mode.layers_over_normal().then_some(Mode::Normal))
+    }
+
+    pub(super) fn keymap_lookup(&self, seq: &str) -> Option<String> {
+        self.keymaps()
+            .find_map(|m| self.keymap.get(&(m, seq.to_string())).cloned())
+    }
+
+    /// True when some binding in reach is still waiting on more keys — so a
+    /// leader sequence typed in dired waits for the rest of itself rather than
+    /// giving up after `SPC`.
+    pub(super) fn keymap_prefix(&self, seq: &str) -> bool {
+        let with_space = format!("{seq} ");
+        self.keymaps().any(|mode| {
+            self.keymap
+                .keys()
+                .any(|(m, k)| *m == mode && k.starts_with(&with_space))
+        })
+    }
+
+    /// True when some mode binding is still waiting on more keys.
+    pub(super) fn mode_prefix(&self, seq: &str) -> bool {
+        let with_space = format!("{seq} ");
+        self.mode_keymap.keys().any(|(m, k)| {
+            k.starts_with(&with_space)
+                && (*m == self.buffer.major_mode || self.buffer.minor_modes.contains(m))
+        })
+    }
+
+    // --- dashboard -------------------------------------------------------
+
+    fn dashboard_key(&mut self, key: Key) -> Vec<EditorCommand> {
+        // Single-key bindings work here too, so `(define-key "dashboard" ...)`
+        // means something. Item hotkeys below win only if nothing is bound.
+        if let Some(cmd) = self.keymap.get(&(Mode::Dashboard, key.token())) {
+            let action = cmd.clone();
+            return self.run_action(&action);
+        }
+        let n = self.dashboard.len();
+        match key {
+            Key::Char('j') | Key::Down | Key::Tab if n > 0 => {
+                self.dashboard.selected = (self.dashboard.selected + 1) % n;
+                vec![]
+            }
+            Key::Char('k') | Key::Up if n > 0 => {
+                self.dashboard.selected = (self.dashboard.selected + n - 1) % n;
+                vec![]
+            }
+            Key::Enter | Key::Char('l') => {
+                let action = self
+                    .dashboard
+                    .entries()
+                    .get(self.dashboard.selected)
+                    .map(|i| i.action.clone());
+                action.map(|a| self.run_action(&a)).unwrap_or_default()
+            }
+            // An item hotkey, but only when nothing is already part-typed:
+            // mid-sequence, `f` belongs to `SPC f f` and not to the dashboard's
+            // "Find file" item.
+            Key::Char(c)
+                if self.pending.keys.is_empty()
+                    && self.dashboard.entries().iter().any(|i| i.key == c) =>
+            {
+                let action = self
+                    .dashboard
+                    .entries()
+                    .iter()
+                    .find(|i| i.key == c)
+                    .map(|i| i.action.clone());
+                action.map(|a| self.run_action(&a)).unwrap_or_default()
+            }
+            Key::Esc => vec![EditorCommand::SetMode(Mode::Normal)],
+            // Everything the dashboard does not claim is an ordinary Normal
+            // key. Without this the startup screen was a dead end: no `M-x`, no
+            // `M-o`, no `M-RET` to split it, because a `Char` arm swallowed
+            // every letter and every other key answered with nothing.
+            key => self.normal_key(key),
+        }
+    }
+}

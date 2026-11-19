@@ -8,9 +8,9 @@
 ;;;;
 ;;;; which-key needs one fact Lisp cannot see for itself: that a *prefix* has
 ;;;; been pressed and the editor is waiting for the rest of the sequence. That
-;;;; is three lines in `normal_key' (crates/core/src/evil.rs), which hand the
-;;;; pending sequence over as `(which-key "SPC f")' and guard the call with
-;;;; `fboundp', so a config that never loads this file pays nothing at all.
+;;;; is three lines in `normal_key' (crates/core/src/evil/normal.rs), which
+;;;; hand the pending sequence over as `(which-key "SPC f")' and guard the call
+;;;; with `fboundp', so a config that never loads this file pays nothing at all.
 ;;;; Everything a user sees is below, in Lisp, where it can be bent.
 ;;;;
 ;;;; The M-x annotation is the same table read the other way round. Rather than
@@ -190,10 +190,11 @@ prompt draws one string per candidate and knows nothing about columns.")
 (defparameter *core-annotated-commands*
   '("quit" "new-frame" "delete-frame" "delete-window" "other-window"
     "split-window-right" "split-window-below")
-  "Names `BUILTIN_COMMANDS' (crates/core/src/evil.rs) already offers M-x and
-which this image also defines as functions. Core lists its own first and drops
-a duplicate by *exact* match — which an annotated spelling would slip straight
-past — so these stay bare and core goes on deduplicating them as it always did.")
+  "Names `BUILTIN_COMMANDS' (crates/core/src/evil/actions.rs) already offers
+M-x and which this image also defines as functions. Core lists its own first
+and drops a duplicate by *exact* match — which an annotated spelling would slip
+straight past — so these stay bare and core goes on deduplicating them as it
+always did.")
 
 (defun %first-line (s)
   "S up to its first newline. A docstring is a paragraph; a candidate is a row."

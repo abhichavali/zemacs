@@ -2280,7 +2280,7 @@ the stack runs out. =DEFVAR= (not =DEFPARAMETER=) is the usual guard, since a
 reload must not re-capture.
 
 *A built-in verb cannot be advised.* Core resolves the names in
-=BUILTIN_COMMANDS= (=crates/core/src/evil.rs=) before it ever asks the image, so
+=BUILTIN_COMMANDS= (=crates/core/src/evil/actions.rs=) before it ever asks the image, so
 redefining a Lisp =quit=, =find-file= or =delete-window= changes nothing that a key
 binding, a dashboard item or =M-x= does. Names that are *not* in that list —
 =save-file= among them — fall through to the image and are advisable.

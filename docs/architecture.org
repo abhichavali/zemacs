@@ -27,7 +27,7 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 | Package          | Entry                        | Owns                                                                  | Depends on (ours)                                   |
 |------------------+------------------------------+-----------------------------------------------------------------------+-----------------------------------------------------|
 | =zemacs-app=     | =crates/app/src/main.rs=     | The =zemacs= binary: SDL3 loop, windows, =App::dispatch=, file IO, auto-save, revert, =--control= (=control.rs=), dired/magit/terminal/project glue (=dired.rs=, =magit.rs=, =term.rs=, =project.rs=) | everything below                                    |
-| =zemacs-core=    | =crates/core/src/lib.rs=     | The pure model: =Buffer= (ropey), =Editor=, =EditorCommand=, =Editor::apply=; =evil.rs= (keys → commands, =run_action=); =query.rs= (readers); frames, markers, overlays, minibuffer, modeline | =zemacs-gui=                                        |
+| =zemacs-core=    | =crates/core/src/lib.rs=     | The pure model: =Buffer= (ropey), =Editor=, =EditorCommand=, =Editor::apply=; =evil/= (keys → commands; =run_action= in =evil/actions.rs=); =query.rs= (readers); frames, markers, overlays, minibuffer, modeline | =zemacs-gui=                                        |
 | =zemacs-render=  | =crates/render/src/lib.rs=   | Drawing a frame: glyph cache, panes, gutter, modeline, overlays, scenes, terminal grids, =save_png= | =zemacs-core=, =zemacs-term=, =zemacs-gui=          |
 | =zemacs-lisp=    | =crates/lisp/src/lib.rs=, =shim.c= | The ECL image: boot, the Lisp thread, every primitive's Rust half, =command_for=, =ask_here=; =scene.rs= reads a printed scene | core, rpc, latex, syntax, figure, gui, project, git, tramp |
 | =zemacs-syntax=  | =crates/syntax/src/lib.rs=   | tree-sitter highlighting on a worker thread; =org.rs= scans org by hand; =*.scm= queries | =zemacs-core=                                       |
@@ -95,7 +95,7 @@ from anywhere else must touch too, or the change sits undrawn.
    turns it into a =zemacs_core::Key= and it is queued in =batch.keys=. ⌘ is Meta;
    Option is not (it composes text).
 2. *Translation.* The main loop calls =editor.handle_key(key)=
-   (=crates/core/src/evil.rs=). This is the modal state machine: it consults an
+   (=crates/core/src/evil/dispatch.rs=). This is the modal state machine: it consults an
    open prompt, pending key sequences, the key bindings Lisp installed with
    =define-key= — the buffer's minor modes (most recently enabled first), then
    its major mode (=mode_binding=; consulted from =normal_key=, not

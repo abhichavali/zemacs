@@ -1341,9 +1341,9 @@ carries a message. =dired='s =mkdir= / =create-file= are reachable from Lisp tod
 across two homes for ~35 lines. Both are worth doing when something else forces
 the primitive; neither is worth doing for its own sake.
 ** TODO Wave 3 — the command loop and the evil grammar
-=evil.rs= is ~2400 lines of policy running once per keystroke, so it is
-affordable in Lisp and would make modal editing user-redefinable. It is also
-the most-tested code here, so it moves last.
+=crates/core/src/evil/= is ~5,000 lines (tests aside) of policy running once
+per keystroke, so it is affordable in Lisp and would make modal editing
+user-redefinable. It is also the most-tested code here, so it moves last.
 
 * UNVERIFIED
 ** TODO Do the macOS traffic-light buttons work from the bundle?

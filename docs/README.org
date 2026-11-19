@@ -84,7 +84,7 @@ bound to =ZEMACS=, so you never have to qualify a name.
 | =crates/lisp/src/shim.c=       | The C bridge, and the Lisp library installed at boot.                |
 | =crates/lisp/src/lib.rs=       | The Rust side of every primitive; the module docs are the contract.  |
 | =crates/core/src/query.rs=     | The readers. Adding one is one arm of one =match=.                     |
-| =crates/core/src/evil.rs=      | The built-in verbs a key binding can name, in =run_action=.            |
+| =crates/core/src/evil/actions.rs= | The built-in verbs a key binding can name, in =run_action=.         |
 | =runtime/init.lisp=            | The *default* config, seeded into =~/.zemacs.d/= on first run.         |
 | =runtime/library.lisp=         | The machinery a config calls. Ships with the editor, upgraded with it. |
 | =runtime/modes/=               | Major and minor mode machinery, written in Lisp on top of one hook.  |

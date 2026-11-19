@@ -788,7 +788,7 @@ modes at all, so =(define-key "ai-mode" "C-M-r" ...)= was *silently inert*
 inside a session. The upgrade written here was "the same major/minor lookup
 =normal_key= already does, moved into =terminal_key=".
 
-That is what landed. =crates/core/src/evil.rs=, =terminal_key= asks
+That is what landed. =crates/core/src/evil/dispatch.rs=, =terminal_key= asks
 =mode_binding= before =keymap_lookup=, so the buffer's minor modes and then its
 major mode win over the ="terminal"= state — the narrower map first, which is
 the precedence =normal_key= already gives them.
@@ -979,7 +979,7 @@ that show up as behaviour rather than as API.
 | ● | =runtime/rpc.lisp=             | =false=, =null=, =[]= and ={}= all decode to =NIL=; object-versus-array is inferred on encode; =json-string= encodes non-ASCII a second time. |
 | ● | =runtime/lsp.lisp=             | The buffer is still *read* whole per keystroke — the delta hook names no buffer; a completion's `textEdit` contributes its *start* and not its end, which is stale by whatever you typed while the reply was in flight; the diagnostics listing is a plain file that does not re-read. |
 | ● | =runtime/modes/modes.lisp=     | The settings baseline starts at the factory default.                 |
-|   | =core/evil.rs=                 | No sticky desired column through a short line for some motions; with an operator pending =j=/=k= are buffer lines, not visual ones. |
+|   | =core/evil/motion.rs=          | No sticky desired column through a short line for some motions; with an operator pending =j=/=k= are buffer lines, not visual ones. |
 |   | =core/lib.rs= (=line_cells=)     | A =display= substitution is laid out by both sides now; an *image*'s *cells* are not, because they are pixels over a cell width core has not got. Its *rows* are — in the renderer, where all four counts of them live. |
 |   | =app/main.rs= (=MouseWheel=)     | Frame focus is a bare assignment in *this one arm*, so scrolling an unfocused pane moves the live buffer without adopting the window. Every other path — =FocusGained=, both mouse buttons — goes through =EditorCommand::FocusFrame=. |
 |   | =app/main.rs=, =syntax/lib.rs=   | Four documents keep a tree and the fifth costs a full parse; one pending parse per open buffer, newest parsed first, so parked buffers can be starved by continuous typing. A file whose top level is *one* item re-queries whole, and an error left elsewhere in the file costs a full query. |
@@ -1004,7 +1004,7 @@ that show up as behaviour rather than as API.
 | A reader whose answer needs a crate *downstream* of core | =ask_here= in =crates/lisp/src/lib.rs= + =QUERIES_FORM=. =latex-fragments= and =fold-ranges= are both there: =zemacs-syntax= depends on core, so =query.rs= can never call it. |
 | A command verb              | =command_for= in =crates/lisp/src/lib.rs= + a =DEFUN= in =shim.c= or a runtime file (=scene-scroll= in =runtime/gui.lisp=); a new =EditorCommand= needs its arm in =Editor::apply= too. |
 | A primitive with an odd shape | =shim.c= (=f_*= + =defprim= + =PACKAGE_FORM=) and =lib.rs= (=rs_*=). |
-| A built-in verb             | =run_action= and =BUILTIN_COMMANDS= in =crates/core/src/evil.rs=. |
+| A built-in verb             | =run_action= and =BUILTIN_COMMANDS= in =crates/core/src/evil/actions.rs=. |
 | A new =EditorCommand=         | =crates/core/src/lib.rs= — and then =needs_app= if the app has to carry it out. |
 | A question to ask the user  | Nothing. =read-string= / =completing-read= in your config, and the rest of the command inside the callback. |
 | *One keystroke*, against the document rather than a prompt | Nothing. =(grab-key 'your-function)=, and the next key arrives as =(your-function "a")= spelled the way =key-bindings= spells one — including the keys that are not yours, which is what makes cancelling total. =runtime/modes/avy.lisp= is the worked example. |

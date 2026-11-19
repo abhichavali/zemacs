@@ -381,7 +381,7 @@ Three rules, two of them learned the hard way in =runtime/modes/modes.lisp=:
    the image.
 
 To find out which side a name is on: if it is in =BUILTIN_COMMANDS= in
-=crates/core/src/evil.rs=, it is the editor's; otherwise a key bound to it calls
+=crates/core/src/evil/actions.rs=, it is the editor's; otherwise a key bound to it calls
 your function.
 
 * Reading another buffer

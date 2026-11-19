@@ -389,9 +389,10 @@ fn string(s: &str) -> String {
     out
 }
 
-/// lisp-api: the same escaping, for a caller outside this module. `evil.rs` has
-/// to spell a prompt's answer as source before handing it to the image, and
-/// there is no second right way to write a Lisp string literal.
+/// lisp-api: the same escaping, for a caller outside this module.
+/// `evil/prompt.rs` has to spell a prompt's answer as source before handing it
+/// to the image, and there is no second right way to write a Lisp string
+/// literal.
 ///
 /// `pub` rather than crate-private since the readers that cannot live here moved
 /// out: an `ask_here` arm in `crates/lisp` answers in the same envelope, so it

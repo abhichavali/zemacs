@@ -2036,7 +2036,7 @@ impl Buffer {
     /// Why this buffer refuses an edit, if it does.
     ///
     /// The one predicate, asked by [`Editor::apply`], by the `i` guard in
-    /// `evil.rs` and by `(buffer-read-only-p)` — the same reason
+    /// `evil/normal.rs` and by `(buffer-read-only-p)` — the same reason
     /// [`overlay::fold_hiding`] is one predicate. A buffer the renderer draws
     /// as read-only and a buffer the keyboard treats as read-only must be the
     /// same buffer, or the modeline lies.

@@ -17,7 +17,7 @@ below. It is kept true by the rule in
 | Path | Package | Entry | Responsibility |
 |---|---|---|---|
 | `crates/app` | `zemacs-app` (bin `zemacs`) | `src/main.rs` | SDL3 loop; owns the `Editor`; `App::dispatch` performs app-only effects (files, git, dired, terminals, projects); `--control` (`src/control.rs`) |
-| `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand`, `Editor::apply`; vim grammar in `src/evil.rs`; Lisp readers in `src/query.rs` |
+| `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand`, `Editor::apply`; vim grammar in `src/evil/` (map of its files in `mod.rs`); Lisp readers in `src/query.rs` |
 | `crates/render` | `zemacs-render` | `src/lib.rs` | Draws a frame with SDL3 + SDL3_ttf: glyphs, panes, modeline, overlays, scenes, PNG screenshots |
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
@@ -56,7 +56,7 @@ Crate graph, threads and the path of one keystroke: `docs/architecture.org`.
 **The standing rule: features are Lisp (`runtime/*.lisp`) on top of fast
 primitives in Rust.** Rust owns the hot path, transport, process lifetimes and
 data structures; policy and user-facing commands are Lisp. The exceptions stay
-in Rust for latency: the modal state machine (`crates/core/src/evil.rs`) and
+in Rust for latency: the modal state machine (`crates/core/src/evil/`) and
 anything that runs per keystroke. Before writing Rust, walk the ladder in
 `docs/boundary.org` ("How to decide where a new thing goes") and stop at the
 first rung that works:
@@ -93,8 +93,9 @@ are generated from the row; its rows in the Appearance tables of
 per-buffer half (`set-text-width`) stays a verb of its own.
 
 A built-in verb (a name a key can be bound to, resolved in Rust) is an arm in
-`Editor::run_action` plus an entry in `BUILTIN_COMMANDS` (`evil.rs`). The full
-table is "Where to add things" at the end of `docs/boundary.org`.
+`Editor::run_action` plus an entry in `BUILTIN_COMMANDS` (both in
+`crates/core/src/evil/actions.rs`). The full table is "Where to add things" at
+the end of `docs/boundary.org`.
 
 Worked example: `git show 1462e4d --stat` (the PDF reader) — 359 lines of
 `runtime/modes/pdf.lisp`, three small readers (`window-pixel-size`,

@@ -40,7 +40,7 @@ send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"textDocumentSync":'"$2"
 cat >> "$1"
 "#;
 
-/// The drain in `crates/app/src/main.rs`, transcribed — see `tests/rpc.rs`.
+/// The drain in `crates/app/src/readers.rs`, transcribed — see `tests/rpc.rs`.
 fn pump(lisp: &zemacs_lisp::Lisp) {
     while let Some((conn, event)) = zemacs_rpc::poll() {
         let (kind, form) = match event {

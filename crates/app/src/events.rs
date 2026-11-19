@@ -1,0 +1,925 @@
+//! One SDL event, routed: [`App::route_event`] and what it leans on — the
+//! mouse state machine and divider drags, pointer shapes, the gutter's hover
+//! box, which frame a window belongs to and closing one, a wheel notch over a
+//! scene, and the terminal cell a pixel lands on.
+
+use super::*;
+
+// --- mouse ---------------------------------------------------------------
+
+/// A divider being dragged, and the frame it belongs to.
+struct Drag {
+    frame: usize,
+    divider: Divider,
+}
+
+/// The mouse state machine. A struct rather than a couple of locals in the
+/// event loop so the transitions can be tested without opening a window.
+#[derive(Default)]
+pub(crate) struct Mouse {
+    drag: Option<Drag>,
+    /// The press landed in a terminal and the child did not take it, so this
+    /// gesture is dragging out a text selection rather than being reported to
+    /// whatever is running. Latched at the press: a drag has to keep meaning
+    /// what it meant when it started, even if the child turns mouse reporting
+    /// on halfway through it.
+    selecting: bool,
+}
+
+impl Mouse {
+    /// The frame whose divider is being dragged, if any.
+    pub(crate) fn dragging(&self) -> Option<usize> {
+        self.drag.as_ref().map(|d| d.frame)
+    }
+
+    /// Left button down in frame `index`. Grabs a divider if the press landed
+    /// on one, otherwise reports the pane that was clicked so the caller can
+    /// focus it. Dividers are tested first because their grab area deliberately
+    /// overlaps both neighbouring panes.
+    pub(crate) fn press(&mut self, frame: &Frame, index: usize, area: Rect, x: i32, y: i32) -> Option<WindowId> {
+        match frame.divider_at(area, x, y) {
+            Some(divider) => {
+                self.drag = Some(Drag {
+                    frame: index,
+                    divider,
+                });
+                None
+            }
+            None => frame.window_at(area, x, y),
+        }
+    }
+
+    /// Motion only means something while a divider is held; with no button down
+    /// there is nothing to move.
+    ///
+    /// The coordinates are deliberately *not* range-checked. A drag has to
+    /// survive the pointer leaving the pane and even the window — SDL captures
+    /// the mouse for the duration of a press, so the numbers keep arriving in
+    /// the right window's space — and clamping is `drag_divider`'s job.
+    pub(crate) fn motion(&self, frames: &mut [Frame], x: i32, y: i32) {
+        let Some(drag) = &self.drag else { return };
+        if let Some(frame) = frames.get_mut(drag.frame) {
+            frame.drag_divider(&drag.divider, x, y);
+        }
+    }
+
+    /// Every gesture ends here, including the ones that ended somewhere the
+    /// press did not start — a drag out of a terminal and into another pane
+    /// would otherwise leave `selecting` latched for the next press.
+    pub(crate) fn release(&mut self) -> bool {
+        self.drag = None;
+        std::mem::take(&mut self.selecting)
+    }
+}
+
+/// Pointer shapes. Swapping in a resize arrow over a divider is the only hint
+/// that it can be dragged at all.
+pub(crate) struct Cursors {
+    arrow: Cursor,
+    we: Cursor,
+    ns: Cursor,
+    shown: Option<Split>,
+}
+
+impl Cursors {
+    /// `None` when the platform has no system cursors — the dummy video driver
+    /// used for headless runs is one. Pointer feedback is a nicety, and losing
+    /// it must not be able to stop the editor from starting.
+    pub(crate) fn new() -> Option<Self> {
+        Some(Self {
+            arrow: Cursor::from_system(SystemCursor::Arrow).ok()?,
+            we: Cursor::from_system(SystemCursor::SizeWE).ok()?,
+            ns: Cursor::from_system(SystemCursor::SizeNS).ok()?,
+            shown: None,
+        })
+    }
+
+    /// `over` is the divider under the pointer, if any. Guarded on the current
+    /// shape because this runs on every motion event.
+    fn hover(&mut self, over: Option<Split>) {
+        if self.shown == over {
+            return;
+        }
+        self.shown = over;
+        match over {
+            Some(Split::Columns) => self.we.set(),
+            Some(Split::Rows) => self.ns.set(),
+            None => self.arrow.set(),
+        }
+    }
+}
+
+// --- frames and their windows --------------------------------------------
+
+/// Which frame an SDL event belongs to, given every renderer's window id in
+/// frame order. `None` for a window that has already been closed but still has
+/// events queued behind it.
+/// SDL's monotonic clock in nanoseconds — the unit `Event::timestamp` is in.
+///
+/// `sdl3::timer::ticks()` answers milliseconds, so it is deliberately not used
+/// anywhere in this crate: one clock, one unit, no arithmetic between the two.
+pub(crate) fn now_ns() -> u64 {
+    unsafe { sdl3::sys::timer::SDL_GetTicksNS() }
+}
+
+pub(crate) fn frame_for_window(mut windows: impl Iterator<Item = u32>, window_id: u32) -> Option<usize> {
+    windows.position(|id| id == window_id)
+}
+
+/// Close frame `index` and the window showing it.
+///
+/// Core only ever removes the *focused* frame, so focus is pointed at the
+/// doomed one for the call and put back afterwards — closing someone else's
+/// window must not steal the keyboard. Removing from `editor.frames` shifts
+/// every later frame down, which is what [`focus_after_close`] is for, and the
+/// renderer at the same index has to go in the same step or every frame after
+/// the hole would be drawn into the wrong window.
+///
+/// Generic over the renderer purely so the bookkeeping is testable without SDL.
+pub(crate) fn close_frame<R>(editor: &mut Editor, renderers: &mut Vec<R>, index: usize) {
+    if index >= editor.frames.len() {
+        return;
+    }
+    let focus = editor.focus_frame;
+    let before = editor.frames.len();
+    editor.focus_frame = index;
+    editor.apply(EditorCommand::CloseFrame);
+    if editor.frames.len() == before {
+        // The last frame: core turned this into a quit and kept the frame, so
+        // its window stays up until the loop notices `should_quit`.
+        editor.focus_frame = focus;
+        return;
+    }
+    renderers.remove(index);
+    editor.focus_frame = focus_after_close(focus, index, before);
+}
+
+/// Where focus lands once the frame at `closed` is removed from `before`
+/// frames: still on the frame the user was using, shifted down by one if it sat
+/// after the hole, and clamped when the focused frame is the one that went.
+pub(crate) fn focus_after_close(focus: usize, closed: usize, before: usize) -> usize {
+    let last = before.saturating_sub(2); // highest index that survives
+    if focus > closed { focus - 1 } else { focus }.min(last)
+}
+
+impl App {
+    /// Which frame an SDL event belongs to. `None` for a window that has already
+    /// been closed but still has events queued behind it.
+    fn frame_for(&self, window_id: u32) -> Option<usize> {
+        frame_for_window(self.renderers.iter().map(Renderer::window_id), window_id)
+    }
+
+    /// The same, for an event that also carries a position: the frame, and where
+    /// in it *in pixels*. One call rather than two because every mouse arm below
+    /// wanted exactly this pair and none of them wanted one without the other —
+    /// SDL reports points, and everything past here counts pixels.
+    fn pointer(&self, window_id: u32, x: i32, y: i32) -> Option<(usize, i32, i32)> {
+        let i = self.frame_for(window_id)?;
+        let (x, y) = self.renderers[i].to_pixels(x, y);
+        Some((i, x, y))
+    }
+
+    /// What the pointer at `(x, y)` in frame `i` is resting on, into
+    /// [`Editor::tooltip`] — a diagnostic's message when it is a mark in the
+    /// gutter, and nothing at all anywhere else.
+    ///
+    /// **This runs once per pixel of pointer movement**, which is the whole
+    /// shape of it. Resolving a pixel to a buffer line means walking the visible
+    /// lines through folds, wraps and image rows — [`Renderer::click_target`],
+    /// the drag path's own arithmetic — and doing that per pixel would allocate
+    /// a cell vector per line per pixel. So the work is behind
+    /// [`Renderer::gutter_row`], which answers in a pane lookup, one compare and
+    /// one division, and the expensive half runs **once per row crossed**: a
+    /// gutter mark is a row tall, so an answer cannot change inside one.
+    ///
+    /// `hovered` remembers what that cheap question last answered *and whether a
+    /// box was up when it did*, and the second half is not decoration. Anything
+    /// else may take the box down — a keystroke does, in `handle_key` — and
+    /// without noticing that, the pointer sitting inside one row after a
+    /// keystroke would be stuck: the cheap answer matches, the work is skipped,
+    /// and the box only returns when you cross into the next row.
+    pub(crate) fn hover(&mut self, editor: &mut Editor, i: usize, x: i32, y: i32) {
+        let hit = self.renderers[i].gutter_row(editor, i, x, y);
+        let seen = (hit.map(|(w, row)| (i, w, row)), editor.tooltip.is_some());
+        if seen == self.hovered {
+            return;
+        }
+        // Through `click_target` rather than a second walk of its own: it is the
+        // draw loop's twin, it already lands on column zero of the row for a
+        // pointer in the gutter, and a hover box that disagreed with a click
+        // about which line you are on would be worse than no box.
+        let text = hit
+            .and_then(|_| self.renderers[i].click_target(editor, i, x, y))
+            .and_then(|(_, at)| editor.help_echo_at(at))
+            .map(str::to_owned);
+        // The pointer's position when the box *appeared*, not wherever it is
+        // now: re-anchoring it per pixel would make it jitter under the hand
+        // that is holding still to read it.
+        editor.tooltip = text.map(|text| zemacs_core::Tooltip { frame: i, x, y, text });
+        self.hovered = (hit.map(|(w, row)| (i, w, row)), editor.tooltip.is_some());
+    }
+
+    /// Tell the child what the left button did, at cell `(col, row)`. Answers
+    /// whether the program running in it wanted the report.
+    ///
+    /// Left only, and one function for all three of press, release and drag,
+    /// because the three differ in exactly one field and getting *fewer* than
+    /// three of them right is the bug: a program that only ever hears the press
+    /// has a button held down forever. The right button never arrives here at
+    /// all — it is the context menu's, in every mode.
+    fn term_mouse(
+        &self,
+        editor: &Editor,
+        kind: zemacs_term::MouseKind,
+        col: usize,
+        row: usize,
+    ) -> bool {
+        self.term.mouse(editor, zemacs_term::Mouse {
+            button: zemacs_term::Button::Left,
+            kind,
+            col,
+            row,
+        })
+    }
+
+    /// One SDL event, routed. `Break` is the window server saying quit — the one
+    /// answer that ends the loop rather than the iteration.
+    ///
+    /// Everything that has to survive the *rest* of the batch goes into `batch`
+    /// rather than being acted on here; see [`Batch`] for why each of the three
+    /// does.
+    pub(crate) fn route_event(
+        &mut self,
+        editor: &mut Editor,
+        event: Event,
+        batch: &mut Batch,
+    ) -> ControlFlow<()> {
+        // Every event, before the match decides which one it was. Most arms end
+        // in a command and would say so anyway; the ones that do not are the
+        // ones that matter here — a resize writes each pane's width straight
+        // onto the editor from inside the *draw*, so a window the loop had
+        // stopped drawing would keep its old geometry for as long as it took the
+        // safety net to notice. See [`Editor::generation`].
+        editor.touch();
+        // Everything but a thread's wakeup is somebody at the machine — a key,
+        // the mouse, the window manager. See [`App::revert_every`].
+        if !matches!(event, Event::User { .. }) {
+            self.last_input = Instant::now();
+        }
+        match event {
+            Event::Quit { .. } => return ControlFlow::Break(()),
+            // Event-driven rather than polled: reading the clipboard is a
+            // trip through the window server, and SDL is already watching
+            // it for us. ponytail: if a platform turns out not to raise
+            // this, the fallback is a once-a-second pull beside the
+            // auto-save timer — same call, worse latency.
+            Event::ClipboardUpdate { .. } => self.clipboard.pull(editor),
+            // How a file arrives from *outside* the process. Finder's "Open
+            // With" and a double-click on a file zemacs is the default for
+            // do not use argv — macOS sends an `odoc` Apple event, which SDL
+            // turns into this. Dragging a file onto the window is the same
+            // event, so both work off one arm.
+            // A file from *outside* the process. Finder's "Open With" and a
+            // double-click on a file zemacs is the default for do not use argv —
+            // macOS sends an `odoc` Apple event, which SDL turns into this.
+            // Dragging a file onto the window is the same event.
+            //
+            // Onto a *terminal* it means something else, and that is the whole
+            // of this arm: dragging a screenshot onto a coding agent is how you
+            // show it what is wrong, and opening the PNG in an editor pane is
+            // not what anybody meant by the gesture. So the path is typed into
+            // the child, which is what every harness takes a picture as.
+            Event::DropFile { filename, .. } => {
+                let path = PathBuf::from(filename);
+                let typed = editor.mode == zemacs_core::Mode::Terminal
+                    && self.term.paste_path(editor, &path);
+                // Onto an org buffer it means a third thing: a picture dropped
+                // into a document is a *figure in that document*, and opening
+                // the PNG in a pane — which is what this used to do, as text —
+                // is the one outcome nobody meant by the gesture.
+                //
+                // Which files are figures is `*org-image-file-types*`, and that
+                // list stays in Lisp: it is policy, it is a config's to change,
+                // and it already exists there. So the only question answered on
+                // this side is the one core can answer for itself — is the live
+                // buffer an org buffer — and `%file-dropped` decides the rest,
+                // falling back to `find-file` for anything that is not a
+                // picture. Same division of labour as every other gesture here.
+                //
+                // ponytail: SDL3 carries the drop's x/y and the Rust binding
+                // drops them, so this cannot tell *which pane* was dropped on
+                // and uses the focused one. Ceiling: a split with an org buffer
+                // in the pane you did not aim at. Upgrade path is the binding
+                // growing the field, or reading `SDL_DropEvent` directly.
+                if !typed {
+                    if editor.buffer.major_mode == "org-mode" {
+                        self.call_lisp(
+                            "%FILE-DROPPED",
+                            &zemacs_rpc::lisp::string(&path.to_string_lossy()),
+                        );
+                    } else {
+                        open_file(editor, &path, &self.init_path, &mut self.remote);
+                    }
+                }
+            }
+            Event::Window {
+                window_id,
+                win_event,
+                ..
+            } => {
+                let frame = self.frame_for(window_id);
+                // Anything the *window system* says happened is a reason to
+                // put the frame up again whether or not the editor moved:
+                // exposed, resized, un-minimised, dragged to another
+                // display. This is the one case where "the picture is
+                // identical" is not the same as "the screen is right", and
+                // it is what the skipped present below is safe *because* of.
+                // Window events are rare, so the extra present costs nothing
+                // anyone can measure.
+                if let Some(i) = frame {
+                    self.renderers[i].invalidate();
+                }
+                match win_event {
+                    // The window manager decides which frame is current and
+                    // the editor follows it; there is no other source of
+                    // truth.
+                    //
+                    // ponytail: a bare assignment, so the *live* buffer and
+                    // cursor follow the pointer into the newly focused frame
+                    // instead of that frame's own window being adopted. Core
+                    // does the adopting (`Editor::adopt_window`) but only
+                    // from inside `apply`, and it has no command for "focus
+                    // frame N" — every window command works on
+                    // `focus_frame`. Fixing it properly means an
+                    // `EditorCommand::FocusFrame(usize)` in core, next to
+                    // `NewFrame`; until then two frames showing different
+                    // buffers swap contents when you click between them.
+                    WindowEvent::FocusGained => {
+                        self.focused = true;
+                        // Straight away rather than on the next tick: while
+                        // nobody was looking the sweep below was running at a
+                        // quarter of its rate, so the first thing to answer on
+                        // coming back is "did any of this change while I was
+                        // away". One stat per open file, once, on an event that
+                        // happens when a human moves a mouse.
+                        self.last_revert = Instant::now() - REVERT_EVERY * 4;
+                        if let Some(i) = frame {
+                            // Through the command, not a bare assignment:
+                            // the live buffer belongs to the focused window,
+                            // so core has to park it and adopt the new
+                            // frame's.
+                            self.dispatch(editor, EditorCommand::FocusFrame(i));
+                        }
+                    }
+                    WindowEvent::CloseRequested => {
+                        if let Some(i) = frame {
+                            batch.closing.get_or_insert(i);
+                        }
+                    }
+                    // The one way the pointer can leave a hover box behind that
+                    // motion cannot clean up after: the last motion event is at
+                    // the edge, and there is no motion *outside* the window to
+                    // notice with. Without this, walking the mouse off the side
+                    // of the frame while over a diagnostic leaves the message
+                    // painted there until the next keystroke.
+                    // Nothing has to touch `hovered`: it records whether a box
+                    // was up, so taking one down is itself the invalidation.
+                    WindowEvent::MouseLeave => editor.tooltip = None,
+                    // Nobody is looking. Not "stop drawing" — anything that
+                    // actually changes still draws, because `generation` says
+                    // so and the waker brings the loop round to see it — only
+                    // "stop doing the things whose whole purpose was that
+                    // somebody might be looking". See [`App::focused`].
+                    WindowEvent::FocusLost => self.focused = false,
+                    _ => {}
+                }
+            }
+            // Keys are not routed by window: the editor is global and the
+            // focused frame is where they land.
+            Event::KeyDown {
+                keycode: Some(kc),
+                keymod,
+                timestamp,
+                ..
+            } => {
+                batch.stamp(timestamp);
+                batch
+                    .keys
+                    .extend(key_from_keydown(kc, keymod, !self.text_input_on));
+            }
+            // The right button, whose one job is the menu. Deliberately not
+            // sent to a terminal child even in Terminal mode: a right-click
+            // is how you reach the *window manager* here, and there is no
+            // other gesture that opens a second frame with the mouse.
+            Event::MouseButtonDown {
+                window_id,
+                mouse_btn: MouseButton::Right,
+                x,
+                y,
+                ..
+            } => {
+                if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
+                    // Focused first, for the left click's reason: the menu's
+                    // verbs act on the focused frame, and right-clicking an
+                    // unfocused window and getting a split in another one is
+                    // the one outcome nobody means.
+                    self.dispatch(editor, EditorCommand::FocusFrame(i));
+                    editor.open_context_menu(x, y);
+                }
+            }
+            Event::MouseButtonDown {
+                window_id,
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                clicks,
+                ..
+            } => {
+                let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) else {
+                    return ControlFlow::Continue(());
+                };
+                // A box that only says what is under the pointer has nothing to
+                // add once the pointer has been *used*, and a click is very
+                // often the start of something that moves the text under it.
+                editor.tooltip = None;
+                let area = self.renderers[i].content_area();
+                // A menu is modal to the pointer: while one is up, the
+                // left button belongs to it and to nothing else. Picking
+                // takes it down, and so does a click that missed — which
+                // is what a click outside a menu means everywhere.
+                if editor.context_menu.is_some() {
+                    let row = self.renderers[i].context_menu_row(editor, x, y);
+                    let picked = editor.pick_context_menu(row);
+                    if let Some(verb) = picked {
+                        // Through `run_action`, the door a keybinding
+                        // uses: a menu entry cannot do anything a key
+                        // could not.
+                        for cmd in editor.run_action(verb) {
+                            self.dispatch(editor, cmd);
+                        }
+                    }
+                    return ControlFlow::Continue(());
+                }
+                // A click anywhere in a window focuses its frame. The
+                // `FocusGained` above would do it a moment later anyway;
+                // doing it here means the `FocusWindow` below addresses
+                // the frame that was actually clicked.
+                self.dispatch(editor, EditorCommand::FocusFrame(i));
+                let pressed = self.mouse.press(&editor.frames[i], i, area, x, y);
+                if let Some(window) = pressed {
+                    self.dispatch(editor, EditorCommand::FocusWindow(window));
+                    // The strip along the bottom of the pane, before anything
+                    // treats the click as a position in the text. It is inside
+                    // the pane rectangle, so without this the pointer fell
+                    // through to `click_target`, which measures rows from the
+                    // top of the document and answers end-of-buffer for
+                    // anything below the last one: clicking the modeline
+                    // teleported the cursor to the end of the file.
+                    //
+                    // What a segment *means* is Lisp's, as it is for a scene
+                    // and for a terminal, and behind the same `fboundp` guard:
+                    // a config that never loaded `runtime/library.lisp` gets
+                    // silence rather than an undefined function per click. The
+                    // template names which segment; the text is what it said
+                    // this frame.
+                    let on_the_strip = self.renderers[i].modeline_click(editor, i, x, y);
+                    if let Some((_, template, text)) = on_the_strip {
+                        self.call_lisp(
+                            "%MODELINE-CLICK",
+                            &format!(
+                                "{} {}",
+                                zemacs_rpc::lisp::string(&template),
+                                zemacs_rpc::lisp::string(&text)
+                            ),
+                        );
+                        return ControlFlow::Continue(());
+                    }
+                    // A pane showing a scene has no character to land
+                    // on: there is no point in a scene and no offset a
+                    // click could name, so the gesture is a hit test and
+                    // what it means is Lisp's — the same division of
+                    // labour an `OverlayId` has. Same guard as the
+                    // terminal's click and as a mode hook: a config that
+                    // never defined the handler is silence, not an
+                    // error. Nothing is escaped because a tag is an
+                    // integer, which is the reason a tag *is* an
+                    // integer.
+                    //
+                    // ponytail: `hit` also answers the node id, and this
+                    // drops it — so "you clicked a figure, which means
+                    // nothing" and "you clicked outside the page" both
+                    // arrive as NIL. Ceiling: a mode wanting to react to
+                    // an untagged node. The upgrade path is a second
+                    // argument, since the id is already in hand here.
+                    // Resolved before the match so the borrow of the
+                    // renderer ends with the statement: the other arm
+                    // dispatches, and dispatching wants every renderer.
+                    let on_a_page = self.renderers[i]
+                        .scene_layout(editor, i)
+                        .map(|(layout, _)| {
+                            zemacs_gui::hit(layout, x, y).and_then(|(_, tag)| tag)
+                        });
+                    match on_a_page {
+                        Some(tag) => {
+                            let tag = tag.map_or("nil".into(), |t| t.to_string());
+                            self.call_lisp("%SCENE-CLICK", &tag);
+                        }
+                        // ...and then land on the character that was
+                        // clicked. Focusing alone made the pointer a way
+                        // to pick a *pane* and nothing smaller, which is
+                        // the one thing everybody expects a mouse to do.
+                        // The arithmetic belongs to the renderer — see
+                        // `click_target` for why — and it comes back
+                        // after the focus so the window it names is live.
+                        None => {
+                            let target = self.renderers[i].click_target(editor, i, x, y);
+                            if let Some((_, at)) = target {
+                                // A click collapses whatever was
+                                // selected, the way it does everywhere
+                                // else — without this, clicking during
+                                // a selection drags its far end instead
+                                // of starting again. Left to `MoveTo`
+                                // alone the drag below would also find
+                                // an anchor it never set.
+                                if editor.mode.is_visual() {
+                                    let cmd = EditorCommand::SetMode(zemacs_core::Mode::Normal);
+                                    self.dispatch(editor, cmd);
+                                }
+                                self.dispatch(editor, EditorCommand::MoveTo(at));
+                            }
+                        }
+                    }
+                }
+                // A program that asked for mouse events gets the click:
+                // that is what makes vim, htop and tmux usable in here.
+                // Focusing the pane happened first, so clicking into an
+                // unfocused terminal both focuses it and reaches the
+                // program in one gesture.
+                if editor.mode == zemacs_core::Mode::Terminal {
+                    let (col, row, right) = cell_at(editor, &self.renderers, x, y);
+                    // Shift takes the mouse back off the child, which is
+                    // the convention in every terminal emulator there is
+                    // and the only way to copy text out of a full-screen
+                    // program that has claimed it. Read from SDL rather
+                    // than carried on the event because SDL3's button
+                    // events do not carry a modifier field.
+                    let shift = self
+                        .sdl
+                        .keyboard()
+                        .mod_state()
+                        .intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                    let taken = !shift
+                        && self.term_mouse(editor, zemacs_term::MouseKind::Press, col, row);
+                    // Nobody wanted it. A shell never turns mouse
+                    // reporting on, so this is the gesture that used to
+                    // do nothing at all: it starts a selection in the
+                    // grid, and if it turns out to have been a click
+                    // rather than a drag, the release below hands it to
+                    // Lisp instead.
+                    self.mouse.selecting = !taken;
+                    if taken {
+                        self.term.select_clear(editor);
+                    } else {
+                        let kind = zemacs_term::Select::from_clicks(clicks);
+                        self.term.select_start(editor, col, row, right, kind);
+                    }
+                }
+            }
+            Event::MouseButtonUp {
+                window_id,
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } => {
+                let selecting = self.mouse.release();
+                // A press with no release is half a gesture. SGR reporting
+                // makes the two separate events, so a program that only
+                // ever hears the press has a button held down forever —
+                // which is why clicking in `vim` or `htop` in here did
+                // nothing until the *next* click.
+                if editor.mode == zemacs_core::Mode::Terminal {
+                    if let Some((_, x, y)) = self.pointer(window_id, x as i32, y as i32) {
+                        let (col, row, _) = cell_at(editor, &self.renderers, x, y);
+                        if !selecting {
+                            self.term_mouse(editor, zemacs_term::MouseKind::Release, col, row);
+                        } else if !self.term.copy_selection(editor) {
+                            // Selected nothing, so the gesture was a click
+                            // after all: it goes to Lisp with the row it
+                            // landed on and whatever OSC 8 link the child
+                            // hung on that cell, and which of the two is a
+                            // link is decided there. Same guard as a mode
+                            // hook: a config that never defined it is
+                            // silence.
+                            if let Some((line, uri)) = self.term.click_context(editor, col, row) {
+                                let uri =
+                                    uri.map_or("nil".into(), |u| zemacs_rpc::lisp::string(&u));
+                                self.call_lisp(
+                                    "%TERMINAL-CLICK",
+                                    &format!("{} {col} {uri}", zemacs_rpc::lisp::string(&line)),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Event::MouseMotion {
+                window_id,
+                x,
+                y,
+                mousestate,
+                ..
+            } => match self.mouse.dragging() {
+                // A held divider keeps its own frame rather than the event's:
+                // SDL captures the mouse for the press, so the coordinates
+                // stay in that window's space even once the pointer has left
+                // it, and letting go of the drag at the edge is exactly the
+                // bug this avoids.
+                Some(i) => {
+                    if let Some(renderer) = self.renderers.get(i) {
+                        let (x, y) = renderer.to_pixels(x as i32, y as i32);
+                        self.mouse.motion(&mut editor.frames, x, y);
+                    }
+                }
+                None => {
+                    if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
+                        let area = self.renderers[i].content_area();
+                        if let Some(cursors) = &mut self.cursors {
+                            cursors.hover(editor.frames[i].divider_at(area, x, y).map(|d| d.dir));
+                        }
+                        // A menu row lights up under the pointer, which is
+                        // the only thing that makes it read as clickable.
+                        if editor.context_menu.is_some() {
+                            let row = self.renderers[i].context_menu_row(editor, x, y);
+                            if let Some(m) = editor.context_menu.as_mut() {
+                                m.hover = row;
+                            }
+                        }
+                        // ...and a mark in the gutter says what it is about.
+                        // Not while a button is down: that is a drag, a
+                        // gesture with a destination, and a box appearing
+                        // under the hand halfway through one is noise.
+                        if !mousestate.left() {
+                            self.hover(editor, i, x, y);
+                        }
+                        // Held-button motion is a drag, which is how a
+                        // selection is made in `vim` or a pane resized in
+                        // `tmux`. The terminal drops it unless the child
+                        // asked for drag reporting, so this costs nothing
+                        // for a program that did not — and when the press
+                        // was ours rather than the child's, the same
+                        // motion drags out the grid selection instead.
+                        if mousestate.left() && editor.mode == zemacs_core::Mode::Terminal {
+                            let (col, row, right) = cell_at(editor, &self.renderers, x, y);
+                            if self.mouse.selecting {
+                                self.term.select_update(editor, col, row, right);
+                            } else {
+                                self.term_mouse(editor, zemacs_term::MouseKind::Drag, col, row);
+                            }
+                        }
+                        // ...and everywhere else a drag is a selection. The
+                        // press already put the cursor where the gesture
+                        // started, so entering Visual anchors it there and
+                        // every motion after it moves only the far end —
+                        // the machinery `v` uses, which is the whole reason
+                        // `y`, `d`, `gv` and the modeline all work on what
+                        // was dragged without knowing a mouse was involved.
+                        //
+                        // `click_target` answers `None` over a dashboard or
+                        // a terminal, so neither needs excluding here: one
+                        // is a menu and the other is a grid the child owns.
+                        if mousestate.left() && editor.mode != zemacs_core::Mode::Terminal {
+                            let target = self.renderers[i].click_target(editor, i, x, y);
+                            if let Some((window, at)) = target {
+                                // Only over the pane the press landed in. A
+                                // drag that wanders into the next split
+                                // would otherwise read an offset out of
+                                // *that* buffer and apply it to this one.
+                                let same = window == editor.frames[i].current;
+                                // A click that wobbles by a pixel is still a
+                                // click. Measured in characters rather than
+                                // pixels, because a character is the unit a
+                                // selection is actually made of.
+                                let moved = at != editor.buffer.cursor;
+                                if same && (moved || editor.mode.is_visual()) {
+                                    if !editor.mode.is_visual() {
+                                        let cmd = EditorCommand::SetMode(zemacs_core::Mode::Visual);
+                                        self.dispatch(editor, cmd);
+                                    }
+                                    self.dispatch(editor, EditorCommand::MoveTo(at));
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            // SDL reports natural-scroll wheels with `direction: Flipped`
+            // and the raw sign, so undo that first; then negate, because a
+            // wheel push (positive y) moves the view *up* the file.
+            //
+            // ponytail: and then negate *again*, below, because the wheel
+            // that reads right on this desk is the other one. Hard-coded
+            // rather than a setting — a `set-scroll-direction` primitive is
+            // a C shim, an extern, a defprim and an export for one bool.
+            // Add it when a second person disagrees about which way is up.
+            // `integer_y`, not `y`. SDL3 made `y` the *precise* delta — a
+            // trackpad delivers a stream of fractions — where SDL2's `y` was the
+            // quantised notch count this arm is written against. `integer_y` is
+            // that notch count, so it is the port of the old field and not the
+            // similarly-named new one; taking `y` compiles and then scrolls
+            // either not at all or wildly, depending on where you truncate.
+            Event::MouseWheel {
+                window_id,
+                integer_y: y,
+                direction,
+                mouse_x,
+                mouse_y,
+                ..
+            } => {
+                let y = -match direction {
+                    MouseWheelDirection::Flipped => -y,
+                    _ => y,
+                };
+                // The one gesture that moves the text under a pointer that has
+                // not moved, so nothing else will notice the box has gone stale.
+                editor.tooltip = None;
+                let frame = self.pointer(window_id, mouse_x as i32, mouse_y as i32);
+                if let (true, Some((i, px, py))) = (y != 0, frame) {
+                    // Scroll the pane under the pointer — by focusing it
+                    // first. `ScrollLines` moves the *live* window, and
+                    // focusing is the only way to make a pane live without
+                    // duplicating core's scroll clamping out here. It also
+                    // matches the click: pointing at a pane and acting on it
+                    // is the same gesture either way.
+                    let area = self.renderers[i].content_area();
+                    editor.focus_frame = i;
+                    let window = editor.frames[i].window_at(area, px, py);
+                    if let Some(window) = window {
+                        self.dispatch(editor, EditorCommand::FocusWindow(window));
+                    }
+                    // A terminal has its own scrollback, and while the shell
+                    // has the keyboard the buffer holds only the *visible*
+                    // grid — scrolling that would move through a screenful
+                    // that is already all there is. `wheel` also knows to
+                    // hand the notch to a program that asked for mouse
+                    // events, or to send arrow keys to `less`.
+                    if editor.mode == zemacs_core::Mode::Terminal {
+                        let (col, row, _) = cell_at(editor, &self.renderers, px, py);
+                        self.term.wheel(editor, -y * SCROLL_LINES, col, row);
+                    } else if let Some(at) = editor.buffer.scene.as_ref().map(|s| s.scroll) {
+                        // A scene scrolls in pixels and has no viewport of
+                        // lines for `ScrollLines` to move — the cursor does
+                        // not exist here, so there is nothing to keep on
+                        // screen and nothing for core to clamp against. The
+                        // notch is the same three lines the document gets,
+                        // in the pane's own line height.
+                        let step = -y * SCROLL_LINES * self.renderers[i].cell_size().1;
+                        scroll_scene(editor, &mut self.renderers[i], i, at + step);
+                        // No `invalidate()` here. The offset reaches the
+                        // frame digest — `draw_scene` folds it in, and the
+                        // boxes it moved were folded in anyway — so a notch
+                        // that changed the picture presents and a notch
+                        // against the end of the document does not, which
+                        // is what an unconditional invalidate got wrong in
+                        // the second case.
+                    } else {
+                        // In *rows*, converted to buffer lines by the pane that
+                        // is about to draw them. A wrapped paragraph is one line
+                        // and eight rows, so a notch in prose used to throw
+                        // three paragraphs past you where the same notch in a
+                        // code file moved three lines — see
+                        // `Renderer::scroll_step`.
+                        let rows = -y * SCROLL_LINES;
+                        let lines = self.renderers[i]
+                            .scroll_step(editor, i, px, py, rows)
+                            .unwrap_or(rows);
+                        self.dispatch(editor, EditorCommand::ScrollLines(lines));
+                    }
+                }
+            }
+            // Every character macOS hands us, including the ones it composed
+            // from an Option combo and the second half of a dead-key pair.
+            Event::TextInput {
+                text, timestamp, ..
+            } => {
+                // Insert mode arrives here rather than as `KeyDown`, and it
+                // is the most latency-sensitive thing anyone does.
+                batch.stamp(timestamp);
+                batch.keys.extend(text.chars().map(Key::Char));
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+// --- scenes ----------------------------------------------------------------
+
+/// Put the focused pane's scene at `offset` pixels, clamped to what there is to
+/// scroll: `[0, content_height - viewport]`.
+///
+/// The one place this side writes a scroll offset, and a function rather than
+/// two lines at the wheel because there are three writers and one rule. The
+/// wheel is the first. The scroll-into-view a curriculum's "next problem" needs
+/// is the second. The third is the swap, and it is called once a frame from the
+/// main loop: core carries the outgoing scene's offset onto the incoming one so
+/// that a document re-rendering under the reader does not throw them back to the
+/// top, and core *cannot* clamp it — clamping needs a height only a laid-out
+/// scene has, and core cannot measure a font. So a `Scene::scroll` core wrote is
+/// a request rather than a position, and stays one until this has run.
+///
+/// The layout comes from the renderer's cache, so the three callers between them
+/// cost one relayout per change rather than one per call.
+pub(crate) fn scroll_scene(editor: &mut Editor, renderer: &mut Renderer, frame_index: usize, offset: i32) {
+    let Some(limit) = renderer
+        .scene_layout(editor, frame_index)
+        .map(|(l, v)| (l.content_height() - v.h).max(0))
+    else {
+        return;
+    };
+    if let Some(scene) = editor.buffer.scene.as_mut() {
+        scene.scroll = offset.clamp(0, limit);
+    }
+}
+
+// --- input translation ---------------------------------------------------
+
+/// The cell a pixel lands on, relative to the pane showing the terminal, and
+/// whether it landed in that cell's right half.
+///
+/// The terminal thinks in cells and knows nothing about panes or HiDPI, so this
+/// is where those stop being its problem. The half is there for one caller: a
+/// *selection* has to know whether the character under the press is inside it,
+/// which is the difference between dragging out `hello` and `ello`. A mouse
+/// report names a cell and has no use for it.
+fn cell_at(editor: &Editor, renderers: &[Renderer], x: i32, y: i32) -> (usize, usize, bool) {
+    let index = editor.focus_frame.min(renderers.len().saturating_sub(1));
+    let Some(renderer) = renderers.get(index) else {
+        return (0, 0, false);
+    };
+    let (cell_w, line_h) = renderer.cell_size();
+    // The mouse only ever reaches the session whose buffer is live, so that is
+    // the pane the pixels are relative to.
+    let (rect, _) = terminal_rect(editor, renderers, editor.buffer.id);
+    let cell_w = cell_w.max(1);
+    let dx = (x - rect.x).max(0);
+    let col = (dx / cell_w) as usize;
+    let row = ((y - rect.y).max(0) / line_h.max(1)) as usize;
+    (col, row, dx % cell_w >= cell_w / 2)
+}
+
+/// The pane buffer `id` occupies and the renderer drawing it, or the focused
+/// frame's whole content area when it is not on screen anywhere.
+///
+/// Every frame is searched, not just the focused one: with sessions in the
+/// plural, an agent running in another OS window still has to be sized to the
+/// pane it is actually in.
+fn terminal_rect<'a>(
+    editor: &Editor,
+    renderers: &'a [Renderer],
+    id: zemacs_core::BufferId,
+) -> (Rect, Option<&'a Renderer>) {
+    for (i, renderer) in renderers.iter().enumerate() {
+        let Some(frame) = editor.frames.get(i) else {
+            continue;
+        };
+        let area = renderer.content_area();
+        let found = frame
+            .panes(area)
+            .into_iter()
+            .find(|p| frame.window(p.window).map(|w| w.buffer) == Some(id))
+            .map(|p| p.rect);
+        if let Some(rect) = found {
+            return (rect, Some(renderer));
+        }
+    }
+    let index = editor.focus_frame.min(renderers.len().saturating_sub(1));
+    match renderers.get(index) {
+        Some(renderer) => (renderer.content_area(), Some(renderer)),
+        None => (Rect { x: 0, y: 0, w: 0, h: 0 }, None),
+    }
+}
+
+/// Columns and rows for the child, taken from the pane its buffer is shown in.
+///
+/// The pane rather than the window: with a split, sizing the child to the whole
+/// frame means half its output is drawn outside the pane and `clear` leaves
+/// debris. Falls back to the focused frame's content area when the session is
+/// not on screen anywhere, so a background agent keeps a sane size rather than
+/// being wrapped to nothing.
+pub(crate) fn terminal_size(
+    editor: &Editor,
+    renderers: &[Renderer],
+    id: zemacs_core::BufferId,
+) -> (usize, usize) {
+    let (rect, renderer) = terminal_rect(editor, renderers, id);
+    let Some(renderer) = renderer else {
+        return (80, 24);
+    };
+    // The renderer's own arithmetic, not a second copy of it: this used to
+    // model the modeline as one text row and ignore the document padding, so
+    // the child was told it had a row and a column that the draw loop then
+    // refused to draw — which is why the bottom line of a shell was never on
+    // the screen.
+    renderer.terminal_grid(&editor.settings, rect)
+}

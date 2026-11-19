@@ -399,7 +399,7 @@ happened. The upgrade path written here was "core recording =(start, old-end,
 new-end)= per edit and handing it to the hook".
 
 That is what landed. =Change= is the record, =Buffer::changes_since= is the
-reader, and =after_edit_form= in =crates/app/src/main.rs= delivers
+reader, and =after_edit_form= in =crates/app/src/readers.rs= delivers
 =(after-edit-hook START OLD-END NEW-END TEXT)=. The text is sliced under the same
 lock that produced the record, which is the load-bearing part: the image
 evaluates the form a turn or more later, and offsets alone would name a document
@@ -823,7 +823,7 @@ parse queue keyed by buffer rather than one slot keyed by revision".
 That is what landed, in all four places the one slot showed up. =revert_buffer=
 pushes the buffer onto =Editor::pending_highlight=, the same "core records, the
 app performs" channel =pending_hooks= uses. =request_pending_parses= in
-=crates/app/src/main.rs= drains it and asks for a full parse of each, skipping
+=crates/app/src/readers.rs= drains it and asks for a full parse of each, skipping
 the live buffer because the revision path already asks with the change log in
 hand. The worker keeps one pending =Request= *per buffer* and parses the newest
 first, so a directory reverting at once cannot get in front of the character you
@@ -855,7 +855,7 @@ introspection, =*hidden-commands*= in =library.lisp= is the lever.
 "/ssh:user@host#2222:/etc/nginx.conf")= opens a buffer, =(save-file)= writes it
 back atomically, =(dired "/ssh:host:/etc")= lists the directory, and =RET= on a
 line in that listing comes back round through =find-file=. Everything reaches the
-worker thread in =app/main.rs= (=Remote=) and lands on a later frame, exactly as
+worker thread in =app/remote.rs= (=Remote=) and lands on a later frame, exactly as
 [[file:threading.org][threading.org]] says the file commands do — several frames later rather than one,
 which is the only difference a config can observe.
 
@@ -982,8 +982,8 @@ that show up as behaviour rather than as API.
 | ● | =runtime/modes/modes.lisp=     | The settings baseline starts at the factory default.                 |
 |   | =core/evil/motion.rs=          | No sticky desired column through a short line for some motions; with an operator pending =j=/=k= are buffer lines, not visual ones. |
 |   | =core/lib.rs= (=line_cells=)     | A =display= substitution is laid out by both sides now; an *image*'s *cells* are not, because they are pixels over a cell width core has not got. Its *rows* are — in the renderer, where all four counts of them live. |
-|   | =app/main.rs= (=MouseWheel=)     | Frame focus is a bare assignment in *this one arm*, so scrolling an unfocused pane moves the live buffer without adopting the window. Every other path — =FocusGained=, both mouse buttons — goes through =EditorCommand::FocusFrame=. |
-|   | =app/main.rs=, =syntax/lib.rs=   | Four documents keep a tree and the fifth costs a full parse; one pending parse per open buffer, newest parsed first, so parked buffers can be starved by continuous typing. A file whose top level is *one* item re-queries whole, and an error left elsewhere in the file costs a full query. |
+|   | =app/events.rs= (=MouseWheel=)   | Frame focus is a bare assignment in *this one arm*, so scrolling an unfocused pane moves the live buffer without adopting the window. Every other path — =FocusGained=, both mouse buttons — goes through =EditorCommand::FocusFrame=. |
+|   | =app/readers.rs=, =syntax/lib.rs= | Four documents keep a tree and the fifth costs a full parse; one pending parse per open buffer, newest parsed first, so parked buffers can be starved by continuous typing. A file whose top level is *one* item re-queries whole, and an error left elsewhere in the file costs a full query. |
 |   | =syntax/org.rs=                | Single-line emphasis; only the two built-in todo keywords; rescan per keystroke for LaTeX. |
 |   | =render/lib.rs=                | A closed frame leaves its =TextureCreator= behind — leaked for ='static= textures, and *because* nothing drops it, =Drop= takes the SDL renderer and window down by hand; no horizontal scrolling; a wrapped line at the foot of a pane is cut; prompt lands on the focused modeline; input and path text truncate at the tail; a which-key column past the right edge is dropped rather than wrapped; highlight, shadow and divider colours hardcoded; an overlay image grows its line's row count but reflows nothing sideways; the *cells* it reserves are still the renderer's alone, so core's =line_cells= counts its source text; a fold at the very bottom of the row budget is not counted, and =scroll= is still a buffer line; a wide character straddling the wrap point is cut in half rather than moved down; a control character draws as nothing rather than as =^G=. |
 |   | =dired/lib.rs=, =dired/render.rs= | No watcher or caching; per-comparison allocation in the sort; no cross-device rename; no ACLs; one face for both marks; UTC timestamps. |
@@ -992,7 +992,7 @@ that show up as behaviour rather than as API.
 |   | =project/*=                    | =--cached= lists deleted-but-staged files; a fixed ignore list rather than =.gitignore=; lossy path display; a hardcoded constant that is wrong off Apple Silicon. |
 |   | =tramp/lib.rs=                 | One worker thread, so operations are strictly ordered; =cp -p= before truncating; a remote =copy= takes no =-p=, so times and owner are not preserved; filenames containing newlines are lost; one timeout constant; remote-shell unquoting. |
 | ● | =plugins/project.lisp=, =git/lib.rs=, =tramp/lib.rs= | A remote project's root is remembered per file for the session; magit over ssh runs each =git= on the frame, a round trip apiece; =pwd= spells a remote root logically, so =~/x= and =/home/me/x= can be two buffers. |
-| ● | =app/main.rs= (=Remote=), =app/dired.rs= | A =/ssh:= buffer gets no auto-revert, no numbered backups and no changed-on-disk guard; auto-save is local and is the only crash protection. Remote dired's write verbs are one round trip per marked file, leave the listing stale until the re-read behind them lands, and show no symlink targets; the file prompt does not complete remote paths. |
+| ● | =app/remote.rs= (=Remote=), =app/dired.rs= | A =/ssh:= buffer gets no auto-revert, no numbered backups and no changed-on-disk guard; auto-save is local and is the only crash protection. Remote dired's write verbs are one round trip per marked file, leave the listing stale until the re-read behind them lands, and show no symlink targets; the file prompt does not complete remote paths. |
 |   | =rpc/frame.rs=, =rpc/lib.rs=     | Unrecognised header lines are skipped rather than resynchronised past; a stopped child is killed rather than given a grace period. |
 
 * Where to add things

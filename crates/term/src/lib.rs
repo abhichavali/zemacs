@@ -691,7 +691,7 @@ impl Terminal {
     ///
     /// This is the editor's own selection, not the child's: a program that has
     /// claimed the mouse never hears about it. That is deliberate and it is what
-    /// every terminal emulator does — see the shift-bypass in `main.rs`, without
+    /// every terminal emulator does — see the shift-bypass in `crates/app/src/events.rs`, without
     /// which text inside `vim`, `htop` or an agent's pane could not be copied at
     /// all.
     pub fn select_start(&self, col: usize, row: usize, right: bool, kind: Select) {

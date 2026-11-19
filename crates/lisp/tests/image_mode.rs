@@ -33,7 +33,7 @@ fn wait<T>(shared: &Shared, what: &str, f: impl Fn(&Editor) -> Option<T>) -> T {
 }
 
 /// Mode hooks are queued by core and run by the application; headless, this
-/// thread stands in for it. Same dispatch as `crates/app/src/main.rs`.
+/// thread stands in for it. Same dispatch as `crates/app/src/readers.rs`.
 fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>) {
     std::thread::spawn(move || loop {
         let hooks = std::mem::take(&mut shared.lock().unwrap().pending_hooks);

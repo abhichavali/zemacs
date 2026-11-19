@@ -55,7 +55,7 @@
 ;;;; `buffer-string' per revision, which is a memcpy and a READ and is not felt
 ;;;; below a few hundred KB — the whole *document* no longer goes down the pipe,
 ;;;; which was the cost that mattered. Upgrade path: the buffer's path in the
-;;;; record, one argument in `after_edit_form' in `crates/app/src/main.rs'.
+;;;; record, one argument in `after_edit_form' in `crates/app/src/readers.rs'.
 ;;;;
 ;;;; The escaping of what does go out is the one thing that is *not* in Lisp
 ;;;; (`%json-quote'), because doing it a character at a time in the image on
@@ -1667,7 +1667,7 @@ keystroke."
 ;;; other half. The two writers that most needed the protection were the two that
 ;;; had none of it.
 ;;;
-;;; `crates/app/src/main.rs' has answered this for `save-file' from the start —
+;;; `crates/app/src/files.rs' has answered this for `save-file' from the start —
 ;;; `backup' and then `write_file': a numbered copy into `~/.zemacs.d/backup/',
 ;;; and a temp file beside the target renamed over it. The answer is repeated
 ;;; here in Lisp rather than reached for as a new primitive because ECL already
@@ -1681,7 +1681,7 @@ keystroke."
 
 (defparameter *backup-keep* 20
   "How many past versions of one file to keep. `BACKUP_KEEP' in
-`crates/app/src/main.rs' says twenty and this has to say the same thing, because
+`crates/app/src/files.rs' says twenty and this has to say the same thing, because
 both prune the same directory — two numbers would mean how much history you have
 depended on which half of the editor happened to write last.")
 

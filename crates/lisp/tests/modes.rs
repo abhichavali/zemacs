@@ -78,7 +78,7 @@ fn count(shared: &Shared, text: &str) -> usize {
 
 /// Stand in for the application's main loop: hand every pending mode hook to
 /// the image, guarded by `fboundp` so a mode with no hook is silence. Copied
-/// from `crates/app/src/main.rs` on purpose — if that dispatch changes shape,
+/// from `crates/app/src/readers.rs` on purpose — if that dispatch changes shape,
 /// this test should have to change with it.
 fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>) {
     std::thread::spawn(move || loop {

@@ -46,7 +46,7 @@ fn wait_message(shared: &Shared, what: &str, pred: impl Fn(&str) -> bool) {
 }
 
 /// The application's main loop, as far as mode hooks go — the same dispatch
-/// `crates/app/src/main.rs` makes, without which a mode's claims never apply.
+/// `crates/app/src/readers.rs` makes, without which a mode's claims never apply.
 fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>) {
     std::thread::spawn(move || loop {
         let hooks = std::mem::take(&mut shared.lock().unwrap().pending_hooks);

@@ -61,7 +61,7 @@ fn wait_message(shared: &Shared, what: &str, pred: impl Fn(&str) -> bool) {
 
 /// Stand in for the application's main loop: hand every pending mode hook to
 /// the image, guarded by `fboundp` so a mode with no hook is silence. Copied
-/// from `crates/app/src/main.rs`, exactly as `modes.rs` does — and needed here
+/// from `crates/app/src/readers.rs`, exactly as `modes.rs` does — and needed here
 /// because the instruction pane's whole appearance comes from the *org-mode
 /// body*, which nothing but that dispatch ever runs.
 fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>) {

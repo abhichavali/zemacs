@@ -591,7 +591,7 @@ impl Dired {
     /// than one file and its answers land a frame apart — so the tally
     /// [`Self::remove_all`] started is closed here rather than there.
     /// Everything else is a single operation whose failure is its own sentence,
-    /// in the same words `main.rs` gives a failed read.
+    /// in the same words `files.rs` gives a failed read.
     ///
     /// Which of the two an answer is turns on the *path* rather than on the
     /// order they land in: every verb dired queues comes back through here, and
@@ -1434,7 +1434,7 @@ mod tests {
     fn a_verb_confirmed_still_reaches_the_worker() {
         // A host nothing listens on, so the worker this spawns fails at
         // `connect(2)` rather than acting on anything — the same trick the
-        // `Remote` tests in `main.rs` use.
+        // `Remote` tests in `tests/remote.rs` use.
         let (mut dired, mut editor) =
             remote_dired("/ssh:0.0.0.0#1:/nowhere", &[("a.conf", false)]);
 

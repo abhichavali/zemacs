@@ -33,7 +33,7 @@ fn wait<T>(shared: &Shared, what: &str, f: impl Fn(&Editor) -> Option<T>) -> T {
     }
 }
 
-/// Same dispatch as `crates/app/src/main.rs`; see `image_mode.rs`.
+/// Same dispatch as `crates/app/src/readers.rs`; see `image_mode.rs`.
 fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>) {
     std::thread::spawn(move || loop {
         let hooks = std::mem::take(&mut shared.lock().unwrap().pending_hooks);

@@ -1,7 +1,7 @@
 //! Being *told* that an open file changed, rather than asking four times a
 //! second.
 //!
-//! The auto-revert sweep in `main.rs` is the one place that decides what a
+//! The auto-revert sweep in `auto_revert.rs` is the one place that decides what a
 //! change to a file on disk means — the modified-buffer guard, the content
 //! comparison, the revert itself. None of that moves here. This only answers
 //! "is it worth sweeping *now*", which is the half polling was bad at: a coding

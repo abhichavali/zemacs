@@ -842,7 +842,7 @@ those two need `SPC m m', as everything did before the window existed. Upgrade
 path: `after-edit-hook' already carries (START OLD-END NEW-END TEXT) and would
 name the range outright — it is unusable here for the reason `docs/boundary.org'
 records, that the record names no *buffer*, and closing that is one argument in
-`after_edit_form' in `crates/app/src/main.rs'."
+`after_edit_form' in `crates/app/src/readers.rs'."
   (when (and (minor-mode-p 'org-modern)
              (notany #'derived-mode-p *org-modern-appear-inhibit-modes*))
     (let* ((name (buffer-name))

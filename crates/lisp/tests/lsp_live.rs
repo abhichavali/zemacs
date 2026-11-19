@@ -25,7 +25,7 @@ const DIR: &str = "/tmp/zemacs_lsp_live";
 const C_SOURCE: &str = "static int helper(void) { return 1; }\n\nint main(void) { return helper(); }\n";
 const PY_SOURCE: &str = "def helper():\n    return 1\n\n\ndef main():\n    return helper() + undefined_thing\n";
 
-/// The drain in `crates/app/src/main.rs`, transcribed — see `tests/rpc.rs`.
+/// The drain in `crates/app/src/readers.rs`, transcribed — see `tests/rpc.rs`.
 fn pump(lisp: &zemacs_lisp::Lisp) {
     while let Some((conn, event)) = zemacs_rpc::poll() {
         let (kind, form) = match event {

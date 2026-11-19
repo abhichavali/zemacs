@@ -95,7 +95,7 @@ Window menu, ⌘` — or by that buffer's file name outside any project. A buffe
 with no file (a terminal, magit, the dashboard) leaves the name as it was, so a
 frame running an agent still says which project it is in. Over ssh the project
 is the one found when the file was opened; until that answers, the file's name.
-The app sets it (=frame_title= in =crates/app/src/main.rs=), and Lisp has no say.
+The app sets it (=frame_title= in =crates/app/src/phases.rs=), and Lisp has no say.
 
 =delete-frame= is the one window command that needs the application: core removes
 the frame from its list, but only the app layer can take the OS window down with
@@ -138,7 +138,7 @@ fires when point lands somewhere it has not been reported from — a different
 offset or a different buffer — and is what org's reveal-on-cursor and
 show-paren hang off. =after-edit-hook= is the one that carries arguments:
 =(after-edit-hook START OLD-END NEW-END TEXT)=, built by =after_edit_form= in
-=crates/app/src/main.rs=. It names no buffer, which is why the LSP client does not
+=crates/app/src/readers.rs=. It names no buffer, which is why the LSP client does not
 use it; see "A change notification carries no delta" in [[file:boundary.org][boundary.org]]. The change,
 edit and point-moved hooks are not sent for generated buffers (terminals, dired,
 magit, the dashboard).

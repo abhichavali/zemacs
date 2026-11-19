@@ -26,7 +26,7 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 
 | Package          | Entry                        | Owns                                                                  | Depends on (ours)                                   |
 |------------------+------------------------------+-----------------------------------------------------------------------+-----------------------------------------------------|
-| =zemacs-app=     | =crates/app/src/main.rs=     | The =zemacs= binary: SDL3 loop, windows, =App::dispatch=, file IO, auto-save, revert, =--control= (=control.rs=), dired/magit/terminal/project glue (=dired.rs=, =magit.rs=, =term.rs=, =project.rs=) | everything below                                    |
+| =zemacs-app=     | =crates/app/src/main.rs=     | The =zemacs= binary: SDL3 loop, windows, =App::dispatch=, file IO, auto-save, revert, =--control= (=control.rs=), dired/magit/terminal/project glue (=dired.rs=, =magit.rs=, =term.rs=, =project.rs=); one file per concern, mapped in =main.rs='s header | everything below                                    |
 | =zemacs-core=    | =crates/core/src/lib.rs=     | The pure model: =Buffer= (ropey), =Editor=, =EditorCommand=, =Editor::apply=; =evil/= (keys → commands; =run_action= in =evil/actions.rs=); =query.rs= (readers); frames, markers, overlays, minibuffer, modeline | =zemacs-gui=                                        |
 | =zemacs-render=  | =crates/render/src/lib.rs=   | Drawing a frame: glyph cache, panes, gutter, modeline, overlays, scenes, terminal grids, =save_png=; one file per surface (=frame.rs= has =Renderer::render=), mapped in =lib.rs='s header | =zemacs-core=, =zemacs-term=, =zemacs-gui=          |
 | =zemacs-lisp=    | =crates/lisp/src/lib.rs=, =shim.c= | The ECL image: boot, the Lisp thread, every primitive's Rust half, =command_for=, =ask_here=; =scene.rs= reads a printed scene | core, rpc, latex, syntax, figure, gui, project, git, tramp |
@@ -65,7 +65,7 @@ Three consequences of that graph decide where code can go:
 | terminal event loop                   | =zemacs_term= (=alacritty_terminal::EventLoop=) per terminal | Reads the PTY and updates that terminal's grid.                                          |
 | =zemacs-grep=                         | =crates/app/src/main.rs= (=Grep=)              | Runs the project-search =rg= for the newest pattern typed.                                        |
 | =zemacs-watch=                        | =crates/app/src/watch.rs= (macOS)              | kqueue watcher that makes auto-revert immediate.                                                  |
-| auto-save writer                      | =autosave_queue= in =main.rs=                  | Writes auto-save files off the frame.                                                             |
+| auto-save writer                      | =autosave_queue= in =autosave.rs=              | Writes auto-save files off the frame.                                                             |
 | =zemacs-control=                      | =crates/app/src/control.rs= (=--control= only) | Reads protocol requests from stdin and wakes the loop.                                            |
 | =zemacs-server=, =zemacs-peer-N-in= / =-out= | =crates/app/src/control.rs= (after =(server-start)=) | Accepts control clients on the server socket; per client, queues its requests and wakes the loop, and writes its replies. |
 | threads a config starts               | =mp:process-run-function= in Lisp              | Anything slow a config wants off the Lisp thread; see [[file:threading.org][threading.org]].                             |
@@ -91,9 +91,10 @@ from anywhere else must touch too, or the change sits undrawn.
 * One keystroke, end to end
 
 1. *SDL.* =Event::KeyDown= (or =Event::TextInput= in Insert mode and prompts,
-   where SDL text input is on) reaches =App::route_event=. =key_from_keydown=
-   turns it into a =zemacs_core::Key= and it is queued in =batch.keys=. ⌘ is Meta;
-   Option is not (it composes text).
+   where SDL text input is on) reaches =App::route_event=
+   (=crates/app/src/events.rs=). =key_from_keydown= (=keys.rs=) turns it into
+   a =zemacs_core::Key= and it is queued in =batch.keys=. ⌘ is Meta; Option is
+   not (it composes text).
 2. *Translation.* The main loop calls =editor.handle_key(key)=
    (=crates/core/src/evil/dispatch.rs=). This is the modal state machine: it consults an
    open prompt, pending key sequences, the key bindings Lisp installed with
@@ -106,20 +107,22 @@ from anywhere else must touch too, or the change sits undrawn.
    binding names a command, resolved by =Editor::run_action=: a built-in verb
    (listed in =BUILTIN_COMMANDS=) produces commands directly, any other name
    becomes =EditorCommand::CallLisp("(name)")=.
-3. *Dispatch.* Each command goes to =App::dispatch=. App-only commands are
-   performed there (=CallLisp= → =Lisp::eval=, =OpenFile=, =SaveFile=, =Git=,
-   =Dired=, =Term=, =Project=, =CloseFrame=, …); everything else falls through to
+3. *Dispatch.* Each command goes to =App::dispatch= (=crates/app/src/main.rs=).
+   App-only commands are performed there (=CallLisp= → =Lisp::eval=,
+   =OpenFile=, =SaveFile=, =Git=, =Dired=, =Term=, =Project=, =CloseFrame=,
+   …); everything else falls through to
    =editor.apply(cmd)= in =crates/core/src/lib.rs=, the single document writer,
    which also refuses a mutating command in a generated (read-only) buffer and
    says so in the status line.
 4. *The rest of the iteration.* The loop drains commands the Lisp thread sent
-   down the channel (=rx=), then =App::tell_readers= hands the new revision to the
-   syntax thread, turns =Editor::pending_hooks= into Lisp calls (mode hooks,
-   =after-change-hook=, =point-moved-hook=, =buffer-switch-hook=) and turns
-   JSON-RPC messages into Lisp forms; =App::housekeep= does auto-save, revert and
-   the other timers.
-5. *Draw.* If the generation moved, =App::draw= calls =Renderer::render= for each
-   frame (=crates/render/src/frame.rs=; invariant: =renderers[i]= draws
+   down the channel (=rx=), then =App::tell_readers= (=readers.rs=) hands the
+   new revision to the syntax thread, turns =Editor::pending_hooks= into Lisp
+   calls (mode hooks, =after-change-hook=, =point-moved-hook=,
+   =buffer-switch-hook=) and turns JSON-RPC messages into Lisp forms;
+   =App::housekeep= (=phases.rs=) does auto-save, revert and the other timers.
+5. *Draw.* If the generation moved, =App::draw= (=phases.rs=) calls
+   =Renderer::render= for each frame (=crates/render/src/frame.rs=; invariant:
+   =renderers[i]= draws
    =editor.frames[i]=). The renderer also *parks measurements* on the =Editor=
    (=font_px=, =viewport_px=, pane sizes) that readers such as
    =window-pixel-size= answer from. The lock is dropped, then =App::present=.
@@ -188,9 +191,9 @@ every later hook and binding but never input or drawing.
 =cl_boot=, then =PACKAGE_FORM=, the =defprim=s, =HELPERS_FORM=, =QUERIES_FORM=,
 =PATHS_FORM= (sets =*runtime-dir*= from =$ZEMACS_RUNTIME=), =LIBRARY_FORM=,
 =OVERLAY_FORM=, =PROMPT_FORM=. Then =zemacs_load_init= calls =load-init= on the
-init file the app resolved (=$ZEMACS_INIT=, else =~/.zemacs.d/init.lisp=, else
-=runtime/init.lisp=). That file loads =runtime/library.lisp= (which loads
-=modes/modes.lisp=, which loads =modes/library.lisp=), sets up keys and
-appearance, and calls =(load-runtime-modules)=, which loads each file in
+init file the app resolved (=resolve_init_path= in =crates/app/src/boot.rs=:
+=$ZEMACS_INIT=, else =~/.zemacs.d/init.lisp=, else =runtime/init.lisp=). That
+file loads =runtime/library.lisp= (which loads =modes/modes.lisp=, which loads
+=modes/library.lisp=), sets up keys and appearance, and calls =(load-runtime-modules)=, which loads each file in
 =*runtime-modules*= in order inside its own =handler-case=. After that, the
 thread evaluates whatever =Lisp::eval= queues, each form through =eval-string=.

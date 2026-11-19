@@ -1,0 +1,318 @@
+//! The rest of one loop iteration: how long to park, [`App::housekeep`],
+//! [`App::draw`] and [`App::present`], and the title each OS window is given.
+
+use super::*;
+
+/// How long a frame may go undrawn when [`Editor::generation`] says nothing has
+/// changed.
+///
+/// The safety net under the skip, and not a frame clock: nothing the user does
+/// waits for it, because everything the user does moves the generation. What it
+/// bounds is the cost of a *missing* `touch` — a writer added later in this
+/// layer that reaches around `apply` and forgets to say so. Half a second of a
+/// stale pane is a lag somebody notices and reports; a pane that silently stops
+/// updating is the bug nobody can describe.
+///
+/// Half a second used to be the number here, and it was chosen against a loop
+/// that woke sixty times a second anyway — two draws against sixty was a
+/// rounding error. It is not one any more. With the loop parked until something
+/// happens ([`App::park_ms`]) this net *is* the idle cost of the editor:
+/// measured at HEAD, an idle window spent 1.2 ms drawing and 1.0 ms in a
+/// present that the digest then discarded, per wakeup, for around 1.6% of a
+/// core doing nothing — all of it this.
+///
+/// Two seconds cost a quarter of that, and was still the only thing drawing an
+/// idle, focused window. Thirty is the honest trade: every known writer now
+/// touches the generation or wakes the loop, so this net fires only on a bug —
+/// and a bug that leaves a pane thirty seconds stale is noticed later than one
+/// that leaves it two, but it is still noticed, and the fix is still "find the
+/// writer that forgot to `touch`". What it no longer is, is a quarter of the
+/// idle cost. It is also off altogether while the window is not focused — see
+/// the `due` line in the loop.
+pub(crate) const DRAW_AT_LEAST: Duration = Duration::from_secs(30);
+
+/// The longest the loop will park without being woken, and the floor under
+/// [`App::park_ms`]. See its header for what it is a net against.
+const MAX_PARK: Duration = Duration::from_secs(1);
+
+impl App {
+    /// How long the loop may park in `SDL_WaitEventTimeout` before it has to
+    /// come round on its own.
+    ///
+    /// This used to be one display frame, always, and it was the whole idle
+    /// cost of the editor: sixty wakeups a second — a hundred and twenty on a
+    /// 120 Hz panel — each one taking the editor's lock, draining an empty
+    /// queue and finding nothing, for as long as the process lived. Everything
+    /// a *person* does raises an SDL event and always did; what the frame clock
+    /// was standing in for was everything a *thread* does, and threads now say
+    /// so themselves through `zemacs_core::wake`.
+    ///
+    /// So what is left to wake for is timers, and the answer is "when the first
+    /// of them is due". Three of them: the auto-save sweep, the revert sweep,
+    /// and the `DRAW_AT_LEAST` net — which only counts while somebody is
+    /// looking, because that is the only condition it exists under.
+    ///
+    /// The PTY used to be the exception — alacritty's reader thread hands the
+    /// grid over through its own lock, and only `Term::sync` noticed — so while
+    /// a session existed this stayed a display frame, which is to say a shell
+    /// prompt nobody was typing at cost sixty wakeups a second for the rest of
+    /// the session. The child printing now wakes the loop itself, through
+    /// `zemacs_term::set_waker`, and so does a `:!` finishing.
+    ///
+    /// `MAX_PARK` is the floor under the whole scheme, in the same spirit as
+    /// `DRAW_AT_LEAST` above it: a producer added later that forgets to wake
+    /// costs a second of staleness — a lag somebody notices and reports —
+    /// rather than a pane that never updates again, which is the bug nobody can
+    /// describe.
+    pub(crate) fn park_ms(&self) -> u32 {
+        let until = |since: Instant, every: Duration| every.saturating_sub(since.elapsed());
+        let mut next = until(self.last_autosave, AUTOSAVE_EVERY)
+            .min(until(self.last_revert, self.revert_every()));
+        if self.focused {
+            next = next.min(until(self.last_draw, DRAW_AT_LEAST));
+        }
+        (next.as_millis() as u32).clamp(1, MAX_PARK.as_millis() as u32)
+    }
+
+    /// The per-frame housekeeping: everything core holds but cannot fill in
+    /// itself.
+    ///
+    /// One phase and not eight because they are all the same shape and all have
+    /// the same reason — core does no IO, owns no window and has no parser, and
+    /// this is the one layer with all three. The order is the order they depend
+    /// on each other in, which is the only thing that stops them being eight
+    /// separate methods: a frame gets its window before a terminal inside it is
+    /// measured against the pane it now has.
+    pub(crate) fn housekeep(
+        &mut self,
+        editor: &mut Editor,
+        highlighter: &zemacs_syntax::Worker,
+    ) -> anyhow::Result<()> {
+        // First, because a reply can replace the whole document — the highlight
+        // adoption and the parse request below should see the buffer this frame
+        // rather than the next one.
+        self.remote.poll(editor, &mut self.dired, &mut self.project);
+
+        // ...and immediately after it, because dired owns no ssh worker and no
+        // buffers: it sets a field and someone else spends it. Here rather than
+        // under `EditorCommand::Dired`, where the listing's ask used to be
+        // drained, because every *write* verb reaches dired through
+        // `EditorCommand::Confirmed` or through the file prompt instead — so a
+        // per-arm drain was a request that sat unsent until the next unrelated
+        // verb, and a verb added later through a fourth door would have been
+        // unsent again. Once a frame, unconditionally, is the shape that cannot
+        // be arrived at from the wrong side. See [`Remote::take_from`].
+        if let Some(path) = self.dired.open_file.take() {
+            open_file(editor, &path, &self.init_path, &mut self.remote);
+        }
+        self.remote.take_from(&mut self.dired);
+
+        refresh_file_completions(editor, &mut self.last_file_query, &mut self.remote);
+        refresh_grep(editor, &mut self.grep);
+
+        adopt_highlights(editor, highlighter);
+
+        highlight_completion_doc(editor);
+
+        // Where `M-x new-frame` becomes a window. Core pushes the frame, the
+        // loop notices it has no renderer for it. Emacs spells extra frames
+        // `<2>`, `<3>`; so do we, so they are tellable apart in the dock.
+        while self.renderers.len() < editor.frames.len() {
+            let title = format!("zemacs <{}>", self.renderers.len() + 1);
+            let mut renderer = Renderer::new(&self.sdl, &title, WINDOW_W, WINDOW_H)?;
+            // Keys are routed to `focus_frame`, not to whichever window the OS
+            // considers frontmost, so a new frame has to claim it here. macOS
+            // does not always send `FocusGained` for a window the application
+            // opened itself, and without this every keystroke kept going to the
+            // frame you opened the new one *from*.
+            renderer.focus();
+            editor.focus_frame = self.renderers.len();
+            self.renderers.push(renderer);
+            // Text input is per-window in SDL3, and this one was born with
+            // SDL's default rather than the editor's mode — so a frame opened
+            // from Insert mode would take keys and compose nothing.
+            self.apply_text_input(self.text_input_on);
+        }
+
+        // Each OS window named for what its frame is showing. A buffer with no
+        // path — a terminal, magit, the dashboard — leaves the name as it was,
+        // so an agent's frame still says which project it is working in.
+        for (i, renderer) in self.renderers.iter_mut().enumerate() {
+            let Some(path) = frame_path(editor, i) else {
+                continue;
+            };
+            if let Some(title) = self.titles.get(path) {
+                renderer.set_title(title);
+                continue;
+            }
+            let (title, settled) = frame_title(path, &self.remote.roots);
+            renderer.set_title(&title);
+            if settled {
+                self.titles.insert(path.to_path_buf(), title);
+            }
+        }
+
+        // Size each session to the pane it is actually shown in, then let them
+        // all catch up. `sync` is also what answers a child's queries, so it has
+        // to run every frame whether or not the terminal is on screen — a
+        // program asking how big its window is blocks until it is told, and a
+        // background agent that nobody polls is a background agent that hangs.
+        //
+        // Measured out here because `Term` owns no renderer: it says which
+        // buffers it has, this says how big each one's pane is.
+        if self.term.is_live() {
+            let sizes: Vec<(zemacs_core::BufferId, usize, usize)> = self
+                .term
+                .buffers()
+                .into_iter()
+                .map(|id| {
+                    let (cols, rows) = terminal_size(editor, &self.renderers, id);
+                    (id, cols, rows)
+                })
+                .collect();
+            self.term.sync(editor, &sizes);
+        }
+
+        // Wall-clock rather than keystroke-counted: the loop already runs at
+        // vsync, so an elapsed check is free, and a crash costs at most this
+        // interval's worth of typing either way. What this costs the loop is a
+        // copy per modified buffer and nothing else — the writes leave on
+        // `autosave_queue`, which is what keeps a big buffer on a slow disk from
+        // being a hitch every thirty seconds.
+        if self.last_autosave.elapsed() >= AUTOSAVE_EVERY {
+            autosave_all(editor);
+            self.last_autosave = Instant::now();
+        }
+
+        // Same shape, same argument, one order of magnitude more often: this one
+        // is a `stat` rather than a write, and five seconds is how long a file
+        // is allowed to be stale on screen.
+        //
+        // ...or at once, when the watcher says a file changed: an agent's edit
+        // should be on screen within a frame, not within a tick.
+        if self.revert_watch.watch.take_fired() || self.last_revert.elapsed() >= self.revert_every() {
+            self.revert_watch.poll(editor);
+            self.last_revert = Instant::now();
+        }
+
+        // After the whole batch, so a yank and the delete before it push once
+        // rather than twice — the register only has to be right by the time
+        // anyone outside can ask.
+        self.clipboard.push(editor);
+        Ok(())
+    }
+
+    /// Draw every window, and answer how many draw calls it took.
+    ///
+    /// Every window, every iteration, and `render` syncs the font itself.
+    /// Drawing is the cheap half — measured at 2.4 ms for a full screen of
+    /// text, against 14 ms of vertical blank below — so nothing here is
+    /// conditional. What it produces besides pixels is a digest of every draw
+    /// call it made, which is what lets the present be skipped.
+    ///
+    /// This used to carry a `ponytail:` saying an idle editor redraws at the
+    /// refresh rate anyway and throws the frame away, with "core stamping a
+    /// generation on every mutation" as the upgrade. **That upgrade landed**,
+    /// and the note outlived it: the caller gates on `editor.generation`, which
+    /// is the one signal that also catches a Lisp primitive editing the buffer
+    /// through the shared mutex, and an idle loop now skips the draw as well as
+    /// the present. Measured idle at HEAD: 0.0 presents per iteration, 0.02 ms
+    /// of draw averaged, and 16.2 ms of a 16.3 ms iteration parked in
+    /// `wait_event_timeout`. `DRAW_AT_LEAST` is the safety net underneath it.
+    ///
+    /// The scroll fixup at the top is the third writer named on `scroll_scene`,
+    /// and the one core cannot do for itself: a scene is swapped in whole and
+    /// carries the outgoing page's offset across, so a page that re-rendered
+    /// *shorter* is left scrolled past its own end — until here, because the
+    /// height that says so belongs to a laid-out scene and laying one out needs
+    /// a font. A no-op on every frame where the offset was already legal, and
+    /// the layout it asks for is the one the pane loop below is about to want
+    /// anyway.
+    pub(crate) fn draw(
+        &mut self,
+        editor: &mut Editor,
+        screens: &[(BufferId, zemacs_term::Screen)],
+    ) -> anyhow::Result<u32> {
+        let focus = editor.focus_frame;
+        let at = editor.buffer.scene.as_ref().map(|s| s.scroll);
+        if let (Some(renderer), Some(at)) = (self.renderers.get_mut(focus), at) {
+            scroll_scene(editor, renderer, focus, at);
+        }
+
+        for (i, renderer) in self.renderers.iter_mut().enumerate() {
+            renderer.render(editor, i, screens)?;
+        }
+        Ok(self.renderers.iter().map(Renderer::draw_calls).sum())
+    }
+
+    /// Put on screen what changed, and answer how many windows that was.
+    ///
+    /// The one method here with no `Editor`, and deliberately: `main` drops the
+    /// lock immediately above the call, because presenting parks this thread
+    /// until the display's next vertical blank and holding the editor across
+    /// that would put every Lisp primitive behind the display.
+    pub(crate) fn present(&mut self) -> (u32, u32) {
+        let (mut presents, mut discards) = (0, 0);
+        for renderer in self.renderers.iter_mut() {
+            // Only what changed. A present of an identical picture costs a whole
+            // vertical blank and shows the user nothing, and it is the frame the
+            // *next* keystroke would rather have been drawn in.
+            //
+            // Measured, since the comment that used to sit here guessed
+            // otherwise: two visible windows both presenting take one vertical
+            // blank between them on macOS/Metal, not two — the second swapchain
+            // has a free drawable and returns at once. So this is not about the
+            // count of presents; it is about not spending a blank at all on a
+            // frame nobody asked for.
+            if !renderer.changed() {
+                // Not a bare `continue`. The frame we are refusing to show is
+                // still sitting in SDL's command list, and only a flush takes it
+                // out — leaving it there leaks every draw call of every skipped
+                // frame, for as long as the editor is open. See
+                // [`Renderer::discard`].
+                renderer.discard();
+                discards += 1;
+                continue;
+            }
+            renderer.present();
+            presents += 1;
+        }
+        (presents, discards)
+    }
+}
+
+/// The path of the buffer frame `i` is showing, if it has one.
+fn frame_path(editor: &Editor, i: usize) -> Option<&Path> {
+    let buffer = match i == editor.focus_frame {
+        // The live buffer, whose window id can lag it within a frame.
+        true => &editor.buffer,
+        false => {
+            let id = editor.frames.get(i)?.current_window().buffer;
+            editor.buffers().find(|b| b.id == id)?
+        }
+    };
+    buffer.path.as_deref()
+}
+
+/// What the OS calls a frame showing `path`: its project's name, else its own
+/// name — and whether that is final, which a remote path's is not until the
+/// climb [`Remote::remember`] sent off when it opened has answered.
+pub(crate) fn frame_title(path: &Path, roots: &std::collections::HashMap<String, Option<String>>) -> (String, bool) {
+    let own = || {
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    };
+    let Some(there) = tramp::parse(&path.to_string_lossy()) else {
+        return (zemacs_project::find(path).map_or_else(own, |p| p.name()), true);
+    };
+    // Asked from the directory itself for a listing, from the parent for a file.
+    let known = roots
+        .get(&there.to_string())
+        .or_else(|| roots.get(&there.parent()?.to_string()));
+    match known {
+        Some(name) => (name.clone().unwrap_or_else(own), true),
+        None => (own(), false),
+    }
+}

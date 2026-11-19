@@ -20,7 +20,7 @@
 //!
 //! This file also plays the part of the main loop, which is the other half of
 //! the answer to "how does a reply reach Lisp": `pump` is a transcription of the
-//! drain in `crates/app/src/main.rs`, and if the two ever disagree this test is
+//! drain in `crates/app/src/readers.rs`, and if the two ever disagree this test is
 //! the one that notices.
 //!
 //! Deliberately a single `#[test]`, as in the files beside it: `cl_boot`

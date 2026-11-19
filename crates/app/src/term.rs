@@ -200,7 +200,7 @@ impl Term {
             "normal" => self.freeze(editor),
             "insert" => self.thaw(editor),
             // The unnamed register — which *is* the system clipboard, see
-            // `Clipboard` in main.rs — typed into the child. The other
+            // `Clipboard` in clipboard.rs — typed into the child. The other
             // direction needs nothing: `C-M-t` then `v … y` yanks out of the
             // scrollback, and the register mirrors out to the window system on
             // its own.

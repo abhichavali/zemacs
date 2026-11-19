@@ -50,6 +50,19 @@ fn m_x_offers_builtin_verbs_as_well_as_lisp_commands() {
 }
 
 #[test]
+fn a_prompt_takes_a_paste_from_cmd_v_as_well_as_c_y() {
+    for key in [Key::Meta('v'), Key::Ctrl('y')] {
+        let mut ed = fresh("");
+        ed.register = "sk-ant\nkey\n".into();
+        ed.open_prompt(PromptKind::Command);
+        feed(&mut ed, &keys("a"));
+        ed.handle_key(key);
+        // One line: the newline inside becomes a space and the one at the end goes.
+        assert_eq!(ed.prompt.as_ref().unwrap().text, "ask-ant key", "{key:?}");
+    }
+}
+
+#[test]
 fn m_x_can_run_a_command_that_was_never_registered() {
     let mut ed = fresh("");
     ed.open_prompt(PromptKind::Command);

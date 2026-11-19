@@ -11,7 +11,7 @@ impl Editor {
         // Read before the prompt is borrowed, and only for the one key that
         // wants it: a `String` clone per keystroke would be a copy of the
         // clipboard on every letter typed into a prompt.
-        let paste = matches!(key, Key::Ctrl('y')).then(|| self.register.replace('\n', " "));
+        let paste = matches!(key, Key::Ctrl('y') | Key::Meta('v')).then(|| self.register.replace('\n', " "));
         // Before the borrow below, because walking the history reads a field of
         // the editor the prompt does not own. `M-p`/`M-n` rather than the arrows
         // for the reason Emacs uses them: up and down already move the
@@ -64,7 +64,12 @@ impl Editor {
             // dropped rather than truncating at the first: pasting three yanked
             // lines into `:` should give you all three words, not the first one
             // and a silent loss.
-            Key::Ctrl('y') => {
+            //
+            // `M-v` is ⌘V, and it was missing: `C-y` alone meant the one paste
+            // key every other Mac text field answers to did nothing here, which
+            // reads as "you cannot paste into a prompt" — and the first thing
+            // anyone needs to paste into one is an API key.
+            Key::Ctrl('y') | Key::Meta('v') => {
                 p.text.push_str(paste.unwrap_or_default().trim_end());
                 p.refilter();
             }

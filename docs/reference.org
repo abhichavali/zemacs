@@ -1142,6 +1142,11 @@ function takes an argument — which is the same split Emacs has.
 | =(read-string label callback)=               | H | Ask a question. =callback= gets the answer, later. |
 | =(completing-read label candidates callback)= | H | The same, with a candidate list.  |
 
+Every prompt is one line of text with the same editing keys: =⌘V= (=M-v=) or =C-y=
+pastes the clipboard, with newlines turned into spaces; =<bs>= deletes a
+character and =M-<bs>= a word, and either one at an empty prompt cancels it; =Esc=
+or =C-g= cancels; =M-p= / =M-n= walk the history.
+
 ** The editor's own pickers
 
 =kind= is one of ="file"=, ="buffer"=, ="command"= (=M-x=), ="line"= (=consult-line=),

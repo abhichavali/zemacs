@@ -143,7 +143,10 @@ instead, which skips the escaping.
 Zero-argument readers get their Lisp name from the =*readers*= list in
 =QUERIES_FORM= (=shim.c=); readers with arguments are a =defun= — in
 =QUERIES_FORM= or in a runtime file (=window-pixel-size=, =scene-scroll= and
-=image-size= are in =runtime/gui.lisp=).
+=image-size= are in =runtime/gui.lisp=). A *setting's* reader and its =set-NAME=
+writer are neither: =QUERIES_FORM= generates both from =(%query "settings")=, the
+table in =crates/core/src/settings.rs=, and the writer goes through the one
+=%do= verb ="set"=.
 
 ** Writing: =%do=
 

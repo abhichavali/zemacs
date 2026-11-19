@@ -3173,10 +3173,10 @@ the live buffer in the mode and which =M-x= offers, and NAME-hook, which the
 editor calls and which drives the machinery. NAME-exit-hook is yours to
 write if you want one.
 
-*Settings are claimed, not set.* The settings a mode may claim are the seven
-in =*mode-settings*= — =line-overflow=, =line-numbers=,
-=relative-line-numbers=, =tab-width=, =text-width=, =font-size= and
-=scroll-past-end= — and every one of them is global, one per editor and not
+*Settings are claimed, not set.* The settings a mode may claim are the ones
+in =*mode-settings*= — every row of =(settings)=, such as =tab-width= and
+=font-size=, plus =line-overflow=, =line-numbers=, =text-width= and
+=indent-openers= — and every one of them is global, one per editor and not
 one per buffer. So a hook
 that set =line-overflow= would leave every other mode to put it back, which
 does not scale past two modes. Instead:

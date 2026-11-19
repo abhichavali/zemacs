@@ -14,9 +14,9 @@
 //! taller than its 14 rows, which for an uncut diff would hide the lines being
 //! removed, so `%claude-diff` keeps five lines a side and says how many it cut.
 //!
-//! `set-line-spacing` is pinned here too because it is a `%do` verb with no
-//! other test: the `defun` in the shim, the arm in `command_for` and the clamp
-//! in `Editor::apply` are three places that can each be right alone.
+//! `set-line-spacing` is pinned here too, through the shipped library: it is a
+//! writer generated from the settings table, and `settings_table.rs` pins the
+//! rest of that table.
 //!
 //! The agent process itself is not started — that needs the application's
 //! drain and an HTTP server. `scripts/test_claude.py` runs it end to end in the

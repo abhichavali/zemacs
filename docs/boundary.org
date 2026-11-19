@@ -377,15 +377,19 @@ that has focus. Making them per-buffer is a change to =Settings= and to every
 =EditorCommand= that writes one, and it would delete the claim machinery in
 =modes.lisp= rather than extend it.
 
-** The settings baseline starts at the factory default
+** The settings baseline starts at the factory default — *closed for the table*
 
 =runtime/modes/modes.lisp=, =%wrap-setting-primitives=. The mode system wraps each
-setting primitive to record what a config asked for. A setting changed *before*
-=modes.lisp= is loaded is not seen, so load it above your appearance settings.
+setting writer to record what a config asked for. It used to start every
+baseline at a default copied by hand into =*mode-settings*=, so a setting changed
+*before* =modes.lisp= loaded was not seen, and a copy could drift from the editor.
 
-This one is now half-closed: every setting has a reader (=(font-size)=,
-=(tab-width)=, =(line-overflow)= …), so the baseline could be read rather than
-assumed. That change belongs in =modes.lisp=.
+The rows that come from the settings table (=(settings)=,
+=crates/core/src/settings.rs=) now start at the value the editor has when
+=modes.lisp= loads, read rather than copied. Still open for the four hand-written
+rows — =line-overflow=, =line-numbers=, =indent-openers=, =text-width= — and one of
+them has drifted: the editor starts at ="wrap"= and the copy says ="truncate"=. The
+=ponytail:= note at =*mode-settings*= has the fix.
 
 ** A change notification carries no delta — *closed*
 
@@ -995,6 +999,7 @@ that show up as behaviour rather than as API.
 | You want to add            | Touch                                                        |
 |----------------------------+--------------------------------------------------------------|
 | A convenience function      | =LIBRARY_FORM= in =crates/lisp/src/shim.c=, or your own config.  |
+| A setting that is one plain value (a number, a flag, one of some words) | A row in =SETTINGS= in =crates/core/src/settings.rs=, plus the field and its default on =Settings= and the code that uses it. The writer =set-NAME=, the reader, its =(settings)= row and its mode-local claim are generated; add it to the Appearance tables of =docs/config.org= and =docs/reference.org=, which a test checks. A setting with a side effect or a per-buffer half (=set-text-width=) is a verb of its own instead. |
 | A reader                    | =crates/core/src/query.rs= (one =match= arm) + =QUERIES_FORM=, or a =defun= over =%query= in a runtime file (=window-pixel-size= in =runtime/gui.lisp=). |
 | A reader whose answer needs a crate *downstream* of core | =ask_here= in =crates/lisp/src/lib.rs= + =QUERIES_FORM=. =latex-fragments= and =fold-ranges= are both there: =zemacs-syntax= depends on core, so =query.rs= can never call it. |
 | A command verb              | =command_for= in =crates/lisp/src/lib.rs= + a =DEFUN= in =shim.c= or a runtime file (=scene-scroll= in =runtime/gui.lisp=); a new =EditorCommand= needs its arm in =Editor::apply= too. |

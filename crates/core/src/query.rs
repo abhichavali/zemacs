@@ -31,7 +31,7 @@
 //! Unknown names answer `NIL` rather than erroring, so a config written against
 //! a newer zemacs degrades instead of failing to load.
 
-use crate::{CompletionStyle, Editor, HlKind, LineOverflow, Mode};
+use crate::{Editor, HlKind, LineOverflow, Mode};
 
 /// Answer `name`, with up to two integer arguments, as readable Lisp source.
 pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
@@ -274,8 +274,9 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // The write half of every one of these has existed since the beginning;
         // this is the read half, and it closes the hole `runtime/modes/modes.lisp`
         // works around by wrapping the setter to remember what it was handed.
-        "font-size" => float(ed.settings.font_size),
-        "tab-width" => ed.settings.tab_width.to_string(),
+        // Every row of `settings::SETTINGS`, with its range, default and value;
+        // each row's own reader is the fallback at the bottom of this match.
+        "settings" => crate::settings::describe_all(&ed.settings),
         "text-width" => ed.settings.text_width.to_string(),
         // The gutter went per buffer, so this answers the *buffer's* effective
         // value — its override, falling back to the editor-wide setting — which
@@ -290,22 +291,9 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // not. Harmless because nothing asks a menu whether it is numbered; hoist
         // `gutter_on` into core and call it from both if that stops being true.
         "line-numbers-p" => boolean(buf.line_numbers.unwrap_or(ed.settings.line_numbers)),
-        // Editor-wide, unlike the line above, and deliberately: `Buffer` has no
-        // override for it because counting from the cursor is about how you
-        // navigate, not about what kind of thing a buffer holds.
-        "relative-line-numbers-p" => boolean(ed.settings.relative_line_numbers),
-        "scroll-past-end-p" => boolean(ed.settings.scroll_past_end),
-        "modeline-relief" => ed.settings.modeline_relief.to_string(),
-        "modeline-pad" => ed.settings.modeline_pad.to_string(),
-        "line-spacing" => ed.settings.line_spacing.to_string(),
         "line-overflow" => string(match ed.settings.line_overflow {
             LineOverflow::Truncate => "truncate",
             LineOverflow::Wrap => "wrap",
-        }),
-        "completion-style" => string(match ed.settings.completion_style {
-            CompletionStyle::Minibuffer => "minibuffer",
-            CompletionStyle::Bottom => "bottom",
-            CompletionStyle::Center => "center",
         }),
         "background" => rgb(ed.settings.background),
         "foreground" => rgb(ed.settings.foreground),
@@ -318,7 +306,12 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
             None => "nil".into(),
         },
 
-        _ => "nil".into(),
+        // A setting's reader (`tab-width`, `scroll-past-end-p`) is its row in
+        // the table, so a new setting needs no arm here.
+        _ => match crate::settings::by_reader(name) {
+            Some(row) => row.read(&ed.settings),
+            None => "nil".into(),
+        },
     }
 }
 
@@ -670,10 +663,10 @@ mod tests {
     #[test]
     fn settings_read_back_as_the_values_that_were_written() {
         let mut ed = editor("x");
-        ed.apply(EditorCommand::SetFontSize(22.0));
-        ed.apply(EditorCommand::SetTabWidth(2));
+        for (name, value) in [("font-size", "22"), ("tab-width", "2"), ("completion-style", "center")] {
+            ed.apply(EditorCommand::Set { name: name.into(), value: value.into() });
+        }
         ed.apply(EditorCommand::SetLineOverflow("wrap".into()));
-        ed.apply(EditorCommand::SetCompletionStyle("center".into()));
         ed.apply(EditorCommand::SetBackground([0.5, 0.25, 0.0]));
         // A decimal point, always: an integer here would not survive being fed
         // back to `set-font-size`.
@@ -683,6 +676,9 @@ mod tests {
         assert_eq!(q(&ed, "completion-style"), "\"center\"");
         assert_eq!(q(&ed, "background"), "(0.5 0.25 0.0)");
         assert_eq!(q(&ed, "line-numbers-p"), "t");
+        // The whole table is one reader, and a row carries its current value.
+        let all = q(&ed, "settings");
+        assert!(all.contains(r#"(:name "tab-width" :kind :integer :range (1 16) :default 4 :value 2 "#), "{all}");
     }
 
     /// The gutter is decided per buffer, so the reader has to be too. A mode

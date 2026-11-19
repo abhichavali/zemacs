@@ -16,17 +16,13 @@
 #include <string.h>
 
 /* Implemented in Rust (src/lib.rs). A NULL string means "absent". */
-extern void rs_set_font_size(double size);
 extern void rs_set_background(double r, double g, double b);
 extern void rs_set_foreground(double r, double g, double b);
 extern void rs_set_syntax_color(const char *face, double r, double g, double b);
 extern void rs_set_face_style(const char *face, int bold, int italic);
 extern void rs_reset_faces(void);
 extern void rs_set_line_numbers(int on);
-extern void rs_set_tab_width(long n);
 extern void rs_set_text_width(long n);
-extern void rs_set_modeline_relief(long n);
-extern void rs_set_modeline_pad(long n);
 extern void rs_message(const char *text);
 extern void rs_quit(void);
 extern void rs_dashboard_banner(const char *text);
@@ -39,11 +35,9 @@ extern void rs_find_file(const char *path);
 extern void rs_save_file(const char *path);
 extern void rs_show_dashboard(void);
 extern void rs_insert(const char *text);
-extern void rs_set_completion_style(const char *style);
 extern void rs_clear_commands(void);
 extern void rs_register_command(const char *name);
 extern void rs_set_line_overflow(const char *mode);
-extern void rs_set_relative_line_numbers(int on);
 extern void rs_set_major_mode(const char *name);
 extern void rs_set_no_gutter_modes(const char *modes);
 extern void rs_set_minor_mode(const char *name, int on);
@@ -260,11 +254,6 @@ static char *dup_utf8_or_empty_nil(cl_object x) {
  * unwinds non-locally, and doing it first means there is no malloc'd block
  * live at that point. */
 
-static cl_object f_set_font_size(cl_object n) {
-  rs_set_font_size(ecl_to_double(n));
-  return ECL_NIL;
-}
-
 static cl_object f_set_background(cl_object r, cl_object g, cl_object b) {
   rs_set_background(ecl_to_double(r), ecl_to_double(g), ecl_to_double(b));
   return ECL_NIL;
@@ -310,26 +299,10 @@ static cl_object f_set_line_numbers(cl_object on) {
   return ECL_NIL;
 }
 
-static cl_object f_set_tab_width(cl_object n) {
-  rs_set_tab_width((long)ecl_to_fixnum(n));
-  return ECL_NIL;
-}
-
 /* NIL is 0 is "off", so `(set-text-width nil)' reads as turning it off rather
  * than signalling — the same courtesy the boolean settings extend. */
 static cl_object f_set_text_width(cl_object n) {
   rs_set_text_width(n == ECL_NIL ? 0 : (long)ecl_to_fixnum(n));
-  return ECL_NIL;
-}
-
-/* No abs/max here: a negative relief is a *sunken* modeline, not an error. */
-static cl_object f_set_modeline_relief(cl_object n) {
-  rs_set_modeline_relief((long)ecl_to_fixnum(n));
-  return ECL_NIL;
-}
-
-static cl_object f_set_modeline_pad(cl_object n) {
-  rs_set_modeline_pad((long)ecl_to_fixnum(n));
   return ECL_NIL;
 }
 
@@ -412,11 +385,6 @@ static cl_object f_set_line_overflow(cl_object mode) {
   return ECL_NIL;
 }
 
-static cl_object f_set_relative_line_numbers(cl_object on) {
-  rs_set_relative_line_numbers(on != ECL_NIL);
-  return ECL_NIL;
-}
-
 static cl_object f_set_major_mode(cl_object name) {
   char *n = dup_utf8_or_empty(name);
   rs_set_major_mode(n);
@@ -467,13 +435,6 @@ static cl_object f_show_dashboard(void) {
 static cl_object f_insert(cl_object text) {
   char *s = dup_utf8_or_empty(text);
   rs_insert(s);
-  free(s);
-  return ECL_NIL;
-}
-
-static cl_object f_set_completion_style(cl_object style) {
-  char *s = dup_utf8_or_empty(style);
-  rs_set_completion_style(s);
   free(s);
   return ECL_NIL;
 }
@@ -803,17 +764,15 @@ static cl_object f_json_quote(cl_object text) {
  * into it. Exporting the names here is what makes `zemacs:message` read. */
 static const char *PACKAGE_FORM =
     "(defpackage \"ZEMACS\" (:use \"CL\")"
-    " (:export \"SET-FONT-SIZE\" \"SET-BACKGROUND\" \"SET-FOREGROUND\""
+    " (:export \"SET-BACKGROUND\" \"SET-FOREGROUND\""
     "          \"SET-SYNTAX-COLOR\" \"SET-FACE-STYLE\""
-    "          \"SET-LINE-NUMBERS\" \"SET-TAB-WIDTH\""
-    "          \"SET-TEXT-WIDTH\""
-    "          \"SET-MODELINE-RELIEF\" \"SET-MODELINE-PAD\""
+    "          \"SET-LINE-NUMBERS\" \"SET-TEXT-WIDTH\""
     "          \"MESSAGE\" \"QUIT\" \"DASHBOARD-BANNER\""
     "          \"CLEAR-DASHBOARD-ITEMS\" \"%DASHBOARD-ITEM\" \"DEFINE-KEY\""
     "          \"FIND-FILE\" \"SAVE-FILE\" \"SHOW-DASHBOARD\" \"INSERT\""
-    "          \"SET-COMPLETION-STYLE\" \"CLEAR-COMMANDS\""
+    "          \"CLEAR-COMMANDS\""
     "          \"REGISTER-COMMAND\" \"SET-LINE-OVERFLOW\""
-    "          \"SET-RELATIVE-LINE-NUMBERS\" \"SET-MAJOR-MODE\""
+    "          \"SET-MAJOR-MODE\""
     "          \"SET-NO-GUTTER-MODES\""
     "          \"SET-MINOR-MODE\" \"GOTO-CHAR\" \"DELETE-REGION\""
     "          \"REPLACE-REGION\" \"SET-EVIL-STATE\" \"BUFFER-SUBSTRING\""
@@ -886,11 +845,8 @@ static const char *QUERIES_FORM =
     "              \"window-scroll\" \"window-height\" \"frame-count\""
     "              \"window-list\" \"window-id\" \"frame-index\""
     "              \"key-bindings\" \"command-list\" \"status\" \"face-list\""
-    "              \"font-size\" \"tab-width\" \"text-width\" \"line-numbers-p\""
-    "              \"relative-line-numbers-p\" \"line-overflow\""
-    "              \"scroll-past-end-p\""
-    "              \"completion-style\" \"modeline-relief\" \"modeline-pad\""
-    "              \"line-spacing\" \"server-socket\""
+    "              \"text-width\" \"line-numbers-p\" \"line-overflow\""
+    "              \"server-socket\""
     "     \"background\" \"foreground\"))"
     /* LET* so each closure captures its own binding: DOLIST is allowed to
      * reuse one for the whole loop, which would leave every reader asking the
@@ -899,6 +855,49 @@ static const char *QUERIES_FORM =
     "   (let* ((name q) (sym (intern (string-upcase name) \"ZEMACS\")))"
     "     (setf (symbol-function sym) (lambda () (zemacs::%query name 0 0)))"
     "     (export sym \"ZEMACS\")))"
+    /* The settings table, `zemacs_core::settings::SETTINGS', read once here:
+     * each row becomes its zero-argument reader and its `set-NAME' writer, so a
+     * new setting is a row in Rust and nothing in this file. Ordinary closures,
+     * because `runtime/modes/modes.lisp' wraps the writers by `fdefinition'
+     * when it loads; the readers join `*readers*' to stay out of M-x, and a
+     * writer takes a required argument so M-x never offers it.
+     *
+     * The writer converts by kind *before* the envelope, so a wrong type still
+     * signals the way the C primitives these replaced did, then spells the
+     * value as text for the one `set' verb, where the table clamps it. ~d and
+     * ~f rather than ~a so neither `*print-base*' nor a double-float
+     * `*read-default-float-format*' can change what Rust has to parse. NIL, as
+     * the primitives answered. */
+    " (defun zemacs::%set-setting (name kind value)"
+    "   (zemacs::%do \"set\""
+    "     (format nil \"~a ~a\" name"
+    "       (ecase kind"
+    "         (:boolean (if value \"t\" \"nil\"))"
+    "         (:integer (check-type value integer) (format nil \"~d\" value))"
+    "         (:float (check-type value real) (format nil \"~f\" (float value 1.0)))"
+    "         (:one-of value)))"
+    "     0 0)"
+    "   nil)"
+    " (dolist (row (zemacs::%query \"settings\" 0 0))"
+    "   (let* ((name (getf row :name)) (kind (getf row :kind))"
+    "          (reader (getf row :reader))"
+    "          (r (intern (string-upcase reader) \"ZEMACS\"))"
+    "          (w (intern (string-upcase (getf row :writer)) \"ZEMACS\")))"
+    "     (setf (symbol-function r) (lambda () (zemacs::%query reader 0 0))"
+    "           (symbol-function w)"
+    "           (lambda (value) (zemacs::%set-setting name kind value)))"
+    "     (export (list r w) \"ZEMACS\")"
+    "     (pushnew reader zemacs::*readers* :test #'string=)))"
+    " (defun zemacs::settings ()"
+    "   \"Every editor setting, one plist each: :name :kind :range (MIN MAX), the"
+    " allowed words, or NIL; :default :value :reader :writer :doc.\""
+    "   (zemacs::%query \"settings\" 0 0))"
+    " (defun zemacs::describe-setting (name)"
+    "   \"The `(settings)' row for NAME, a symbol or a string, or NIL.\""
+    "   (find (string-downcase (string name)) (zemacs::settings)"
+    "         :key (lambda (row) (getf row :name)) :test #'string=))"
+    " (pushnew \"settings\" zemacs::*readers* :test #'string=)"
+    " (export '(zemacs::settings zemacs::describe-setting) \"ZEMACS\")"
     /* The three readers whose answer *is* buffer text go through `%query-string'
      * instead — see f_query_string for what that saves. `buffer-string' is still
      * made by the loop above like every other zero-argument reader, so that it
@@ -1033,18 +1032,6 @@ static const char *LIBRARY_FORM =
     " (defun zemacs::delete-frame () (zemacs::%do \"delete-frame\" nil 0 0))"
     " (defun zemacs::select-frame (i) (zemacs::%do \"select-frame\" nil i 0))"
     " (defun zemacs::scroll-lines (n) (zemacs::%do \"scroll\" nil n 0))"
-    /* The one appearance setting that is a `defun' rather than a primitive: a
-     * bool fits the %DO envelope exactly, so it costs a line here instead of
-     * five places that can drift. Takes its argument the way the other setting
-     * writers do — one required value — which also keeps it out of the M-x
-     * list, since that publishes the zero-argument functions. */
-    " (defun zemacs::set-scroll-past-end (on)"
-    "   (zemacs::%do \"scroll-past-end\" nil (if on 1 0) 0)"
-    "   on)"
-    /* Row height as a percentage of the font's own; see Settings::line_spacing. */
-    " (defun zemacs::set-line-spacing (percent)"
-    "   (zemacs::%do \"line-spacing\" nil percent 0)"
-    "   percent)"
     /* The unnamed register, which `p' pastes from. */
     " (defun zemacs::copy-region (beg end &optional linewise)"
     "   (zemacs::%do (if linewise \"yank-lines\" \"yank\") nil beg end))"
@@ -1097,10 +1084,10 @@ static const char *LIBRARY_FORM =
      * Here rather than in `runtime/library.lisp' because it is a *mode setting*:
      * `%wrap-setting-primitives' in `modes/modes.lisp' takes the `fdefinition'
      * of every primitive in `*mode-settings*' as that file loads, and
-     * `library.lisp' loads after it. Every one of its siblings — `set-tab-width',
-     * `set-text-width' — is defined here for the same reason, and this is the
-     * one of them that needed no C: the envelope carries a string, and a list
-     * of openers joined by spaces is one.
+     * `library.lisp' loads after it. Its siblings — `set-text-width', and the
+     * writers QUERIES_FORM generates from the settings table — are defined in
+     * this file for the same reason. Not a table row because it takes a list;
+     * the envelope carries a string, and openers joined by spaces is one.
      *
      * One argument and a list, not `&rest': the wrapper calls every setting
      * primitive with exactly one value. */
@@ -1781,20 +1768,14 @@ void zemacs_boot(void) {
 
   cl_safe_eval(ecl_read_from_cstring(PACKAGE_FORM), ECL_NIL, ECL_NIL);
 
-  defprim("SET-FONT-SIZE", (cl_objectfn_fixed)f_set_font_size, 1);
   defprim("SET-BACKGROUND", (cl_objectfn_fixed)f_set_background, 3);
   defprim("SET-FOREGROUND", (cl_objectfn_fixed)f_set_foreground, 3);
   defprim("SET-SYNTAX-COLOR", (cl_objectfn_fixed)f_set_syntax_color, 4);
   defprim("SET-FACE-STYLE", (cl_objectfn_fixed)f_set_face_style, 3);
   defprim("RESET-FACES", (cl_objectfn_fixed)f_reset_faces, 0);
   defprim("SET-LINE-NUMBERS", (cl_objectfn_fixed)f_set_line_numbers, 1);
-  defprim("SET-TAB-WIDTH", (cl_objectfn_fixed)f_set_tab_width, 1);
   defprim("SET-TEXT-WIDTH", (cl_objectfn_fixed)f_set_text_width, 1);
-  defprim("SET-MODELINE-RELIEF", (cl_objectfn_fixed)f_set_modeline_relief, 1);
-  defprim("SET-MODELINE-PAD", (cl_objectfn_fixed)f_set_modeline_pad, 1);
   defprim("SET-LINE-OVERFLOW", (cl_objectfn_fixed)f_set_line_overflow, 1);
-  defprim("SET-RELATIVE-LINE-NUMBERS",
-          (cl_objectfn_fixed)f_set_relative_line_numbers, 1);
   defprim("SET-MAJOR-MODE", (cl_objectfn_fixed)f_set_major_mode, 1);
   defprim("SET-NO-GUTTER-MODES", (cl_objectfn_fixed)f_set_no_gutter_modes, 1);
   defprim("SET-MINOR-MODE", (cl_objectfn_fixed)f_set_minor_mode, 2);
@@ -1815,7 +1796,6 @@ void zemacs_boot(void) {
   defprim("%SAVE-FILE", (cl_objectfn_fixed)f_save_file, 1);
   defprim("SHOW-DASHBOARD", (cl_objectfn_fixed)f_show_dashboard, 0);
   defprim("INSERT", (cl_objectfn_fixed)f_insert, 1);
-  defprim("SET-COMPLETION-STYLE", (cl_objectfn_fixed)f_set_completion_style, 1);
   defprim("CLEAR-COMMANDS", (cl_objectfn_fixed)f_clear_commands, 0);
   defprim("REGISTER-COMMAND", (cl_objectfn_fixed)f_register_command, 1);
   defprim("%QUERY", (cl_objectfn_fixed)f_query, 3);

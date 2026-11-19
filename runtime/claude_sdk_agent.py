@@ -92,6 +92,8 @@ is how you change the editor *now*: (load-theme "rose-pine"), (set-scale 18), \
 (define-leader "SPC x y" "some-command"), (split-window-right), (find-file ...). \
 It is also how you look: (buffer-name), (major-mode), (theme-names), \
 (key-bindings), (where-is "command"), (messages 10).
+- (settings) lists every plain-value editor setting with its range, default, \
+current value, writer and doc; (describe-setting 'tab-width) is one of them.
 - A live change lasts until restart. When the user wants it kept — and a \
 request to change a setting, key or theme normally means kept — also make it \
 in their config file, %(config)s, with Edit. Change the existing line that sets \

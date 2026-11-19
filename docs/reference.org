@@ -1294,11 +1294,24 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 
 * Appearance
 
-Every setting now has both halves. Writers are primitives, readers are readers.
+Every setting has both halves. The ones that are one plain value — font size,
+line spacing, relative numbers, tab width, scroll past end, completion style,
+modeline relief and pad — are rows of one table in Rust
+(=crates/core/src/settings.rs=), and their writer and reader are *generated* from
+it when the image starts: =(set-NAME value)= and =(NAME)=, or =(NAME-p)= for a flag.
+A wrong type signals, as a primitive does; out of range is clamped. The rest are
+primitives or =defun= forms of their own, because each does something a stored value
+does not — the table's comment says what.
+
+| =(settings)=                | Every table setting, one plist each: =:name :kind :range :default :value :reader :writer :doc=. =:kind= is =:integer=, =:float=, =:boolean= or =:one-of=; =:range= is =(MIN MAX)=, the allowed words, or =NIL=. |
+| =(describe-setting name)=   | One of those rows, by symbol or string; =NIL= for an unknown name. |
+
+=crates/core/src/settings.rs= has a test that fails when a table row's range or
+default disagrees with its row below or in [[file:config.org][config.org]].
 
 | Write                                 | Read                        | Notes                             |
 |---------------------------------------+-----------------------------+-----------------------------------|
-| =(set-font-size n)=                     | =(font-size)= → float         | Clamped 4–400.                    |
+| =(set-font-size n)=                     | =(font-size)= → float         | Clamped 4–400; default =18.0=.     |
 | =(set-background r g b)=                | =(background)= → =(R G B)=      | Components 0.0–1.0, clamped.      |
 | =(set-foreground r g b)=                | =(foreground)= → =(R G B)=      | Also sets the =default= face.       |
 | =(set-syntax-color face r g b)=         | =(syntax-color face)=         | =NIL= for an unknown face.          |
@@ -1306,17 +1319,17 @@ Every setting now has both halves. Writers are primitives, readers are readers.
 | =(reset-faces)=                         | —                           | Forget every face, colour and style alike. =load-theme= sends it before it loads; nothing else should. |
 | —                                     | =(face-list)=                 | The whole closed vocabulary.      |
 | =(set-line-numbers on)=                 | =(line-numbers-p)=            | Whether the gutter is drawn. The writer sets the editor-wide default; the *reader answers the buffer you are in* — its =set-no-gutter-modes= override, falling back to that default — because that is what the renderer draws from. Emacs' =display-line-numbers=, buffer-local over a global default. |
-| =(set-relative-line-numbers on)=        | =(relative-line-numbers-p)=   | Count from the cursor, in *visual* rows — Emacs' =display-line-numbers-type 'visual=. Orthogonal to whether the gutter is drawn at all. |
-| =(set-tab-width n)=                     | =(tab-width)=                 | Clamped 1–16.                     |
+| =(set-relative-line-numbers on)=        | =(relative-line-numbers-p)=   | Count from the cursor, in *visual* rows — Emacs' =display-line-numbers-type 'visual=. Orthogonal to whether the gutter is drawn at all; default =nil=. |
+| =(set-tab-width n)=                     | =(tab-width)=                 | Clamped 1–16; default =4=.         |
 | =(set-indent-openers list)=             | —                           | Line endings that mean the next line is *inside* something, so `Enter' indents a step further: ='(":")= for Python, ='("{" "(" "[")= for the C family, =NIL= for only copying the previous indent. |
 | =(set-text-width n)=                    | =(text-width)=                | Columns to hold the text column to, centred in the pane — =olivetti-mode=. =0= is off and means the pane's full width. Claimed by =org-mode= at 80. *Stamped on the buffer it is called for* as well as on the editor, so a split keeps its measure when another pane takes the keyboard; the reader answers the editor's. |
-| =(set-line-overflow mode)=              | =(line-overflow)=             | ="truncate"= or ="wrap"=.            |
-| =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) are stretched over it instead, so a bordered TUI still joins. |
+| =(set-line-overflow mode)=              | =(line-overflow)=             | ="truncate"= or ="wrap"=; ="wrap"= at start. Stamped on the buffer as well as the editor, as =set-text-width= is. |
+| =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200, default =100=; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) are stretched over it instead, so a bordered TUI still joins. |
 | =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. |
-| =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On.* Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
-| =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=. |
-| =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped ±16. |
-| =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64.             |
+| =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On*: default =t=. Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
+| =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
+| =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =2=. |
+| =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
 
 Anything =NIL= is false and only =NIL= is false, as in Lisp.
 
@@ -2161,8 +2174,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="kill-buffer"=                              | —     | index      | —   |
 | ="set-language"=                             | language, =NIL= for none | — | — |
 | ="set-read-only"=                            | —     | on?        | —   |
-| ="scroll-past-end"=                          | —     | on?        | —   |
-| ="line-spacing"=                             | —     | percent    | —   |
+| ="set"=                                      | ="NAME VALUE"=, a setting from =(settings)= and its value as text | — | — |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
 | ="overlay-face"= ="overlay-background"= ="overlay-line-background"= | face name; unknown or =NIL= clears | overlay | — |
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |
@@ -2201,8 +2213,8 @@ the value, spells the arguments and survives the envelope changing. The ones
 whose names differ: the =overlay-*= verbs are =overlay-put=; =scene-set= and
 =scene-scroll= are the functions of those names in =runtime/gui.lisp=; =which-key=
 is =which-key-row=; =completion-*= are =completion-show=, =completion-row= and
-=completion-doc=; =font-path= is =set-font=; =indent-openers= and =scroll-past-end=
-are =set-indent-openers= and =set-scroll-past-end=; =clipboard-image= is reached
+=completion-doc=; =font-path= is =set-font=; =indent-openers= is
+=set-indent-openers=; =set= is every =set-NAME= of =(settings)=; =clipboard-image= is reached
 through =org-paste-image=.
 
 ="list-fonts"= and ="clipboard-image"= are *requests*: the app does the IO and

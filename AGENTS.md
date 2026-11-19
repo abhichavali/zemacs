@@ -83,6 +83,15 @@ first rung that works:
    `zemacs_boot` in `shim.c`.
 5. **Hot per keystroke** — Rust, with a knob for Lisp rather than a hook.
 
+A **setting** that is one plain value (a number, a flag, one of some words) is
+none of these rungs: it is a row in `SETTINGS` in `crates/core/src/settings.rs`
+(name, kind, range, doc, accessors) plus its field and default on `Settings`.
+The writer `set-NAME`, its reader, its `(settings)` row and its mode-local claim
+are generated from the row; its rows in the Appearance tables of
+`docs/config.org` and `docs/reference.org` are checked against it by
+`cargo test -p zemacs-core --lib settings`. A setting with a side effect or a
+per-buffer half (`set-text-width`) stays a verb of its own.
+
 A built-in verb (a name a key can be bound to, resolved in Rust) is an arm in
 `Editor::run_action` plus an entry in `BUILTIN_COMMANDS` (`evil.rs`). The full
 table is "Where to add things" at the end of `docs/boundary.org`.
@@ -238,7 +247,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | New or changed primitive, reader, `%do` verb or Lisp helper | `docs/reference.org` (its feature's section; new verbs also in the `%do` table under "The escape hatch"); `docs/boundary.org` if it moves the Lisp/Rust line or opens or closes a ceiling |
 | New runtime module | its entry in the comment above `*runtime-modules*` in `runtime/library.lisp`, plus a `docs/reference.org` section |
 | User-facing command or key | its `docs/reference.org` section, the command's docstring, and `README.org` if it is in the key table there |
-| A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists |
+| A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists (a table setting missing from its Appearance table fails a test) |
 | Scenes / pixel GUI | `docs/gui.org` |
 | Threads, locking, the Lisp thread's contract | `docs/threading.org`, and the thread table in `docs/architecture.org` |
 | Crate graph, keypress path, dispatch, boot order | `docs/architecture.org` |

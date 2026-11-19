@@ -6307,7 +6307,7 @@ mod tests {
         ed.apply(EditorCommand::ScrollLines(10_000));
         assert_eq!(ed.scroll, ed.buffer.last_line());
 
-        ed.apply(EditorCommand::SetScrollPastEnd(false));
+        ed.apply(EditorCommand::Set { name: "scroll-past-end".into(), value: "nil".into() });
         assert_eq!(ed.scroll, ed.buffer.len_lines() - 10);
         ed.apply(EditorCommand::ScrollLines(10_000));
         assert_eq!(ed.scroll, ed.buffer.len_lines() - 10);
@@ -7083,7 +7083,7 @@ mod tests {
         assert!(ed.status.contains("unknown line overflow"));
 
         assert!(!ed.settings.relative_line_numbers);
-        ed.apply(EditorCommand::SetRelativeLineNumbers(true));
+        ed.apply(EditorCommand::Set { name: "relative-line-numbers".into(), value: "t".into() });
         assert!(ed.settings.relative_line_numbers);
     }
 
@@ -7425,9 +7425,9 @@ mod tests {
     #[test]
     fn completion_style_is_configurable() {
         let mut ed = fresh("");
-        ed.apply(EditorCommand::SetCompletionStyle("telescope".into()));
+        ed.apply(EditorCommand::Set { name: "completion-style".into(), value: "telescope".into() });
         assert_eq!(ed.settings.completion_style, crate::CompletionStyle::Center);
-        ed.apply(EditorCommand::SetCompletionStyle("consult".into()));
+        ed.apply(EditorCommand::Set { name: "completion-style".into(), value: "consult".into() });
         assert_eq!(ed.settings.completion_style, crate::CompletionStyle::Bottom);
     }
 
@@ -8589,7 +8589,7 @@ mod window_zoom {
     #[test]
     fn the_global_font_size_is_untouched_by_a_window_zoom() {
         let mut ed = fresh("hello\n");
-        ed.apply(EditorCommand::SetFontSize(20.0));
+        ed.apply(EditorCommand::Set { name: "font-size".into(), value: "20".into() });
         for cmd in ed.run_action("zoom-in") {
             ed.apply(cmd);
         }

@@ -248,25 +248,35 @@ it does in Emacs, and passing OF makes it a question about a mode you name."
 ;;; values can.
 
 (defparameter *mode-settings*
-  '((line-overflow         set-line-overflow         "truncate")
-    (line-numbers          set-line-numbers          t)
-    (relative-line-numbers set-relative-line-numbers nil)
-    (tab-width             set-tab-width             4)
-    ;; What opens a block, for auto-indent on `Enter'. NIL is "only copy the
-    ;; previous line's indentation", which is the right answer for prose and for
-    ;; a language nobody has taught this about — a `Notes:' that indented the
-    ;; next line would be worse than nothing clever at all.
-    (indent-openers        set-indent-openers        nil)
-    (text-width            set-text-width            0)
-    (font-size             set-font-size             18)
-    ;; T because the editor starts with it on — see `Settings::scroll_past_end'.
-    ;; Claimable like any other, which is what a mode showing a *generated*
-    ;; document in an ordinary buffer wants: core exempts the generated *kinds*
-    ;; on its own, and a listing rendered into a plain buffer is not one of them.
-    (scroll-past-end       set-scroll-past-end       t))
-  "The settings a mode may claim: (NAME PRIMITIVE DEFAULT). DEFAULT is what the
-editor itself starts with, and is where a setting lands when a mode releases it
-and nothing has ever set it globally.")
+  (append
+   ;; Every row of the editor's settings table, with the value it has *now* as
+   ;; its default — read, not copied, so it cannot drift from the editor, and a
+   ;; setting changed before this file loaded is seen. `scroll-past-end' is one:
+   ;; claimable, which is what a mode showing a *generated* document in an
+   ;; ordinary buffer wants, since core exempts only the generated *kinds*.
+   (mapcar (lambda (row)
+             (list (intern (string-upcase (getf row :name)) :zemacs)
+                   (intern (string-upcase (getf row :writer)) :zemacs)
+                   (getf row :value)))
+           (settings))
+   ;; The settings that are not table rows (`crates/core/src/settings.rs' says
+   ;; why for each), written out by hand.
+   ;;
+   ;; ponytail: these defaults are copies, and `line-overflow' has already
+   ;; drifted — the editor starts at "wrap", so a mode releasing it with nothing
+   ;; set globally lands on "truncate", which `crates/lisp/tests/modes.rs' pins.
+   ;; Read them through their readers here (and change that test) if it bites.
+   '((line-overflow         set-line-overflow         "truncate")
+     (line-numbers          set-line-numbers          t)
+     ;; What opens a block, for auto-indent on `Enter'. NIL is "only copy the
+     ;; previous line's indentation", which is the right answer for prose and
+     ;; for a language nobody has taught this about — a `Notes:' that indented
+     ;; the next line would be worse than nothing clever at all.
+     (indent-openers        set-indent-openers        nil)
+     (text-width            set-text-width            0)))
+  "The settings a mode may claim: (NAME WRITER DEFAULT). DEFAULT is where a
+setting lands when a mode releases it and nothing has set it globally since this
+file loaded.")
 
 (defvar *setting-primitive* (make-hash-table)
   "SETTING -> the primitive as it was before we wrapped it. DEFVAR and not
@@ -277,9 +287,8 @@ would store the wrapper as the raw function and recurse until the stack ran out.
   "SETTING -> the value in effect when no mode claims it. The baseline.")
 
 (defvar *setting-applied* (make-hash-table)
-  "SETTING -> what we last pushed at the editor. There is no reader for any of
-these settings, so this table is the only record of what the editor now has, and
-is what keeps a refresh from re-sending values that have not moved.")
+  "SETTING -> what we last pushed at the editor, which is what keeps a refresh
+from re-sending values that have not moved.")
 
 (defun %effective-setting (setting)
   "The value SETTING should have right now."
@@ -298,20 +307,18 @@ is what keeps a refresh from re-sending values that have not moved.")
           (funcall (gethash setting *setting-primitive*) want))))))
 
 (defun %wrap-setting-primitives ()
-  "Take over the setting primitives, so that a plain `(set-tab-width 2)'
+  "Take over the setting writers, so that a plain `(set-tab-width 2)'
 anywhere in a config records the *baseline* — the value a setting returns to
-when the mode that claimed it is left. Nothing else can observe that: these
-settings are global in the editor and none of them has a reader, so a wrapper
-around the writer is the only place the information exists.
+when the mode that claimed it is left. A reader would say what the editor has,
+which while a mode claims the setting is the claim; only the writer sees what
+the config asked for.
 
 A global set made while a mode claims that setting is remembered but does not
 take effect until the mode is left, which is the same shape as `setq-default'
 under a buffer-local binding in Emacs.
 
-ponytail: the baseline starts at the editor's factory default, so a setting
-changed *before* this file is loaded is not seen — put the `(load ...)' line
-above your appearance settings and it is. The fix, if that ever bites, is a
-reader per setting on the Rust side and one call to it here."
+The baseline starts at DEFAULT in `*mode-settings*', which for a table row is
+the editor's value when this file loaded."
   (dolist (entry *mode-settings*)
     (destructuring-bind (setting primitive default) entry
       (unless (gethash setting *setting-primitive*)

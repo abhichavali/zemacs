@@ -57,9 +57,9 @@ is. Every caller degrades to doing nothing rather than to guessing."
 ;;;     would replace the generated one and quietly detach the machinery.
 ;;;   * `%wrap-setting-primitives' takes over `set-tab-width' and its siblings so
 ;;;     that a plain call in a config records the *baseline* a mode-local setting
-;;;     reverts to. The ponytail note on that function says a setting changed
-;;;     before this file loads is not seen, and asks for the load to go above the
-;;;     appearance settings. Here is above them.
+;;;     reverts to. A table setting changed before this file loads is read and
+;;;     seen; the few hand-written rows in `*mode-settings*' are not, so the load
+;;;     still goes above the appearance settings. Here is above them.
 ;;;
 ;;;   (define-derived-mode NAME PARENT &body BODY)
 ;;;   (define-minor-mode NAME DOC (:on ...) (:off ...))

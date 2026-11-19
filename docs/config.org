@@ -46,22 +46,28 @@ Order inside the file matters in four places:
 
 * Appearance
 
+=(settings)= lists every setting that is one plain value — name, kind, range or
+allowed words, default, current value, a one-line doc, and its reader and
+writer — and =(describe-setting 'tab-width)= is one of them. Their rows below
+are checked against that table by =cargo test -p zemacs-core --lib settings=, so
+the ranges and defaults are the editor's. Out of range is clamped, not refused.
+
 | Setting              | Write                                | Read                      | Values                                  |
 |----------------------+--------------------------------------+---------------------------+-----------------------------------------|
 | Theme                | =(load-theme "tokyo-night")=           | =*current-theme*=           | Any of =(theme-names)=. Replaces every colour and weight. |
 | Font                 | =(set-font "JetBrainsMono NFM")=       | =*current-font*=            | A monospace family from =(list-fonts)=; =NIL= for the built-in search. =M-x choose-font= previews them. |
-| Font size            | =(setf *font-size* 15) (set-font-size *font-size*)= | =(font-size)=   | Points, 4–400. Set both: =*font-size*= is what zooming steps from. Interactively, =(set-scale 15)= does both. |
-| Line spacing         | =(set-line-spacing 120)=               | =(line-spacing)=            | Row height as a percentage of the font's own, 100–200. |
-| Line numbers         | =(set-line-numbers t)=                 | =(line-numbers-p)=          | The editor-wide default.                |
+| Font size            | =(setf *font-size* 15) (set-font-size *font-size*)= | =(font-size)=   | Points, 4–400, default =18.0=. Set both: =*font-size*= is what zooming steps from. Interactively, =(set-scale 15)= does both. |
+| Line spacing         | =(set-line-spacing 120)=               | =(line-spacing)=            | Row height as a percentage of the font's own, 100–200, default =100=. |
+| Line numbers         | =(set-line-numbers t)=                 | =(line-numbers-p)=          | The editor-wide default, =t= at start. The reader answers the buffer you are in. |
 | …except in           | =(set-no-gutter-modes '("org-mode"))=  | —                         | Major modes with no gutter. Replaces the list. |
-| Relative numbers     | =(set-relative-line-numbers t)=        | =(relative-line-numbers-p)= | Count from the cursor, in visual rows.  |
-| Tab width            | =(set-tab-width 4)=                    | =(tab-width)=               | 1–16.                                   |
-| Text column          | =(set-text-width 0)=                   | =(text-width)=              | Columns, centred in the pane; 0 is full width. |
-| Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= or ="truncate"=.                   |
-| Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       |                                         |
-| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating box), ="bottom"=, ="minibuffer"=. |
-| Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, ±16. 0 is flat, positive raised, negative sunk. |
-| Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64. Makes the bar taller.     |
+| Relative numbers     | =(set-relative-line-numbers t)=        | =(relative-line-numbers-p)= | Count from the cursor, in visual rows; default =nil=. |
+| Tab width            | =(set-tab-width 4)=                    | =(tab-width)=               | 1–16, default =4=.                      |
+| Text column          | =(set-text-width 0)=                   | =(text-width)=              | Columns, centred in the pane; 0, the default, is full width. |
+| Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= (the default) or ="truncate"=.       |
+| Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       | On or off; default =t=. Generated buffers ignore it. |
+| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating box), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
+| Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
+| Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
 | Bold code            | =(setf *bold-constructs* nil)=         | =*bold-constructs*=         | Face names made bold on top of any theme; set it *before* =load-theme=. =NIL= is the theme as published. |
 | Background, text     | =(set-background r g b)= =(set-foreground r g b)= | =(background)= =(foreground)= | Floats 0–1. A theme sets both. |
 
@@ -167,6 +173,8 @@ callback later, never as a return value.
 
 Settings are global in the editor, so a mode claims one with =set-mode-local=
 rather than calling the setter in a hook; the claim is undone on the way out.
+Any setting =(settings)= lists can be claimed, and so can =line-overflow=,
+=line-numbers=, =text-width= and =indent-openers=.
 Never hand-write =(defun X-mode-hook ...)= for a shipped mode: it replaces the
 generated one and detaches the machinery. Wrap it instead — recipes.org, "A
 mode hook".

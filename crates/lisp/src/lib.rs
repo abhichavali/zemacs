@@ -270,15 +270,10 @@ unsafe fn str_or_empty(p: *const c_char) -> String {
 }
 
 // --- Primitives called from shim.c ---------------------------------------
-// One per EditorCommand whose arguments do not fit the `%do` envelope — a
-// float, three floats, a handle coming back. The rest go through
+// One per EditorCommand whose arguments do not fit the `%do` envelope — three
+// floats, a handle coming back. The rest go through
 // [`command_for`] further down, dispatched on a verb the way `%query` is.
 // Argument checking and type coercion already happened on the C side.
-
-#[no_mangle]
-pub extern "C" fn rs_set_font_size(size: c_double) {
-    emit(EditorCommand::SetFontSize(size as f32));
-}
 
 #[no_mangle]
 pub extern "C" fn rs_set_background(r: c_double, g: c_double, b: c_double) {
@@ -321,29 +316,11 @@ pub extern "C" fn rs_set_line_numbers(on: c_int) {
     emit(EditorCommand::SetLineNumbers(on != 0));
 }
 
-#[no_mangle]
-pub extern "C" fn rs_set_tab_width(n: c_long) {
-    emit(EditorCommand::SetTabWidth(n.max(0) as usize));
-}
-
 /// Columns to hold the text column to, centred in the pane. 0 is off, and a
 /// negative is the same thing said clumsily rather than an error.
 #[no_mangle]
 pub extern "C" fn rs_set_text_width(n: c_long) {
     emit(EditorCommand::SetTextWidth(n.max(0) as usize));
-}
-
-/// Signed on purpose: the sign *is* the feature, exactly as in Emacs' `:box
-/// :line-width` — positive raises the modeline, negative sinks it. Core clamps
-/// the magnitude, so nothing is rejected here.
-#[no_mangle]
-pub extern "C" fn rs_set_modeline_relief(n: c_long) {
-    emit(EditorCommand::SetModelineRelief(n as i32));
-}
-
-#[no_mangle]
-pub extern "C" fn rs_set_modeline_pad(n: c_long) {
-    emit(EditorCommand::SetModelinePad(n as i32));
 }
 
 #[no_mangle]
@@ -440,15 +417,6 @@ pub extern "C" fn rs_insert(text: *const c_char) {
 }
 
 #[no_mangle]
-pub extern "C" fn rs_set_completion_style(style: *const c_char) {
-    // Core owns the vocabulary (and its aliases); an unknown name is ignored
-    // there rather than being an error here.
-    emit(EditorCommand::SetCompletionStyle(unsafe {
-        str_or_empty(style)
-    }));
-}
-
-#[no_mangle]
 pub extern "C" fn rs_clear_commands() {
     emit(EditorCommand::ClearCommands);
 }
@@ -456,11 +424,6 @@ pub extern "C" fn rs_clear_commands() {
 #[no_mangle]
 pub extern "C" fn rs_set_line_overflow(mode: *const c_char) {
     emit(EditorCommand::SetLineOverflow(unsafe { str_or_empty(mode) }));
-}
-
-#[no_mangle]
-pub extern "C" fn rs_set_relative_line_numbers(on: c_int) {
-    emit(EditorCommand::SetRelativeLineNumbers(on != 0));
 }
 
 #[no_mangle]
@@ -1089,12 +1052,14 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // already has and for the same reason: it is a claim that is turned on
         // and off, and a mode's exit hook has to be able to say the other one.
         "set-read-only" => EditorCommand::SetReadOnly(a != 0),
-        // The one *setting* that arrives as a verb rather than as a primitive
-        // of its own. Every `set-*` above it in the C file predates the `%do`
-        // envelope; a bool fits it exactly, so this costs one arm and one
-        // `defun` instead of an extern, an `f_`, a `defprim` and an export.
-        "scroll-past-end" => EditorCommand::SetScrollPastEnd(a != 0),
-        "line-spacing" => EditorCommand::SetLineSpacing(a as i32),
+        // Every setting in `zemacs_core::settings::SETTINGS`: `arg` is "NAME
+        // VALUE", the value as text so one verb carries an integer, a float, a
+        // flag or a word alike. The writers the shim generates from the table
+        // spell it; the table parses and clamps it.
+        "set" => {
+            let (name, value) = arg.split_once(' ').unwrap_or((arg.as_str(), ""));
+            EditorCommand::Set { name: name.into(), value: value.into() }
+        }
 
         // `read-string` and `completing-read`. `a` is the continuation id the
         // image parked its closure under, and the candidates themselves follow
@@ -1134,8 +1099,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "prompt-source" => EditorCommand::PromptSource(arg),
 
         // The body font, by path. A string fits the `%do` envelope, so this
-        // needs no C primitive of its own the way `set-font-size` does — the
-        // *size* is a float and a float is what does not fit.
+        // needs no C primitive of its own.
         //
         // Empty means "back to the built-in search", which is the only spelling
         // available: the envelope carries a string and has no NIL.

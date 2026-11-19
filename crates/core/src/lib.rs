@@ -21,6 +21,7 @@ pub mod modeline;
 pub mod overlay;
 pub mod query;
 pub mod scene;
+pub mod settings;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -804,7 +805,10 @@ pub enum EditorCommand {
     Quit,
 
     // --- settings, all reachable from Lisp ---
-    SetFontSize(f32),
+    /// Any setting in [`settings::SETTINGS`], by its Lisp name, with the value
+    /// spelled as text (`"4"`, `"t"`, `"center"`); the table parses and clamps
+    /// it. A wrong name or shape reports in the status line.
+    Set { name: String, value: String },
     /// Set the body font by file path, or `None` to go back to the renderer's
     /// own search. Takes effect on the next frame — see `Renderer::sync`.
     SetFontPath(Option<String>),
@@ -835,25 +839,14 @@ pub enum EditorCommand {
     /// before it loads the file, so nothing survives from the theme before.
     ResetFaces,
     SetLineNumbers(bool),
-    SetTabWidth(usize),
     /// Space-separated line endings that open a block, for auto-indent — see
     /// [`Settings::indent_openers`]. Empty is "only copy the previous indent".
     SetIndentOpeners(String),
     /// Columns of text to centre in the pane; 0 turns it off. See
     /// [`Settings::text_width`].
     SetTextWidth(usize),
-    /// `"minibuffer"`, `"bottom"` (consult-like) or `"center"` (telescope-like).
-    SetCompletionStyle(String),
-    /// Negative sinks the modeline instead of raising it.
-    SetModelineRelief(i32),
-    SetModelinePad(i32),
-    /// Percent; see [`Settings::line_spacing`].
-    SetLineSpacing(i32),
     /// `"truncate"` or `"wrap"`.
     SetLineOverflow(String),
-    SetRelativeLineNumbers(bool),
-    /// See [`Settings::scroll_past_end`].
-    SetScrollPastEnd(bool),
 
     /// Names offered by `M-x`. The Lisp image publishes these at startup and
     /// after a config reload.
@@ -878,7 +871,7 @@ pub enum EditorCommand {
     /// Magnify the focused window by `n` steps of [`frame::ZOOM_STEPS`]; `0`
     /// puts it back to 100%.
     ///
-    /// The window and not the frame, and not `SetFontSize`: `font_size` is the
+    /// The window and not the frame, and not the `font-size` setting: `font_size` is the
     /// size of text everywhere and stays exactly that, while this is one pane
     /// asking to be larger than its neighbour. Reading a paper beside the code
     /// you are writing about it is the case, and it is the case a per-frame
@@ -1502,6 +1495,10 @@ impl EditorCommand {
 // the tree already takes `&Settings` — so the bound was costing nothing and
 // keeping it would have meant putting the font somewhere other than the settings
 // it plainly is one of.
+//
+// Typed fields, read directly by the renderer. Which of them Lisp can write by
+// name, with what range, is [`settings::SETTINGS`]; a field there takes its
+// default from `impl Default` below, which is the only place one is written.
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub font_size: f32,
@@ -3628,7 +3625,11 @@ impl Editor {
             EditorCommand::Status(m) => self.status = m,
             EditorCommand::Quit => self.should_quit = true,
 
-            EditorCommand::SetFontSize(s) => self.settings.font_size = s.clamp(4.0, 400.0),
+            EditorCommand::Set { name, value } => {
+                if let Err(e) = settings::set(&mut self.settings, &name, &value) {
+                    self.status = e;
+                }
+            }
             // Not checked for existence here: core does no IO, so a path that
             // is not a font is the renderer's to refuse — and it refuses by
             // keeping the face it already has, which is the only failure mode
@@ -3656,7 +3657,6 @@ impl Editor {
             // ground for the length of one `load'.
             EditorCommand::ResetFaces => self.theme.reset(),
             EditorCommand::SetLineNumbers(on) => self.settings.line_numbers = on,
-            EditorCommand::SetTabWidth(n) => self.settings.tab_width = n.clamp(1, 16),
             // Space-separated, because an opener is a token like `:` or `{` or
             // `do` and none of them contains a space. One string is what the
             // write envelope carries; splitting it here is what keeps this off
@@ -3677,19 +3677,6 @@ impl Editor {
                 self.settings.text_width = n;
                 self.buffer.text_width = Some(n);
             }
-            EditorCommand::SetCompletionStyle(name) => match CompletionStyle::from_name(&name) {
-                Some(s) => self.settings.completion_style = s,
-                None => self.status = format!("unknown completion style: {name}"),
-            },
-            // Clamped only for sanity, and symmetrically: the sign carries
-            // meaning, so squashing negatives would silently drop "sunken".
-            EditorCommand::SetModelineRelief(n) => {
-                self.settings.modeline_relief = n.clamp(-16, 16)
-            }
-            EditorCommand::SetModelinePad(n) => self.settings.modeline_pad = n.clamp(0, 64),
-            EditorCommand::SetLineSpacing(n) => self.settings.line_spacing = n.clamp(100, 200),
-            EditorCommand::SetRelativeLineNumbers(on) => self.settings.relative_line_numbers = on,
-            EditorCommand::SetScrollPastEnd(on) => self.settings.scroll_past_end = on,
             EditorCommand::SetLineOverflow(name) => match LineOverflow::from_name(&name) {
                 Some(o) => {
                     self.settings.line_overflow = o;

@@ -57,6 +57,7 @@ extern void rs_delete_region(long a, long b);
 extern void rs_undo_group_begin(void);
 extern void rs_undo_group_end(void);
 extern void rs_replace_region(long a, long b, const char *text);
+extern int rs_replace_buffer_range(long id, long version, long start, long end, const char *text);
 extern long rs_make_marker(long pos, int advance);
 extern void rs_set_marker(long id, long pos);
 extern void rs_delete_marker(long id);
@@ -550,6 +551,23 @@ static cl_object f_replace_region(cl_object a, cl_object b, cl_object text) {
   rs_replace_region(ia, ib, s);
   free(s);
   return ECL_NIL;
+}
+
+static cl_object f_replace_buffer_range(cl_object id, cl_object version, cl_object start,
+                                        cl_object end, cl_object text) {
+  if (!ECL_STRINGP(text))
+    return ECL_NIL;
+  cl_fixnum n = ecl_length(text);
+  for (cl_fixnum i = 0; i < n; i++) {
+    if (ecl_char(text, (cl_index)i) == 0)
+      return ECL_NIL;
+  }
+  long buffer_id = (long)ecl_to_fixnum(id), revision = (long)ecl_to_fixnum(version);
+  long from = (long)ecl_to_fixnum(start), to = (long)ecl_to_fixnum(end);
+  char *s = dup_utf8(text);
+  int applied = rs_replace_buffer_range(buffer_id, revision, from, to, s);
+  free(s);
+  return applied ? ECL_T : ECL_NIL;
 }
 
 /* The handle is a fixnum, so a marker is a value the reader and PRINT already
@@ -1808,6 +1826,7 @@ void zemacs_boot(void) {
   defprim("%UNDO-GROUP-BEGIN", (cl_objectfn_fixed)f_undo_group_begin, 0);
   defprim("%UNDO-GROUP-END", (cl_objectfn_fixed)f_undo_group_end, 0);
   defprim("REPLACE-REGION", (cl_objectfn_fixed)f_replace_region, 3);
+  defprim("%REPLACE-BUFFER-RANGE", (cl_objectfn_fixed)f_replace_buffer_range, 5);
   defprim("%MAKE-MARKER", (cl_objectfn_fixed)f_make_marker, 2);
   defprim("SET-MARKER", (cl_objectfn_fixed)f_set_marker, 2);
   defprim("DELETE-MARKER", (cl_objectfn_fixed)f_delete_marker, 1);

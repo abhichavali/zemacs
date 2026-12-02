@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use zemacs_dired as dired;
 use zemacs_core::{BufferKind, Editor, EditorCommand, HlKind, PromptKind};
 use zemacs_tramp as tramp;
@@ -99,7 +100,9 @@ impl Deleting {
 
 /// An operation that needs a name before it can run.
 enum Pending {
-    Rename(PathBuf),
+    /// Every file `R` is about to move: the marks, the line, or — from a file
+    /// buffer — the file on screen.
+    Rename(Vec<PathBuf>),
     Copy(PathBuf),
     Mkdir,
     CreateFile,
@@ -162,6 +165,33 @@ impl Dired {
         }
     }
 
+    pub(crate) fn drop_file(&mut self, editor: &mut Editor, from: &Path) {
+        let result = (|| -> anyhow::Result<()> {
+            let dir = editor.buffer.path.clone().context("no directory to drop into")?;
+            if tramp::parse(&dir.to_string_lossy()).is_some() {
+                anyhow::bail!("cannot move a dropped file to a remote directory");
+            }
+            let name = from.file_name().context("the dropped path has no file name")?;
+            let to = dir.join(name);
+            dired::rename(from, &to)?;
+            for buffer in &mut editor.others {
+                if buffer.path.as_deref() == Some(from) {
+                    buffer.path = Some(to.clone());
+                }
+            }
+            if self.dir.as_deref() == Some(dir.as_path()) {
+                self.refresh(editor)?;
+            } else {
+                self.go(editor, dir)?;
+            }
+            editor.apply(EditorCommand::Message(format!("moved {}", to.display())));
+            Ok(())
+        })();
+        if let Err(e) = result {
+            editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
+        }
+    }
+
     /// The question to ask before `verb`, or `None` if it cannot lose work.
     ///
     /// Both arms name *what* is about to go rather than asking "are you sure":
@@ -207,6 +237,13 @@ impl Dired {
         if answer.is_empty() {
             anyhow::bail!("cancelled");
         }
+        // `R` from a file buffer never had a listing: it moves the file and
+        // re-points the buffer, and there is nothing to re-read or redraw.
+        if let (Pending::Rename(sources), false) = (&pending, editor.buffer.kind == BufferKind::Dired) {
+            let base = sources[0].parent().unwrap_or(Path::new("/")).to_path_buf();
+            let to = resolve(&base, &crate::expand_tilde(answer));
+            return self.move_files(editor, sources, &to, answer.ends_with('/'));
+        }
         let dir = self.dir()?.to_path_buf();
         // The two-name verbs fork on the *names*, the two creating ones on the
         // listing — the same question, asked from the only end each of them
@@ -216,12 +253,9 @@ impl Dired {
         match pending {
             // A bare name stays in this directory; a path with a separator is
             // taken as given, so you can move a file elsewhere.
-            Pending::Rename(from) => {
-                let to = self.destination(&dir, answer);
-                match pair("rename", &from, &to)? {
-                    Some((from, to)) => self.want_op.push(tramp::Op::Rename { from, to }),
-                    None => dired::rename(&from, &to)?,
-                }
+            Pending::Rename(sources) => {
+                let to = self.destination(&dir, &crate::expand_tilde(answer));
+                self.move_files(editor, &sources, &to, answer.ends_with('/'))?;
             }
             Pending::Copy(from) => {
                 let to = self.destination(&dir, answer);
@@ -249,6 +283,58 @@ impl Dired {
         }
         self.reread();
         self.refresh(editor)
+    }
+
+    /// Rename `sources` to `to` — or *into* it, when it is a directory.
+    ///
+    /// That second reading is what makes `R` a move: an answer that names an
+    /// existing directory, or ends in `/`, keeps each file's own name and puts
+    /// it there, so several marked files go somewhere in one answer and one
+    /// file moves without its name being typed again. Directories on the way
+    /// are made. A buffer visiting a moved file follows it, so the next save
+    /// does not quietly recreate the old path.
+    fn move_files(
+        &mut self,
+        editor: &mut Editor,
+        sources: &[PathBuf],
+        to: &Path,
+        slash: bool,
+    ) -> anyhow::Result<()> {
+        // A remote directory cannot be asked without a round trip, so over ssh
+        // only the trailing slash says "into".
+        let into = slash || (machine(to).is_none() && to.is_dir());
+        if sources.len() > 1 && !into {
+            anyhow::bail!("{} is not a directory, and {} files cannot share one name", to.display(), sources.len());
+        }
+        for from in sources {
+            let to = match (into, from.file_name()) {
+                (true, Some(name)) => to.join(name),
+                _ => to.to_path_buf(),
+            };
+            match pair("rename", from, &to)? {
+                Some((from, to)) => self.want_op.push(tramp::Op::Rename { from, to }),
+                None => {
+                    if let Some(parent) = to.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    dired::rename(from, &to)?;
+                    for buffer in std::iter::once(&mut editor.buffer).chain(&mut editor.others) {
+                        if buffer.kind != BufferKind::Dired && buffer.path.as_deref() == Some(from) {
+                            buffer.path = Some(to.clone());
+                        }
+                    }
+                }
+            }
+            if let Some(name) = from.file_name() {
+                self.marks.remove(name);
+            }
+        }
+        let what = match sources {
+            [one] => one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            many => format!("{} files", many.len()),
+        };
+        editor.apply(EditorCommand::Message(format!("moved {what} to {}", to.display())));
+        Ok(())
     }
 
     /// Ask for the directory again after a verb changed it.
@@ -410,7 +496,44 @@ impl Dired {
                 editor.apply(EditorCommand::Message(name));
                 Ok(())
             }
-            "rename" | "copy" => {
+            // `R` moves everything marked, or the line; from a file buffer it
+            // moves the file on screen. See [`Self::move_files`] for what the
+            // answer may be.
+            "rename" => {
+                let listing = editor.buffer.kind == BufferKind::Dired;
+                let sources = match listing {
+                    true => self.selected(editor)?,
+                    false => editor.buffer.path.clone().into_iter().collect(),
+                };
+                let text = match (sources.as_slice(), listing) {
+                    ([], true) => anyhow::bail!("no file on this line"),
+                    ([], false) => anyhow::bail!("this buffer has no file to rename"),
+                    // A bare name in a listing, where the directory is on
+                    // screen; the whole path from a file, where editing the
+                    // directory part is how it moves.
+                    ([one], true) => one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    ([one], false) => one.to_string_lossy().into_owned(),
+                    // Several can only go *into* somewhere: start in this one.
+                    (_, _) => format!("{}/", self.dir()?.display()),
+                };
+                let label = match sources.len() {
+                    1 => "rename or move to: ".to_string(),
+                    n => format!("move {n} files into: "),
+                };
+                let remote = sources.iter().any(|p| machine(p).is_some());
+                self.pending = Some(Pending::Rename(sources));
+                editor.open_prompt(PromptKind::File);
+                if let Some(p) = editor.prompt.as_mut() {
+                    p.label = label;
+                    p.text = text;
+                    // See `copy` below: completion that cannot see the remote
+                    // directory is worse than none.
+                    p.bare = remote;
+                    p.refilter();
+                }
+                Ok(())
+            }
+            "copy" => {
                 let Some(entry) = self.entry_at_cursor(editor) else {
                     anyhow::bail!("no file on this line");
                 };
@@ -418,10 +541,7 @@ impl Dired {
                     anyhow::bail!("cannot {verb} {}", entry.name.to_string_lossy());
                 }
                 let name = entry.name.to_string_lossy().into_owned();
-                self.pending = Some(match verb {
-                    "rename" => Pending::Rename(entry.path.clone()),
-                    _ => Pending::Copy(entry.path.clone()),
-                });
+                self.pending = Some(Pending::Copy(entry.path.clone()));
                 editor.open_prompt(PromptKind::File);
                 if let Some(p) = editor.prompt.as_mut() {
                     p.label = format!("{verb} to: ");
@@ -668,6 +788,7 @@ impl Dired {
         if editor.buffer.kind == BufferKind::Dired && !named(&editor.buffer) && !editor.others.iter().any(named) {
             editor.buffer.given_name = Some(name);
             editor.scroll = 0;
+            editor.scroll_row = 0;
         }
         self.remote = tramp::parse(&dir.to_string_lossy());
         self.dir = Some(dir);
@@ -882,13 +1003,11 @@ fn dot_entry(dir: &tramp::RemotePath, name: &str) -> dired::Entry {
     }
 }
 
-/// A bare name stays in `dir`; anything with a separator is taken as written.
+/// An absolute path is taken as written; anything else is relative to `dir`.
+/// It used to be relative to the *process's* directory once it had a separator
+/// in it, so `sub/name` typed in a listing went wherever the editor was started.
 fn resolve(dir: &Path, answer: &str) -> PathBuf {
-    if bare(answer) {
-        dir.join(answer)
-    } else {
-        PathBuf::from(answer)
-    }
+    dir.join(answer) // `join` replaces `dir` outright when `answer` is absolute
 }
 
 /// One component and no separator: a *name*, which stays in the directory on
@@ -957,12 +1076,14 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_separators_is_taken_as_written() {
+    fn a_relative_path_is_relative_to_the_listing_and_an_absolute_one_is_as_written() {
         let dir = Path::new("/tmp/things");
         assert_eq!(resolve(dir, "/etc/hosts"), Path::new("/etc/hosts"));
-        assert_eq!(resolve(dir, "sub/new.txt"), Path::new("sub/new.txt"));
+        // Not to wherever the editor was started, which is what "as written"
+        // used to mean for these two.
+        assert_eq!(resolve(dir, "sub/new.txt"), Path::new("/tmp/things/sub/new.txt"));
         // ...including going up, which is how you move a file out
-        assert_eq!(resolve(dir, "../new.txt"), Path::new("../new.txt"));
+        assert_eq!(resolve(dir, "../new.txt"), Path::new("/tmp/things/../new.txt"));
     }
 
     #[test]
@@ -1002,6 +1123,34 @@ mod tests {
             })
             .expect("the listing has a real entry");
         editor.buffer.cursor = editor.buffer.line_start(line);
+    }
+
+    #[test]
+    fn a_file_drop_moves_into_the_visible_listing_and_keeps_existing_files() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_file_drop");
+        let source = dir.join("incoming");
+        std::fs::create_dir(&source).unwrap();
+        let pdf = source.join("a paper.pdf");
+        let duplicate = source.join("a.txt");
+        std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+        std::fs::write(&duplicate, "incoming").unwrap();
+
+        editor.load("open copy", Some(pdf.clone()), None);
+        let open = editor.buffer.id;
+        editor.switch_buffer(1);
+        dired.dir = Some(source);
+        dired.drop_file(&mut editor, &pdf);
+        let moved = dir.join("a paper.pdf");
+        assert!(!pdf.exists());
+        assert_eq!(std::fs::read(&moved).unwrap(), b"%PDF-1.7");
+        assert_eq!(editor.buffer_by_id(open).unwrap().path.as_ref(), Some(&moved));
+        assert!(editor.buffer.slice_string(0, editor.buffer.len_chars()).contains("a paper.pdf"));
+
+        dired.drop_file(&mut editor, &duplicate);
+        assert_eq!(std::fs::read_to_string(&duplicate).unwrap(), "incoming");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "x");
+        assert!(editor.status.contains("already exists"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Walking a tree in a listing moves that listing — into `sub` and back is
@@ -1504,6 +1653,41 @@ mod tests {
             }
             other => panic!("create-file: {other:?}"),
         }
+    }
+
+    /// `R` as a move: the marked files go *into* a directory in one answer —
+    /// one that did not exist yet — and a file buffer's own file can be moved
+    /// without a listing, taking its buffer with it.
+    #[test]
+    fn rename_moves_the_marked_files_into_a_directory_and_a_buffer_follows_its_file() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_move");
+        for name in ["a.txt", "b.txt"] {
+            dired.marks.insert(name.into(), dired::MARK_SELECT);
+        }
+        dired.run(&mut editor, "rename");
+        dired.supply(&mut editor, "sub/deeper/");
+        let deeper = dir.join("sub/deeper");
+        assert!(deeper.join("a.txt").exists() && deeper.join("b.txt").exists(), "{}", editor.status);
+        assert!(!dir.join("a.txt").exists() && dir.join("c.txt").exists());
+
+        // Several files and an answer that is not a directory: nothing moves.
+        dired.marks.insert("c.txt".into(), dired::MARK_SELECT);
+        std::fs::write(dir.join("d.txt"), "x").unwrap();
+        dired.marks.insert("d.txt".into(), dired::MARK_SELECT);
+        dired.refresh(&mut editor).unwrap();
+        dired.run(&mut editor, "rename");
+        dired.supply(&mut editor, "one-name");
+        assert!(editor.status.contains("not a directory"), "{}", editor.status);
+        assert!(dir.join("c.txt").exists() && dir.join("d.txt").exists());
+
+        // From the file itself: an existing directory means "into it".
+        let from = deeper.join("a.txt");
+        editor.load("x", Some(from.clone()), None);
+        dired.run(&mut editor, "rename");
+        dired.supply(&mut editor, &dir.to_string_lossy());
+        assert!(dir.join("a.txt").exists() && !from.exists(), "{}", editor.status);
+        assert_eq!(editor.buffer.path, Some(dir.join("a.txt")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The two answers a remote prompt has to refuse: one that would act on

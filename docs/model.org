@@ -228,8 +228,10 @@ therefore claims =C-M-n=, =C-M-b=, =C-M-r=, =C-M-w= and =C-M-a=, none of which a
 terminal program has ever been able to see, and leaves =C-a= itself to readline.
 A terminal buffer's minor and major modes *are* consulted before the
 ="terminal"= keymap (=terminal_key= asks =mode_binding= first), so
-=(define-key "ai-mode" "C-M-r" ...)= works inside a session — but only for a
-single chord: a terminal takes exact bindings only and never waits on a prefix.
+=(define-key "ai-mode" "C-M-r" ...)= works inside a session. So does a sequence
+bound there or in ="terminal"= (=(define-key "ai-mode" "C-c d" "dired")=), if it
+starts with a modified key: its prefix is held back from the program until the
+next key settles it. Sequences bound in Normal are never consulted.
 See "A terminal consults only the =terminal= keymap — closed" in [[file:boundary.org][boundary.org]].
 
 * Selections

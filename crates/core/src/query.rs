@@ -84,6 +84,17 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         }
         "buffer-size" => n.to_string(),
         "buffer-name" => string(&buf.name()),
+        "buffer-text-info" => {
+            let target = if a == 0 {
+                Some(buf)
+            } else {
+                usize::try_from(a).ok().and_then(|id| ed.buffer_by_id(id))
+            };
+            match target.filter(|b| b.read_only() == crate::ReadOnly::No && b.id != 0) {
+                Some(b) => format!("({} {} {})", b.id, b.change_count(), string(&b.name())),
+                None => "nil".into(),
+            }
+        }
         "buffer-file-name" => match &buf.path {
             Some(p) => string(&p.to_string_lossy()),
             None => "nil".into(),
@@ -324,9 +335,8 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
 /// this first: a reader that is not here has not moved, and falls through to the
 /// source channel unchanged.
 ///
-/// The three are together because what they have in common is *size*. A buffer,
-/// a region of one and a line of one are the only answers in this file that grow
-/// with the document, so they are the only ones where the escape pass and the
+/// These readers are together because what they have in common is *size*.
+/// Their answers grow with the document, so the escape pass and the
 /// READ cost more than a second entry point does. `buffer-name`, `status` and
 /// the rest are strings too, and are a dozen bytes each; moving them would buy
 /// nothing and would spend a DEFUN apiece.
@@ -335,6 +345,11 @@ pub fn query_string(ed: &Editor, name: &str, a: i64, b: i64) -> Option<String> {
     let n = buf.len_chars();
     Some(match name {
         "buffer-string" => buf.slice_string(0, n),
+        "buffer-text" => {
+            let target = ed.buffer_by_id(usize::try_from(a).ok()?)?;
+            let n = target.len_chars();
+            target.slice_string(0, n)
+        }
         "buffer-substring" => {
             let (start, end) = clamp(a, b, n);
             buf.slice_string(start, end)

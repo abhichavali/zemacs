@@ -146,6 +146,10 @@ fixes both is already there: build the whole text in Lisp and apply it with one
 the standard library is exactly this, and it is why =replace-region= exists next
 to =delete-region= and =insert=.
 
+When an edit arrives asynchronously, =%replace-buffer-range= also takes a
+buffer ID and version. It verifies both under the same lock as the splice, so
+an edit can safely reach a background buffer after a turn or approval.
+
 The table in [[file:threading.org][threading.org]] is the documentation this row wanted.
 
 *Later: the mechanism landed anyway, for the case the argument did not cover.*
@@ -629,9 +633,13 @@ bottom of the count is not reached. =viewport_lines= then under-reports slightly
 which lets the view scroll one screen further than it strictly needs to. That is
 the safe direction; the other one would make the end of the file unreachable.
 
-=Window::scroll= is still a *buffer line*, so scrolling to a line that is folded
-lands the pane on the first drawn line after it. Upgrade path is the same one
-wrapped lines want: a scroll position of (line, row).
+=Window::scroll= is a buffer line plus =scroll_row=, the display rows of that
+line above the pane's top edge — so the view can start partway down a wrapped
+line, and search, =C-d=, =z z= and the wheel all count screen rows. The row
+count itself (=line_rows= and what it needs) lives in =crates/core/src/rows.rs=
+and the renderer asks it; the pane's pixel measurements reach core as
+=Window::pane=, parked each frame. Only wrapped *text* rows can be scrolled
+through: a line an image made tall is still shown whole or not at all.
 
 =scroll-past-end= inherits exactly that and nothing more. Its limit is
 =Editor::max_scroll=, and it is =buffer.last_line()= — the last line on the *top*
@@ -726,9 +734,8 @@ cell width on the =Editor= the way the renderer already parks =wrap_cols=.
 Two neighbours were considered and deliberately left alone. =j= over an equation
 is still *one* buffer line, which is right rather than pending: the rows a bitmap
 claims hold no characters, so there is nothing in them to land on, and Emacs'
-=next-line= over an image moves one line too. And =Window::scroll= is still a
-buffer line — see the folding entry above, which is the same ceiling and the same
-upgrade, a scroll position of (line, row).
+=next-line= over an image moves one line too. And the view cannot start partway down an
+equation's rows — see the folding entry above.
 
 Uploaded textures are never evicted, and neither are the bitmaps in
 =Editor::images= that outlive... nothing: core drops a bitmap when the last
@@ -794,12 +801,13 @@ That is what landed. =crates/core/src/evil/dispatch.rs=, =terminal_key= asks
 major mode win over the ="terminal"= state — the narrower map first, which is
 the precedence =normal_key= already gives them.
 
-What did *not* move is the prefix half. =normal_key= lets a mode-local prefix
-outrank a global exact binding and waits for the rest of the sequence; a
-terminal takes exact bindings only. Waiting is free in a file buffer and costs
-the keystroke here — the first key of a =C-c C-e= would be held back from a
-program running right now — so a session binding is one chord, and the
-multi-key ones stay in the Normal buffer you step out to.
+The prefix half moved only for the session's own maps. Waiting is free in a
+file buffer and costs the keystroke here — the first key of a =C-c d= is held
+back from a program running right now until the next key settles it, then both
+are released in order — so a terminal waits only for a sequence bound in the
+buffer's modes or in ="terminal"=, where a config asked for it by name, and
+only one that starts with a modified key. A sequence bound in Normal (the
+=C-c t= every config binds "everywhere") is not consulted.
 
 ** One terminal grid reaches the renderer — *closed*
 

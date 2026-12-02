@@ -97,7 +97,7 @@ fn wrapped_lines(text: &str, rows: usize, cols: usize) -> usize {
         ..Settings::default()
     };
     let ed = Editor::new();
-    visible_lines(pane_metrics(&ed, 1), &Buffer::from_str(text), 0, rows, cols as i32, &set)
+    visible_lines(pane_metrics(&ed, 1), &Buffer::from_str(text), (0, 0), rows, cols as i32, &set)
 }
 
 #[test]
@@ -346,25 +346,25 @@ fn a_wrapped_buffer_reports_fewer_lines_than_a_truncated_one() {
     let m = pane_metrics(&ed, 1);
     // Truncated, every line is one row, so the answer is the pane's height
     // whatever the buffer looks like.
-    assert_eq!(visible_lines(m, &buf, 0, 20, 10, &set), 20);
+    assert_eq!(visible_lines(m, &buf, (0, 0), 20, 10, &set), 20);
     set.line_overflow = LineOverflow::Wrap;
     // 100 cells in a 10-column pane is 10 rows for the first line alone,
     // then three one-row lines: 13 rows of content and nothing above the
     // view to fill the rest of the pane with, so four lines is the whole
     // answer. Core reads `len_lines - 4` and pins the view to the top,
     // which is where a file shorter than its pane belongs.
-    assert_eq!(visible_lines(m, &buf, 0, 20, 10, &set), 4);
+    assert_eq!(visible_lines(m, &buf, (0, 0), 20, 10, &set), 4);
     // Scrolled off the top, the seventeen spare rows are filled by walking
     // *back* over the long line — which costs ten rows and buys one line.
     // The old count said 20 here, one line per empty row, and that is the
     // arithmetic that sent the view up past the end of a taller file.
-    assert_eq!(visible_lines(m, &buf, 1, 20, 10, &set), 4);
+    assert_eq!(visible_lines(m, &buf, (1, 0), 20, 10, &set), 4);
     // Tall enough to matter: the long line alone fills a 5-row pane, and
     // the count must not drop to zero or scrolling stops dead.
-    assert_eq!(visible_lines(m, &buf, 0, 5, 10, &set), 1);
-    assert_eq!(visible_lines(m, &buf, 0, 0, 10, &set), 0);
+    assert_eq!(visible_lines(m, &buf, (0, 0), 5, 10, &set), 1);
+    assert_eq!(visible_lines(m, &buf, (0, 0), 0, 10, &set), 0);
     // A pane with no columns must not hang: every line is one row.
-    assert_eq!(visible_lines(m, &buf, 0, 5, 0, &set), 4);
+    assert_eq!(visible_lines(m, &buf, (0, 0), 5, 0, &set), 4);
 }
 
 // --- the gutter -------------------------------------------------------

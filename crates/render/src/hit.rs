@@ -55,63 +55,6 @@ impl Renderer {
         Some((p.window, at))
     }
 
-    /// Buffer lines worth `rows` display rows, up (`rows < 0`) or down from the
-    /// pane's current scroll. `None` when the pointer is over no pane.
-    ///
-    /// The wheel's whole problem, and it is an org one: `Editor::scroll` counts
-    /// *buffer* lines and a wrapped paragraph is one of those and eight rows on
-    /// screen. So a notch that meant three rows in a code file threw three
-    /// paragraphs past you in prose — the one mode that wraps by default — and
-    /// the same is true of a scaled heading and of a display equation, which
-    /// each own more rows than they have lines.
-    ///
-    /// Never zero: a notch that moved nothing would make the wheel dead against
-    /// a single line taller than the step, which is exactly a big equation.
-    ///
-    /// The honest fix is a scroll position that is a row rather than a line, and
-    /// it is a change to every clamp in core. ponytail: this converts at the one
-    /// place a notch enters instead, so `scroll` stays a line everywhere and the
-    /// *gesture* is in rows. The ceiling is a line taller than one notch — the
-    /// wheel steps over it whole rather than through it. Upgrade path is
-    /// `(line, row)` in `Editor::scroll`.
-    pub fn scroll_step(
-        &self,
-        editor: &Editor,
-        frame_index: usize,
-        x: i32,
-        y: i32,
-        rows: i32,
-    ) -> Option<i32> {
-        let area = area_rect(area_of(self.content_area()));
-        let status_h = modeline_h(self.line_h, &editor.settings);
-        let frame = editor.frames.get(frame_index)?;
-        let p = frame.panes(area).into_iter().find(|p| p.rect.contains(x, y))?;
-        let win = frame.window(p.window)?;
-        let buf = editor.buffer_by_id(win.buffer)?;
-        let set = &editor.settings;
-        let wrap = zemacs_core::wraps(buf, set);
-        // Nothing on this line can own more than one row, so a notch is already
-        // its own answer. The same fast path `visible_lines` takes, and for the
-        // same reason: this runs per wheel event.
-        if !wrap && !buf.overlays().iter().any(reshapes_lines) {
-            return Some(rows);
-        }
-        // The pane's own units, as in `click_target`: a zoomed window has taller
-        // rows, so a notch crosses fewer lines in it.
-        let zoom = win.zoom.max(100);
-        let m = Metrics {
-            editor,
-            cell_w: scaled(self.cell_w, zoom),
-            line_h: scaled(self.line_h, zoom),
-            ascent: self.ascent,
-        };
-        let pane = area_of(p.rect);
-        let doc = doc_rect(pane, status_h, measure_px(buf, set, m.cell_w));
-        let text_w = doc.w - gutter_w(buf, set, m.cell_w);
-        let rows_of = |l| line_rows(m, buf, l, text_w, wrap, set.tab_width);
-        Some(scroll_lines_for_rows(rows_of, win.scroll, buf.len_lines(), rows))
-    }
-
     /// The modeline segment under the pointer: which pane's, the template it was
     /// drawn from, and the text it expanded to. `None` when the pointer is not
     /// on a modeline, or is on a bare stretch of one.
@@ -300,7 +243,11 @@ pub(crate) fn offset_at(
     // A *pixel* offset rather than a column, because which column that is now
     // depends on the line: a heading's cells are wider than the body's and its
     // prefix has already eaten some of the front. Divided per line below.
-    let want_row = ((y - doc.y).max(0) / line_h.max(1)) as usize;
+    // Counted from the top line's own first row, hidden or not, so everything
+    // below is the arithmetic it was before a view could start mid-line.
+    let hidden = hidden_rows(m, buf, win.scroll, text_w, wrap, set.tab_width, win.scroll_row);
+    let rows = rows + hidden;
+    let want_row = ((y - doc.y).max(0) / line_h.max(1)) as usize + hidden;
     let want_x = (x - doc.x - gutter).max(0);
 
     let (mut row, mut line) = (0usize, win.scroll);
@@ -368,37 +315,6 @@ pub(crate) fn offset_at(
     // Below the last line. Emacs puts point at the end of the buffer, and so
     // does a click in the empty space under a short file.
     buf.len_chars()
-}
-
-/// Buffer lines worth `rows` display rows, up (`rows < 0`) or down from `scroll`.
-///
-/// The arithmetic half of [`Renderer::scroll_step`], split out because it is the
-/// half with the sign in it and the half that needs no window open. `rows_of`
-/// answers how many display rows a buffer line occupies — zero for a folded one,
-/// which is why the count is of *lines* and [`lines_in_rows`] is where that is
-/// written down.
-///
-/// **Never zero**, and both directions. A notch that moved nothing would make
-/// the wheel dead against a single line taller than the step — a display
-/// equation, a 1.5× heading, a paragraph wrapped past three rows — which is the
-/// failure mode this whole conversion exists to avoid.
-pub(crate) fn scroll_lines_for_rows(
-    rows_of: impl Fn(usize) -> usize,
-    scroll: usize,
-    len_lines: usize,
-    rows: i32,
-) -> i32 {
-    let want = rows.unsigned_abs() as usize;
-    let n = match rows < 0 {
-        true => lines_in_rows((0..scroll).rev().map(rows_of), None, want),
-        false => lines_in_rows((scroll..len_lines).map(rows_of), None, want),
-    };
-    let n = n.max(1) as i32;
-    if rows < 0 {
-        -n
-    } else {
-        n
-    }
 }
 
 /// The segment of an expanded modeline covering cell `col`, as (template, text).

@@ -31,9 +31,10 @@
 //! A line wider than its pane is never allowed to bleed into the next one.
 //! [`zemacs_core::LineOverflow`] picks which way it is contained: `Truncate`
 //! cuts it and puts a marker glyph in the last column, `Wrap` continues it on
-//! the rows below. Scrolling stays by *buffer line* either way — core owns
-//! `Window::scroll` — so a wrapped line taller than the room left in the pane
-//! is simply cut at the bottom edge, which is what Emacs does too.
+//! the rows below. Core owns the scroll position, a buffer line plus the
+//! rows of it above the top edge (`Window::scroll_row`), and counts rows with
+//! the same `zemacs_core::rows` functions this crate draws by — so a wrapped
+//! line taller than the pane can be scrolled through row by row.
 //!
 //! There is one thing a pane can show that is not a grid: a **scene**, a tree
 //! laid out in pixels by `crates/gui` and painted by [`Renderer::draw_scene`].
@@ -88,6 +89,10 @@ use zemacs_core::display::{
     wrap_row_of, wrap_row_range,
 };
 use zemacs_core::modeline;
+use zemacs_core::rows::{
+    hidden_rows, image_rows, image_tall, line_box, line_cells, line_rows, line_style, scale_step,
+    scaled, visible_cols, Metrics, Pane, SCALE_STEPS,
+};
 use zemacs_core::{
     dashboard::Row as Dash, fold_hiding, fold_starts_in, Buffer, BufferId, BufferKind,
     CompletionStyle, Editor, FaceStyle, HlKind, Image, ImageId, LineOverflow, Mode, Overlay,
@@ -113,6 +118,8 @@ mod popup;
 mod scene;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use zemacs_core::rows::{LineBox, LineStyle};
 
 pub use font::monospace_fonts;
 pub use lines::gutter_on;
@@ -498,32 +505,6 @@ fn area_rect(a: Area) -> zemacs_core::Rect {
     zemacs_core::Rect::new(a.x, a.y, a.w, a.h)
 }
 
-/// The pane facts a row count needs and a `Buffer` cannot carry: the em box
-/// this pane measures in, and the editor the bitmaps live in.
-///
-/// One struct rather than three more arguments on each of [`offset_at`],
-/// [`visible_lines`] and [`line_rows`], because all three want the *same*
-/// three and a pane that handed one of them a different set is precisely the
-/// disagreement this bundle exists to make impossible. It is a parameter list,
-/// not an abstraction: no methods, `Copy`, and every field is read exactly
-/// once.
-///
-/// `cell_w` and `line_h` are this pane's own — a zoomed window measures in
-/// bigger ones — while `ascent` is the body's, which is what
-/// [`Renderer::draw_document`] has always passed [`image_rows`]. ponytail: so
-/// in a *zoomed* pane the rows an image claims are counted against a taller row
-/// and a shorter ascent than [`Renderer::draw_image`] then places it with.
-/// Ceiling: a LaTeX preview in a window somebody has zoomed, a row too tall.
-/// Upgrade path: a per-pane ascent, which means asking the face cache for the
-/// zoomed body face rather than reading `self.ascent`.
-#[derive(Clone, Copy)]
-struct Metrics<'a> {
-    editor: &'a Editor,
-    cell_w: i32,
-    line_h: i32,
-    ascent: i32,
-}
-
 /// Where a completion popup goes, in pixels, plus the number of candidate rows
 /// it was actually sized for — which is the requested count only when the
 /// window was tall enough for it.
@@ -555,49 +536,3 @@ struct Row<'a> {
 
 /// One overlay's claim on a line, in line-relative source char offsets.
 type OverlayRun<'a> = (usize, usize, &'a Overlay);
-
-/// Everything the overlays touching a line say about the **line** rather than
-/// about its cells: how big its type is, what colour the band behind it is, and
-/// what sits in front of it.
-///
-/// Resolved once per line and then consulted by four different loops — the draw
-/// pass, the row count, the cursor's row, and the click map — which is the only
-/// way those four can agree about where a line ends.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct LineStyle<'a> {
-    /// Percent of body size, already snapped to a [`SCALE_STEPS`] entry. 0 means
-    /// nothing claimed a size, and reads as 100 everywhere below.
-    scale: u16,
-    background: Option<HlKind>,
-    /// The prefix and the colour to draw it in — one overlay carries both, so a
-    /// quote bar is `(overlay-put ov 'line-prefix "▎ ")` beside that overlay's
-    /// own `face` rather than a second colour property nothing else would use.
-    prefix: Option<(&'a str, Option<HlKind>)>,
-    /// A mark for the gutter, and its colour, the same way. Deliberately *not*
-    /// folded into `prefix`: this one is not part of [`LineBox`] at all, because
-    /// the whole point of it is that it takes no columns off the line — see
-    /// [`zemacs_core::Overlay::gutter`].
-    gutter: Option<(&'a str, Option<HlKind>)>,
-}
-
-/// One buffer line's grid, once its overlays have had their say.
-///
-/// The four numbers every loop that touches a line needs, and the reason they
-/// travel together: a scaled line has a wider cell *and* a taller row *and*
-/// therefore fewer columns, and a prefix takes columns off the front. Working
-/// any one of them out without the others is how the cursor ends up drawn in a
-/// column the text is not in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LineBox {
-    /// Cell width for this line, in pixels.
-    cw: i32,
-    /// Display rows one *visual* row of this line occupies. This is the whole of
-    /// "a scaled line is taller": [`image_rows`] already established that a line
-    /// may own several rows, and a scaled one claims them by the same rule, so
-    /// `doc_lines`, `scroll` and the gutter keep counting whole rows.
-    tall: usize,
-    /// Pixels this line's text is pushed right by its prefix.
-    indent: i32,
-    /// Columns of text left after the prefix.
-    cols: usize,
-}

@@ -289,7 +289,7 @@ impl Renderer {
             // division by, so the lines have to be laid out to be counted.
             let laid_out = editor.frames[frame_index]
                 .window(p.window)
-                .map(|w| (w.buffer, w.scroll))
+                .map(|w| (w.buffer, (w.scroll, w.scroll_row)))
                 .and_then(|(id, scroll)| {
                     let buf = editor.buffer_by_id(id)?;
                     let set = &editor.settings;
@@ -299,7 +299,10 @@ impl Renderer {
                     // The same `Metrics` the draw pass builds for this pane, so
                     // the count and the drawing spend rows on the same lines.
                     let m = Metrics { editor, cell_w, line_h, ascent: self.ascent };
-                    Some((visible_lines(m, buf, scroll, rows, text_w, set), cols))
+                    // Everything core needs to count rows the way this pane
+                    // spends them — see `zemacs_core::rows`.
+                    let measured = Pane { rows, text_w, cell_w, line_h, ascent: self.ascent };
+                    Some((visible_lines(m, buf, scroll, rows, text_w, set), cols, measured))
                 });
             // `cols` goes back too, and it is not decoration: `j` and `k` move
             // by *visual* line, and where a visual line breaks is this number.
@@ -313,14 +316,16 @@ impl Renderer {
             // path is the one core already needs for the same reason — see the
             // note on `visible_lines` in the draw loop — handing core the overlay
             // list so it can lay a line out the way the renderer does.
-            let (lines, cols) = laid_out.unwrap_or((rows, 0));
+            let (lines, cols, measured) = laid_out.unwrap_or((rows, 0, Pane::default()));
             if let Some(w) = editor.frames[frame_index].window_mut(p.window) {
+                w.pane = measured;
                 w.viewport_lines = lines;
                 w.wrap_cols = cols;
             }
             // Core clamps scrolling against this one, and it belongs to
             // whichever window is being typed into.
             if focused && p.window == current {
+                editor.pane = measured;
                 editor.viewport_lines = lines;
                 editor.wrap_cols = cols;
                 // The box `scene_viewport` lays a scene out in, for the same pane.

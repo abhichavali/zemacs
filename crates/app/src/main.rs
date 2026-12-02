@@ -317,7 +317,7 @@ fn main() -> anyhow::Result<()> {
     // left the keystrokes going to whatever was in front, which reads as the
     // editor ignoring every key you press.
     renderers[0].focus();
-    let mut pump = sdl
+    let _pump = sdl
         .event_pump()
         .map_err(|e| anyhow::anyhow!("SDL event pump: {e}"))?;
 
@@ -464,7 +464,7 @@ fn main() -> anyhow::Result<()> {
         let idle = Instant::now();
         let queued = control.pending();
         let waited = (!presented && !queued)
-            .then(|| pump.wait_event_timeout_ms(app.park_ms()))
+            .then(|| next_event(Some(app.park_ms())))
             .flatten();
         let frame_start = Instant::now();
         perf.idle += frame_start - idle;
@@ -483,7 +483,7 @@ fn main() -> anyhow::Result<()> {
 
         // The event the wait above returned is the first of the batch — dropping
         // it would lose exactly the keystroke that woke us.
-        for event in waited.into_iter().chain(pump.poll_iter()) {
+        for event in waited.into_iter().chain(std::iter::from_fn(|| next_event(None))) {
             if app.route_event(&mut editor, event, &mut batch).is_break() {
                 break 'main;
             }

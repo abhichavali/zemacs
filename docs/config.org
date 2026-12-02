@@ -199,7 +199,7 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
 | =*claude-key-file*=       | Anthropic key for =SPC a c=. Set *below* =(load-runtime-modules)=. |
 | =*claude-venv*=           | Python venv holding =claude-agent-sdk=, which =SPC a c= runs on; =M-x claude-setup= makes it. Same placement. |
-| =*claude-confirm-edits*=  | =T= (default): =SPC a c= shows each change to your config and applies it only on =yes=. =NIL= edits without asking. Same placement. |
+| =*claude-confirm-edits*=  | With =T= (default), =SPC a c= previews edits to your source buffer and init file and applies them on =yes=. =NIL= applies them without asking. Same placement. |
 | =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
 
 Language servers: =(lsp-register-server 'rust-mode "rust-analyzer")=, below

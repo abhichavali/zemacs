@@ -36,6 +36,8 @@ VENV = os.path.expanduser("~/.zemacs.d/claude-venv")
 BINARY = os.environ.get("ZEMACS_BIN") or os.path.join(ROOT, "target/debug/zemacs")
 SHOTS = os.environ.get("ZEMACS_SHOTS")  # a directory: also save screenshots there
 EVAL = "mcp__editor__eval_lisp"
+READ_SOURCE = "mcp__editor__read_source"
+EDIT_SOURCE = "mcp__editor__edit_source"
 
 if not os.path.exists(os.path.join(VENV, "bin", "python")):
     print("skipped: no %s (M-x claude-setup makes it)" % VENV)
@@ -47,14 +49,19 @@ if not os.path.exists(BINARY):
 TMP = tempfile.mkdtemp(prefix="zemacs-claude-test-")
 CONFIG = os.path.join(TMP, "init.lisp")
 SECRET = os.path.join(TMP, "anthropic-key")  # outside the fence: must not be readable
+SOURCE = os.path.join(TMP, "example.py")
 shutil.copyfile(os.path.join(ROOT, "runtime", "init.lisp"), CONFIG)
 with open(SECRET, "w") as f:
     f.write("not-a-real-key")
+with open(SOURCE, "w") as f:
+    f.write("value = 1")
 
 ANSWER = ("Switched to rose-pine and saved it to your config. "
           "The tab width edit did not load, so it was undone, and you declined "
           "the change to eight. Nothing else was touched.")
 QUIET = "Set tabs to two without asking, as you turned confirmation off for this session."
+EDITED = "Updated the source buffer."
+STALE = "The buffer changed before the edit was applied."
 
 
 def tool(i, name, args):
@@ -85,6 +92,15 @@ TURNS = {
         [tool(8, "Edit", {"file_path": CONFIG, "old_string": "(set-tab-width 4)",
                           "new_string": "(set-tab-width 2)"})],
         [text(QUIET, delay=0.03)],
+    ],
+    "edit the source": [
+        [tool(9, READ_SOURCE, {"offset": 0})],
+        [tool(10, EDIT_SOURCE, {"old": "value = 1", "new": "value = 2"})],
+        [text(EDITED)],
+    ],
+    "attempt a stale edit": [
+        [tool(11, EDIT_SOURCE, {"old": "value = 1", "new": "value = 3"})],
+        [text(STALE)],
     ],
 }
 served = {q: 0 for q in TURNS}
@@ -305,6 +321,37 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         shot(z, "final.png")
         check(len(requests[-1]["messages"]) > 4, "the third turn carries the earlier conversation")
 
+        z.eval('(find-file "%s")' % SOURCE)
+        check(until(z, '(string= (buffer-name) "example.py")'), "the source opens in the editor")
+        z.eval('(insert-at 0 "# unsaved λ\n")')
+        z.eval('(setf *claude-confirm-edits* t)')
+        z.keys("SPC a c")
+        z.keys("e d i t SPC t h e SPC s o u r c e <ret>")
+        check(until(z, "(and *claude-confirm* t)"), "the source edit awaits approval")
+        z.eval('(progn (create-buffer "other buffer") (insert "other text"))')
+        check(confirm(z, "yes"), "the edit can be approved after switching buffers")
+        check(answered(z, EDITED) == "claude: " + EDITED, "the source turn finishes")
+        check(any(not e and "unsaved" in t for e, t in results("toolu_9")), "the model reads unsaved text")
+        check(any(not e and "Updated example.py" in t for e, t in results("toolu_10")), "the tool reports an applied edit")
+        check(ask(z, '(string= "other text" (buffer-string))') == "T", "the active buffer is untouched")
+        z.eval('(switch-to-buffer "example.py")')
+        check(ask(z, '(and (buffer-modified-p) (search "value = 2" (buffer-string)) t)') == "T",
+              "the originating source buffer contains the edit")
+        with open(SOURCE) as f:
+            check(f.read() == "value = 1", "the edit stays in the buffer until the user saves")
+        z.eval("(undo)")
+        check(ask(z, '(string= (format nil "# unsaved λ~%value = 1") (buffer-string))') == "T",
+              "one undo restores the original unsaved source")
+
+        z.eval('(claude-send "attempt a stale edit")')
+        check(until(z, "(and *claude-confirm* t)"), "the second source edit awaits approval")
+        z.eval('(insert-at 0 "# newer\n")')
+        check(confirm(z, "yes"), "the stale edit is answered")
+        check(answered(z, STALE) == "claude: " + STALE, "the stale turn finishes")
+        check(any(e and "buffer changed" in t for e, t in results("toolu_11")), "the model is told the edit is stale")
+        check(ask(z, '(string= (format nil "# newer~%# unsaved λ~%value = 1") (buffer-string))') == "T",
+              "the stale edit preserves the newer typing")
+
         log = z.messages()["messages"]
         check(not [m for m in log if m.startswith(("claude: thinking", "claude: eval", "claude: read",
                                                    "claude: waiting", "claude: editing"))],
@@ -320,7 +367,8 @@ with Zemacs(binary=BINARY, timeout=20) as z:
 first = requests[0] if requests else {}
 # The CLI adds a placeholder that is never called, to keep deferred loading on.
 offered = sorted(t["name"] for t in first.get("tools", []) if t["name"] != "DeferredToolPlaceholder")
-check(offered == sorted(["Read", "Grep", "Glob", "Edit", EVAL]), "tools offered: %s" % offered)
+check(offered == sorted(["Read", "Grep", "Glob", "Edit", EVAL, READ_SOURCE, EDIT_SOURCE]),
+      "tools offered: %s" % offered)
 system = json.dumps(first.get("system"))
 check("every knob" in system, "the system prompt carries docs/config.org")
 home_claude = os.path.expanduser("~/.claude")

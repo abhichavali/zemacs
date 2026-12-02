@@ -1387,6 +1387,12 @@ here makes the binding work, `define-key' does that."
     (setf (gethash command *leader-keys*) keys))
   (dolist (mode *leader-modes*) (define-key mode keys command)))
 
+;;; Rename or move the file on screen. Here and not in `init.lisp' so a config
+;;; copied before the key existed has it too. The verb is dired's `R': from a
+;;; file buffer it acts on that file, and an answer naming a directory (or
+;;; ending in `/') moves the file into it.
+(define-leader "SPC f R" "dired-rename")
+
 ;;; ---------------------------------------------------------------------------
 ;;; A project you do not have yet
 ;;;
@@ -1923,13 +1929,12 @@ buffer."
 ;;;                   ordinary buffers, on the terminal the editor already has.
 ;;;                   `C-a' is the menu. The harness list is *data* in that file,
 ;;;                   so a fifth tool is one line and no Rust.
-;;;   claude.lisp     `SPC a c' — ask Claude to change the running editor or
-;;;                   your config. The model is a child process
+;;;   claude.lisp     `SPC a c' — edit source, the running editor or your
+;;;                   config with Claude. The model is a child process
 ;;;                   (`claude_sdk_agent.py', on the Claude Agent SDK in
-;;;                   `*claude-venv*') spoken to over `rpc.lisp'; this file is
-;;;                   the three things it may ask the image to do — evaluate a
-;;;                   form, reload the config, ask you before editing it — and
-;;;                   how its answer is shown. After `ai.lisp', whose `SPC a'
+;;;                   `*claude-venv*') spoken to over `rpc.lisp'. This module
+;;;                   handles source edits, live eval, config reload, approval
+;;;                   and display. After `ai.lisp', whose `SPC a'
 ;;;                   group it adds two keys to.
 ;;;   tutor.lisp      `SPC h t' — the tutorial, as a buffer that marks your
 ;;;                   homework rather than a page of prose that trusts you.

@@ -12,6 +12,8 @@ The agent behind `SPC a c`. One pipe to the editor (JSON-RPC 2.0,
                      confirm-edit {file, old, new}
                                             -> "yes" to apply an Edit of the
                                                config, anything else to refuse
+                     read-source {offset}   -> a page of the originating buffer
+                     edit-source {old, new} -> an in-buffer edit or an error
                      status {text}          (notification: one line of progress)
                      say {text}             (notification: the answer so far,
                                                whole, as it streams)
@@ -26,7 +28,7 @@ conversation intact, a long conversation is compacted rather than
 overflowing, and reading and editing files are the SDK's own Read, Grep, Glob
 and Edit. So this file is only what is particular to the editor:
 
-  * one tool of its own, `eval_lisp`, which is a round trip to the image;
+  * tools that evaluate Lisp, read and edit the originating buffer via the image;
   * a fence (`fence`, a PreToolUse hook) around the built-in tools: they may
     read `docs/`, `runtime/` and the config file, and edit the config file, and
     nothing else — in particular not the rest of ~/.zemacs.d, where keys live.
@@ -79,6 +81,8 @@ RUNTIME = os.path.realpath(RUNTIME or ".")
 DOCS = os.path.realpath(os.path.join(RUNTIME, "..", "docs"))
 CONFIG = os.path.realpath(CONFIG) if CONFIG else None
 EVAL = "mcp__editor__eval_lisp"
+READ_SOURCE = "mcp__editor__read_source"
+EDIT_SOURCE = "mcp__editor__edit_source"
 
 SYSTEM = """\
 You are Claude, running inside zemacs — a modal (vim-style) text editor whose \
@@ -94,6 +98,13 @@ It is also how you look: (buffer-name), (major-mode), (theme-names), \
 (key-bindings), (where-is "command"), (messages 10).
 - (settings) lists every plain-value editor setting with its range, default, \
 current value, writer and doc; (describe-setting 'tab-width) is one of them.
+- For changes to the user's source, call `read_source` to inspect the live \
+buffer that sent this request, including unsaved text. Then use `edit_source` \
+with an exact, unique passage and its replacement. Use these tools for source \
+edits so they target the original buffer even if the user switches panes. The \
+editor handles approval and undo. The edit stays in the buffer for the user to \
+save. If the user declines, do not retry. If the text changed, reread it before \
+proposing another change.
 - A live change lasts until restart. When the user wants it kept — and a \
 request to change a setting, key or theme normally means kept — also make it \
 in their config file, %(config)s, with Edit. Change the existing line that sets \
@@ -122,8 +133,8 @@ old state. Check in a second `eval_lisp` call.
 - Buffer offsets are character indices from 0. `replace-region` is the atomic edit.
 - Never read or print key files in ~/.zemacs.d.
 
-When you are done, answer briefly in plain text: what changed, and whether it \
-was saved to the config. A question about the editor gets a short direct answer. \
+When you are done, answer briefly in plain text: what changed and where. \
+A question about the editor gets a short direct answer. \
 The reply is shown in a small panel about 60 characters wide and 14 lines tall \
 that collapses runs of spaces, so keep it to a few sentences, and use no \
 markdown: no headings, tables or code fences. A short dash list is fine.
@@ -192,7 +203,7 @@ def say(text):
     send({"jsonrpc": "2.0", "method": "say", "params": {"text": text}})
 
 
-# --- the one tool, and the two hooks ----------------------------------------
+# --- editor tools and file hooks --------------------------------------------
 
 @tool(
     "eval_lisp",
@@ -204,8 +215,32 @@ def say(text):
 async def eval_lisp(args):
     code = args.get("code", "")
     status("claude: eval %s" % " ".join(code.split())[:70])
-    out = str(await editor("eval", {"code": code}))[:MAX_RESULT]
+    return tool_result(str(await editor("eval", {"code": code}))[:MAX_RESULT])
+
+
+def tool_result(out):
     return {"content": [{"type": "text", "text": out}], "is_error": out.startswith("ERROR:")}
+
+
+@tool(
+    "read_source",
+    "Read live text from the buffer that sent this request, including unsaved edits. "
+    "Start at offset 0, then use the ending character offset to read the next page.",
+    {"offset": int},
+)
+async def read_source(args):
+    return tool_result(await editor("read-source", args))
+
+
+@tool(
+    "edit_source",
+    "Replace one exact, unique passage of live source text in the buffer that sent this request. "
+    "Read it first. To insert, include surrounding text in old and preserve it in new. "
+    "Use an empty old string for an empty buffer. An empty new string deletes the passage.",
+    {"old": str, "new": str},
+)
+async def edit_source(args):
+    return tool_result(await editor("edit-source", args))
 
 
 def inside(path, *roots):
@@ -228,7 +263,7 @@ async def fence(input_data, tool_use_id, context):
     rule, because a hook is asked about every call, allowed ones included."""
     global backed_up
     name, args = input_data.get("tool_name"), input_data.get("tool_input") or {}
-    if name == EVAL:
+    if name in (EVAL, READ_SOURCE, EDIT_SOURCE):
         return {}
     if name == "Edit":
         if not CONFIG or os.path.realpath(args.get("file_path", "")) != CONFIG:
@@ -305,8 +340,8 @@ def options():
         system_prompt=SYSTEM % {"config": CONFIG, "docs": DOCS, "runtime": RUNTIME} + reference,
         cwd=DOCS,
         tools=["Read", "Grep", "Glob", "Edit"],
-        mcp_servers={"editor": create_sdk_mcp_server("editor", tools=[eval_lisp])},
-        allowed_tools=["Read", "Grep", "Glob", "Edit", EVAL],
+        mcp_servers={"editor": create_sdk_mcp_server("editor", tools=[eval_lisp, read_source, edit_source])},
+        allowed_tools=["Read", "Grep", "Glob", "Edit", EVAL, READ_SOURCE, EDIT_SOURCE],
         permission_mode="dontAsk",  # nothing outside that list, and nobody to ask
         hooks={
             # A day, not the default minute, because `fence` waits on the

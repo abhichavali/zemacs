@@ -375,9 +375,9 @@ Bound to `C-a'."
 ;;; ...)' works and a verb that means nothing in a shell belongs there.
 ;;; Everything here means something in a shell, so everything here stays put.
 ;;;
-;;; The one thing a terminal still will not do is wait for a multi-key sequence
-;;; — holding the first key back from a running program is not affordable — so
-;;; a session binding is one chord, which every binding below already is.
+;;; A sequence works too — `(define-key "ai-mode" "C-c d" "dired")' — but its
+;;; first key is then held back from the running program until the next one
+;;; settles it, so every binding below is one chord and a config opts in.
 
 (defun ai-mode-hook ()
   "Runs once when a session becomes an agent rather than a shell."

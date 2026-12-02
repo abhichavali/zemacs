@@ -656,6 +656,14 @@ impl Editor {
             // Put the cursor's line at the top, middle or bottom of the window.
             // The view moves and point does not, which is what separates these
             // from `H`/`M`/`L` above.
+            "z z" | "z t" | "z b" if self.rows_known() => {
+                self.recenter(match seq {
+                    "z t" => 0,
+                    "z z" => 1,
+                    _ => 2,
+                });
+                vec![]
+            }
             "z z" | "z t" | "z b" => {
                 let h = self.viewport_lines.max(1);
                 self.scroll = match seq {

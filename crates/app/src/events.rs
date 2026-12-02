@@ -5,6 +5,89 @@
 
 use super::*;
 
+pub(crate) enum InputEvent {
+    Sdl(Event),
+    FileDrop {
+        window: u32,
+        x: i32,
+        y: i32,
+        path: Option<PathBuf>,
+    },
+}
+
+pub(crate) fn next_event(wait_ms: Option<u32>) -> Option<InputEvent> {
+    use sdl3::sys::events::*;
+    let mut raw = std::mem::MaybeUninit::uninit();
+    unsafe {
+        let ready = match wait_ms {
+            Some(ms) => SDL_WaitEventTimeout(raw.as_mut_ptr(), ms.min(i32::MAX as u32) as i32),
+            None => SDL_PollEvent(raw.as_mut_ptr()),
+        };
+        if !ready {
+            return None;
+        }
+        Some(decode_event(raw.assume_init()))
+    }
+}
+
+/// The active union member must match the event type and its payload must be live.
+unsafe fn decode_event(raw: sdl3::sys::events::SDL_Event) -> InputEvent {
+    if raw.r#type != sdl3::sys::events::SDL_EVENT_DROP_FILE.0 {
+        return InputEvent::Sdl(Event::from_ll(raw));
+    }
+    // The Rust binding omits the coordinates and converts file paths lossily.
+    let drop = raw.drop;
+    let path = if drop.data.is_null() {
+        None
+    } else {
+        let path = std::ffi::CStr::from_ptr(drop.data);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Some(std::ffi::OsStr::from_bytes(path.to_bytes()).into())
+        }
+        #[cfg(not(unix))]
+        path.to_str().ok().map(PathBuf::from)
+    };
+    InputEvent::FileDrop {
+        window: drop.windowID.0,
+        x: drop.x as i32,
+        y: drop.y as i32,
+        path,
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn file_drop_keeps_its_window_position_and_native_path() {
+    use sdl3::sys::events::{SDL_DropEvent, SDL_Event, SDL_EVENT_DROP_FILE};
+    use sdl3::sys::video::SDL_WindowID;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::CString::new(&b"/tmp/paper\xff.pdf"[..]).unwrap();
+    let raw = SDL_Event {
+        drop: SDL_DropEvent {
+            r#type: SDL_EVENT_DROP_FILE,
+            windowID: SDL_WindowID(7),
+            x: 350.0,
+            y: 250.0,
+            data: path.as_ptr(),
+            ..Default::default()
+        },
+    };
+    let InputEvent::FileDrop {
+        window,
+        x,
+        y,
+        path: Some(decoded),
+    } = (unsafe { decode_event(raw) })
+    else {
+        panic!("expected a file drop");
+    };
+    assert_eq!((window, x, y), (7, 350, 250));
+    assert_eq!(decoded.as_os_str().as_bytes(), path.as_bytes());
+}
+
 // --- mouse ---------------------------------------------------------------
 
 /// A divider being dragged, and the frame it belongs to.
@@ -179,6 +262,32 @@ impl App {
         Some((i, x, y))
     }
 
+    fn file_drop(&mut self, editor: &mut Editor, window_id: u32, x: i32, y: i32, path: &Path) {
+        // Finder's Open With uses the same event without a window.
+        if window_id == 0 {
+            open_file(editor, path, &self.init_path, &mut self.remote);
+            return;
+        }
+        let Some((i, x, y)) = self.pointer(window_id, x, y) else {
+            return;
+        };
+        let area = self.renderers[i].content_area();
+        let Some(window) = editor.frames[i].window_at(area, x, y) else {
+            return;
+        };
+        self.dispatch(editor, EditorCommand::FocusFrame(i));
+        self.dispatch(editor, EditorCommand::FocusWindow(window));
+        if editor.buffer.kind == BufferKind::Dired {
+            self.dired.drop_file(editor, path);
+        } else if editor.mode == zemacs_core::Mode::Terminal && self.term.paste_path(editor, path) {
+            return;
+        } else if editor.buffer.major_mode == "org-mode" {
+            self.call_lisp("%FILE-DROPPED", &zemacs_rpc::lisp::string(&path.to_string_lossy()));
+        } else {
+            open_file(editor, path, &self.init_path, &mut self.remote);
+        }
+    }
+
     /// What the pointer at `(x, y)` in frame `i` is resting on, into
     /// [`Editor::tooltip`] — a diagnostic's message when it is a mark in the
     /// gutter, and nothing at all anywhere else.
@@ -251,7 +360,7 @@ impl App {
     pub(crate) fn route_event(
         &mut self,
         editor: &mut Editor,
-        event: Event,
+        event: InputEvent,
         batch: &mut Batch,
     ) -> ControlFlow<()> {
         // Every event, before the match decides which one it was. Most arms end
@@ -263,9 +372,20 @@ impl App {
         editor.touch();
         // Everything but a thread's wakeup is somebody at the machine — a key,
         // the mouse, the window manager. See [`App::revert_every`].
-        if !matches!(event, Event::User { .. }) {
+        if !matches!(event, InputEvent::Sdl(Event::User { .. })) {
             self.last_input = Instant::now();
         }
+        let event = match event {
+            InputEvent::Sdl(event) => event,
+            InputEvent::FileDrop { window, x, y, path } => {
+                if let Some(path) = path {
+                    self.file_drop(editor, window, x, y, &path);
+                } else {
+                    editor.apply(EditorCommand::Message("could not read the dropped file's path".into()));
+                }
+                return ControlFlow::Continue(());
+            }
+        };
         match event {
             Event::Quit { .. } => return ControlFlow::Break(()),
             // Event-driven rather than polled: reading the clipboard is a
@@ -274,54 +394,6 @@ impl App {
             // this, the fallback is a once-a-second pull beside the
             // auto-save timer — same call, worse latency.
             Event::ClipboardUpdate { .. } => self.clipboard.pull(editor),
-            // How a file arrives from *outside* the process. Finder's "Open
-            // With" and a double-click on a file zemacs is the default for
-            // do not use argv — macOS sends an `odoc` Apple event, which SDL
-            // turns into this. Dragging a file onto the window is the same
-            // event, so both work off one arm.
-            // A file from *outside* the process. Finder's "Open With" and a
-            // double-click on a file zemacs is the default for do not use argv —
-            // macOS sends an `odoc` Apple event, which SDL turns into this.
-            // Dragging a file onto the window is the same event.
-            //
-            // Onto a *terminal* it means something else, and that is the whole
-            // of this arm: dragging a screenshot onto a coding agent is how you
-            // show it what is wrong, and opening the PNG in an editor pane is
-            // not what anybody meant by the gesture. So the path is typed into
-            // the child, which is what every harness takes a picture as.
-            Event::DropFile { filename, .. } => {
-                let path = PathBuf::from(filename);
-                let typed = editor.mode == zemacs_core::Mode::Terminal
-                    && self.term.paste_path(editor, &path);
-                // Onto an org buffer it means a third thing: a picture dropped
-                // into a document is a *figure in that document*, and opening
-                // the PNG in a pane — which is what this used to do, as text —
-                // is the one outcome nobody meant by the gesture.
-                //
-                // Which files are figures is `*org-image-file-types*`, and that
-                // list stays in Lisp: it is policy, it is a config's to change,
-                // and it already exists there. So the only question answered on
-                // this side is the one core can answer for itself — is the live
-                // buffer an org buffer — and `%file-dropped` decides the rest,
-                // falling back to `find-file` for anything that is not a
-                // picture. Same division of labour as every other gesture here.
-                //
-                // ponytail: SDL3 carries the drop's x/y and the Rust binding
-                // drops them, so this cannot tell *which pane* was dropped on
-                // and uses the focused one. Ceiling: a split with an org buffer
-                // in the pane you did not aim at. Upgrade path is the binding
-                // growing the field, or reading `SDL_DropEvent` directly.
-                if !typed {
-                    if editor.buffer.major_mode == "org-mode" {
-                        self.call_lisp(
-                            "%FILE-DROPPED",
-                            &zemacs_rpc::lisp::string(&path.to_string_lossy()),
-                        );
-                    } else {
-                        open_file(editor, &path, &self.init_path, &mut self.remote);
-                    }
-                }
-            }
             Event::Window {
                 window_id,
                 win_event,
@@ -783,17 +855,12 @@ impl App {
                         // is what an unconditional invalidate got wrong in
                         // the second case.
                     } else {
-                        // In *rows*, converted to buffer lines by the pane that
-                        // is about to draw them. A wrapped paragraph is one line
-                        // and eight rows, so a notch in prose used to throw
-                        // three paragraphs past you where the same notch in a
-                        // code file moved three lines — see
-                        // `Renderer::scroll_step`.
+                        // In *rows*: once a pane has drawn, core's scroll
+                        // counts display rows, so a notch moves three of them
+                        // through a wrapped paragraph instead of three
+                        // paragraphs. See `zemacs_core::rows`.
                         let rows = -y * SCROLL_LINES;
-                        let lines = self.renderers[i]
-                            .scroll_step(editor, i, px, py, rows)
-                            .unwrap_or(rows);
-                        self.dispatch(editor, EditorCommand::ScrollLines(lines));
+                        self.dispatch(editor, EditorCommand::ScrollLines(rows));
                     }
                 }
             }

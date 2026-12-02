@@ -274,7 +274,15 @@ fn extension(entry: &Entry) -> String {
 pub fn rename(from: &Path, to: &Path) -> Result<()> {
     exists(from)?;
     vacant(to)?;
-    fs::rename(from, to).with_context(|| format!("renaming {} to {}", from.display(), to.display()))
+    // Finder and other processes can create the destination after `vacant`.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let result = {
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let result = fs::rename(from, to);
+    result.with_context(|| format!("renaming {} to {}", from.display(), to.display()))
 }
 
 /// Copy `from` to `to`, recursively for a directory.

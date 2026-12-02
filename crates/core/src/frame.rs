@@ -106,6 +106,10 @@ pub struct Window {
     /// two windows has two cursors.
     pub cursor: usize,
     pub scroll: usize,
+    /// Rows of line `scroll` hidden above the top edge. See `Editor::scroll_row`.
+    pub scroll_row: usize,
+    /// This pane's measurements, written by the renderer each frame.
+    pub pane: crate::rows::Pane,
     /// Lines that fit, written by the renderer each frame.
     pub viewport_lines: usize,
     /// Cells of text this window has across, gutter already taken out — written
@@ -167,6 +171,8 @@ impl Frame {
                 buffer,
                 cursor: 0,
                 scroll: 0,
+                scroll_row: 0,
+                pane: Default::default(),
                 viewport_lines: 24,
                 wrap_cols: 0,
                 zoom: 100,
@@ -208,6 +214,8 @@ impl Frame {
             buffer: current.buffer,
             cursor: current.cursor,
             scroll: current.scroll,
+            scroll_row: current.scroll_row,
+            pane: current.pane,
             viewport_lines: current.viewport_lines,
             wrap_cols: current.wrap_cols,
             // A split inherits the zoom, so `C-<ret>` beside a magnified pane

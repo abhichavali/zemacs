@@ -338,18 +338,39 @@ impl Editor {
         })
     }
 
-    /// `C-f`/`C-b` — a screenful, less the two lines of overlap vim keeps so
+    /// `C-f`/`C-b` — a screenful, less the two rows of overlap vim keeps so
     /// that the line you were reading is still on the new screen.
     pub(super) fn scroll_page(&mut self, down: bool, n: usize) -> Vec<EditorCommand> {
-        let step = self.viewport_lines.saturating_sub(2).max(1) * n;
+        self.scroll_by(down, self.page_rows().saturating_sub(2).max(1) * n)
+    }
+
+    pub(super) fn scroll_half(&mut self, down: bool) -> Vec<EditorCommand> {
+        self.scroll_by(down, (self.page_rows() / 2).max(1))
+    }
+
+    /// Move the view and point `n` rows together, so point keeps its place on
+    /// the screen. Rows of the *screen* once a frame has been drawn: in wrapped
+    /// prose half a pane of buffer lines is several screenfuls.
+    fn scroll_by(&mut self, down: bool, n: usize) -> Vec<EditorCommand> {
+        if self.rows_known() {
+            let (line, row) = (self.scroll, self.scroll_row);
+            self.set_top(match down {
+                true => self.rows_fwd(line, row, n),
+                false => self.rows_back(line, row, n),
+            });
+        } else {
+            self.scroll = match down {
+                true => self.scroll + n,
+                false => self.scroll.saturating_sub(n),
+            };
+        }
+        if self.visual_lines() {
+            return vec![EditorCommand::MoveTo(self.visual_target(down, n, self.cursor_vcol()))];
+        }
         let (line, col) = self.buffer.cursor_line_col();
         let target = match down {
-            true => (line + step).min(self.buffer.last_line()),
-            false => line.saturating_sub(step),
-        };
-        self.scroll = match down {
-            true => self.scroll + step,
-            false => self.scroll.saturating_sub(step),
+            true => (line + n).min(self.buffer.last_line()),
+            false => line.saturating_sub(n),
         };
         vec![EditorCommand::MoveTo(
             self.buffer.line_start(target) + col.min(self.buffer.line_len(target)),
@@ -359,6 +380,10 @@ impl Editor {
     /// `C-e`/`C-y` — the *view* moves a line; point comes along only when the
     /// view would otherwise leave it behind.
     pub(super) fn scroll_line(&mut self, down: bool, n: usize) -> Vec<EditorCommand> {
+        if self.rows_known() {
+            self.scroll_rows(if down { n as i64 } else { -(n as i64) });
+            return vec![];
+        }
         let h = self.viewport_lines.max(1);
         self.scroll = match down {
             true => (self.scroll + n).min(self.buffer.last_line()),
@@ -369,24 +394,6 @@ impl Editor {
         if target == line {
             return vec![];
         }
-        vec![EditorCommand::MoveTo(
-            self.buffer.line_start(target) + col.min(self.buffer.line_len(target)),
-        )]
-    }
-
-    pub(super) fn scroll_half(&mut self, down: bool) -> Vec<EditorCommand> {
-        let half = (self.viewport_lines / 2).max(1);
-        let (line, col) = self.buffer.cursor_line_col();
-        let target = if down {
-            (line + half).min(self.buffer.last_line())
-        } else {
-            line.saturating_sub(half)
-        };
-        self.scroll = if down {
-            self.scroll + half
-        } else {
-            self.scroll.saturating_sub(half)
-        };
         vec![EditorCommand::MoveTo(
             self.buffer.line_start(target) + col.min(self.buffer.line_len(target)),
         )]

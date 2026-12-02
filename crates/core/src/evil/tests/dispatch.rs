@@ -262,6 +262,46 @@ fn a_mode_binding_fires_inside_a_terminal() {
     );
 }
 
+/// ...and so does a *sequence* bound for it, at the price of holding its prefix
+/// back until the next key says what it was.
+#[test]
+fn a_sequence_bound_for_the_mode_fires_inside_a_terminal_and_a_miss_is_typed() {
+    let mut ed = fresh("");
+    ed.apply(EditorCommand::SetMajorMode("ai-mode".into()));
+    ed.apply(EditorCommand::BindKey {
+        mode: "ai-mode".into(),
+        keys: "C-c d".into(),
+        command: "terminal-normal".into(),
+    });
+    // The same sequence in Normal is not this session's business.
+    ed.apply(EditorCommand::BindKey {
+        mode: "normal".into(),
+        keys: "C-x d".into(),
+        command: "terminal-normal".into(),
+    });
+    ed.apply(EditorCommand::SetMode(Mode::Terminal));
+
+    assert_eq!(ed.handle_key(Key::Ctrl('c')), vec![]);
+    assert_eq!(
+        ed.handle_key(Key::Char('d')),
+        vec![EditorCommand::Term("normal".into())]
+    );
+
+    // Not the sequence after all: both keys leave for the child, in order.
+    assert_eq!(ed.handle_key(Key::Ctrl('c')), vec![]);
+    assert_eq!(
+        ed.handle_key(Key::Ctrl('c')),
+        vec![
+            EditorCommand::TermKey(Key::Ctrl('c')),
+            EditorCommand::TermKey(Key::Ctrl('c'))
+        ]
+    );
+    assert_eq!(
+        ed.handle_key(Key::Ctrl('x')),
+        vec![EditorCommand::TermKey(Key::Ctrl('x'))]
+    );
+}
+
 /// ...but a Command-based binding *is*, so the editor stays reachable from
 /// inside a shell. This is the difference between the two halves of the
 /// policy, and the reason it is Command and not Ctrl.

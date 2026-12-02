@@ -126,6 +126,8 @@ all work as you'd expect.
 | any    | =C-c=              | evaluate Lisp (selection / form / buffer) |
 | Normal | =SPC j j= / =C-⌘-j= | switch buffer                          |
 | Normal | =SPC f f=          | find file                               |
+| Normal | =SPC f R=          | rename or move this file (a directory, or a trailing =/=, moves it there) |
+| Normal | =SPC a c=          | ask Claude to edit the source buffer or change editor settings |
 | any    | =M-+= / =M--=      | magnify / shrink (=M-0= resets)         |
 | any    | =C-<ret>=          | split side by side                      |
 | any    | =C-M-<ret>=        | split stacked                           |

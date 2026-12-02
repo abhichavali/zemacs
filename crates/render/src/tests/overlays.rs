@@ -298,12 +298,12 @@ fn a_display_equation_is_counted_by_the_rows_it_grew_its_line_by() {
     // plain lines and three of these, because the equation eats three of the
     // five — so `len_lines - viewport_lines` stops the view two lines
     // earlier, which is where the last line is actually on screen.
-    assert_eq!(visible_lines(m, &plain, 0, 5, 40, &set), 5);
-    assert_eq!(visible_lines(m, &ed.buffer, 0, 5, 40, &set), 3);
+    assert_eq!(visible_lines(m, &plain, (0, 0), 5, 40, &set), 5);
+    assert_eq!(visible_lines(m, &ed.buffer, (0, 0), 5, 40, &set), 3);
     // A pane that cannot hold the equation at all still counts it as a line,
     // exactly as a line taller than the pane always has, or scrolling would
     // stop dead on it.
-    assert_eq!(visible_lines(m, &ed.buffer, 1, 2, 40, &set), 1);
+    assert_eq!(visible_lines(m, &ed.buffer, (1, 0), 2, 40, &set), 1);
 
     // The fast path in `visible_lines` must not swallow this: truncation with
     // an image on a line is *not* one row per line, and skipping the walk is
@@ -360,7 +360,7 @@ fn a_folded_line_occupies_no_row_but_is_still_a_line() {
     let mut ed = Editor::new();
     let m = pane_metrics(&ed, 1);
     // Four rows of pane, nothing folded: four lines.
-    assert_eq!(visible_lines(m, &plain, 0, 4, 20, &set), 4);
+    assert_eq!(visible_lines(m, &plain, (0, 0), 4, 20, &set), 4);
 
     // Fold "b" and "c" under "a" — chars 0..5 of "a\nb\nc\n…".
     ed.buffer = Buffer::from_str(text);
@@ -372,11 +372,11 @@ fn a_folded_line_occupies_no_row_but_is_still_a_line() {
     // Six buffer lines now fit in four rows: a, (b), (c), d, e, f — the two
     // hidden ones cost nothing and are still counted, so `scroll` can step
     // past them.
-    assert_eq!(visible_lines(m, &ed.buffer, 0, 4, 20, &set), 6);
+    assert_eq!(visible_lines(m, &ed.buffer, (0, 0), 4, 20, &set), 6);
     // The contrast, in a two-row pane: two lines without the fold, four
     // with it, because two of the four are free.
-    assert_eq!(visible_lines(m, &plain, 0, 2, 20, &set), 2);
-    assert_eq!(visible_lines(m, &ed.buffer, 0, 2, 20, &set), 4);
+    assert_eq!(visible_lines(m, &plain, (0, 0), 2, 20, &set), 2);
+    assert_eq!(visible_lines(m, &ed.buffer, (0, 0), 2, 20, &set), 4);
     // The head line is drawn, the two under it are not, the rest are.
     let folded = |l: usize| fold_hiding(ed.buffer.overlays(), ed.buffer.line_start(l));
     assert_eq!((folded(0), folded(1), folded(2), folded(3)),
@@ -558,8 +558,8 @@ fn a_scaled_line_claims_whole_extra_rows() {
     // heading eats two of them, so three buffer lines are on screen where
     // four were.
     let m = pane_metrics(&ed, 10);
-    assert_eq!(visible_lines(m, &plain, 0, 4, 100, &set), 4);
-    assert_eq!(visible_lines(m, &ed.buffer, 0, 4, 100, &set), 3);
+    assert_eq!(visible_lines(m, &plain, (0, 0), 4, 100, &set), 4);
+    assert_eq!(visible_lines(m, &ed.buffer, (0, 0), 4, 100, &set), 3);
     // ...and everything below it has moved down by the row it took: the
     // rows spent before line 1 are 1 without the scale and 2 with it.
     let spent = |b: &Buffer| line_rows(m, b, 0, 100, false, set.tab_width);
@@ -575,5 +575,5 @@ fn a_scaled_line_claims_whole_extra_rows() {
     ));
     assert!(!ed.buffer.overlays().iter().any(reshapes_lines));
     let m = pane_metrics(&ed, 10);
-    assert_eq!(visible_lines(m, &ed.buffer, 0, 4, 100, &set), 4);
+    assert_eq!(visible_lines(m, &ed.buffer, (0, 0), 4, 100, &set), 4);
 }

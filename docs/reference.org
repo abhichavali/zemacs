@@ -95,6 +95,13 @@ string as the buffer it is looked for in.
 counts the empty line after a trailing newline: =(line-count)= on ="a\nb\n"= is 3
 and =(buffer-lines)= is =("a" "b")=. Anything iterating over lines wants the second.
 
+For asynchronous edits, =(%query "buffer-text-info" id 0)= returns
+=(ID VERSION NAME)= for a writable buffer. Pass =0= to capture the current
+buffer. =(%query-string "buffer-text" id 0)= reads that buffer by ID.
+=(%replace-buffer-range id version start end text)= applies one undoable edit
+to =[start, end)= and returns =T=. It returns =NIL= if the buffer closed, became
+read-only, changed version, or the range is invalid.
+
 #+begin_src lisp
 (buffer-lines)                  ; => ("alpha" "beta" "gamma")
 #+end_src
@@ -864,7 +871,7 @@ reader is right there.
 | =(delete-window)=            | H  | Close the focused one. The last one cannot be closed. |
 | =(other-window)=             | H  | Focus the next in tree order, wrapping.              |
 | =(select-window id)=         | H  | Focus by id.                                         |
-| =(scroll-lines n)=           | H  | Scroll the view; negative is toward the top.         |
+| =(scroll-lines n)=           | H  | Scroll the view N *screen rows* (buffer lines before the first frame is drawn); negative is toward the top. Point is dragged only as far as keeps it on screen. |
 | =(frame-count)=              | R  | Number of OS windows.                                |
 | =(frame-index)=              | R  | Which one has focus, 0-based.                        |
 | =(new-frame)=                | H  | Open one, showing the dashboard.                     |
@@ -1488,7 +1495,7 @@ app layer, which does the work and feeds the result back as buffer text.
 | Form                   |    | Verbs                                                        |
 |------------------------+----+--------------------------------------------------------------|
 | =(magit verb)=           | HA | ="status"= ="refresh"= ="toggle"= ="visit"= ="log"= · ="stage"= ="unstage"= ="stage-all"= ="unstage-all"= ="discard"= · ="commit"= ="commit-amend"= ="commit-finish"= ="commit-fixup"= ="commit-instant-fixup"= ="amend"= ="reword"= ="squash"= ="drop-commit"= · ="stash"= ="stash-pop"= ="stash-apply"= ="stash-drop"= · ="fetch"= ="fetch-all"= ="pull"= ="push"= ="push-upstream"= ="push-force"= · ="checkout"= ="checkout-new"= ="branch-create"= ="branch-rename"= ="branch-delete"= ="branch-delete-force"= ="tag"= ="tag-delete"= · ="merge"= ="cherry-pick"= ="revert"= ="rebase"= ="rebase-upstream"= ="rebase-interactive"= ="rebase-finish"= ="rebase-cancel"= ="rebase-modify"= ="rebase-autosquash"= ="continue"= ="abort"= ="rebase-continue"= ="rebase-skip"= ="rebase-abort"= · ="reset-soft"= ="reset-mixed"= ="reset-hard"= · ="resolve-ours"= ="resolve-theirs"= |
-| =(dired verb-or-directory)= | HA | ="open"= ="up"= ="enter"= ="mark"= ="unmark"= ="toggle-marks"= ="flag-delete"= ="execute"= ="rename"= ="copy"= ="mkdir"= ="create-file"= ="toggle-hidden"= ="refresh"= — or a *directory* to list, ="~/"= expanded |
+| =(dired verb-or-directory)= | HA | ="open"= ="up"= ="enter"= ="mark"= ="unmark"= ="toggle-marks"= ="flag-delete"= ="execute"= ="rename"= ="copy"= ="mkdir"= ="create-file"= ="toggle-hidden"= ="refresh"= — or a *directory* to list, ="~/"= expanded. ="rename"= (=R=, and =SPC f R= from any file) moves every marked file, or the one on the line, or — outside a listing — the buffer's own file. An answer naming an existing directory, or ending in =/=, moves *into* it under the same name; several files need such an answer. A relative answer is relative to the listing, missing directories are made, =~= expands, and a buffer visiting a moved file follows it. |
 | =(terminal verb)=        | HA | ="open"= ="new"= ="close"= ="restart"= ="next"= ="prev"= ="normal"= ="insert"= ="run:NAME:COMMAND"= ="rerun:NAME:COMMAND"= |
 | =(term-send-key key)=    | HA | One keystroke, spelled as =(key-bindings)= spells one.        |
 
@@ -1507,6 +1514,11 @@ and lists the new directory in it, rather than opening another: Emacs'
 =dired-kill-when-opening-new-dired-buffer=. Only when another buffer already
 lists that directory is it shown instead. Dired opened from anywhere that is not
 a listing is a buffer of its own, so each frame keeps its own.
+
+Drop a PDF or other local file onto a Dired pane to move it into the directory
+shown in that pane and refresh the listing. A name collision leaves both files
+in place. The move uses the local filesystem's rename operation, so the source
+and destination must be on the same filesystem.
 
 A git verb may carry *one argument* after a space — =(magit "checkout main")=,
 =(magit "stash a message with spaces")= — which is how a question whose answer
@@ -1664,11 +1676,11 @@ with unsaved changes is never clobbered — it gets one message and keeps its
 text — and the comparison is on content, so saving a file does not revert the
 buffer that saved it.
 
-* Claude — asking the editor to change itself
+* Claude — editing source and configuring the editor
 
 =runtime/modes/claude.lisp=, over an agent process on the Claude Agent SDK
-(below). Not AI mode: that runs coding agents in terminals to work on your
-project, and this is a conversation with the editor about the editor.
+(below). =SPC a c= can inspect and edit your source buffer, change the running
+editor, and save lasting settings in your init file.
 
 | Form / command         | Key     | Effect                                                    |
 |------------------------+---------+-----------------------------------------------------------|
@@ -1693,7 +1705,8 @@ history is the agent process's memory.
 =claude-stop= interrupts a turn without losing the conversation, long
 conversations are compacted, and files are read and edited with the SDK's own
 Read, Grep, Glob and Edit, fenced by a hook to =docs/=, =runtime/= and the init
-file. It runs a bundled Claude Code binary with every settings source off and a
+file. The separate =read_source= and =edit_source= tools work through the editor.
+The SDK runs a bundled Claude Code binary with every settings source off and a
 config directory of its own (=claude-agent/= beside the key file), so none of
 your Claude Code setup reaches it. Without the venv, =SPC a c= says so and names
 =M-x claude-setup=, which runs these two (and needs =uv= on =$PATH=):
@@ -1701,16 +1714,12 @@ your Claude Code setup reaches it. Without the venv, =SPC a c= says so and names
 : uv venv ~/.zemacs.d/claude-venv
 : uv pip install --python ~/.zemacs.d/claude-venv/bin/python claude-agent-sdk
 
-*How it acts.* The agent is a JSON-RPC child (see the next-but-one section). It
-runs the tool loop and may ask the image for exactly three things: =eval= —
-read and evaluate a string in package =ZEMACS=, answering what was printed and
-the last value, or =ERROR: …= — =load-config=, a checked reload of the init file
-(see [[*Evaluating][Evaluating]]) answering ="ok"= or =ERROR: …= with the line that failed, and
-=confirm-edit=, below. It tells the editor two things, as notifications, and
+*How it acts.* The agent is a JSON-RPC child. It runs the tool loop and can
+evaluate Lisp in package =ZEMACS=, reload the init file through the checked
+loader (see [[*Evaluating][Evaluating]]), ask for confirmation, and read or edit
+the source buffer. It tells the editor two things, as notifications, and
 =claude.lisp= decides how to show them: =status= (a progress line) and =say= (the
-answer so far, whole, a few times a second). Its other tools never reach the
-image: it reads =docs/=, =runtime/= and your init file itself, and edits the init
-file by exact replacement.
+answer so far, whole, a few times a second).
 
 | Direction       | Message                         | Answer                                         |
 |-----------------+---------------------------------+------------------------------------------------|
@@ -1719,21 +1728,28 @@ file by exact replacement.
 | agent → editor | =eval {code}=                     | what was printed and the value, or =ERROR: …=    |
 | agent → editor | =load-config {}=                  | ="ok"= or =ERROR: …=                              |
 | agent → editor | =confirm-edit {file, old, new}=   | ="yes"= applies the edit; anything else refuses it |
+| agent → editor | =read-source {offset}=           | A page of live source starting at the character offset |
+| agent → editor | =edit-source {old, new}=          | Result of replacing a unique match after confirmation |
 | agent → editor | =status {text}= (notification)    | —                                              |
 | agent → editor | =say {text}= (notification)       | —                                              |
 
-*Edits are confirmed.* Before an Edit of the init file is applied, the notice
+*Source edits.* Ask for a change from the buffer you want to edit. Claude reads
+the live text, including unsaved changes, and proposes an exact replacement.
+The edit stays bound to that buffer if you switch panes or files. A buffer
+change while the preview is open cancels the edit. After approval it takes
+effect immediately, with one undo step. Save the buffer to write it to disk.
+
+*Edits are confirmed.* Before a source or init file edit is applied, the notice
 shows it — the old text on lines marked =-=, the new on lines marked =+=, five
 of each at most and each cut to the panel's width, the whole of both in =SPC a l=
 — and a prompt asks
 =Claude wants to change init.lisp (bottom right). Apply it?= over =no= and =yes=,
 in that order, so an Enter meant for some other prompt declines. Only =yes=
 applies it; =no=, anything else typed, =Esc= or =claude-stop= refuses it, and
-Claude is told the user declined. Live =eval= is never confirmed: it is gone on
-restart, and acting on the running editor is the point.
-=(setf *claude-confirm-edits* nil)= edits without asking. An applied edit is
-followed by a reload, and an edit the file does not survive is undone before
-Claude is told. The file as it stood before the session's first edit is kept
+Claude is told the user declined. Live settings changed via =eval= take effect
+immediately. =(setf *claude-confirm-edits* nil)= applies source and init file
+edits without asking. An init file edit triggers a checked reload and is undone
+if loading fails. The file as it stood before the session's first edit is kept
 beside it as =init.lisp.before-claude=.
 
 *What it knows.* The system prompt is [[file:config.org][config.org]], whole. Each question carries
@@ -2168,7 +2184,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="select-window"=                            | —     | window id  | —   |
 | ="new-frame"= ="delete-frame"=                 | —     | —          | —   |
 | ="select-frame"=                             | —     | frame index | —  |
-| ="scroll"=                                   | —     | lines, signed | — |
+| ="scroll"=                                   | —     | screen rows, signed | — |
 | ="yank"= / ="yank-lines"=                      | —     | beg        | end |
 | ="set-register"=                             | text  | linewise?  | —   |
 | ="paste"=                                    | —     | after?     | —   |

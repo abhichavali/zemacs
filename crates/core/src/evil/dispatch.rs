@@ -245,6 +245,9 @@ impl Editor {
         if self.mode == Mode::Terminal {
             return self.terminal_key(key);
         }
+        // A prefix held in a session that was then left by other means (the
+        // mouse, a hook) must not be typed into whichever one is entered next.
+        self.term_held.clear();
         self.normal_key(key)
     }
 
@@ -267,20 +270,34 @@ impl Editor {
     /// `C-w` are the shell's, and a `C-c` that stopped here would mean never
     /// being able to interrupt a running program.
     ///
-    /// Exact bindings only, with none of `normal_key`'s `mode_prefix` dance. A
-    /// prefix *waits*, and waiting costs nothing in a file buffer but the whole
-    /// keystroke here: the first key of a `C-c C-e` would be held back from a
-    /// program running right now, and released — late, and after whatever the
-    /// second key turned out to be — or dropped. There is no ordering of that
-    /// which is safe, so a session binding is one chord, and the multi-key ones
-    /// live in the Normal buffer you step out to.
+    /// A sequence is honoured only from the session's own maps — its modes and
+    /// `"terminal"` — never from Normal. A prefix *waits*, and waiting costs
+    /// nothing in a file buffer but the whole keystroke here: with
+    /// `(define-key "ai-mode" "C-c d" "dired")` a lone `C-c` is held back from
+    /// a program running right now until the next key says whether it was the
+    /// start of `C-c d`, and only then released, both keys in order. That is a
+    /// price worth paying only where a config asked for it by name, which is
+    /// why the `C-c t` every config binds "everywhere" does not reach in here.
+    /// A sequence has to start with a modified key: a letter held back would
+    /// make typing lag, for a binding that was meant for the frozen view.
     fn terminal_key(&mut self, key: Key) -> Vec<EditorCommand> {
-        let token = key.token();
+        let mut held = std::mem::take(&mut self.term_held);
+        held.push(key);
+        let token = held.iter().map(|k| k.token()).collect::<Vec<_>>().join(" ");
         if let Some(action) = self
             .mode_binding(&token)
             .or_else(|| self.keymap_lookup(&token))
         {
             return self.run_action(&action);
+        }
+        if !matches!(held[0], Key::Char(_))
+            && (self.mode_prefix(&token) || self.keymap_prefix(&token))
+        {
+            self.term_held = held;
+            return vec![];
+        }
+        if held.len() > 1 {
+            return held.into_iter().map(EditorCommand::TermKey).collect();
         }
         if key.is_editor_key() {
             if let Some(action) = self.keymap.get(&(Mode::Normal, token)).cloned() {

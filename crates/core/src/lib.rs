@@ -20,6 +20,7 @@ pub mod minibuffer;
 pub mod modeline;
 pub mod overlay;
 pub mod query;
+pub mod rows;
 pub mod scene;
 pub mod settings;
 
@@ -2794,6 +2795,12 @@ pub struct Editor {
 
     /// First visible line, and how many lines fit (set by the renderer).
     pub scroll: usize,
+    /// Display rows of line `scroll` above the pane's top edge: the view may
+    /// start partway down a wrapped line, which is the only way a match deep in
+    /// a line taller than the pane can be shown at all. See `rows.rs`.
+    pub scroll_row: usize,
+    /// The focused pane as the renderer last measured it. See [`rows::Pane`].
+    pub pane: rows::Pane,
     pub viewport_lines: usize,
     /// Cells of text the focused window has across — the renderer parks it here
     /// every frame beside `viewport_lines`, and for the same reason: a *visual*
@@ -2808,6 +2815,10 @@ pub struct Editor {
 
     /// Evil pending state: counts, operators, multi-key prefixes.
     pub(crate) pending: evil::Pending,
+    /// Keys typed in a terminal that may yet turn out to be a bound sequence,
+    /// kept back from the program until the next key settles it. See
+    /// `terminal_key`.
+    pub(crate) term_held: Vec<Key>,
     /// Anchor of the visual selection.
     pub(crate) visual_anchor: Option<usize>,
     /// Window labels waiting to be picked — `ace-window` is up. The renderer
@@ -2956,9 +2967,12 @@ impl Editor {
             revision: 0,
             generation: 0,
             scroll: 0,
+            scroll_row: 0,
+            pane: rows::Pane::default(),
             viewport_lines: 24,
             wrap_cols: 0,
             pending: evil::Pending::default(),
+    term_held: Vec::new(),
             visual_anchor: None,
             ace: None,
             which_key: Vec::new(), // which-key panel
@@ -3030,6 +3044,7 @@ impl Editor {
                     // `create_buffer` has always said this; this is the same
                     // line.
                     self.scroll = 0;
+                    self.scroll_row = 0;
                 }
             }
         }
@@ -3193,6 +3208,55 @@ impl Editor {
             .find(|b| b.id == id)
     }
 
+    /// Apply an edit computed from a particular version of a buffer, even
+    /// when another buffer has the keyboard by the time the edit arrives.
+    pub fn replace_buffer_range(
+        &mut self,
+        id: BufferId,
+        version: u64,
+        start: usize,
+        end: usize,
+        text: &str,
+    ) -> bool {
+        let Some(buf) = self.buffer_by_id_mut(id) else {
+            return false;
+        };
+        if buf.read_only() != ReadOnly::No
+            || buf.change_count() != version
+            || start > end
+            || end > buf.len_chars()
+        {
+            return false;
+        }
+        if buf.slice_string(start, end) == text {
+            return true;
+        }
+        Self::checkpoint_buffer(buf);
+        buf.splice(start, end - start, text);
+        if buf.cursor >= start {
+            let inserted = text.chars().count();
+            buf.cursor = if buf.cursor < end {
+                start + (buf.cursor - start).min(inserted)
+            } else {
+                start + inserted + (buf.cursor - end)
+            };
+        }
+        buf.redo.clear();
+        buf.highlights.clear();
+        if buf.overlays.take_dropped() {
+            self.prune_images();
+        }
+        if id == self.buffer.id {
+            self.clamp_cursor();
+            self.ensure_cursor_visible();
+        } else {
+            self.pending_highlight.push(id);
+        }
+        self.revision += 1;
+        self.touch();
+        true
+    }
+
     /// Park the live cursor and scroll onto the focused window so every window
     /// can be read the same way.
     ///
@@ -3210,6 +3274,7 @@ impl Editor {
     /// renderer draws every pane from and one still naming the buffer that left
     /// would swap it straight back in on the next focus change.
     fn sync_window(&mut self) {
+        let (row, pane) = (self.scroll_row, self.pane);
         let (cursor, scroll, lines, cols, id) = (
             self.buffer.cursor,
             self.scroll,
@@ -3220,6 +3285,8 @@ impl Editor {
         let w = self.frame_mut().current_window_mut();
         w.cursor = cursor;
         w.scroll = scroll;
+        w.scroll_row = row;
+        w.pane = pane;
         w.viewport_lines = lines;
         w.wrap_cols = cols;
         w.buffer = id;
@@ -3292,6 +3359,8 @@ impl Editor {
         }
         self.buffer.cursor = w.cursor.min(self.buffer.len_chars());
         self.scroll = w.scroll;
+        self.scroll_row = w.scroll_row;
+        self.pane = w.pane;
         self.viewport_lines = w.viewport_lines;
         self.wrap_cols = w.wrap_cols;
         // Deliberately *not* clearing highlights: this is a buffer swap, not
@@ -3382,6 +3451,7 @@ impl Editor {
         std::mem::swap(&mut self.buffer, &mut incoming);
         self.others.insert(0, incoming);
         self.scroll = self.buffer.saved_scroll;
+        self.scroll_row = 0;
         // Deliberately *not* clearing highlights: this is a buffer swap, not
         // an edit, and the incoming buffer's spans still describe its own
         // unchanged text. Clearing here is what made a split lose its colours
@@ -3442,6 +3512,7 @@ impl Editor {
         self.buffer.major_mode = FUNDAMENTAL.into();
         self.buffer.minor_modes.clear();
         self.scroll = 0;
+        self.scroll_row = 0;
         self.revision += 1;
         self.mode = Mode::Normal;
         self.sync_window();
@@ -3479,6 +3550,7 @@ impl Editor {
             let incoming = self.others.remove(i);
             let outgoing = std::mem::replace(&mut self.buffer, incoming);
             self.scroll = self.buffer.saved_scroll;
+            self.scroll_row = 0;
             self.mode = self.buffer.kind.mode();
             outgoing
         } else {
@@ -3559,7 +3631,7 @@ impl Editor {
         // Undo/redo move the revision too, but must not wipe the stack they feed.
         let history = matches!(cmd, EditorCommand::Undo | EditorCommand::Redo);
         match cmd {
-            EditorCommand::Checkpoint => self.checkpoint(),
+            EditorCommand::Checkpoint => Self::checkpoint_buffer(&mut self.buffer),
             EditorCommand::InsertChar(c) => self.edit(|b| b.insert_char(c)),
             EditorCommand::InsertText(s) => self.edit(|b| b.insert_text(&s)),
             EditorCommand::InsertNewline => self.edit(|b| b.insert_char('\n')),
@@ -4093,6 +4165,7 @@ impl Editor {
         self.pending_hooks.push(format!("{major}-hook"));
         self.revision += 1;
         self.scroll = 0;
+        self.scroll_row = 0;
         self.mode = Mode::Normal;
         self.sync_window();
     }
@@ -4523,8 +4596,7 @@ impl Editor {
         self.images.retain(|id, _| live.contains(id));
     }
 
-    fn checkpoint(&mut self) {
-        let buf = &mut self.buffer;
+    fn checkpoint_buffer(buf: &mut Buffer) {
         if let Some(last) = buf.undo.last() {
             if last.text.len_chars() == buf.text.len_chars() && last.text == buf.text {
                 return;
@@ -4778,6 +4850,11 @@ impl Editor {
     /// `ensure_cursor_visible` runs right after this and would otherwise pull
     /// the view straight back to wherever the cursor was.
     fn scroll_lines(&mut self, delta: i32) {
+        // Once a frame has been drawn a "line" here is a row of the screen,
+        // which is what the wheel always meant by one.
+        if self.rows_known() {
+            return self.scroll_rows(delta as i64);
+        }
         let h = self.viewport_lines.max(1);
         let max = self.max_scroll() as i64;
         self.scroll = (self.scroll as i64 + delta as i64).clamp(0, max.max(0)) as usize;
@@ -4791,6 +4868,9 @@ impl Editor {
     }
 
     fn ensure_cursor_visible(&mut self) {
+        if self.rows_known() {
+            return self.ensure_cursor_rows_visible();
+        }
         let (line, _) = self.buffer.cursor_line_col();
         let h = self.viewport_lines.max(1);
         if line < self.scroll {

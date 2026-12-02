@@ -646,6 +646,24 @@ pub extern "C" fn rs_replace_region(a: c_long, b: c_long, text: *const c_char) {
     });
 }
 
+#[no_mangle]
+pub extern "C" fn rs_replace_buffer_range(
+    id: c_long,
+    version: c_long,
+    start: c_long,
+    end: c_long,
+    text: *const c_char,
+) -> c_int {
+    if id <= 0 || version < 0 || start < 0 || end < start || text.is_null() {
+        return 0;
+    }
+    let text = unsafe { str_or_empty(text) };
+    with_editor(|ed| {
+        ed.replace_buffer_range(id as usize, version as u64, start as usize, end as usize, &text)
+    })
+    .unwrap_or(false) as c_int
+}
+
 // --- markers ---------------------------------------------------------------
 // A marker is not a document change, so these go straight at the editor rather
 // than through a command — and `make-marker` has to answer with the handle it

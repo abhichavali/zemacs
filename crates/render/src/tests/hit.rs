@@ -26,6 +26,8 @@ fn a_click_below_a_display_equation_lands_on_the_line_below_it() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 0,
         zoom: 100,
     };
@@ -91,6 +93,8 @@ fn the_rows_past_the_end_begin_under_the_last_drawn_row() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 0,
         zoom: 100,
     };
@@ -148,6 +152,8 @@ fn a_click_on_a_scaled_line_reads_its_own_grid() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 0,
         zoom: 100,
     };
@@ -186,6 +192,8 @@ fn a_click_lands_on_the_character_under_it() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 0,
         zoom: 100,
     };
@@ -258,6 +266,8 @@ fn a_click_on_a_wrapped_line_counts_rows_not_lines() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 10,
         zoom: 100,
     };
@@ -298,6 +308,8 @@ fn a_click_on_a_word_wrapped_row_lands_on_the_word_under_it() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 10,
         zoom: 100,
     };
@@ -348,6 +360,8 @@ fn a_click_lands_on_the_character_under_it_in_a_centred_measure() {
         cursor: 0,
         scroll: 0,
         viewport_lines: 8,
+        scroll_row: 0,
+        pane: Default::default(),
         wrap_cols: 20,
         zoom: 100,
     };
@@ -443,47 +457,4 @@ fn a_click_on_the_modeline_names_the_segment_it_landed_on() {
     // survive it — the left budget goes negative before it is clamped.
     assert_eq!(at(3, 2), None);
     assert_eq!(at(0, 0), None);
-}
-
-/// A wheel notch is a number of *rows*, and `Editor::scroll` counts lines.
-///
-/// The gesture that is worst in an org buffer and fine everywhere else: a
-/// paragraph is one buffer line and eight rows on screen, so three notches
-/// of "three lines" threw three paragraphs past you in the one mode that
-/// wraps by default.
-#[test]
-fn a_wheel_notch_crosses_rows_rather_than_lines() {
-    // Five lines, the middle one a paragraph wrapped over four rows.
-    let heights = [1usize, 1, 4, 1, 1];
-    let rows_of = |l: usize| heights[l];
-
-    // From the top, three rows is the first two lines and part of the third
-    // — `lines_in_rows` counts the line it lands *in*, so three.
-    assert_eq!(scroll_lines_for_rows(rows_of, 0, 5, 3), 3);
-    // ...and from the wrapped line itself, three rows is that line alone.
-    assert_eq!(scroll_lines_for_rows(rows_of, 2, 5, 3), 1);
-    // Backwards, the same: from below it, one notch steps into it and no
-    // further.
-    assert_eq!(scroll_lines_for_rows(rows_of, 3, 5, -3), -1);
-    // ...and from further below, the notch lands *in* the wrapped line
-    // rather than stopping short of it. That is the documented ceiling of
-    // keeping `scroll` a whole line: a tall line is stepped over or into,
-    // never through. Lines 3 and 4 are one row each, so three rows up
-    // reaches into line 2 — three lines.
-    assert_eq!(scroll_lines_for_rows(rows_of, 5, 5, -3), -3);
-
-    // Never zero in either direction, whatever it is asked. A notch that
-    // moved nothing is a dead wheel against a tall line.
-    assert_eq!(scroll_lines_for_rows(rows_of, 2, 5, 1), 1);
-    assert_eq!(scroll_lines_for_rows(rows_of, 3, 5, -1), -1);
-    // ...including at the ends, where there is nothing to count at all. The
-    // step is still honest; `Editor::scroll_lines` is what clamps it.
-    assert_eq!(scroll_lines_for_rows(rows_of, 0, 5, -3), -1);
-    assert_eq!(scroll_lines_for_rows(rows_of, 5, 5, 3), 1);
-
-    // A file with no wrapping and nothing typeset is one row per line, so
-    // the conversion is the identity and the wheel feels exactly as it did.
-    let plain = |_l: usize| 1usize;
-    assert_eq!(scroll_lines_for_rows(plain, 10, 100, 3), 3);
-    assert_eq!(scroll_lines_for_rows(plain, 10, 100, -3), -3);
 }

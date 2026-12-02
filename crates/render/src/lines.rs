@@ -81,12 +81,6 @@ pub(crate) fn doc_lines(pane: Area, status_h: i32, line_h: i32) -> usize {
     (doc_rect(pane, status_h, 0).h / line_h.max(1)).max(0) as usize
 }
 
-/// Whole columns that fit in `w` pixels. Long lines are cut here rather than
-/// drawn and clipped, so a 10k-character line costs one pane's worth of blits.
-pub(crate) fn visible_cols(w: i32, cell_w: i32) -> usize {
-    (w.max(0) / cell_w.max(1)) as usize
-}
-
 /// (line, column) of an arbitrary char offset. `Buffer::cursor_line_col` reads
 /// the buffer's own cursor, which is only the *focused* window's.
 pub(crate) fn line_col(buf: &Buffer, cursor: usize) -> (usize, usize) {
@@ -214,7 +208,7 @@ pub(crate) fn lines_in_rows(
 pub(crate) fn visible_lines(
     m: Metrics,
     buf: &Buffer,
-    scroll: usize,
+    (scroll, scroll_row): (usize, usize),
     rows: usize,
     text_w: i32,
     set: &Settings,
@@ -229,13 +223,18 @@ pub(crate) fn visible_lines(
     if !wrap && !buf.overlays().iter().any(reshapes_lines) {
         return rows;
     }
-    let rows_of = |l| line_rows(m, buf, l, text_w, wrap, set.tab_width);
+    // The top line may start partway down: the rows above the edge are not
+    // spent in this pane.
+    let hidden = hidden_rows(m, buf, scroll, text_w, wrap, set.tab_width, scroll_row);
+    let rows_of = |l| {
+        line_rows(m, buf, l, text_w, wrap, set.tab_width) - if l == scroll { hidden } else { 0 }
+    };
     // The second range is walked only when the file ends before the pane is
     // full, and then only far enough to fill it — see [`lines_in_rows`], which is
     // where the reason it counts lines rather than rows is written down.
     lines_in_rows(
         (scroll..buf.len_lines()).map(rows_of),
-        (0..scroll).rev().map(rows_of),
+        (0..scroll).rev().map(|l| line_rows(m, buf, l, text_w, wrap, set.tab_width)),
         rows,
     )
 }
@@ -248,43 +247,6 @@ pub(crate) fn visible_lines(
 /// display equation take the fast path and report the pane's full height.
 pub(crate) fn reshapes_lines(o: &Overlay) -> bool {
     o.fold || o.scale.is_some() || o.line_prefix.is_some() || o.image.is_some()
-}
-
-/// Display rows buffer line `l` occupies: none at all when a fold is hiding it,
-/// one when the pane truncates body-size text, and its wrapped height times its
-/// type size otherwise — never fewer than an image on it claimed.
-///
-/// The counting twin of the drawing loop, and the reason folding is a *line*
-/// mechanism rather than another overlay payload: everything else an overlay
-/// carries replaces cells with cells, and this is a height of zero. A scale is
-/// the same mechanism pointing the other way — a height of two or three — which
-/// is why both are resolved here and not in two places.
-///
-/// The final `max` is [`Renderer::draw_document`]'s `need`, spelled the same
-/// way, and it is the whole of what used to make a pane report more lines than
-/// it drew: the draw loop grew a line to hold its equation and this did not.
-pub(crate) fn line_rows(
-    m: Metrics,
-    buf: &Buffer,
-    l: usize,
-    text_w: i32,
-    wrap: bool,
-    tab_width: usize,
-) -> usize {
-    let start = buf.line_start(l);
-    if fold_hiding(buf.overlays(), start).is_some() {
-        return 0;
-    }
-    let b = line_box(
-        &line_style(buf.overlays(), start, start + buf.line_len(l)),
-        text_w,
-        m.cell_w,
-    );
-    let visual = match wrap {
-        true => wrap_breaks(&line_cells(buf, l, tab_width), b.cols).len(),
-        false => 1,
-    };
-    (visual * b.tall).max(image_tall(m, buf, l))
 }
 
 /// Visual rows of a line the draw loop actually walks, given the `fits` display
@@ -308,22 +270,6 @@ pub(crate) fn line_rows(
 /// whatever is drawn on it, so a click and a scroll clamp already believed this.
 pub(crate) fn drawn_rows(fits: usize, tall: usize, text_rows: usize) -> usize {
     fits.div_ceil(tall.max(1)).min(text_rows.max(1))
-}
-
-/// The cells of buffer line `l`. The renderer's one entry into
-/// [`zemacs_core::display`], and the same call `Editor::line_cells` makes — `j`
-/// and the glyph it lands on have to be laid out by the same function.
-///
-/// Overlays included, which is what a click and a row count both need: a heading
-/// whose stars became one bullet is shorter than its text, so the character
-/// under the pointer and the row a wrapped line ends on are both decided after
-/// the substitution. The draw loop does not come through here only because it
-/// also has images, which need a cell width in pixels.
-pub(crate) fn line_cells(buf: &Buffer, l: usize, tab_width: usize) -> Vec<(char, usize)> {
-    let start = buf.line_start(l);
-    let end = start + buf.line_len(l);
-    let text = buf.slice_string(start, end);
-    zemacs_core::display::line_cells(&text, tab_width, buf.overlays(), start, end)
 }
 
 /// What the gutter says beside buffer line `line`.
@@ -477,161 +423,10 @@ pub(crate) fn overlay_emphasis(runs: &[OverlayRun], src: usize, base: FaceStyle)
     (bold.unwrap_or(base.bold), italic.unwrap_or(base.italic))
 }
 
-/// The type sizes the renderer will ever open a face at, as percentages of the
-/// body size. A `scale` from Lisp is snapped to the nearest of them.
-///
-/// **This list is the glyph cache's bound**, and that is why it is a list rather
-/// than a range: a face is a `Font` plus a texture per character it has drawn,
-/// so an editor that honoured `1.37×` literally would open a face and grow a
-/// cache per distinct number any config ever passed. Four steps times four
-/// styles is sixteen possible faces, and the two the editor draws almost
-/// everything in are not even in this map (see [`Renderer::faces`]).
-///
-/// Snapping rather than clamping-and-rounding because the steps are not evenly
-/// spaced: they are the sizes a document actually uses — body, a subheading, a
-/// heading, a title — and a config asking for 1.4 wants the 1.5 rather than a
-/// face of its own.
-pub(crate) const SCALE_STEPS: [u16; 4] = [100, 125, 150, 200];
-
-/// The step nearest `pct`. Out of range clamps to the ends, which is the honest
-/// answer for `0.5×` (there is no smaller step: shrinking text is a separate
-/// problem, since a cell narrower than the body's would make a *short* line and
-/// nothing wants that) and for `4×` alike.
-pub(crate) fn scale_step(pct: u16) -> u16 {
-    *SCALE_STEPS
-        .iter()
-        .min_by_key(|s| s.abs_diff(pct))
-        .expect("SCALE_STEPS is not empty")
-}
-
-/// A body-size measurement at `pct` of body size. One pixel minimum, since a
-/// zero-wide cell is a division by zero two functions later.
-pub(crate) fn scaled(v: i32, pct: u16) -> i32 {
-    (v * pct as i32 / 100).max(1)
-}
-
-/// The line attributes in force on `[start, end)`.
-///
-/// Later beats earlier per attribute, as everywhere else here — *except* the
-/// scale, which is a `max`. An overlay cannot shrink a line under another
-/// overlay's type: the row height has to hold every run on the line, and a
-/// last-wins rule would let a later 1× overlay clip a 2× one's glyphs into the
-/// line below.
-pub(crate) fn line_style<'a>(overlays: &'a [Overlay], start: usize, end: usize) -> LineStyle<'a> {
-    let mut style = LineStyle::default();
-    for o in overlays.iter().filter(|o| on_line(o, start, end)) {
-        if let Some(s) = o.scale {
-            style.scale = style.scale.max(scale_step(s));
-        }
-        style.background = o.line_background.or(style.background);
-        if let Some(p) = &o.line_prefix {
-            style.prefix = Some((p.as_str(), o.face));
-        }
-        if let Some(g) = &o.gutter {
-            style.gutter = Some((g.as_str(), o.face));
-        }
-    }
-    style
-}
-
-/// [`LineBox`] for a line styled `style`, given `text_w` pixels between the
-/// gutter and the pane's right edge.
-///
-/// `tall` is `ceil(scale)` and nothing cleverer: a run set at 1.5× has a 1.5×
-/// em box, so it needs two of the body's rows and gets exactly two. The type
-/// sits at the *bottom* of that block — see the draw loop — which puts the slack
-/// above the line, where a heading wants its air.
-pub(crate) fn line_box(style: &LineStyle, text_w: i32, cell_w: i32) -> LineBox {
-    let pct = style.scale.max(100);
-    let cw = scaled(cell_w, pct);
-    let indent = match style.prefix {
-        Some((p, _)) => str_cells(p) as i32 * cw,
-        None => 0,
-    };
-    LineBox {
-        cw,
-        tall: usize::from(pct).div_ceil(100),
-        indent,
-        cols: visible_cols(text_w - indent, cw),
-    }
-}
-
 /// Cells a bitmap `width` pixels across reserves. At least one, so an image
 /// narrower than a cell still hides the character it replaced.
 pub(crate) fn image_cells(width: u32, cell_w: i32) -> usize {
     (width as usize).div_ceil(cell_w.max(1) as usize).max(1)
-}
-
-/// Display rows a bitmap needs, under the rule that its baseline lands on the
-/// baseline of the *last* of them.
-///
-/// The vertical twin of [`image_cells`], and the only reason a row's height is
-/// not a constant. One row already offers `ascent` pixels above the baseline —
-/// which is every inline fragment, since `$x_1$` is set at the text's own size —
-/// and anything taller than that buys whole further rows above it. `depth` is
-/// the part that hangs *below* the baseline and is therefore free: it lands in
-/// the last row's descender space, exactly where a `g` puts its tail.
-pub(crate) fn image_rows(height: u32, depth: u32, line_h: i32, ascent: i32) -> usize {
-    let above = (height as i32 - depth as i32).max(0) - ascent;
-    1 + (above.max(0) as usize).div_ceil(line_h.max(1) as usize)
-}
-
-/// Display rows buffer line `l` must own because of the bitmaps on it — one
-/// when there are none, which is every line of every file nobody has typeset.
-///
-/// **The one answer, asked by all four loops that spend rows.** It was written
-/// out inside [`Renderer::draw_document`] and nowhere else, so the draw pass
-/// grew a line to hold a display equation while [`line_rows`], [`visible_lines`]
-/// and [`offset_at`] still charged it the rows its text alone needed. What that
-/// cost: a click below an equation landed a row or two high, and the pane
-/// reported a `viewport_lines` bigger than what it drew — which is the number
-/// core clamps `scroll` against, so the view could run past the end of the file.
-///
-/// The two rules are the draw loop's own and are copied rather than re-derived.
-/// An overlay *starting* on an earlier line contributes nothing here: its bitmap
-/// belongs to that line, and this one is one of the blank rows it already bought.
-/// And a fragment spanning several source lines is charged only the shortfall,
-/// because those later lines are blank rows it owns — which is why
-/// `\begin{equation}` is unchanged and a one-line `$$…$$` is not.
-///
-/// ponytail: a linear scan of the buffer's overlays per line, on top of the
-/// three [`line_rows`] already makes (`fold_hiding`, `line_style`,
-/// `line_cells`). Measured in `docs/boundary.org`: ≈7×10⁻⁵ ms per overlay per
-/// frame per scan, so a fourth is 0.03 ms a frame at the two dozen overlays a
-/// config makes by hand and 0.2 ms at the few thousand org-modern makes for a
-/// long file. The `has_images` guard is what keeps that off every session that
-/// has never rasterised anything, which is nearly all of them; the real upgrade
-/// path is the one that crate names — an overlay list sorted by `start`, so a
-/// line is binary-searched instead of scanned.
-pub(crate) fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
-    if !m.editor.has_images() {
-        return 1;
-    }
-    let start = buf.line_start(l);
-    let end = start + buf.line_len(l);
-    let mut tall = 1usize;
-    for o in buf.overlays().iter().filter(|o| on_line(o, start, end)) {
-        // A continuation row: the bitmap is the earlier line's, and this row is
-        // one of the blank ones the substitution left behind.
-        if o.start < start {
-            continue;
-        }
-        let Some(img) = o.image.and_then(|i| m.editor.image(i)) else {
-            continue; // no bitmap yet — the `display` string has the say, and it
-                      // is text, so `line_cells` has already counted it
-        };
-        // The continuation rows the source lines became — but only the ones
-        // still *drawn*. A preview of a `\begin{align}` folds its own rows
-        // away, and a hidden row buys no height: counting it here is what let
-        // the equation's lower half paint over the heading beneath it.
-        let last = buf.text.char_to_line(o.end.saturating_sub(1));
-        let blanked = (l + 1..=last)
-            .filter(|&k| fold_hiding(buf.overlays(), buf.line_start(k)).is_none())
-            .count();
-        let want = image_rows(img.height, img.depth, m.line_h, m.ascent);
-        tall = tall.max(want.saturating_sub(blanked).max(1));
-    }
-    tall
 }
 
 /// Highlight runs covering `[start, end)`, clipped to it and rebased to

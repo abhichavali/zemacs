@@ -305,9 +305,15 @@ impl Renderer {
                 vec![0]
             };
             let text_rows = breaks.len();
-            let need = (text_rows * lb.tall).max(tall);
+            // Visual rows of the top line above the pane's edge — the same
+            // arithmetic as `hidden_rows`, on the breaks already in hand.
+            let skip = match line == win.scroll && wrap {
+                true => (win.scroll_row / lb.tall).min(text_rows - 1),
+                false => 0,
+            };
+            let need = (text_rows * lb.tall).max(tall) - skip * lb.tall;
             let fits = need.min(rows - row);
-            let shown_rows = drawn_rows(fits, lb.tall, text_rows);
+            let shown_rows = drawn_rows(fits, lb.tall, text_rows - skip);
 
             // Only the focused window of the focused frame gets a cursor: two
             // blocks on screen at once is two claims about where typing goes.
@@ -326,6 +332,7 @@ impl Renderer {
 
             let mut ri = 0usize;
             for (r, (rs, re)) in wrap_rows(&breaks, cells.len())
+                .skip(skip)
                 .take(shown_rows)
                 .enumerate()
             {
@@ -334,7 +341,7 @@ impl Renderer {
                 // one row, as it always has, because `drop` is zero when nothing
                 // scaled the line.
                 let ty = y + drop;
-                let cursor_col = cursor_at.and_then(|(cr, cc)| (cr == r).then_some(cc));
+                let cursor_col = cursor_at.and_then(|(cr, cc)| (cr == r + skip).then_some(cc));
                 // The marker replaces the last cell rather than following it:
                 // drawn one column further right it would be the overflow it
                 // exists to warn about.

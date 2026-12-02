@@ -111,7 +111,9 @@ answered =yes= and =no= by typing, a confirmed edit that breaks the config being
 undone, the answer streaming into the notice, =Esc= keeping it down, the answer
 logged once and progress not at all, =claude-stop= mid-stream with the
 conversation surviving, =*claude-confirm-edits*= =NIL=, and that nothing under
-=~/.claude= reaches a request. =ZEMACS_SHOTS=DIR= also saves screenshots of the
+=~/.claude= reaches a request. The source turns verify reading unsaved text,
+approval after switching buffers, undo and rejection of a stale proposal.
+=ZEMACS_SHOTS=DIR= also saves screenshots of the
 confirm prompt, the stream and the final answer there.
 
 It needs only the standard library and a built editor, prints one =ok= / =FAIL=

@@ -1070,6 +1070,21 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // already has and for the same reason: it is a claim that is turned on
         // and off, and a mode's exit hook has to be able to say the other one.
         "set-read-only" => EditorCommand::SetReadOnly(a != 0),
+        // A buffer whose file a Lisp function reads and writes (a notebook):
+        // `arg` is the function, printed with its package; empty hands the file
+        // back to the plain text path. See `Buffer::codec`.
+        "set-codec" => EditorCommand::SetCodec((!arg.is_empty()).then_some(arg)),
+        // A codec's two answers, each naming its buffer in `a` because both
+        // arrive a turn after the question, when the live buffer may be another.
+        "load-text" => EditorCommand::LoadText { buffer: n, text: arg },
+        // `arg` is the path, a newline, then the file's text: two strings in an
+        // envelope that carries one, split at the first newline because a path
+        // holding one is not a path anybody saves to. `b` is the buffer's
+        // version the text was made from.
+        "save-text" => {
+            let (path, text) = arg.split_once('\n').unwrap_or((arg.as_str(), ""));
+            EditorCommand::SaveText { buffer: n, path: path.into(), text: text.into(), at: b.max(0) as u64 }
+        }
         // Every setting in `zemacs_core::settings::SETTINGS`: `arg` is "NAME
         // VALUE", the value as text so one verb carries an integer, a float, a
         // flag or a word alike. The writers the shim generates from the table

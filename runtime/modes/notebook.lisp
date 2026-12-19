@@ -1,0 +1,918 @@
+;;;; notebook.lisp — Jupyter notebooks, cell by cell, and the kernels that run them.
+;;;;
+;;;; A `.ipynb' opens in `notebook-mode' as text you edit like any other: each
+;;;; cell is a header line and its source, and a code cell's outputs follow it
+;;;; under a header of their own.
+;;;;
+;;;;   # %% [markdown] 1f0c2a9e        drawn as  Markdown
+;;;;   # %% [code] 7d4b11c0           drawn as  In [3]:
+;;;;   # %% [out] 7d4b11c0            drawn as  Out[3]:
+;;;;
+;;;; The headers are the percent format jupytext and VS Code read, so the
+;;;; buffer is a Python file to tree-sitter and to you, and a new cell is a new
+;;;; header — typed, or `SPC m o'. The id after the bracket is the cell's id in
+;;;; the file, and it is what ties the text back to everything the buffer does
+;;;; not show: metadata, attachments and the outputs as Jupyter stored them.
+;;;;
+;;;; *The file is never the buffer.* `jupyter_bridge.py' (a child, standard
+;;;; library only) parses the JSON and hands back each cell's other keys
+;;;; already serialised the way nbformat writes them, and `:w' writes the file
+;;;; by concatenating those with the sources typed here — byte for byte what
+;;;; Jupyter would have written, so a save shows up in `git diff' as the cells
+;;;; you changed. The editor's side of that is one claim, `set-codec': saving
+;;;; and reverting this buffer ask `notebook-codec' rather than writing the
+;;;; buffer's text over the notebook.
+;;;;
+;;;; *Kernels are on a Jupyter server*, local or not, which is what makes
+;;;; remote notebooks the same code as local ones. The first `C-c C-c' starts a
+;;;; private server on this machine and a kernel from the notebook's own
+;;;; kernelspec. `SPC m k' picks instead: a server URL (a JupyterLab link with
+;;;; its `?token=' pasted whole), or `ssh HOST', which finds the servers running
+;;;; there, starts one if there are none, and tunnels to it. Then one of the
+;;;; server's sessions or kernels, or a new kernel from any of its specs.
+;;;;
+;;;; ponytail: outputs are text in the buffer, so they can be typed over; the
+;;;; next run or reload puts them back, and the file always gets the outputs the
+;;;; kernel sent. HTML and widget outputs show their MIME types only. The
+;;;; upgrade for both is outputs as a scene below each cell rather than as text
+;;;; in it. Sources are percent format: a source line starting `# %% [' splits
+;;;; its cell. A kernel and its tunnel live as long as the bridge, not the
+;;;; buffer; killing the buffer leaves them until the editor quits.
+
+(in-package :zemacs)
+
+(defparameter *jupyter-python* "python3"
+  "The Python that runs `jupyter_bridge.py'. Any Python 3.8+: the bridge needs
+nothing outside the standard library.")
+
+(defparameter *jupyter-program* "jupyter"
+  "The `jupyter' that starts a local server. A `.venv/bin/jupyter' in the
+notebook's directory, or a directory above it, is used instead when there is
+one — it is by construction the one with the project's packages.")
+
+(defparameter *jupyter-remote-program* "jupyter"
+  "The `jupyter' run on a remote host over ssh, through its login shell — so a
+PATH set in the profile applies. Set a full path when the right one is only on
+PATH in interactive shells (conda's `init' block in `.bashrc').")
+
+(defparameter *notebook-image-width* 50
+  "The widest a plot is drawn, in ems.")
+
+(defparameter *notebook-code-band* "popup"
+  "The face whose colour is the band behind a code cell.")
+
+(defparameter *notebook-header-band* "current-line"
+  "The face whose colour is the band behind a cell's header.")
+
+(defparameter *jupyter-servers-file* (zemacs-file "jupyter-servers.lisp")
+  "Where the servers `SPC m k' connected to are remembered, newest first.")
+
+(defstruct notebook
+  buffer             ; its buffer id
+  path               ; its file, as of the last load
+  cells              ; cell id -> `nbcell'
+  tail               ; the file's top-level keys but "cells", as (KEY . JSON)
+  spec               ; the kernelspec named in the file's metadata
+  language           ; the tree-sitter language its code is coloured as
+  rendered           ; T once the buffer holds cells rather than the file's JSON
+  stale              ; T when it changed while not on screen: redraw on arrival
+  url token kernel   ; the server and kernel it is attached to
+  connecting         ; T while a kernel is being found
+  queue              ; closures waiting for one
+  running            ; ids of cells the kernel has not finished
+  overlays)
+
+(defstruct nbcell
+  pairs              ; (KEY . JSON) for every key Lisp does not own
+  count              ; execution_count
+  display)           ; ((KIND TEXT-OR-PATH) ...) — what the bridge says to show
+
+(defvar *notebooks* (make-hash-table)
+  "Buffer id -> its `notebook'. DEFVAR so a config reload keeps every kernel.")
+
+(defvar *nb-bridge* nil "The `jupyter_bridge.py' connection.")
+(defvar *nb-local-server* nil "(URL TOKEN) of the private local server, once started.")
+(defvar *nb-local-waiters* nil
+  "(NOTEBOOK . CONTINUATION) for everything waiting on that server while it
+starts, so two notebooks run at once share one server rather than racing to two.")
+(defvar *nb-random* (make-random-state t))
+
+;;; ---------------------------------------------------------------------------
+;;; The bridge
+
+(defun %nb-notify (conn method params)
+  (declare (ignore conn))
+  (cond ((string= method "jupyter/output") (%nb-output params))
+        ((string= method "jupyter/closed")
+         (let ((nb (gethash (parse-integer (jget params "key") :junk-allowed t) *notebooks*)))
+           (when nb
+             (setf (notebook-kernel nb) nil (notebook-running nb) nil)
+             (%nb-redecorate nb)
+             (message "jupyter: the kernel connection closed — C-c C-c reconnects"))))))
+
+(defun %nb-bridge-gone (conn report)
+  "The bridge died, and every kernel, server and tunnel it held with it."
+  (declare (ignore conn))
+  (setf *nb-bridge* nil *nb-local-server* nil *nb-local-waiters* nil)
+  (maphash (lambda (k nb) (declare (ignore k))
+             (setf (notebook-kernel nb) nil (notebook-connecting nb) nil
+                   (notebook-queue nb) nil (notebook-running nb) nil)
+             (%nb-redecorate nb))
+           *notebooks*)
+  (message (format nil "jupyter: the bridge stopped — ~a" report)))
+
+(defun %nb-bridge ()
+  (or (and (rpc-live-p *nb-bridge*) *nb-bridge*)
+      (setf *nb-bridge*
+            (rpc-start *jupyter-python*
+                       :args (list (namestring (runtime-file "jupyter_bridge.py")))
+                       :name "jupyter"
+                       :on-notify #'%nb-notify
+                       :on-exit #'%nb-bridge-gone))))
+
+(defun %nb-call (method params on-ok &optional on-fail)
+  "Ask the bridge METHOD; ON-OK gets the result. A failure is said in the status
+line, and ON-FAIL (if any) is called with no arguments so a caller can unwind."
+  (let ((conn (%nb-bridge)))
+    (if (null conn)
+        (progn (message (format nil "jupyter: cannot run ~a" *jupyter-python*))
+               (when on-fail (funcall on-fail)))
+        (rpc-request conn method params
+                     (lambda (result error)
+                       (if error
+                           (progn (message (format nil "jupyter: ~a" (jget error "message")))
+                                  (when on-fail (funcall on-fail)))
+                           (funcall on-ok result)))))))
+
+;;; ---------------------------------------------------------------------------
+;;; The buffer's text: sections, and making them
+
+(defun %nb-prefixp (prefix string &optional (start 0))
+  (let ((end (+ start (length prefix))))
+    (and (<= end (length string)) (string= prefix string :start2 start :end2 end))))
+
+(defun %nb-sections (text)
+  "Every cell in TEXT, in order, as (KIND ID START BODY END): the header line
+starts at START, the source at BODY, and the next header at END. Text above the
+first header is a code cell of its own with no id, so nothing typed there is
+lost when the file is written."
+  (let ((heads '()) (pos 0) (n (length text)))
+    (loop while (< pos n)
+          do (let ((eol (or (position #\Newline text :start pos) n)))
+               (when (%nb-prefixp "# %% [" text pos)
+                 (let ((close (position #\] text :start pos :end eol)))
+                   (when close
+                     (push (list (string-downcase (subseq text (+ pos 6) close))
+                                 (string-trim " " (subseq text (1+ close) eol))
+                                 pos (min n (1+ eol)))
+                           heads))))
+               (setf pos (1+ eol))))
+    (setf heads (nreverse heads))
+    (let ((first-start (if heads (third (first heads)) n)))
+      (when (string/= "" (string-trim '(#\Space #\Tab #\Newline #\Return)
+                                      (subseq text 0 first-start)))
+        (push (list "code" "" 0 0) heads)))
+    (loop for (h . rest) on heads
+          collect (append h (list (if rest (third (first rest)) n))))))
+
+(defun %nb-body (text section)
+  "SECTION's source: its lines, less the newline that ends the last of them."
+  (destructuring-bind (kind id start body end) section
+    (declare (ignore kind id start))
+    (let ((s (subseq text body end)))
+      (if (and (plusp (length s)) (char= (char s (1- (length s))) #\Newline))
+          (subseq s 0 (1- (length s)))
+          s))))
+
+(defun %nb-new-id ()
+  (format nil "~(~8,'0x~)" (random #xffffffff *nb-random*)))
+
+(defun %nb-header (kind id) (format nil "# %% [~a] ~a~%" kind id))
+
+(defun %nb-defuse (s)
+  "S with a space before any line that would read as a cell header — output
+printing a percent-format file must not become cells. Outputs are never written
+back from the buffer, so the space costs nothing."
+  (with-output-to-string (out)
+    (loop for (line . more) on (split-string s #\Newline)
+          do (when (%nb-prefixp "# %% [" line) (write-char #\Space out))
+             (write-string line out)
+             (when more (write-char #\Newline out)))))
+
+(defun %nb-out-items (display)
+  "DISPLAY as the lines it occupies: (KIND TEXT-IN-BUFFER PAYLOAD) per item."
+  (mapcar (lambda (item)
+            (if (string= (first item) "image")
+                (list "image" "[image]" (second item))
+                (list (first item) (%nb-defuse (second item)) nil)))
+          display))
+
+(defun %nb-out-text (id display)
+  "The text of a code cell's outputs, header included; empty for none."
+  (if (null display)
+      ""
+      (with-output-to-string (s)
+        (write-string (%nb-header "out" id) s)
+        (dolist (item (%nb-out-items display))
+          (format s "~a~%" (second item))))))
+
+(defun %nb-render (nb cells)
+  "The whole buffer for CELLS, the bridge's parse."
+  (with-output-to-string (s)
+    (dolist (c cells)
+      (let ((id (jget c "id")) (kind (jget c "type")))
+        (write-string (%nb-header kind id) s)
+        (format s "~a~%" (or (jget c "source") ""))
+        (when (string= kind "code")
+          (write-string (%nb-out-text id (nbcell-display (%nb-cell nb id))) s))))))
+
+(defun %nb-cell (nb id)
+  (or (gethash id (notebook-cells nb))
+      (setf (gethash id (notebook-cells nb)) (make-nbcell))))
+
+(defun %nb-pairs (list)
+  "The bridge's [[KEY, JSON], ...] as an alist."
+  (mapcar (lambda (p) (cons (first p) (second p))) list))
+
+(defun %nb-after-newline (text pos new)
+  "NEW, with a newline first if POS in TEXT is not at the start of a line — a
+file that ends without one must not glue a header onto its last line."
+  (if (and (plusp pos) (char/= (char text (1- pos)) #\Newline))
+      (concatenate 'string (string #\Newline) new)
+      new))
+
+;;; ---------------------------------------------------------------------------
+;;; Writing to the buffer
+;;;
+;;; Every edit goes through `%nb-edit', by buffer id and against the version the
+;;; text was read at. Output arrives for a notebook whether or not it is on
+;;; screen, and a keystroke can land between reading the text and writing it;
+;;; `%replace-buffer-range' refuses a stale edit, and FN is simply asked again
+;;; with the new text. It also keeps the cursor where it was relative to the
+;;; text around it, which `replace-region' does not.
+
+(defun %nb-text (id) (%query-string "buffer-text" id 0))
+
+(defun %nb-edit (id fn)
+  "Call FN with buffer ID's text; it answers (START END NEW) or NIL for no
+edit. T once applied (or not needed), NIL if the buffer is gone."
+  (loop repeat 8
+        for info = (%query "buffer-text-info" id 0)
+        while info
+        do (let ((edit (funcall fn (%nb-text id))))
+             (when (or (null edit) (apply #'%replace-buffer-range id (second info) edit))
+               (return t)))))
+
+(defun %nb-live-p (nb)
+  (eql (first (%query "buffer-text-info" 0 0)) (notebook-buffer nb)))
+
+(defun %nb-find (secs kind id)
+  (find-if (lambda (s) (and (string= (first s) kind) (string= (second s) id))) secs))
+
+;;; ---------------------------------------------------------------------------
+;;; Drawing it
+
+(defun %nb-label (nb kind id)
+  (let* ((cell (gethash id (notebook-cells nb)))
+         (count (cond ((member id (notebook-running nb) :test #'string=) "*")
+                      ((and cell (nbcell-count cell)))
+                      (t " "))))
+    (cond ((string= kind "code") (format nil "In [~a]:" count))
+          ((string= kind "out") (format nil "Out[~a]:" count))
+          ((string= kind "markdown") "Markdown")
+          (t (string-capitalize kind)))))
+
+(defun %nb-overlay (nb beg end &rest props)
+  (let ((ov (and (< beg end) (make-overlay beg end))))
+    (when ov
+      (push ov (notebook-overlays nb))
+      (loop for (k v) on props by #'cddr do (overlay-put ov k v)))
+    ov))
+
+;;; ponytail: every overlay is rebuilt on every redraw, up to ten times a second
+;;; while a cell streams. Fine at notebook sizes; the upgrade is redrawing only
+;;; the cell whose output changed.
+(defun %nb-decorate (nb)
+  "Redraw every header, band and plot of the live buffer, which is NB's."
+  (mapc #'delete-overlay (notebook-overlays nb))
+  (setf (notebook-overlays nb) nil)
+  (let ((text (buffer-string)))
+    (dolist (sec (%nb-sections text))
+      (destructuring-bind (kind id start body end) sec
+        (when (< start body)
+          (%nb-overlay nb start (if (char= (char text (1- body)) #\Newline) (1- body) body)
+                       'display (%nb-label nb kind id) 'face "accent" 'weight 'bold
+                       'line-background *notebook-header-band*))
+        (when (< body end)
+          (let ((last (max (1+ body) (1- end))))
+            (cond ((string= kind "code") (%nb-overlay nb body last 'line-background *notebook-code-band*))
+                  ((string= kind "out") (%nb-decorate-out nb text id body end))
+                  (t (%nb-overlay nb body last 'face "default")))))))))
+
+(defun %nb-decorate-out (nb text id body end)
+  (let* ((cell (gethash id (notebook-cells nb)))
+         (display (and cell (nbcell-display cell)))
+         (expected (%nb-out-text id display))
+         (header (length (%nb-header "out" id))))
+    (if (or (null display)
+            (/= (- end body) (- (length expected) header))
+            (< body header)
+            (string/= expected (subseq text (- body header) end)))
+        ;; Typed over: still an output, but no longer the one described.
+        (%nb-overlay nb body (max (1+ body) (1- end)) 'face "comment")
+        (let ((pos body))
+          (dolist (item (%nb-out-items display))
+            (destructuring-bind (kind shown payload) item
+              (let ((len (length shown)))
+                (cond ((string= kind "image")
+                       (let ((img (image-file payload *notebook-image-width*)))
+                         (when img (%nb-overlay nb pos (+ pos len) 'image img))))
+                      ((string= kind "error") (%nb-overlay nb pos (+ pos len) 'face "error"))
+                      (t (%nb-overlay nb pos (+ pos len) 'face "comment")))
+                (incf pos (1+ len)))))))))
+
+(defun %nb-redecorate (nb)
+  "Redraw NB now if it is on screen, or when it next is."
+  (if (%nb-live-p nb)
+      (%nb-decorate nb)
+      (setf (notebook-stale nb) t)))
+
+(defun %nb-show (nb)
+  "NB's language and drawing, now or when it is next on screen."
+  (if (%nb-live-p nb)
+      (progn (setf (notebook-stale nb) nil)
+             (set-language (notebook-language nb))
+             (%nb-decorate nb))
+      (setf (notebook-stale nb) t)))
+
+(defun %nb-switched ()
+  "A notebook coming on screen catches up with what happened while it was not."
+  (let ((nb (gethash (first (%query "buffer-text-info" 0 0)) *notebooks*)))
+    (when (and nb (notebook-stale nb))
+      (%nb-show nb))))
+
+(pushnew '%nb-switched *buffer-switch-functions*)
+
+;;; ---------------------------------------------------------------------------
+;;; The codec: the file in, the file out
+
+(defun notebook-codec (op id path)
+  "What the editor asks to read and write a notebook buffer's file — see
+`set-codec'. OP is :load (the buffer holds the file's JSON; show it as cells)
+or :save (answer the file's text for PATH)."
+  (ecase op
+    (:load (%nb-load id path))
+    (:save (%nb-save id path))))
+
+(defun %nb-load (id path)
+  (let ((json (%nb-text id))
+        (old (gethash id *notebooks*)))
+    ;; From here until the parse lands, the buffer is the file's JSON again,
+    ;; and a save must write it as it stands.
+    (when old (setf (notebook-rendered old) nil))
+    (when json
+      (%nb-call "parse" (jobj "text" json)
+        (lambda (r)
+          (let ((nb (or (gethash id *notebooks*)
+                        (setf (gethash id *notebooks*)
+                              (make-notebook :buffer id :cells (make-hash-table :test #'equal))))))
+            (setf (notebook-path nb) path
+                  (notebook-tail nb) (%nb-pairs (jget r "tail"))
+                  (notebook-spec nb) (jget r "kernel")
+                  (notebook-language nb) (jget r "language"))
+            (clrhash (notebook-cells nb))
+            (dolist (c (jget r "cells"))
+              (setf (gethash (jget c "id") (notebook-cells nb))
+                    (make-nbcell :pairs (%nb-pairs (jget c "pairs"))
+                                 :count (jget c "count")
+                                 :display (jget c "display"))))
+            (when (%query "buffer-text-info" id 0)
+              (%do "load-text" (%nb-render nb (jget r "cells")) id 0)
+              (setf (notebook-rendered nb) t)
+              (%nb-show nb))))))))
+
+(defun %nb-source-json (source)
+  "SOURCE as nbformat writes it: a list of lines, each keeping its newline."
+  (if (string= source "")
+      "[]"
+      (let ((lines (loop with start = 0
+                         for i = (position #\Newline source :start start)
+                         collect (subseq source start (and i (1+ i)))
+                         while (and i (< (1+ i) (length source)))
+                         do (setf start (1+ i)))))
+        (format nil "[~%~{    ~a~^,~%~}~%   ]" (mapcar #'json-string lines)))))
+
+(defun %nb-valid-id-p (id)
+  "nbformat's rule for a cell id: 1 to 64 of letters, digits, `-' and `_'."
+  (and (<= 1 (length id) 64)
+       (every (lambda (c) (or (alphanumericp c) (char= c #\-) (char= c #\_))) id)
+       (every (lambda (c) (< (char-code c) 128)) id)))
+
+(defun %nb-kind (kind)
+  "A header's kind as a cell_type nbformat accepts; anything unknown is code."
+  (cond ((member kind '("code" "markdown" "raw") :test #'string=) kind)
+        ((member kind '("md" "text") :test #'string=) "markdown")
+        (t "code")))
+
+(defun %nb-cell-json (nb kind from id source)
+  "One cell, written as nbformat writes it. FROM is the id its keys are kept
+under, ID the one it is written with — they differ when a pasted copy of a
+cell needs an id of its own."
+  (let* ((cell (gethash from (notebook-cells nb)))
+         (pairs (copy-list (and cell (nbcell-pairs cell)))))
+    (flet ((default (key json)
+             (unless (assoc key pairs :test #'string=) (push (cons key json) pairs)))
+           (drop (&rest keys)
+             (setf pairs (remove-if (lambda (p) (member (car p) keys :test #'string=)) pairs))))
+      ;; A cell whose type was changed by editing its header: only a code cell
+      ;; carries outputs, and a code cell may not carry attachments.
+      (if (string= kind "code")
+          (progn (default "outputs" "[]") (default "execution_count" "null") (drop "attachments"))
+          (drop "outputs" "execution_count"))
+      (default "metadata" "{}"))
+    (push (cons "cell_type" (json-string kind)) pairs)
+    (push (cons "id" (json-string id)) pairs)
+    (push (cons "source" (%nb-source-json source)) pairs)
+    (format nil "  {~%~{   ~a~^,~%~}~%  }"
+            (mapcar (lambda (p) (format nil "~a: ~a" (json-string (car p)) (cdr p)))
+                    (sort pairs #'string< :key #'car)))))
+
+(defun notebook-json (nb text)
+  "The notebook file for TEXT, NB's buffer: what nbformat would write. A header
+with an id nbformat would refuse, or one a pasted copy duplicates, is written
+with a fresh one."
+  (let* ((seen (make-hash-table :test #'equal))
+         (cells (loop for sec in (%nb-sections text)
+                      for (kind id) = sec
+                      unless (string= kind "out")
+                        collect (let ((new (if (or (not (%nb-valid-id-p id)) (gethash id seen))
+                                               (%nb-new-id)
+                                               id)))
+                                  (setf (gethash new seen) t)
+                                  (%nb-cell-json nb (%nb-kind kind) id new (%nb-body text sec)))))
+         (top (sort (cons (cons "cells" (if cells (format nil "[~%~{~a~^,~%~}~% ]" cells) "[]"))
+                          (copy-list (notebook-tail nb)))
+                    #'string< :key #'car)))
+    (format nil "{~%~{ ~a~^,~%~}~%}~%"
+            (mapcar (lambda (p) (format nil "~a: ~a" (json-string (car p)) (cdr p))) top))))
+
+(defun %nb-save (id path)
+  "Answer the editor's save: the notebook file, or — when the buffer never
+became cells (the bridge is missing, or the file is not a notebook it can read)
+— the buffer as it stands, since then it still *is* the file. The version sent
+with it is the one the text was read at, so anything typed meanwhile stays
+unsaved. An empty path tells the editor no answer is coming."
+  (let* ((nb (gethash id *notebooks*))
+         (info (%query "buffer-text-info" id 0))
+         (text (%nb-text id))
+         (file (handler-case (if (and nb (notebook-rendered nb)) (notebook-json nb text) text)
+                 (error (e) (message (format nil "notebook: not saved — ~a" e)) nil))))
+    (if (and info file)
+        (%do "save-text" (format nil "~a~%~a" path file) id (second info))
+        (%do "save-text" (string #\Newline) id 0))))
+
+;;; ---------------------------------------------------------------------------
+;;; Running cells
+
+(defun %nb-here ()
+  "The live buffer's notebook, or NIL having said why not."
+  (let ((nb (gethash (first (%query "buffer-text-info" 0 0)) *notebooks*)))
+    (cond ((null nb) (message "not a notebook buffer") nil)
+          ((not (notebook-rendered nb)) (message "notebook: still reading the file") nil)
+          (t nb))))
+
+(defun %nb-section-at (secs pos)
+  "The code or text cell POS is in, as a section; an output counts as the cell
+it belongs to, and a point above every cell is in the first."
+  (let ((sec (or (find-if (lambda (s) (and (<= (third s) pos) (< pos (fifth s)))) secs)
+                 (if (and secs (< pos (third (first secs)))) (first secs) (car (last secs))))))
+    (if (and sec (string= (first sec) "out"))
+        (or (%nb-find secs "code" (second sec)) sec)
+        sec)))
+
+(defun %nb-cell-end (secs sec)
+  "Where SEC ends once its outputs are counted in."
+  (let ((next (second (member sec secs))))
+    (if (and next (string= (first next) "out") (string= (second next) (second sec)))
+        (fifth next)
+        (fifth sec))))
+
+(defun %nb-output (params)
+  (let* ((nb (gethash (parse-integer (jget params "key") :junk-allowed t) *notebooks*))
+         (id (jget params "cell")))
+    (when nb
+      (let ((cell (%nb-cell nb id)))
+        (setf (nbcell-count cell) (jget params "count")
+              (nbcell-display cell) (jget params "display"))
+        (dolist (p (%nb-pairs (jget params "pairs")))
+          (let ((old (assoc (car p) (nbcell-pairs cell) :test #'string=)))
+            (if old (setf (cdr old) (cdr p)) (push p (nbcell-pairs cell))))))
+      (when (jget params "done")
+        (setf (notebook-running nb) (remove id (notebook-running nb) :test #'string=)))
+      (%nb-show-output nb id))))
+
+(defun %nb-show-output (nb id)
+  "Rewrite cell ID's outputs in NB's buffer, on screen or not."
+  (let ((display (nbcell-display (%nb-cell nb id))))
+    (%nb-edit (notebook-buffer nb)
+      (lambda (text)
+        (let* ((secs (%nb-sections text))
+               (code (%nb-find secs "code" id)))
+          (when code
+            (let* ((beg (fifth code))
+                   (end (%nb-cell-end secs code))
+                   (new (%nb-out-text id display)))
+              (when (and (= beg end) (string/= new ""))
+                (setf new (%nb-after-newline text beg new)))
+              (unless (string= new (subseq text beg end))
+                (list beg end new))))))))
+  (%nb-redecorate nb))
+
+(defun %nb-with-kernel (nb then)
+  "Call THEN once NB has a kernel — starting one on this machine, from the
+notebook's own kernelspec, if it has none and nobody has picked one."
+  (cond ((notebook-kernel nb) (funcall then))
+        ((notebook-connecting nb) (setf (notebook-queue nb) (append (notebook-queue nb) (list then))))
+        (t (setf (notebook-connecting nb) t (notebook-queue nb) (list then))
+           (%nb-local-server nb
+             (lambda (url token) (%nb-attach nb url token (jobj "spec" (notebook-spec nb))))))))
+
+(defun %nb-unwind (nb)
+  "A kernel could not be had: forget what was waiting for one."
+  (setf (notebook-connecting nb) nil (notebook-queue nb) nil (notebook-running nb) nil)
+  (%nb-redecorate nb))
+
+(defun %nb-attach (nb url token how)
+  "Attach NB to a kernel on URL — HOW is (\"kernel\" . ID) or (\"spec\" . NAME).
+The kernel it had stays until the new one is attached."
+  (setf (notebook-connecting nb) t)
+  (message "jupyter: connecting…")
+  (let ((file (or (notebook-path nb) "notebook.ipynb")))
+    (%nb-call "attach"
+              (append (jobj "key" (princ-to-string (notebook-buffer nb)) "url" url "token" (or token "")
+                            ;; The private server is rooted at /, so the session's
+                            ;; path is the file's own and the kernel starts in its
+                            ;; directory; on anybody else's server only the name means
+                            ;; anything.
+                            "path" (if (equal url (first *nb-local-server*))
+                                       (string-left-trim "/" file)
+                                       (file-namestring file)))
+                      how)
+      (lambda (r)
+        (setf (notebook-url nb) url (notebook-token nb) token
+              (notebook-kernel nb) (jget r "kernel") (notebook-connecting nb) nil)
+        (message (format nil "jupyter: ~a kernel on ~a" (jget r "name") url))
+        (let ((queue (notebook-queue nb)))
+          (setf (notebook-queue nb) nil)
+          (mapc #'funcall queue)))
+      (lambda () (%nb-unwind nb)))))
+
+(defun %nb-local-program (nb)
+  "`.venv/bin/jupyter' nearest NB's file, else `*jupyter-program*'."
+  (let ((file (notebook-path nb)))
+    (do ((dir (and file (directory-namestring file))
+              (directory-namestring (string-right-trim "/" dir))))
+        ((member dir '(nil "" "/") :test #'equal) *jupyter-program*)
+      (dolist (venv '(".venv" "venv"))
+        (let ((found (probe-file (format nil "~a~a/bin/jupyter" dir venv))))
+          (when found (return-from %nb-local-program (namestring found))))))))
+
+(defun %nb-local-server (nb then)
+  "THEN with the URL and token of this editor's own local server, started once."
+  (cond (*nb-local-server* (apply then *nb-local-server*))
+        (*nb-local-waiters* (push (cons nb then) *nb-local-waiters*))
+        (t
+         (setf *nb-local-waiters* (list (cons nb then)))
+         (message "jupyter: starting a local server…")
+         (%nb-call "start_server" (jobj "program" (%nb-local-program nb) "cwd" "/")
+           (lambda (r)
+             (let ((waiting (reverse *nb-local-waiters*)))
+               (setf *nb-local-server* (list (jget r "url") (jget r "token"))
+                     *nb-local-waiters* nil)
+               (dolist (w waiting) (apply (cdr w) *nb-local-server*))))
+           (lambda ()
+             (let ((waiting *nb-local-waiters*))
+               (setf *nb-local-waiters* nil)
+               (dolist (w waiting) (%nb-unwind (car w)))))))))
+
+(defun %nb-execute (nb id code)
+  (push id (notebook-running nb))
+  (%nb-redecorate nb)
+  (%nb-with-kernel nb
+    (lambda ()
+      (%nb-call "execute" (jobj "key" (princ-to-string (notebook-buffer nb)) "cell" id "code" code)
+                (lambda (r) (declare (ignore r)))
+                (lambda ()
+                  (setf (notebook-running nb) (remove id (notebook-running nb) :test #'string=))
+                  (%nb-redecorate nb))))))
+
+(defun %nb-run (nb text sec)
+  "Run SEC, read from TEXT, if it is code. A cell typed without an id gets one."
+  (when (string= (first sec) "code")
+    (let ((id (second sec)) (start (third sec)))
+      (when (string= id "")
+        (setf id (%nb-new-id))
+        (%nb-edit (notebook-buffer nb)
+          (lambda (now)
+            (let ((s (find-if (lambda (s) (and (= (third s) start) (string= (second s) "")))
+                              (%nb-sections now))))
+              (and s (list (third s) (fourth s)
+                           (%nb-after-newline now (third s) (%nb-header "code" id))))))))
+      (%nb-execute nb id (%nb-body text sec)))))
+
+(defun %nb-at-point ()
+  "(NOTEBOOK TEXT SECTIONS SECTION) for point, or NIL having said why."
+  (let ((nb (%nb-here)))
+    (when nb
+      (let* ((text (%nb-text (notebook-buffer nb))) (secs (%nb-sections text)))
+        (list nb text secs (%nb-section-at secs (point)))))))
+
+(defun notebook-run-cell ()
+  "Run the cell point is in; its outputs appear under it as they arrive."
+  (destructuring-bind (&optional nb text secs sec) (%nb-at-point)
+    (declare (ignore secs))
+    (cond ((null nb))
+          ((null sec) (message "no cell here"))
+          (t (%nb-run nb text sec))))
+  nil)
+
+(defun notebook-run-cell-and-next ()
+  "Run the cell point is in and move to the next one, making one at the end."
+  (destructuring-bind (&optional nb text secs sec) (%nb-at-point)
+    (when sec
+      (when (eq sec (car (last (remove "out" secs :key #'first :test #'string=))))
+        (%nb-edit (notebook-buffer nb)
+          (lambda (now)
+            (let ((n (length now)))
+              (list n n (%nb-after-newline now n (format nil "~a~%" (%nb-header "code" (%nb-new-id)))))))))
+      (%nb-run nb text sec)
+      (notebook-next-cell)
+      (%nb-redecorate nb)))
+  nil)
+
+(defun notebook-run-all ()
+  "Run every code cell, top to bottom."
+  (let ((nb (%nb-here)))
+    (when nb
+      (let ((text (%nb-text (notebook-buffer nb))))
+        (dolist (sec (%nb-sections text))
+          (when (and (string= (first sec) "code") (string/= (second sec) ""))
+            (%nb-execute nb (second sec) (%nb-body text sec)))))))
+  nil)
+
+(defun notebook-interrupt ()
+  "Interrupt the kernel — KeyboardInterrupt in whatever is running."
+  (let ((nb (%nb-here)))
+    (when (and nb (notebook-kernel nb))
+      (%nb-call "interrupt" (jobj "key" (princ-to-string (notebook-buffer nb)))
+                (lambda (r) (declare (ignore r)) (message "jupyter: interrupted")))))
+  nil)
+
+(defun notebook-restart ()
+  "Restart the kernel: every variable is gone, the outputs stay."
+  (let ((nb (%nb-here)))
+    (when (and nb (notebook-kernel nb))
+      (%nb-call "restart" (jobj "key" (princ-to-string (notebook-buffer nb)))
+                (lambda (r) (declare (ignore r))
+                  (setf (notebook-running nb) nil)
+                  (%nb-redecorate nb)
+                  (message "jupyter: kernel restarted")))))
+  nil)
+
+;;; ---------------------------------------------------------------------------
+;;; Editing cells
+
+(defun notebook-next-cell ()
+  "Move to the source of the next cell."
+  (let* ((secs (remove "out" (%nb-sections (buffer-string)) :key #'first :test #'string=))
+         (next (find-if (lambda (s) (> (third s) (point))) secs)))
+    (when next (goto-char (fourth next))))
+  nil)
+
+(defun notebook-previous-cell ()
+  "Move to the source of this cell, or of the previous one from there."
+  (let* ((secs (%nb-sections (buffer-string)))
+         (here (%nb-section-at secs (point)))
+         (prev (and here (find-if (lambda (s) (and (string/= (first s) "out") (< (third s) (third here))))
+                                  secs :from-end t))))
+    (cond ((null here))
+          ((> (point) (fourth here)) (goto-char (fourth here)))
+          (prev (goto-char (fourth prev)))))
+  nil)
+
+(defun %nb-insert-cell (below)
+  "A new code cell next to the one point is in, with point in it."
+  (destructuring-bind (&optional nb text secs sec) (%nb-at-point)
+    (declare (ignore text secs))
+    (when nb
+      (let ((id (%nb-new-id))
+            (anchor (and sec (list (first sec) (second sec) (third sec)))))
+        (%nb-edit (notebook-buffer nb)
+          (lambda (now)
+            (let* ((secs (%nb-sections now))
+                   (sec (and anchor (find-if (lambda (s) (equal (list (first s) (second s) (third s)) anchor))
+                                             secs)))
+                   (at (cond ((null sec) (length now)) (below (%nb-cell-end secs sec)) (t (third sec)))))
+              (list at at (%nb-after-newline now at (format nil "~a~%" (%nb-header "code" id)))))))
+        (let ((new (%nb-find (%nb-sections (buffer-string)) "code" id)))
+          (when new (goto-char (fourth new))))
+        (%nb-decorate nb))))
+  nil)
+
+(defun notebook-insert-cell-below ()
+  "A new code cell after this one."
+  (%nb-insert-cell t))
+
+(defun notebook-insert-cell-above ()
+  "A new code cell before this one."
+  (%nb-insert-cell nil))
+
+(defun %nb-rewrite-cell (fn)
+  "Replace the cell point is in, outputs and all, with what FN answers for its
+section and the text — found again by its kind, id and start, so a keystroke
+in between cannot aim the edit at another cell."
+  (destructuring-bind (&optional nb text secs sec) (%nb-at-point)
+    (declare (ignore text secs))
+    (when sec
+      (let ((anchor (list (first sec) (second sec) (third sec))))
+        (%nb-edit (notebook-buffer nb)
+          (lambda (now)
+            (let* ((secs (%nb-sections now))
+                   (s (find-if (lambda (s) (equal (list (first s) (second s) (third s)) anchor)) secs)))
+              (and s (list (third s) (%nb-cell-end secs s) (funcall fn s now)))))))
+      (%nb-decorate nb))))
+
+(defun notebook-delete-cell ()
+  "Delete the cell point is in, outputs and all. `u' brings it back."
+  (%nb-rewrite-cell (lambda (sec text) (declare (ignore sec text)) ""))
+  nil)
+
+(defun notebook-toggle-cell-type ()
+  "Code to markdown, or anything else to code. A markdown cell keeps no outputs."
+  (%nb-rewrite-cell
+   (lambda (sec text)
+     (format nil "~a~a~%"
+             (%nb-header (if (string= (first sec) "code") "markdown" "code")
+                         (if (string= (second sec) "") (%nb-new-id) (second sec)))
+             (%nb-body text sec))))
+  nil)
+
+(defun notebook-clear-outputs ()
+  "Remove every output, in the buffer and in the file when it is next saved."
+  (let ((nb (%nb-here)))
+    (when nb
+      (maphash (lambda (id cell) (declare (ignore id))
+                 (setf (nbcell-display cell) nil (nbcell-count cell) nil)
+                 (dolist (p (nbcell-pairs cell))
+                   (cond ((string= (car p) "outputs") (setf (cdr p) "[]"))
+                         ((string= (car p) "execution_count") (setf (cdr p) "null")))))
+               (notebook-cells nb))
+      ;; One edit, from the first output to the end of the last, so it is one
+      ;; step for `u'.
+      (%nb-edit (notebook-buffer nb)
+        (lambda (text)
+          (let* ((outs (remove "out" (%nb-sections text) :key #'first :test-not #'string=)))
+            (when outs
+              (let ((beg (third (first outs))) (end (fifth (car (last outs)))))
+                (list beg end
+                      (with-output-to-string (s)
+                        (loop for (o . more) on outs
+                              do (when more
+                                   (write-string text s :start (fifth o) :end (third (first more))))))))))))
+      (%nb-decorate nb)))
+  nil)
+
+;;; ---------------------------------------------------------------------------
+;;; Connecting, interactively
+
+(defun %nb-recent ()
+  (or (ignore-errors (with-open-file (in *jupyter-servers-file*) (read in))) '()))
+
+(defun %nb-remember (where)
+  (let ((list (cons where (remove where (%nb-recent) :test #'string=))))
+    (ignore-errors
+      (with-open-file (out *jupyter-servers-file* :direction :output :if-exists :supersede)
+        (prin1 (subseq list 0 (min 20 (length list))) out)))
+    ;; A pasted URL carries its token, which runs code as you on that server.
+    (run-process "chmod" (list "600" (namestring *jupyter-servers-file*)))))
+
+(defun %nb-ssh-host (where)
+  "The host in `ssh HOST', `/ssh:HOST:' or a bare HOST."
+  (cond ((%nb-prefixp "ssh " where) (string-trim " " (subseq where 4)))
+        ((%nb-prefixp "/ssh:" where)
+         (subseq where 5 (or (position #\: where :start 5) (length where))))
+        (t where)))
+
+(defun %nb-pick (label items describe then)
+  "Ask LABEL with ITEMS described by DESCRIBE; THEN with the item picked."
+  (let ((labels (mapcar describe items)))
+    (completing-read label labels
+      (lambda (answer)
+        (let ((i (and answer (position answer labels :test #'string=))))
+          (cond (i (funcall then (nth i items)))
+                (answer (message (format nil "jupyter: no such choice: ~a" answer)))))))))
+
+(defun notebook-connect ()
+  "Attach this notebook to a kernel you choose: `local', a Jupyter server URL
+(paste a JupyterLab link, token and all), or `ssh HOST' for the servers on
+another machine — one is started there if none is running, and the connection
+goes through an ssh tunnel. Then pick a running session or kernel on that
+server, or start a new kernel from one of its kernelspecs."
+  (let ((nb (%nb-here)))
+    (when nb
+      (completing-read "Jupyter server (local, a URL, or ssh HOST): "
+                       (remove-duplicates (cons "local" (%nb-recent)) :test #'string= :from-end t)
+        (lambda (answer)
+          (let ((where (string-trim " " (or answer ""))))
+            (cond ((null answer))
+                  ((member where '("" "local") :test #'string=) (%nb-choose-server nb nil))
+                  ((or (%nb-prefixp "http://" where) (%nb-prefixp "https://" where))
+                   (%nb-remember where)
+                   (%nb-choose-kernel nb where nil))
+                  (t (let ((host (%nb-ssh-host where)))
+                       (%nb-remember (format nil "ssh ~a" host))
+                       (%nb-choose-server nb host)))))))))
+  nil)
+
+(defun %nb-choose-server (nb host)
+  "Pick among the Jupyter servers running on HOST (NIL for this machine)."
+  (message (format nil "jupyter: looking for servers~@[ on ~a~]…" host))
+  (flet ((start ()
+           (if (null host)
+               (%nb-local-server nb (lambda (url token) (%nb-choose-kernel nb url token)))
+               (progn
+                 (message (format nil "jupyter: starting a server on ~a…" host))
+                 (%nb-call "start_server" (jobj "host" host "program" *jupyter-remote-program*)
+                           (lambda (s) (%nb-tunnel nb host s)))))))
+    (%nb-call "servers" (jobj "host" host "program" (if host *jupyter-remote-program* (%nb-local-program nb)))
+      (lambda (r)
+        (let ((servers (jget r "servers")))
+          (if (null servers)
+              (start)
+              (%nb-pick (format nil "Server~@[ on ~a~]: " host)
+                        (cons :new servers)
+                        (lambda (s) (if (eq s :new)
+                                        (if host "start a new server" "this editor's own server")
+                                        (format nil "~a  ~a" (jget s "url") (or (jget s "root") ""))))
+                        (lambda (s) (cond ((eq s :new) (start))
+                                          (host (%nb-tunnel nb host s))
+                                          (t (%nb-choose-kernel nb (jget s "url") (jget s "token"))))))))))))
+
+(defun %nb-tunnel (nb host s)
+  (message (format nil "jupyter: tunnelling to ~a…" host))
+  (%nb-call "tunnel" (jobj "host" host "url" (jget s "url") "token" (or (jget s "token") ""))
+            (lambda (r) (%nb-choose-kernel nb (jget r "url") (jget r "token")))))
+
+(defun %nb-choose-kernel (nb url token)
+  (%nb-call "kernels" (jobj "url" url "token" (or token ""))
+    (lambda (r)
+      (let* ((url (jget r "url")) (token (jget r "token"))
+             (want (notebook-spec nb))
+             (specs (stable-sort (copy-list (jget r "specs"))
+                          (lambda (a b) (declare (ignore b)) (equal (jget a "name") want))))
+             (items (append (mapcar (lambda (s) (cons :spec s)) specs)
+                            (mapcar (lambda (s) (cons :session s)) (jget r "sessions"))
+                            (mapcar (lambda (k) (cons :kernel k)) (jget r "kernels")))))
+        (%nb-pick "Kernel: " items
+                  (lambda (item)
+                    (let ((x (cdr item)))
+                      (ecase (car item)
+                        (:spec (format nil "new ~a  (~a)" (jget x "display") (jget x "name")))
+                        (:session (format nil "session ~a  (~a, ~a)" (jget x "path") (jget x "name") (jget x "state")))
+                        (:kernel (format nil "kernel ~a  ~a (~a)" (jget x "name")
+                                         (subseq (jget x "kernel") 0 (min 8 (length (jget x "kernel"))))
+                                         (jget x "state"))))))
+                  (lambda (item)
+                    (let ((x (cdr item)))
+                      (%nb-attach nb url token
+                                  (if (eq (car item) :spec)
+                                      (jobj "spec" (jget x "name"))
+                                      (jobj "kernel" (jget x "kernel")))))))))))
+
+;;; ---------------------------------------------------------------------------
+;;; The mode
+
+(define-derived-mode notebook-mode nil
+  (let ((id (first (%query "buffer-text-info" 0 0))))
+    (when id
+      (%do "set-codec" "ZEMACS::NOTEBOOK-CODEC" 0 0)
+      ;; Entered again — a buffer switch, a config reload — over text that is
+      ;; already cells: redraw rather than re-read.
+      (let ((nb (gethash id *notebooks*)))
+        (if (and nb (notebook-rendered nb))
+            (%nb-show nb)
+            (%nb-load id (buffer-file-name)))))))
+
+(add-auto-mode ".ipynb" 'notebook-mode)
+
+(loop for (keys command) on
+      '("C-c C-c" "notebook-run-cell"        "S-<ret>" "notebook-run-cell-and-next"
+        "SPC m c" "notebook-run-cell"        "SPC m n" "notebook-run-cell-and-next"
+        "SPC m a" "notebook-run-all"         "SPC m k" "notebook-connect"
+        "SPC m i" "notebook-interrupt"       "SPC m 0" "notebook-restart"
+        "SPC m o" "notebook-insert-cell-below" "SPC m O" "notebook-insert-cell-above"
+        "SPC m d" "notebook-delete-cell"     "SPC m m" "notebook-toggle-cell-type"
+        "SPC m x" "notebook-clear-outputs"
+        "] ]" "notebook-next-cell"           "[ [" "notebook-previous-cell")
+      by #'cddr
+      do (define-mode-key 'notebook-mode keys command))

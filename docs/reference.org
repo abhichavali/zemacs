@@ -589,6 +589,115 @@ Three readers came with it, and they are general:
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
 
+* Notebooks
+
+A =.ipynb= opens in =notebook-mode= as text you edit like any other. Each cell is
+a header line and its source, and a code cell's outputs follow under a header of
+their own:
+
+#+begin_example
+# %% [markdown] 1f0c2a9e        drawn as  Markdown
+# %% [code] 7d4b11c0            drawn as  In [3]:
+# %% [out] 7d4b11c0             drawn as  Out[3]:
+#+end_example
+
+The headers are the percent format jupytext and VS Code read, so the buffer is
+source in the kernel's language to tree-sitter and to you, and a new cell is a
+new header — typed, or =SPC m o=. The id after the bracket is the cell's id in the
+file; it ties the text back to what the buffer does not show (metadata,
+attachments, the outputs as Jupyter stored them). A header typed without an id
+gets one when the cell first runs. =display= overlays draw the headers, a band
+sits behind code, and =image/png= and =image/svg+xml= outputs are drawn inline
+with =image= overlays, at most =*notebook-image-width*= ems wide.
+=runtime/modes/notebook.lisp= is the mode; =runtime/jupyter_bridge.py= is the
+child it talks to.
+
+| Keys (Normal)            | Does                                                  |
+|--------------------------+-------------------------------------------------------|
+| =C-c C-c=, =SPC m c=         | Run the cell point is in; outputs arrive under it     |
+| =S-<ret>=, =SPC m n=         | Run it and move to the next, making a cell at the end |
+| =SPC m a=                  | Run every code cell, top to bottom                    |
+| =SPC m k=                  | Connect to a kernel you choose (below)                |
+| =SPC m i= / =SPC m 0=        | Interrupt the kernel / restart it                     |
+| =SPC m o= / =SPC m O=        | A new code cell below / above                         |
+| =SPC m d=                  | Delete the cell, outputs and all; =u= brings it back   |
+| =SPC m m=                  | Code to markdown, anything else to code               |
+| =SPC m x=                  | Clear every output, in the buffer and the file        |
+| =] ]= / =[ [=                | Next / previous cell                                  |
+
+** Kernels
+
+Kernels are always on a *Jupyter server*, local or not, which is what makes a
+remote notebook the same code as a local one. The bridge is standard library
+only and speaks the server's REST API and one websocket per kernel, because a
+kernel's ZeroMQ sockets would need a compiled dependency.
+
+The first run with no kernel starts a private local =jupyter server= — rooted at
+=/=, so the kernel starts in the notebook's directory — and a kernel from the
+notebook's own kernelspec. =*jupyter-program*= starts it, unless a
+=.venv/bin/jupyter= or =venv/bin/jupyter= sits in the notebook's directory or one
+above, which is by construction the one with the project's packages.
+
+=SPC m k= (=notebook-connect=) asks instead, offering the servers you used before
+(=*jupyter-servers-file*=):
+
+- =local= — the servers =jupyter server list= finds here, or this editor's own;
+- a URL — a JupyterLab link pasted whole, =?token== and all;
+- =ssh HOST= or =/ssh:HOST:= — the servers running on =HOST= (=*jupyter-remote-program*=
+  through its login shell), one started there if none are, reached through an
+  ssh tunnel. =$ZEMACS_SSH= is the ssh client, as it is for tramp.
+
+Then pick one of the server's sessions, a running kernel, or a new kernel from
+any of its kernelspecs, the notebook's own first. A local server and every
+tunnel are children of the bridge and die with it, SIGKILL included; a server
+started on a remote host is left running, as =jupyter lab &= would be, so the
+next connection (or a browser) finds it.
+
+** What is saved
+
+The file is never the buffer. The bridge parses the JSON and hands back each
+cell's other keys *already serialised* the way nbformat writes them (indent 1,
+sorted keys), and =:w= writes the file by concatenating those with the sources
+typed here — byte for byte what Jupyter would have written, so a save shows up
+in =git diff= as the cells you changed. Lisp never decodes those values, which
+is why a =false= or an empty ={}= in someone's metadata survives: the JSON decoder
+in [[*JSON][JSON]] maps both to =NIL=. The outputs written are the ones the kernel sent,
+whatever the buffer shows.
+
+** Codecs: a buffer that is a rendering of its file
+
+The editor's half is one claim. A buffer with a *codec* names a Lisp function
+that reads and writes its file:
+
+| Form                     | Does                                                                 |
+|--------------------------+----------------------------------------------------------------------|
+| =(%do "set-codec" NAME 0 0)= | The live buffer's codec: =NAME= printed with its package (="ZEMACS::NOTEBOOK-CODEC"=); =""= hands the file back to the plain text path. |
+| =(%do "load-text" TEXT ID 0)= | Replace buffer =ID='s text as if freshly read: unmodified, undo cleared, markers and overlays outside the change kept. |
+| =(%do "save-text" "PATH\nTEXT" ID VERSION)= | Write =TEXT= to =PATH= as buffer =ID='s save, through the ordinary save path (backups, the atomic write, remote files). =VERSION= is the buffer's version (=buffer-text-info=) the text was made from: anything typed since stays modified. An empty =PATH= says no file is coming. |
+
+=:w= on a codec buffer runs every usual check — read-only, "no changes", changed
+on disk — and then evaluates =(CODEC :save ID "PATH")= instead of writing; the
+codec answers with =save-text=. A revert (=revert-buffer= or auto-revert) splices
+the file's text in and evaluates =(CODEC :load ID "PATH")=, which answers with
+=load-text=. Both answers name their buffer because they arrive a turn later,
+when the live buffer may be another. A quit (=:wq=) waits up to three seconds
+for an answer still owed, so the file is written first. Autosave skips codec buffers, and
+auto-revert skips one whose file's stamp is its own last save. The codec is not
+cleared by leaving the mode, because the text is still a rendering then.
+
+** Ceilings
+
+Outputs are text in the buffer, so they can be typed over; the next run or
+reload puts them back, and the file always gets the outputs the kernel sent.
+HTML and widget outputs show their MIME types only. The upgrade for both is the
+same: outputs as a scene below each cell rather than as text in it. Output for a
+notebook you are not looking at is written into it by buffer id and drawn when
+it next comes on screen. An output line that would read as a header is shown
+with a space before it. A cell's source is percent format, so a source line
+starting =# %% [= splits the cell in two. A header with an invalid or repeated
+id is written with a fresh one. A notebook's kernel (and its tunnel) lives as
+long as the bridge, not the buffer.
+
 * Following a link
 
 | Form                   |   | Does                                                     |
@@ -2195,6 +2304,9 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="kill-buffer"=                              | —     | index      | —   |
 | ="set-language"=                             | language, =NIL= for none | — | — |
 | ="set-read-only"=                            | —     | on?        | —   |
+| ="set-codec"=                                | the codec's printed name, =""= clears | — | — |
+| ="load-text"=                                | the buffer's new text | buffer id | — |
+| ="save-text"=                                | ="PATH\nTEXT"= | buffer id | its version |
 | ="set"=                                      | ="NAME VALUE"=, a setting from =(settings)= and its value as text | — | — |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
 | ="overlay-face"= ="overlay-background"= ="overlay-line-background"= | face name; unknown or =NIL= clears | overlay | — |

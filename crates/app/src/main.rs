@@ -104,6 +104,11 @@ use prompt::*;
 use readers::*;
 use remote::*;
 
+/// How long a quit waits for a codec buffer's save to come back from Lisp — a
+/// notebook's `:wq`. Milliseconds is the normal case; this bounds a codec that
+/// errors and never answers.
+const CODEC_SAVE_GRACE: Duration = Duration::from_secs(3);
+
 const RECENT_LIMIT: usize = 10;
 
 const RECENT_ON_DASHBOARD: usize = 5;
@@ -435,6 +440,7 @@ fn main() -> anyhow::Result<()> {
     // some other way. True to begin with so the first frame goes up at once.
     let mut presented = true;
 
+    let mut quit_asked: Option<Instant> = None;
     'main: loop {
         // The one place this loop is allowed to be idle, and most of what "the
         // cursor feels slow" turned out to be. `wait_event_timeout` returns the
@@ -544,7 +550,13 @@ fn main() -> anyhow::Result<()> {
         app.sync_text_input(&editor);
 
         // The last window going away is a quit even if core has not said so.
-        if editor.should_quit || app.renderers.is_empty() {
+        // A notebook's `:wq` has asked Lisp for the file and must not quit
+        // before the answer is written — but a codec that never answers costs
+        // a few seconds, not the quit.
+        let codec_wait = editor.should_quit
+            && editor.codec_saves > 0
+            && quit_asked.get_or_insert_with(Instant::now).elapsed() < CODEC_SAVE_GRACE;
+        if (editor.should_quit && !codec_wait) || app.renderers.is_empty() {
             break 'main;
         }
 
@@ -974,6 +986,9 @@ impl App {
             }
             EditorCommand::SaveFile(path) => {
                 save_file(editor, path, Save::Guarded, &mut self.remote)
+            }
+            EditorCommand::SaveText { buffer, path, text, at } => {
+                save_text(editor, buffer, path, text, at, &mut self.remote)
             }
             EditorCommand::Git(verb) => {
                 self.magit.run(editor, &verb);

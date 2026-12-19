@@ -70,6 +70,21 @@ Everything that reads buffers therefore just works on sessions: they are in
 =(buffer-list)=, =switch-to-buffer= reaches them by name, and =C-M-j= walks through
 them like anything else. See [[file:reference.org][reference.org]] for the verbs.
 
+** A buffer that is a rendering of its file
+
+A Text buffer's text is normally its file, so saving writes the text and a
+revert reads it. A notebook breaks that: =foo.ipynb= is JSON on disk and cells
+in the buffer, and writing the buffer over the file would replace the notebook
+with a picture of it. Such a buffer carries a *codec*, the name of a Lisp
+function a mode claims with =set-codec= (=notebook-mode= claims
+=notebook-codec=). =:w= then runs every usual check — read-only, "no changes",
+changed on disk — and asks =(CODEC :save ID "PATH")= for the file's text instead
+of writing the buffer's; a revert reads the file as usual and asks =(CODEC :load
+ID "PATH")= to render it again. The codec stays when the mode is left, because
+the text is still a rendering. Autosave skips such a buffer, and auto-revert
+ignores a file whose stamp is the buffer's own last save. The verbs are in
+"Notebooks" in [[file:reference.org][reference.org]].
+
 * Window
 
 A viewport onto a buffer. A window has its *own* cursor and scroll position, so

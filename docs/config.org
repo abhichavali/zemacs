@@ -201,6 +201,12 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*claude-venv*=           | Python venv holding =claude-agent-sdk=, which =SPC a c= runs on; =M-x claude-setup= makes it. Same placement. |
 | =*claude-confirm-edits*=  | With =T= (default), =SPC a c= previews edits to your source buffer and init file and applies them on =yes=. =NIL= applies them without asking. Same placement. |
 | =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
+| =*jupyter-python*=        | The Python that runs =jupyter_bridge.py= for notebooks; any 3.8+, standard library only. Default ="python3"=. Set *below* =(load-runtime-modules)=, as are the rest of these. |
+| =*jupyter-program*=       | The =jupyter= that starts a local server. A =.venv/bin/jupyter= or =venv/bin/jupyter= in the notebook's directory or above wins over it. |
+| =*jupyter-remote-program*= | The =jupyter= run over =ssh HOST=, through the login shell; a full path when it is only on =PATH= in interactive shells. |
+| =*jupyter-servers-file*=  | Where =SPC m k= remembers the servers it connected to; =~/.zemacs.d/jupyter-servers.lisp=. |
+| =*notebook-image-width*=  | The widest a notebook plot is drawn, in ems; default =50=. |
+| =*notebook-code-band*= =*notebook-header-band*= | Faces whose colours are the bands behind a code cell and a cell's header; ="popup"=, ="current-line"=. |
 
 Language servers: =(lsp-register-server 'rust-mode "rust-analyzer")=, below
 =(load-runtime-modules)=.

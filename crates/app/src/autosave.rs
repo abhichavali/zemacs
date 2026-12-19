@@ -42,7 +42,10 @@ pub(crate) fn autosave_all(editor: &Editor) {
 fn autosave_one(buffer: &zemacs_core::Buffer) {
     // A dired listing or a magit status is a rendered view, not a document:
     // recovering one would restore a screenshot over a real file.
-    if !buffer.modified || buffer.kind.is_generated() {
+    // A codec buffer (a notebook) is the same case one step removed: its text
+    // is a rendering of the file, and "recovering" it would put cells where the
+    // file's JSON belongs.
+    if !buffer.modified || buffer.kind.is_generated() || buffer.codec.is_some() {
         return;
     }
     let Some(target) = autosave_path(buffer) else {

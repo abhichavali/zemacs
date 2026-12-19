@@ -219,8 +219,7 @@ impl Remote {
     /// difference from a local save: there is a window here in which the text
     /// has been *sent* and not *written*, and a buffer that looked saved during
     /// it would be lying about a file on another machine.
-    pub(crate) fn save(&mut self, editor: &mut Editor, path: tramp::RemotePath) {
-        let text = editor.buffer.text.to_string();
+    pub(crate) fn save(&mut self, editor: &mut Editor, path: tramp::RemotePath, text: String) {
         let job = Job::Save {
             buffer: editor.buffer.id,
             at: editor.buffer.change_count(),

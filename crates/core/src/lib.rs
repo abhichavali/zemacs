@@ -1025,6 +1025,23 @@ pub enum EditorCommand {
     /// off would then be the one edit a read-only buffer could never accept, and
     /// the mode could never be left.
     SetReadOnly(bool),
+    /// Name the Lisp function that converts the live buffer's file — see
+    /// [`Buffer::codec`]. `None` hands the file back to the plain text path.
+    SetCodec(Option<String>),
+    /// Replace buffer `buffer`'s text as though it had just been read from
+    /// its file: unmodified, with no undo history to walk back into.
+    ///
+    /// What a codec's `:load` answers with. Through
+    /// [`Editor::revert_buffer`], so markers and overlays outside the change
+    /// survive; the undo list goes because its snapshots describe the *file's*
+    /// text, and `u` would otherwise put raw JSON back into a notebook.
+    LoadText { buffer: BufferId, text: String },
+    /// Write `text` to `path` as buffer `buffer`'s save — a codec's `:save`
+    /// answer. The app's: it is the ordinary save with the text supplied,
+    /// skipping only the questions the save that asked for it already put.
+    /// `at` is the buffer's [`Buffer::change_count`] the text was made from:
+    /// anything typed since stays modified, since it is not in the file.
+    SaveText { buffer: BufferId, path: PathBuf, text: String, at: u64 },
     /// Show a pixel-space page on the live buffer instead of its text, or —
     /// with `None` — go back to drawing the text.
     ///
@@ -1470,6 +1487,7 @@ impl EditorCommand {
             self,
             EditorCommand::OpenFile(_)
                 | EditorCommand::SaveFile(_)
+                | EditorCommand::SaveText { .. }
                 | EditorCommand::RevertBuffer
                 // Whatever it wraps was guarded by a layer that only the app
                 // has — the filesystem, or git.
@@ -1951,6 +1969,22 @@ pub struct Buffer {
     /// `None`, which is why it is private — nothing outside this file should be
     /// reading a flag that is only half of a pair.
     read_only_before_scene: bool,
+    /// The Lisp function that reads and writes this buffer's file, when its
+    /// text is a *rendering* of the file rather than the file itself.
+    ///
+    /// A notebook is the first: `foo.ipynb` is JSON on disk and cells in the
+    /// buffer, and writing the buffer's text over the file would replace the
+    /// notebook with a picture of it. So `:w` asks Lisp, `(CODEC :save ID
+    /// "PATH")`, which answers with [`EditorCommand::SaveText`]; and a revert
+    /// takes the file's text as usual and then asks `(CODEC :load ID "PATH")`
+    /// to render it again. Everything else about saving — the read-only
+    /// refusal, "no changes", the changed-on-disk question, backups, the
+    /// atomic write, remote files — stays where it is and applies unchanged.
+    ///
+    /// A printed symbol, `ZEMACS::NOTEBOOK-CODEC`, since all core may hold of
+    /// Lisp is text. Set by [`EditorCommand::SetCodec`]; never cleared by
+    /// leaving a mode, because the buffer's text is still a rendering then.
+    pub codec: Option<String>,
 }
 
 impl Buffer {
@@ -1984,6 +2018,7 @@ impl Buffer {
             overlays: overlay::Overlays::default(),
             scene: None,
             read_only_before_scene: false,
+            codec: None,
         }
     }
 
@@ -2723,6 +2758,17 @@ pub struct Editor {
     /// revision and gets re-parsed for that alone; the buffer nobody is looking
     /// at has no such signal and used to sit uncoloured until it was visited.
     pub pending_highlight: Vec<BufferId>,
+    /// Lisp forms the app should evaluate, in order, on its next pass.
+    ///
+    /// What a codec buffer's save and revert are asked through (see
+    /// [`Buffer::codec`]): those run in the app's file code, which has an
+    /// `&mut Editor` and no handle on the image. Forms rather than names,
+    /// unlike [`Editor::pending_hooks`], because the call is meaningless
+    /// without the buffer and path it is about.
+    pub pending_lisp: Vec<String>,
+    /// Codec saves asked of Lisp and not yet answered — what lets `:wq` on a
+    /// notebook wait for its file to be written instead of quitting first.
+    pub codec_saves: usize,
     pub mode: Mode,
     pub settings: Settings,
     pub theme: Theme,
@@ -2952,6 +2998,8 @@ impl Editor {
             prompt_history: Vec::new(),
             pending_hooks: Vec::new(),
             pending_highlight: Vec::new(),
+            pending_lisp: Vec::new(),
+            codec_saves: 0,
             mode: Mode::Dashboard,
             settings: Settings::default(),
             theme: Theme::default(),
@@ -3934,6 +3982,18 @@ impl Editor {
             // syntax thread has already computed for a buffer that is about to
             // be typeset rather than edited.
             EditorCommand::SetReadOnly(on) => self.buffer.read_only = on,
+            EditorCommand::SetCodec(codec) => self.buffer.codec = codec,
+            EditorCommand::LoadText { buffer, text } => {
+                if self.revert_buffer(buffer, &text) {
+                    if let Some(b) = self.buffer_by_id_mut(buffer) {
+                        b.undo.clear();
+                        b.redo.clear();
+                        b.modified = false;
+                    }
+                } else {
+                    self.status = format!("no buffer {buffer} to load into");
+                }
+            }
             // The revision is left alone for the same reason `SetReadOnly`
             // leaves it alone, and it matters more here: a buffer showing a
             // scene is being typeset rather than edited, and bumping the
@@ -4090,7 +4150,9 @@ impl Editor {
             EditorCommand::TermKey(_) => {}
             EditorCommand::OpenFile(p) => self.status = format!("cannot open {}", p.display()),
             EditorCommand::OpenAt(hit) => self.status = format!("cannot open {hit}"),
-            EditorCommand::SaveFile(_) => self.status = "cannot save: no file backend".into(),
+            EditorCommand::SaveFile(_) | EditorCommand::SaveText { .. } => {
+                self.status = "cannot save: no file backend".into()
+            }
             EditorCommand::RevertBuffer => {
                 self.status = "cannot revert: no file backend".into()
             }

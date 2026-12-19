@@ -967,7 +967,35 @@ between. Emacs' parinfer is safe from the last one only because elisp freezes
 the editor while it runs, and that trade is the whole reason zemacs is not
 elisp.
 ** TODO jinx — spell checking
-** TODO jupyter
+** DONE jupyter
+=runtime/modes/notebook.lisp= over =runtime/jupyter_bridge.py=, and the Rust is
+one claim. A =.ipynb= opens in =notebook-mode= as text: each cell a =# %%
+[code] ID= header and its source, outputs under a =# %% [out] ID= header of
+their own, the headers drawn as =In [3]:= / =Out[3]:= / =Markdown= and plots drawn
+inline. It is the percent format jupytext reads, so the buffer is Python to
+tree-sitter and a new cell is a typed header.
+
+*Saving is byte-exact.* The bridge hands back everything about a cell but its
+source already serialised as nbformat writes it, and =:w= concatenates — so a
+save diffs as the cells you changed, and a =false= or ={}= in someone's metadata
+survives a decoder that would make both =NIL=. The editor's half is =Buffer::codec=
+and three verbs (=set-codec=, =load-text=, =save-text=): =:w= keeps every check it
+had and asks Lisp for the file's text instead of writing the buffer's.
+
+*Kernels are on a Jupyter server*, which is what made remote the same code as
+local. The first =C-c C-c= starts a private local server (the nearest
+=.venv/bin/jupyter= if there is one) and the notebook's own kernelspec; =SPC m k=
+takes a server URL, a JupyterLab link with its token, or =ssh HOST=, which finds
+or starts a server there and tunnels to it. The bridge is standard library only —
+HTTP and its own websocket — because ZeroMQ is a compiled dependency, and what it
+starts here dies with it, SIGKILL included.
+
+Not done: outputs are text in the buffer, so they can be typed over (the next run
+or reload puts them back; the file always gets what the kernel sent). HTML and
+widget outputs show their MIME types only. Both wait on the same upgrade,
+outputs as a scene below each cell. A kernel lives as long as the bridge, not
+the buffer. The ssh path (=SPC m k= with =ssh HOST=) has not been run against a
+real host: this machine has no sshd.
 ** TODO A git-based package manager
 ** TODO A server/daemon architecture (=emacsclient=)
 Config runs Emacs as a daemon, including two macOS workarounds: SIGUSR1

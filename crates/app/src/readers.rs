@@ -94,6 +94,11 @@ impl App {
         for hook in std::mem::take(&mut editor.pending_hooks) {
             self.call_lisp(&hook.to_uppercase(), "");
         }
+        // A codec buffer's save or revert, asking Lisp for the file's text or
+        // for a rendering of it — see `Buffer::codec`.
+        for form in std::mem::take(&mut editor.pending_lisp) {
+            self.lisp.eval(form);
+        }
         // ...and the one hook that carries arguments, queued after the
         // no-argument ones so that a config which uses both sees the order it
         // has always seen. It does not go through `pending_hooks` because that

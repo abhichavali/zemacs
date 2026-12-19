@@ -315,3 +315,46 @@ fn a_save_after_a_revert_does_not_ask() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "three two\n");
     let _ = std::fs::remove_file(&path);
 }
+
+/// A notebook's buffer holds cells and its file holds JSON, so `:w` must
+/// never write the buffer: it asks the buffer's codec for the file's text, and
+/// only the codec's answer — `SaveText` — reaches the disk, through the same
+/// write, backups and bookkeeping as any other save.
+#[test]
+fn a_codec_buffer_is_saved_with_the_text_its_codec_answers() {
+    let path = scratch("cells.ipynb", "{\"cells\": []}\n");
+    let mut ed = Editor::new();
+    open_file(&mut ed, &path, &resolve_init_path(), &mut Remote::default());
+    ed.apply(EditorCommand::SetCodec(Some("ZEMACS::NOTEBOOK-CODEC".into())));
+    ed.apply(EditorCommand::InsertText("# %% [code] a\n".into()));
+
+    save_file(&mut ed, None, Save::Guarded, &mut Remote::default());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"cells\": []}\n", "the rendering was written");
+    let asked = std::mem::take(&mut ed.pending_lisp);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].starts_with(&format!("(ZEMACS::NOTEBOOK-CODEC :save {} ", ed.buffer.id)), "{asked:?}");
+    assert!(ed.buffer.modified, "nothing is saved until the codec answers");
+
+    let id = ed.buffer.id;
+    let at = ed.buffer.change_count();
+    save_text(&mut ed, id, path.clone(), "{\"cells\": [1]}\n".into(), at, &mut Remote::default());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"cells\": [1]}\n");
+    assert!(!ed.buffer.modified);
+    assert!(ed.pending_lisp.is_empty(), "an answer is not asked about again");
+    assert_eq!(ed.buffer.visited, disk_stamp(&path), "its own save must not look like someone else's");
+
+    // An answer for a buffer that is no longer in front is refused, not
+    // written under the wrong name.
+    save_text(&mut ed, id + 99, path.clone(), "wrong".into(), at, &mut Remote::default());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"cells\": [1]}\n");
+
+    // Typed while the codec was writing: saved text, but a modified buffer.
+    ed.apply(EditorCommand::InsertText("x".into()));
+    save_file(&mut ed, None, Save::Guarded, &mut Remote::default());
+    assert_eq!(ed.codec_saves, 1, ":wq has a save to wait for");
+    ed.apply(EditorCommand::InsertText("y".into()));
+    save_text(&mut ed, id, path.clone(), "{}\n".into(), at, &mut Remote::default());
+    assert_eq!(ed.codec_saves, 0);
+    assert!(ed.buffer.modified, "an edit made during the save was marked saved");
+    let _ = std::fs::remove_file(&path);
+}

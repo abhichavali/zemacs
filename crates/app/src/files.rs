@@ -110,6 +110,44 @@ pub(crate) enum Save {
 }
 
 pub(crate) fn save_file(editor: &mut Editor, path: Option<PathBuf>, guard: Save, remote: &mut Remote) {
+    write_buffer(editor, path, guard, remote, None)
+}
+
+/// A codec's answer to the `:save` [`save_file`] asked it: the file's text, for
+/// the buffer that asked. Refused rather than written into another buffer's
+/// name if the live buffer changed in the turn between question and answer.
+pub(crate) fn save_text(
+    editor: &mut Editor,
+    buffer: zemacs_core::BufferId,
+    path: PathBuf,
+    text: String,
+    at: u64,
+    remote: &mut Remote,
+) {
+    editor.codec_saves = editor.codec_saves.saturating_sub(1);
+    // The codec's way of saying it could not make the file, having said why.
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    if editor.buffer.id != buffer {
+        editor.apply(EditorCommand::Message(format!(
+            "{}: not saved — another buffer came forward first; save again",
+            display_path(&path)
+        )));
+        return;
+    }
+    // Forced: the changed-on-disk question was put before the codec was asked.
+    write_buffer(editor, Some(path), Save::Forced, remote, Some(text));
+    // Typed between the question and this answer: in the buffer, not the file.
+    if editor.buffer.change_count() != at {
+        editor.buffer.modified = true;
+    }
+}
+
+/// [`save_file`], with `text` standing in for the buffer's own when a codec
+/// has already turned the buffer into its file. `None` on a codec buffer is the
+/// moment to ask for that text instead of writing.
+fn write_buffer(editor: &mut Editor, path: Option<PathBuf>, guard: Save, remote: &mut Remote, text: Option<String>) {
     // A dired buffer's `path` is the *directory* it lists, and a magit buffer's
     // text is a rendered status. Writing either would overwrite something real
     // with a screenshot of a view.
@@ -215,11 +253,23 @@ pub(crate) fn save_file(editor: &mut Editor, path: Option<PathBuf>, guard: Save,
     // answer and the affordable one; asking it properly is a round trip per
     // save. Below is the local half and nothing in it means anything off this
     // machine — see [`Remote`] for what a remote save does instead.
-    if let Some(there) = tramp::parse(&target.to_string_lossy()) {
-        remote.save(editor, there);
+    // Below every question, so a notebook gets all of them, and above the
+    // write, which is what a rendering must never reach.
+    if let (Some(codec), None) = (&editor.buffer.codec, &text) {
+        let form = format!(
+            "({codec} :save {} {})",
+            editor.buffer.id,
+            zemacs_core::query::lisp_string(&target.to_string_lossy())
+        );
+        editor.pending_lisp.push(form);
+        editor.codec_saves += 1;
         return;
     }
-    let text = editor.buffer.text.to_string();
+    let text = text.unwrap_or_else(|| editor.buffer.text.to_string());
+    if let Some(there) = tramp::parse(&target.to_string_lossy()) {
+        remote.save(editor, there, text);
+        return;
+    }
     // Before the old contents stop existing. Taken here rather than inside
     // `write_file` so the two promises stay separable: one is about the write
     // not tearing, the other about the previous version surviving, and a test

@@ -143,6 +143,11 @@ impl Revert {
         // asks about — this message and that question are the two halves of the
         // same event, and the stamp deliberately left stale here is what the
         // question is asked from.
+        // A codec buffer's text never equals its file, so the content test
+        // below cannot recognise its own save; the stamp the save recorded can.
+        if buffer.codec.is_some() && buffer.visited == disk_stamp(path) {
+            return;
+        }
         if buffer.modified {
             editor.apply(EditorCommand::Message(format!(
                 "{} changed on disk — not reverted, this buffer has unsaved changes",
@@ -237,6 +242,14 @@ pub(crate) fn revert_visited(editor: &mut Editor, guard: Save) {
 fn revert(editor: &mut Editor, id: zemacs_core::BufferId, path: &Path, text: &str) {
     if !editor.revert_buffer(id, text) {
         return;
+    }
+    // The buffer now holds the file's text; a codec turns it back into what
+    // the buffer shows.
+    if let Some(codec) = editor.buffer_by_id(id).and_then(|b| b.codec.clone()) {
+        editor.pending_lisp.push(format!(
+            "({codec} :load {id} {})",
+            zemacs_core::query::lisp_string(&path.to_string_lossy())
+        ));
     }
     // Permissions travel with the content — a `chmod +x` between saves shows up
     // in the modeline instead of going stale there.

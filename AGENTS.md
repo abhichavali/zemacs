@@ -38,7 +38,8 @@ below. It is kept true by the rule in
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
   `mathsync_transcribe.py`, `claude_sdk_agent.py` (the child behind `SPC a c`,
   on the Claude Agent SDK in `~/.zemacs.d/claude-venv`, which `M-x
-  claude-setup` makes).
+  claude-setup` makes), `jupyter_bridge.py` (the child behind `notebook-mode`:
+  `.ipynb` in and out, and kernels on a Jupyter server; standard library only).
 - `docs/` — see the [Documentation map](#documentation-map).
 - `scripts/` — `install.sh`, `bundle.sh` (the `.app`), `zemacs_ctl.py` and its
   CLI `zemacs-ctl` (control-mode client; `--attach` for a running editor),
@@ -141,7 +142,7 @@ and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_SSH` (ssh
-client), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ANTHROPIC_BASE_URL` (the
+client, for tramp and notebooks' `ssh HOST`), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ANTHROPIC_BASE_URL` (the
 `SPC a c` agent; the last is the SDK's own and points it at a fake endpoint for
 testing), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /

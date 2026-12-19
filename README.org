@@ -128,6 +128,8 @@ all work as you'd expect.
 | Normal | =SPC f f=          | find file                               |
 | Normal | =SPC f R=          | rename or move this file (a directory, or a trailing =/=, moves it there) |
 | Normal | =SPC a c=          | ask Claude to edit the source buffer or change editor settings |
+| Normal | =C-c C-c= / =S-<ret>= in a notebook | run the cell / run it and go to the next |
+| Normal | =SPC m k= in a notebook | connect it to a kernel: local, a server URL, or =ssh HOST= |
 | any    | =M-+= / =M--=      | magnify / shrink (=M-0= resets)         |
 | any    | =C-<ret>=          | split side by side                      |
 | any    | =C-M-<ret>=        | split stacked                           |

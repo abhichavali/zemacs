@@ -21,6 +21,28 @@ Forty-odd more themes, and every theme now has a tagline and an ASCII animation.
 - =crates/lisp/tests/theme_character.rs= loads every theme in a real image and
   checks both.
 
+* DONE Git in the gutter
+Bars beside added and changed lines and a notch where lines are gone, =]c= / =[c=,
+stage / revert / preview the hunk (=SPC g a= / =r= / =p=), and inline blame (=SPC g b=).
+=crates/git/src/gutter.rs= asks git, =crates/app/src/git_gutter.rs= decides when and
+on which thread, =crates/core/src/git_marks.rs= keeps the marks on their lines,
+=crates/render/src/git_marks.rs= draws them, =runtime/modes/git-gutter.lisp= is the
+commands.
+
+- The *buffer* against the *index*, through =git diff --no-index= with the buffer on
+  stdin. git's own diff, so =diff.algorithm= is honoured; conversions are switched
+  off for it, because git converts the file side and not stdin.
+- The marks are not overlays: a config's =(remove-overlays 0 (point-max))= would
+  take them.
+- A staged hunk's patch is written here with three lines of context from the
+  index, so =git apply= refuses one whose index has moved.
+- Measured on 5,000 lines: about a quarter of a second from the key to the mark,
+  120 ms of it the pause that is waited for. One git for a burst of 60 keys, none
+  in 12 idle seconds.
+
+Open: files on =/ssh:= have no marks; =]c= takes no count (a Lisp-bound key is not
+given one); a file behind git-lfs is marked but not staged by the hunk.
+
 * DONE A flatter look, seven more themes, and Claude inside the editor
 The complaint was that the editor did not look good and could not say why. Three
 things were doing it, and none was a colour: rows at the font's own line

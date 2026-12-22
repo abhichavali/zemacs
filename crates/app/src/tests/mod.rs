@@ -8,6 +8,7 @@ mod autosave;
 mod boot;
 mod events;
 mod files;
+mod git_gutter;
 mod keys;
 mod phases;
 mod prompt;

@@ -2,7 +2,7 @@
 //!
 //! Three parts, deliberately kept apart:
 //!
-//! * **Talking to git** (this module, [`hunk`] and [`rebase`]): everything
+//! * **Talking to git** (this module, [`hunk`], [`gutter`] and [`rebase`]): everything
 //!   shells out to the `git` binary through [`std::process::Command`]. No
 //!   libgit2 — the porcelain formats below are documented as stable, `git` is
 //!   already installed on any machine that has a repository worth looking at,
@@ -53,10 +53,12 @@ use std::process::{Command, Output, Stdio};
 
 use anyhow::{bail, Context, Result};
 
+mod gutter;
 mod hunk;
 mod rebase;
 pub mod render;
 
+pub use gutter::{blame_line, changes, indexed, locate, stage_change, Change, Tracked};
 pub use hunk::{
     discard_hunk, discard_lines, file_diff, stage_hunk, stage_lines, unstage_hunk, unstage_lines,
     FileDiff, Hunk,
@@ -977,6 +979,25 @@ where
         .into_iter()
         .map(|a| a.as_ref().to_os_string())
         .collect();
+    let out = run_any(repo, &args, env, stdin)?;
+    if !out.status.success() {
+        let mut msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if msg.is_empty() {
+            msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        }
+        bail!("git {} failed: {msg}", pretty(&args));
+    }
+    Ok(out)
+}
+
+/// [`run_with`] without its opinion of the exit status, for the one command
+/// whose status is an answer: `git diff --no-index` exits 1 to say "they differ".
+pub(crate) fn run_any(
+    repo: &Path,
+    args: &[OsString],
+    env: &[(&str, &OsStr)],
+    stdin: Option<&str>,
+) -> Result<Output> {
     // An editor must never be blocked by a child process waiting on a
     // terminal it does not have: no credential prompt on push, no editor
     // spawned for a merge commit message. `GIT_OPTIONAL_LOCKS` lets a status
@@ -1014,7 +1035,7 @@ where
         }
         None => {
             let mut c = Command::new("git");
-            c.current_dir(repo).args(&args);
+            c.current_dir(repo).args(args);
             for (key, value) in base.iter().chain(env) {
                 c.env(key, value);
             }
@@ -1022,7 +1043,7 @@ where
         }
     };
 
-    let out = match stdin {
+    match stdin {
         None => command.output(),
         Some(input) => {
             // `output()` cannot both write and read, so the pipe is wired by
@@ -1034,26 +1055,17 @@ where
                 .stderr(Stdio::piped());
             let mut child = command
                 .spawn()
-                .with_context(|| format!("running `git {}`", pretty(&args)))?;
+                .with_context(|| format!("running `git {}`", pretty(args)))?;
             {
                 use std::io::Write;
                 let mut pipe = child.stdin.take().context("git took no stdin")?;
                 pipe.write_all(input.as_bytes())
-                    .with_context(|| format!("feeding `git {}`", pretty(&args)))?;
+                    .with_context(|| format!("feeding `git {}`", pretty(args)))?;
             }
             child.wait_with_output()
         }
     }
-    .with_context(|| format!("running `git {}`", pretty(&args)))?;
-
-    if !out.status.success() {
-        let mut msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if msg.is_empty() {
-            msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        }
-        bail!("git {} failed: {msg}", pretty(&args));
-    }
-    Ok(out)
+    .with_context(|| format!("running `git {}`", pretty(args)))
 }
 
 fn run<I, S>(repo: &Path, args: I) -> Result<Output>

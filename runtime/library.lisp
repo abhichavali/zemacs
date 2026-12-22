@@ -2044,6 +2044,10 @@ buffer."
 ;;;                   revision, a stash message — as `git-...' commands that
 ;;;                   prompt and then call the Rust verb, plus the keymap. The
 ;;;                   status buffer and every destructive guard stay in Rust.
+;;;   git-gutter.lisp what to do with the bars beside changed lines: `]c'/`[c'
+;;;                   between them, and stage, revert or preview the one under
+;;;                   the cursor (`SPC g a', `r', `p'), and `SPC g b' for blame
+;;;                   after the line. Finding and drawing them is Rust.
 ;;;   pdf.lisp        PDFs as pages: mutool draws one fitted to the window and
 ;;;                   a scene shows it. `j'/`k' scroll and turn the page, `/'
 ;;;                   searches, `m' inverts. After `gui.lisp', which it is
@@ -2143,7 +2147,7 @@ buffer."
     ;; matters is that both are loaded before a key is pressed.
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
-    "modes/magit.lisp" "modes/pdf.lisp"
+    "modes/magit.lisp" "modes/git-gutter.lisp" "modes/pdf.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-fold.lisp"
     ;; ...and `org-table.lisp' after both of them, because its three keys are

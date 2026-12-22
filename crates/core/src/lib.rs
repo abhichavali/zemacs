@@ -15,6 +15,7 @@ pub mod display;
 pub mod evil;
 pub mod frame;
 pub mod fuzzy;
+pub mod git_marks;
 pub mod marker;
 pub mod minibuffer;
 pub mod modeline;
@@ -28,10 +29,11 @@ pub mod settings;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ropey::Rope;
+pub use ropey::Rope;
 
 pub use dashboard::Dashboard;
 pub use frame::{BufferId, Frame, Rect, Window, WindowId};
+pub use git_marks::{hunk_at, GitHunk, GitMarks, HunkKind};
 pub use marker::{Insertion, MarkerId};
 pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt, PromptKind};
 pub use overlay::{fold_hiding, fold_starts_in, Image, ImageId, Overlay, OverlayEdit, OverlayId};
@@ -594,12 +596,17 @@ pub enum HlKind {
     /// worked because a function name is an accent colour in most themes and
     /// was luck in the rest. This is the theme saying which colour it meant.
     Accent,
+    /// The bar beside a line git's index does not have, the one beside a line it
+    /// has differently, and the notch where lines are gone.
+    GitAdded,
+    GitChanged,
+    GitRemoved,
 }
 
 impl HlKind {
     /// Every face, in `face-list` order — which is [`HlKind::face_id`] order,
     /// which is the order a scene numbers them in.
-    pub const ALL: [HlKind; 34] = [
+    pub const ALL: [HlKind; 37] = [
         HlKind::Keyword,
         HlKind::Function,
         HlKind::Type,
@@ -634,6 +641,9 @@ impl HlKind {
         HlKind::Popup,
         HlKind::PopupBorder,
         HlKind::Accent,
+        HlKind::GitAdded,
+        HlKind::GitChanged,
+        HlKind::GitRemoved,
     ];
 
     /// The faces a theme is *required* to name — the first 22, the ones about
@@ -685,6 +695,9 @@ impl HlKind {
             HlKind::Popup => "popup",
             HlKind::PopupBorder => "popup-border",
             HlKind::Accent => "accent",
+            HlKind::GitAdded => "git-added",
+            HlKind::GitChanged => "git-changed",
+            HlKind::GitRemoved => "git-removed",
         }
     }
 
@@ -1669,6 +1682,10 @@ pub struct Settings {
     /// for at once. The renderer's alone: [`Editor::scroll`] and everything
     /// read off it always jump.
     pub scroll_animation: u32,
+    /// Mark the lines git's index does not have, beside the text.
+    pub git_gutter: bool,
+    /// Say who last changed the cursor's line, after its end.
+    pub inline_blame: bool,
 }
 
 impl Default for Settings {
@@ -1698,6 +1715,8 @@ impl Default for Settings {
             // Short enough that a held key's lag stays under a row, long enough
             // for half a page to be seen going past.
             scroll_animation: 100,
+            git_gutter: true,
+            inline_blame: false,
         }
     }
 }
@@ -2029,6 +2048,9 @@ pub struct Buffer {
     /// as the undo history is — an overlay is about a document, not about the
     /// editor that happens to be showing it.
     overlays: overlay::Overlays,
+    /// What git says about these lines, moved by the same `splice` for the same
+    /// reason. Filled in by the app; see [`git_marks`].
+    pub git: GitMarks,
     /// A pixel-space page drawn *instead of* this buffer's text, or `None` for
     /// every buffer that is a grid of cells — which is nearly all of them.
     ///
@@ -2101,6 +2123,7 @@ impl Buffer {
             redo: Vec::new(),
             markers: marker::Markers::default(),
             overlays: overlay::Overlays::default(),
+            git: GitMarks::default(),
             scene: None,
             read_only_before_scene: false,
             codec: None,
@@ -2566,6 +2589,7 @@ impl Buffer {
         let inserted = text.chars().count();
         self.markers.adjust(start, removed, inserted);
         self.overlays.adjust(start, removed, inserted);
+        self.git.adjust(start, removed, inserted);
         // Recorded here for exactly the reason the markers are adjusted here:
         // this is the only place the rope moves under an edit, so it is the
         // only place a record can be produced that cannot be forgotten. A
@@ -2621,6 +2645,7 @@ impl Buffer {
         self.redo.clear();
         self.markers.clear();
         self.overlays.clear();
+        self.git.clear();
         self.highlights.clear();
     }
 

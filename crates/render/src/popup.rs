@@ -802,9 +802,10 @@ impl Renderer {
     /// a frame is drawn only when something changed, so a cache would be a
     /// second copy of the text to keep in step for no measurable saving.
     ///
-    /// ponytail: [`wrap_text`] collapses runs of spaces, so a code block in an
-    /// answer loses its indentation. Upgrade path: wrap a line that starts with
-    /// whitespace by cutting at `cols` instead of at words.
+    /// ponytail: [`wrap_text`] keeps a line's indentation and collapses the
+    /// runs of spaces after it, so aligned columns in a code block close up.
+    /// Upgrade path: wrap a line that starts with whitespace by cutting at
+    /// `cols` instead of at words.
     pub(crate) fn draw_notice(&mut self, editor: &Editor, w: i32, h: i32, status_h: i32) {
         let Some(n) = editor.notice.as_ref() else {
             return;
@@ -1204,10 +1205,21 @@ const NOTICE_MARGIN: i32 = 10;
 /// of what a compiler puts in a diagnostic (a path, a mangled type), and a box
 /// wider than the window has stopped floating over the code and started
 /// replacing it — [`POINT_POPUP_COLS`]' argument, one surface along.
+///
+/// A line's own indentation is kept, on every row it wraps to: the notice shows
+/// code as well as prose, and code with its left edge flattened is a different
+/// shape. Up to half the box, past which there is nowhere to put the words.
 pub(crate) fn wrap_text(text: &str, cols: usize) -> Vec<String> {
-    let cols = cols.max(1);
+    let full = cols.max(1);
     let mut out = Vec::new();
     for para in text.split('\n') {
+        let indent: usize = para
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum();
+        let indent = if para.trim().is_empty() { 0 } else { indent.min(full / 2) };
+        let (cols, first) = (full - indent, out.len());
         let mut row = String::new();
         for word in para.split_whitespace() {
             let word = truncate(word, cols);
@@ -1222,6 +1234,7 @@ pub(crate) fn wrap_text(text: &str, cols: usize) -> Vec<String> {
         // Pushed even when empty, so a blank line between paragraphs survives as
         // one — the only vertical punctuation a box with no headings has.
         out.push(row);
+        out[first..].iter_mut().for_each(|row| row.insert_str(0, &" ".repeat(indent)));
     }
     out
 }

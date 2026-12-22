@@ -60,6 +60,9 @@ fn wrapped_prose_never_exceeds_the_box() {
     // Nothing is dropped, and a blank line survives as one — the only
     // vertical punctuation the box has.
     assert_eq!(wrap_text("a b c", 3), ["a b", "c"]);
+    // Code keeps its left edge, on the rows it wraps to as well.
+    assert_eq!(wrap_text("if x:\n    a b\n\tc", 7), ["if x:", "   a b", "   c"]);
+    assert_eq!(wrap_text("  one two", 6), ["  one", "  two"]);
     assert_eq!(wrap_text("one\n\ntwo", 40), ["one", "", "two"]);
 }
 

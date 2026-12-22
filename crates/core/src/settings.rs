@@ -191,6 +191,22 @@ pub const SETTINGS: &[Setting] = &[
             set: |s, v| s.modeline_pad = v as i32,
         },
     },
+    Setting {
+        name: "git-gutter",
+        doc: "Mark added, changed and deleted lines beside the text, against git's index and unsaved edits included.",
+        kind: Kind::Boolean {
+            get: |s| s.git_gutter,
+            set: |s, v| s.git_gutter = v,
+        },
+    },
+    Setting {
+        name: "inline-blame",
+        doc: "Say after the cursor's line who last changed it, when, and in which commit.",
+        kind: Kind::Boolean {
+            get: |s| s.inline_blame,
+            set: |s, v| s.inline_blame = v,
+        },
+    },
 ];
 
 impl Setting {

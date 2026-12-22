@@ -1,0 +1,91 @@
+//! What git says about a pane's lines, drawn: the bar beside a changed one, the
+//! notch where lines are gone, and who wrote the line the cursor is on.
+//!
+//! None of it is part of the layout. The bar goes in the [`PAD`] of air left of
+//! the text rectangle, which every pane has whether or not it has line numbers,
+//! so no column moves and a click still lands where it did. The blame is drawn
+//! past the end of a row that has already been laid out, in whatever is left of
+//! the pane.
+
+use super::*;
+use zemacs_core::{GitHunk, HunkKind};
+
+/// Cells between the end of the line and the blame after it.
+const BLAME_GAP: usize = 3;
+
+/// Fewer cells than this and the blame is not drawn: `Ab…` names nobody.
+const BLAME_LEAST: usize = 8;
+
+/// What to draw beside the line `[start, end]`, its newline at `end`: the bar's
+/// kind, and whether lines are gone from above it (only ever the first line)
+/// or from below.
+///
+/// By offset rather than through [`GitHunk::lines`], which looks lines up in
+/// the rope: this is asked once per line drawn, whatever the file holds.
+pub(crate) fn marks_on(hunks: &[GitHunk], start: usize, end: usize) -> (Option<HunkKind>, bool, bool) {
+    let next = end + 1;
+    let (mut bar, mut above, mut below) = (None, false, false);
+    let from = hunks.partition_point(|h| h.end < start);
+    for h in hunks[from..].iter().take_while(|h| h.start <= next) {
+        match h.kind {
+            HunkKind::Deleted if h.start == 0 => above |= start == 0,
+            HunkKind::Deleted => below |= h.start > start,
+            kind if h.start < next && h.end > start => bar = Some(kind),
+            _ => {}
+        }
+    }
+    (bar, above, below)
+}
+
+impl Renderer {
+    /// The marks beside one buffer line. `x` is the left edge of the pane's text
+    /// rectangle; `y`, `bottom` and `floor` are where the line starts, where it
+    /// ends, and where the pane's last row does, which can be sooner.
+    pub(crate) fn draw_git_marks(&mut self, editor: &Editor, buf: &Buffer, span: (usize, usize), x: i32, (y, bottom, floor): (i32, i32, i32)) {
+        let (bar, above, below) = marks_on(&buf.git.hunks, span.0, span.1);
+        // The two hues are fixed where a theme has none of its own: no syntax
+        // face is green in every theme, and in several `string` is the blue the
+        // other one would be. Mid-tones, so both read on a light ground and on a
+        // dark one. `error` is red everywhere.
+        let theme = &editor.theme;
+        let color = |kind| match kind {
+            HunkKind::Added => theme.color(HlKind::GitAdded, [0.18, 0.63, 0.26]),
+            HunkKind::Changed => theme.color(HlKind::GitChanged, [0.0, 0.47, 0.83]),
+            HunkKind::Deleted => {
+                theme.color(HlKind::GitRemoved, theme.color(HlKind::Error, [0.97, 0.32, 0.29]))
+            }
+        };
+        let left = x - PAD + 1;
+        if let Some(kind) = bar {
+            let w = (self.cell_w / 3).clamp(2, PAD / 2);
+            self.fill(left, y, w, bottom.min(floor) - y, rgb(color(kind)));
+        }
+        // A wedge pointing at the gap, wholly inside this line: the next one's
+        // stripe would be painted over the half that spilled.
+        let gone = rgb(color(HunkKind::Deleted));
+        let size = PAD - 2;
+        for i in 0..size {
+            if above {
+                self.fill(left + i, y, 1, size - i, gone);
+            }
+            if below && bottom <= floor {
+                self.fill(left + i, bottom - (size - i), 1, size - i, gone);
+            }
+        }
+    }
+
+    /// The blame, `x` being where the row's text ended and `right` the pane's
+    /// edge. Cut to fit, and in the pane's own size whatever the line's is: it
+    /// is a note about the line and not part of it.
+    pub(crate) fn draw_blame(&mut self, editor: &Editor, text: &str, x: i32, y: i32, right: i32, zoom: u16) {
+        let cell = scaled(self.cell_w, zoom).max(1);
+        let x = x + BLAME_GAP as i32 * cell;
+        let room = ((right - PAD - x) / cell).max(0) as usize;
+        if room < BLAME_LEAST {
+            return;
+        }
+        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
+        let c = rgb(editor.theme.color(HlKind::Comment, mix(bg, fg, 0.45)));
+        self.draw_run(&truncate(text, room), x, y, c, Cut::plain(scale_step(zoom)));
+    }
+}

@@ -285,6 +285,9 @@ impl App {
         if let Some(due) = self.picture.due {
             next = next.min(due.saturating_duration_since(Instant::now()));
         }
+        if let Some(due) = self.gutter.park() {
+            next = next.min(due);
+        }
         (next.as_millis() as u32).clamp(1, MAX_PARK.as_millis() as u32)
     }
 
@@ -392,9 +395,13 @@ impl App {
         // ...or at once, when the watcher says a file changed: an agent's edit
         // should be on screen within a frame, not within a tick.
         if self.revert_watch.watch.take_fired() || self.last_revert.elapsed() >= self.revert_every() {
+            self.revert_watch.also = self.gutter.indexes();
             self.revert_watch.poll(editor);
+            self.gutter.check_indexes();
             self.last_revert = Instant::now();
         }
+        // After the sweep, so a file it just reread is asked about as it now is.
+        self.gutter.poll(editor);
 
         // After the whole batch, so a yank and the delete before it push once
         // rather than twice — the register only has to be right by the time

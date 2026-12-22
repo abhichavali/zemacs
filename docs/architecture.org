@@ -34,7 +34,7 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 | =zemacs-gui=     | =crates/gui/src/lib.rs=      | Scene tree and pixel layout (=layout.rs=); no dependencies at all      | —                                                   |
 | =zemacs-term=    | =crates/term/src/lib.rs=     | A PTY-backed terminal grid (=alacritty_terminal=)                      | —                                                   |
 | =zemacs-rpc=     | =crates/rpc/src/lib.rs=      | JSON-RPC over a child's stdio: spawn, framing, reader/writer threads  | —                                                   |
-| =zemacs-git=     | =crates/git/src/lib.rs=      | git via the =git= binary: status, hunks, rebase; magit's data         | =zemacs-tramp=                                      |
+| =zemacs-git=     | =crates/git/src/lib.rs=      | git via the =git= binary: status, hunks, rebase; magit's data; unsaved text against the index | =zemacs-tramp=                                      |
 | =zemacs-dired=   | =crates/dired/src/lib.rs=    | Directory listing and file operations                                  | —                                                   |
 | =zemacs-project= | =crates/project/src/lib.rs=  | Project roots, file lists, recent projects, ripgrep search            | =zemacs-tramp=                                      |
 | =zemacs-tramp=   | =crates/tramp/src/lib.rs=    | =/ssh:host:/path= names (=path.rs=) and remote IO on a worker thread   | —                                                   |
@@ -65,6 +65,8 @@ Three consequences of that graph decide where code can go:
 | terminal event loop                   | =zemacs_term= (=alacritty_terminal::EventLoop=) per terminal | Reads the PTY and updates that terminal's grid.                                          |
 | =zemacs-grep=                         | =crates/app/src/main.rs= (=Grep=)              | Runs the project-search =rg= for the newest pattern typed.                                        |
 | =zemacs-watch=                        | =crates/app/src/watch.rs= (macOS)              | kqueue watcher that makes auto-revert immediate.                                                  |
+| =zemacs-git-gutter=                   | =crates/app/src/git_gutter.rs=                 | Compares the buffers on screen with git's index, and stages one hunk.                             |
+| =zemacs-git-blame=                    | =crates/app/src/git_gutter.rs= (one at a time, =inline-blame=) | Blames the cursor's line, then ends.                                              |
 | auto-save writer                      | =autosave_queue= in =autosave.rs=              | Writes auto-save files off the frame.                                                             |
 | =zemacs-control=                      | =crates/app/src/control.rs= (=--control= only) | Reads protocol requests from stdin and wakes the loop.                                            |
 | =zemacs-server=, =zemacs-peer-N-in= / =-out= | =crates/app/src/control.rs= (after =(server-start)=) | Accepts control clients on the server socket; per client, queues its requests and wakes the loop, and writes its replies. |

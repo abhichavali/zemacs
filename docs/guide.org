@@ -271,6 +271,22 @@ An interactive rebase opens its todo list: =p r e s f d= set the step,
 =M-k= =M-j= move it, =x= =b= add an exec or a break, =C-c C-c= runs it, =C-c C-k=
 cancels.
 
+* Changed lines in a file
+
+In a file git knows, a bar at the left edge marks each line you have added
+(green) or changed (blue) since you last staged or committed, and a red notch
+marks where lines are gone. Unsaved edits count.
+
+| Keys       | Does                                                          |
+|------------+---------------------------------------------------------------|
+| =] c=, =[ c=   | Next, previous change                                         |
+| =SPC g p=    | Preview: what was there before (=Esc= puts it away)             |
+| =SPC g a=    | Stage this change and no other, saved or not                  |
+| =SPC g r=    | Revert it to what was there; =u= brings it back                 |
+| =SPC g b=    | Say who last changed the cursor's line, and when; again to stop |
+
+=(set-git-gutter nil)= turns the marks off, =(set-inline-blame t)= keeps the blame on.
+
 * Dired
 
 A listing of a directory, opened by =SPC f d= or by opening a directory.
@@ -422,7 +438,7 @@ you where you were. Terminals, coding agents and notebook kernels do not come
 across; a notebook with unsaved cells has to be saved first.
 
 #+begin_src lisp
-(define-leader "SPC g b" "magit-log")                 ; a leader key
+(define-leader "SPC g l" "magit-log")                 ; a leader key
 (define-key-everywhere "C-c d" "dired")               ; a chord in every state
 (define-mode-key 'org-mode "SPC m b" "org-bold")      ; a key in one mode
 (set-mode-local 'org-mode 'text-width 80)             ; a setting in one mode

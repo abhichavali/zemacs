@@ -204,6 +204,25 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
                 .map(|(id, s, e)| format!("({id} {s} {e})")))
         }
 
+        // What git's index has differently, top to bottom: `(LINE COUNT KIND
+        // START END OLD)` with LINE 1-based and KIND `:added`, `:changed` or
+        // `:deleted`. COUNT is lines of *this* text, so 0 for a deletion, whose
+        // LINE is the one above the gap. `[START, END)` is what OLD would
+        // replace to undo it. The marks move with the text, so these are true of
+        // it even while the next answer is still being worked out.
+        "git-hunks" => list(buf.git.hunks.iter().map(|h| {
+            let (first, last) = h.lines(&buf.text);
+            let (kind, count) = match h.kind {
+                crate::HunkKind::Added => (":added", last - first + 1),
+                crate::HunkKind::Changed => (":changed", last - first + 1),
+                crate::HunkKind::Deleted => (":deleted", 0),
+            };
+            format!("({} {count} {kind} {} {} {})", first + 1, h.start, h.end, string(&h.old))
+        })),
+        // The index into that list of the one `a` (a line, 0 for point's) is in.
+        "git-hunk-at" => crate::hunk_at(&buf.git.hunks, &buf.text, at(a))
+            .map_or("nil".into(), |i| i.to_string()),
+
         // corfu: where the live completion popup is anchored, or NIL when there
         // is none — which includes one core is hiding because point has walked
         // out of the word it describes. That second case is the reason this

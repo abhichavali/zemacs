@@ -60,6 +60,7 @@
 //! - `document.rs` — one pane's text (`draw_document`) and a terminal's grid.
 //! - `ligature.rs` — programming ligatures: which operators of a row are drawn
 //!   as one string, and the textures of the ones the font joins.
+//! - `git_marks.rs` — the bars beside changed lines and the inline blame.
 //! - `lines.rs` — the arithmetic of a line with no window: the text
 //!   rectangle, wrapping and truncation, folds, the gutter, overlays and type
 //!   scale, and the rows an image claims.
@@ -116,6 +117,7 @@ mod document;
 mod draw;
 mod font;
 mod frame;
+mod git_marks;
 mod hit;
 mod ligature;
 mod lines;

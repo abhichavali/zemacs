@@ -209,6 +209,9 @@ impl HlKind {
             HlKind::Popup => 31,
             HlKind::PopupBorder => 32,
             HlKind::Accent => 33,
+            HlKind::GitAdded => 34,
+            HlKind::GitChanged => 35,
+            HlKind::GitRemoved => 36,
         }
     }
 

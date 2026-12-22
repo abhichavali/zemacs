@@ -71,6 +71,8 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating panels after telescope.nvim, with a preview beside file, buffer, line and grep pickers), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
 | Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
+| Git marks            | =(set-git-gutter t)=                   | =(git-gutter-p)=            | Bars beside lines git's index does not have, unsaved edits included; default =t=. |
+| Inline blame         | =(set-inline-blame t)=                 | =(inline-blame-p)=          | Who last changed the cursor's line, after its end; default =nil=. =SPC g b= toggles it. |
 | Bold code            | =(setf *bold-constructs* nil)=         | =*bold-constructs*=         | Face names made bold on top of any theme; set it *before* =load-theme=. =NIL= is the theme as published. |
 | Background, text     | =(set-background r g b)= =(set-foreground r g b)= | =(background)= =(foreground)= | Floats 0–1. A theme sets both. |
 
@@ -94,6 +96,7 @@ Editor faces, optional, derived from the ground and text colour when unset:
 
 : region cursor current-line line-number line-number-current divider
 : error warning match popup popup-border accent
+: git-added git-changed git-removed
 
 =modeline= and =modeline-inactive= are the bar's fill in the focused and unfocused
 window; =accent= is the colour of the editor's own chrome. Face tweaks go *after*

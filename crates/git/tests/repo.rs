@@ -2115,3 +2115,194 @@ fn a_clean_merge_just_commits() {
     assert!(repo.path().join("b.txt").exists());
     assert_eq!(zemacs_git::status(repo.path()).unwrap().in_progress, None);
 }
+
+// ------------------------------------------------- the text in the editor
+//
+// `gutter.rs` compares text nobody has saved with the index, so none of these
+// write the edited text to disk: a test that did would pass with the working
+// tree read instead.
+
+/// What the index says about `rel`, and the changes `text` makes to it.
+fn unsaved(repo: &Path, rel: &str, text: &str) -> (zemacs_git::Tracked, String, Vec<zemacs_git::Change>) {
+    let at = zemacs_git::locate(&repo.join(rel)).expect("a file in a repository");
+    let base = zemacs_git::indexed(&at).expect("a file in the index");
+    let changes = zemacs_git::changes(&base, text).unwrap();
+    (at, base, changes)
+}
+
+fn in_index(repo: &Path, rel: &str) -> String {
+    git(repo, &["show", &format!(":0:{rel}")])
+}
+
+#[test]
+fn unsaved_text_is_compared_with_the_index_in_runs_of_lines() {
+    if no_git() {
+        return;
+    }
+    let repo = init("gutter-changes");
+    write(repo.path(), "a.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+    commit_all(repo.path(), "init");
+
+    let (_, _, changes) = unsaved(repo.path(), "a.txt", "zero\none\nTWO\nthree\nfive\nsix\n");
+    let seen: Vec<_> = changes
+        .iter()
+        .map(|c| (c.line, c.count, c.old_line, c.old.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (0, 1, 0, ""),
+            (2, 1, 1, "two\n"),
+            // Deleted: nothing of the new text, and the line it stood before.
+            (4, 0, 3, "four\n"),
+        ]
+    );
+    // Unchanged text asks git nothing, and everything gone is one deletion.
+    assert!(unsaved(repo.path(), "a.txt", "one\ntwo\nthree\nfour\nfive\nsix\n").2.is_empty());
+    let (_, _, gone) = unsaved(repo.path(), "a.txt", "");
+    assert_eq!((gone.len(), gone[0].line, gone[0].count), (1, 0, 0));
+}
+
+/// The property everything rests on, on every awkward file at once: staging
+/// each change from the bottom up turns the index into the edited text, one
+/// change at a time, and the file on disk never moves.
+#[test]
+fn staging_the_changes_one_by_one_makes_the_index_the_text() {
+    if no_git() {
+        return;
+    }
+    let long: String = (1..=40).map(|i| format!("line {i}\n")).collect();
+    let cases = [
+        ("no newline at the end", "a\nb\nc", "a\nB\nc\nd"),
+        ("a newline gained", "a\nb", "a\nb\n"),
+        ("a newline lost", "a\nb\n", "a\nb"),
+        ("crlf", "a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\nd\r\n"),
+        ("one line apart", "a\nb\nc\nd\ne\n", "A\nb\nC\nd\nE\n"),
+        ("from empty", "", "x\ny\n"),
+        ("to empty", "x\ny\n", ""),
+        ("ends", &long, &format!("top\n{}bottom\n", long.replace("line 20\n", ""))),
+        ("lines that look like a patch", "@@ -1 +1 @@\n-- a\n++ b\n", "@@ -1 +1 @@\n--- a\n++ b\n\\ c\n"),
+        ("form feeds", "a\u{c}b\nc\n", "a\u{c}b\nC\u{2028}\n"),
+    ];
+    for (what, before, after) in cases {
+        for rel in ["plain.txt", "sub dir/a \"q\" caf\u{e9}\\.txt", "1:x"] {
+            let repo = init("gutter-stage");
+            write(repo.path(), rel, before);
+            write(repo.path(), "other.txt", "untouched\n");
+            commit_all(repo.path(), "init");
+            loop {
+                let (at, base, changes) = unsaved(repo.path(), rel, after);
+                let Some(last) = changes.last() else { break };
+                zemacs_git::stage_change(&at, &base, after, last)
+                    .unwrap_or_else(|e| panic!("{what}, {rel}: {e:#}"));
+                let left = unsaved(repo.path(), rel, after).2.len();
+                assert_eq!(left, changes.len() - 1, "{what}, {rel}: exactly one was staged");
+            }
+            assert_eq!(in_index(repo.path(), rel), after, "{what}, {rel}");
+            assert_eq!(fs::read_to_string(repo.path().join(rel)).unwrap(), before, "{what}, {rel}");
+        }
+    }
+}
+
+/// `eol=crlf` keeps LF in the index and CRLF in the file. The marks must not
+/// cover the whole file, and what is staged must be LF.
+#[test]
+fn a_file_whose_line_endings_git_converts_is_compared_and_staged_in_its_own() {
+    if no_git() {
+        return;
+    }
+    let repo = init("gutter-eol");
+    write(repo.path(), ".gitattributes", "*.bat text eol=crlf\n");
+    write(repo.path(), "a.bat", "one\r\ntwo\r\n");
+    commit_all(repo.path(), "init");
+    assert_eq!(in_index(repo.path(), "a.bat"), "one\ntwo\n");
+
+    let text = "one\r\nTWO\r\n";
+    let (at, base, changes) = unsaved(repo.path(), "a.bat", text);
+    assert_eq!(changes.len(), 1);
+    assert_eq!((changes[0].line, changes[0].old.as_str()), (1, "two\r\n"));
+    zemacs_git::stage_change(&at, &base, text, &changes[0]).unwrap();
+    assert_eq!(in_index(repo.path(), "a.bat"), "one\nTWO\n");
+}
+
+#[test]
+fn a_change_is_refused_when_the_index_has_moved_on() {
+    if no_git() {
+        return;
+    }
+    let repo = init("gutter-stale");
+    write(repo.path(), "a.txt", "one\ntwo\nthree\n");
+    commit_all(repo.path(), "init");
+    let (at, base, changes) = unsaved(repo.path(), "a.txt", "one\nTWO\nthree\n");
+    write(repo.path(), "a.txt", "something\nelse\nentirely\n");
+    git(repo.path(), &["add", "a.txt"]);
+    assert!(zemacs_git::stage_change(&at, &base, "one\nTWO\nthree\n", &changes[0]).is_err());
+    assert_eq!(in_index(repo.path(), "a.txt"), "something\nelse\nentirely\n");
+}
+
+#[test]
+fn a_file_git_has_nothing_to_say_about_is_quiet() {
+    if no_git() {
+        return;
+    }
+    // Not in a repository at all.
+    let bare = Temp::new("gutter-none");
+    write(bare.path(), "a.txt", "x\n");
+    assert_eq!(zemacs_git::locate(&bare.path().join("a.txt")), None);
+
+    // No commits: an added file is in the index and has marks; nobody to blame.
+    let repo = init("gutter-quiet");
+    write(repo.path(), "added.txt", "x\n");
+    git(repo.path(), &["add", "added.txt"]);
+    let (at, _, changes) = unsaved(repo.path(), "added.txt", "x\ny\n");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(zemacs_git::blame_line(&at, "x\ny\n", 0, 0), None);
+
+    write(repo.path(), ".gitignore", "ignored.txt\n");
+    write(repo.path(), "ignored.txt", "x\n");
+    write(repo.path(), "untracked.txt", "x\n");
+    fs::write(repo.path().join("binary"), b"\xff\x00\x01").unwrap();
+    git(repo.path(), &["add", "binary"]);
+    for rel in ["ignored.txt", "untracked.txt", "binary", "not-written-yet.txt"] {
+        let at = zemacs_git::locate(&repo.path().join(rel)).unwrap();
+        // The index is named all the same, so its next change can be noticed.
+        assert!(at.index.ends_with("index"), "{rel}: {}", at.index.display());
+        assert_eq!(zemacs_git::indexed(&at), None, "{rel}");
+    }
+    let inside = repo.path().join(".git/config");
+    assert_eq!(zemacs_git::locate(&inside), None, "git's own files are nobody's");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_is_the_file_it_points_at() {
+    if no_git() {
+        return;
+    }
+    let repo = init("gutter-link");
+    write(repo.path(), "dot/rc", "x\n");
+    commit_all(repo.path(), "init");
+    let home = Temp::new("gutter-home");
+    let link = home.path().join(".rc");
+    std::os::unix::fs::symlink(repo.path().join("dot/rc"), &link).unwrap();
+    let at = zemacs_git::locate(&link).unwrap();
+    assert_eq!(at.path, Path::new("dot/rc"));
+    assert_eq!(zemacs_git::indexed(&at).as_deref(), Some("x\n"));
+}
+
+#[test]
+fn blame_names_a_committed_line_and_says_so_of_one_that_is_not() {
+    if no_git() {
+        return;
+    }
+    let repo = init("gutter-blame");
+    write(repo.path(), "a b.txt", "one\ntwo\n");
+    commit_all(repo.path(), "add the numbers");
+    let at = zemacs_git::locate(&repo.path().join("a b.txt")).unwrap();
+    let when: i64 = git(repo.path(), &["log", "-1", "--format=%at"]).trim().parse().unwrap();
+    let text = "zero\none\ntwo\n";
+    let say = |line| zemacs_git::blame_line(&at, text, line, when + 3 * 86_400);
+    assert_eq!(say(0).as_deref(), Some("Not committed yet"));
+    assert_eq!(say(1).as_deref(), Some("zemacs test, 3 days ago \u{b7} add the numbers"));
+    assert_eq!(say(9), None, "past the end");
+}

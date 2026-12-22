@@ -50,6 +50,8 @@
 //! - `control.rs`, `dired.rs`, `dock.rs`, `magit.rs`, `project.rs`, `term.rs`,
 //!   `watch.rs` — the halves of `--control`, dired, the dock menu, magit,
 //!   projects, terminals and the file watcher that need the OS.
+//! - `git_gutter.rs` — the marks beside changed lines and the inline blame:
+//!   when git is asked, and the thread that asks it.
 //! - `tests/` — the unit tests, by topic.
 
 use std::ops::ControlFlow;
@@ -79,6 +81,7 @@ mod dired;
 mod dock;
 mod events;
 mod files;
+mod git_gutter;
 mod keys;
 mod magit;
 mod phases;
@@ -927,6 +930,7 @@ struct App {
     /// How fast it is spent, by what is scrolling. See [`wheel_tau`].
     glide_tau: f32,
     revert_watch: Revert,
+    gutter: git_gutter::Gutter,
     /// Whether any of this application's windows has the keyboard.
     ///
     /// Two things hang off it, both of which are "nobody is looking at this":
@@ -1043,6 +1047,7 @@ impl App {
                 watch: watch::Watch::new(),
                 ..Revert::default()
             },
+            gutter: Default::default(),
             focused: true,
             remote,
         }
@@ -1152,6 +1157,10 @@ impl App {
             EditorCommand::SaveText { buffer, path, text, at } => {
                 save_text(editor, buffer, path, text, at, &mut self.remote)
             }
+            // Before the rest for `paste-image`'s reason: the buffer it acts on
+            // is a file's and not the status buffer, so magit has nothing to
+            // look up under the cursor.
+            EditorCommand::Git(verb) if verb == "stage-hunk" => self.gutter.stage(editor),
             EditorCommand::Git(verb) => {
                 self.magit.run(editor, &verb);
                 // `RET` on a file in the status buffer leaves magit; opening a
@@ -1286,4 +1295,8 @@ struct Revert {
     /// What tells the sweep to run *now*. Inert by default, so the tests of the
     /// rules below never wait on the filesystem; the app arms a real one.
     watch: watch::Watch,
+    /// Files watched for somebody else, who looks when the sweep runs: git's
+    /// indexes, for `git_gutter.rs`. Here because [`watch::Watch::sync`] takes
+    /// the whole list at once.
+    also: Vec<PathBuf>,
 }

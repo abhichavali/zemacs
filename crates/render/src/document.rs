@@ -571,6 +571,13 @@ impl Renderer {
                     let x = lx0 + col as i32 * lb.cw;
                     self.draw_glyph(FOLD_MARKER, x, ty, marker_c, Cut::plain(draw_pct));
                 }
+                // Who wrote this line, after the last of its rows.
+                if active && set.inline_blame && line == cur_line && r + skip + 1 == text_rows {
+                    if let Some((_, text)) = buf.git.blame.as_ref().filter(|(at, _)| (start..=end).contains(at)) {
+                        let x = lx0 + (shown + usize::from(folds_here)) as i32 * lb.cw;
+                        self.draw_blame(editor, text, x, y + row_h - line_h, pane.x + pane.w, zoom);
+                    }
+                }
 
                 if !block_cursor {
                     if let Some(cc) = cursor_col {
@@ -585,6 +592,16 @@ impl Renderer {
                         self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
                     }
                 }
+            }
+            // Once for all of the line's rows, and after them: the current-line
+            // stripe of each is painted across the margin this is in. All of its
+            // rows, the ones off either edge of the pane too: a notch belongs to
+            // the last of them, not to the last on screen.
+            if set.git_gutter && !buf.git.hunks.is_empty() {
+                let at = |row: i32| doc.y + row * line_h - px;
+                let top = row as i32 - hidden as i32;
+                let ys = (at(top), at(top + (hidden + need) as i32), at(rows as i32));
+                self.draw_git_marks(editor, buf, (start, end), doc.x, ys);
             }
             row += fits;
             line += 1;

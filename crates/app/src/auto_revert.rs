@@ -88,7 +88,8 @@ impl Revert {
             // on this one.
             .filter(|(_, p)| tramp::parse(&p.to_string_lossy()).is_none())
             .collect();
-        self.watch.sync(&watched.iter().map(|(_, p)| p.as_path()).collect::<Vec<_>>());
+        let also = self.also.iter().map(PathBuf::as_path);
+        self.watch.sync(&watched.iter().map(|(_, p)| p.as_path()).chain(also).collect::<Vec<_>>());
 
         for (id, path) in watched {
             self.check(editor, id, &path);

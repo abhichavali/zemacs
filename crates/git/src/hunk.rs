@@ -177,7 +177,7 @@ fn expect(diff: &FileDiff, wanted: Section) -> Result<()> {
     Ok(())
 }
 
-fn send(repo: &Path, patch: &str, flags: &[&str]) -> Result<()> {
+pub(crate) fn send(repo: &Path, patch: &str, flags: &[&str]) -> Result<()> {
     let mut args = vec!["apply".to_string()];
     args.extend(flags.iter().map(|f| f.to_string()));
     // A tab-versus-space quibble must not stop a hunk the user can see from
@@ -283,7 +283,7 @@ fn rewrite(hunk: &Hunk, selected: &[usize], reverse: bool) -> Result<String> {
 
 /// `@@ -a,b +c,d @@ tail` in pieces. git leaves the count out when it is one,
 /// which is the only shape of this line that is not fixed.
-fn header(line: &str) -> Result<(usize, usize, usize, usize, &str)> {
+pub(crate) fn header(line: &str) -> Result<(usize, usize, usize, usize, &str)> {
     let named = || format!("not a hunk header: {line:?}");
     // The ranges cannot hold a ` @@`, so the first one is always the real one
     // even when the hunk's trailing context happens to contain it.

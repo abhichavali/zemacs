@@ -1606,6 +1606,8 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
 | =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =2=. |
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
+| =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
+| =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
 
 Anything =NIL= is false and only =NIL= is false, as in Lisp.
 
@@ -1680,10 +1682,11 @@ face — 7:1 for =default=, 3:1 for syntax and markup text, 2.5:1 for comments
 and delimiters, 2:1 for line numbers, 4.5:1 for =modeline-text= on both bars —
 so a theme that ports a lower ratio from its upstream has to say so by name in
 that file's =BELOW_FLOOR= list.
-Twelve more are about the *editor*, and are optional:
+Fifteen more are about the *editor*, and are optional:
 
 : region cursor current-line line-number line-number-current divider
 : error warning match popup popup-border accent
+: git-added git-changed git-removed
 
 Optional means a face left unset falls back to the ratio the renderer mixed
 before it existed — =mix(background, foreground, 0.28)= for =region=, =0.85= for
@@ -1850,6 +1853,35 @@ file. Nothing evicts them yet.
 SDL cannot read another application's clipboard image, so this goes through the
 platform: =osascript= on macOS, =wl-paste= or =xclip= elsewhere. A machine with
 none of those pastes text and says there is no image.
+
+** Changed lines
+
+A file in a git repository has a bar at the left edge of each line git's *index*
+does not have — green for added, blue for changed — and a red notch where lines
+are gone. It is the buffer that is compared, not the file: an unsaved edit is
+marked, saving changes nothing, and staging a hunk takes its mark away. The bar is
+in the margin every pane has, so it needs no line numbers and moves no text.
+
+| Form                         |    | Meaning                                                 |
+|------------------------------+----+---------------------------------------------------------|
+| =(git-hunks)=                  | R  | The changes, top to bottom, as =(LINE COUNT KIND START END OLD)=. =KIND= is =:added=, =:changed= or =:deleted=; =[START, END)= are the changed lines as positions, and =OLD= is the text the index has there, so =(replace-region start end old)= undoes one. A =:deleted= hunk has =COUNT= 0 and =LINE= above the gap. |
+| =(%query "git-hunk-at" line 0)= | R | The index into that list of the hunk =line= is in, 0 being point's line; =NIL= for none. A deletion is found from either side of its gap. |
+| =(git-next-hunk)= =(git-previous-hunk)= | | Go to the next, previous change; past the end, to the other one. =] c= and =[ c=. No count: a key bound to a Lisp command does not get one. |
+| =(git-stage-hunk)=             | HA | Put the change point is in into the index, saved or not, and nothing else. The file is not written. =SPC g a=. |
+| =(git-revert-hunk)=            |    | Put the index's text back over it: an edit, undone by =u=. =SPC g r=. |
+| =(git-preview-hunk)=           |    | Show the index's text in the [[*Messages and control][notice]], the first =*git-preview-lines*= (12) of it. =SPC g p=. |
+| =(git-toggle-blame)=           |    | Flip =inline-blame=. =SPC g b=. |
+
+The marks move with the text as you type and are worked out again when the
+typing pauses, when the file is reread, and when the index moves, whoever moved
+it: magit, a shell, a checkout. git runs on a thread of its own and only for files on
+screen. There is no hook for a new answer; read =(git-hunks)= when you need it.
+
+*Ceilings.* No marks for a file on =/ssh:=, over 4 MB, not UTF-8, untracked, or in
+conflict, and none is reported unless you ask for a hunk. A file with a git filter
+other than a line-ending one (git-lfs, =ident=) is marked and cannot be staged by
+the hunk. The faces are =git-added=, =git-changed= and =git-removed=; a theme without
+them gets a fixed green and blue, and its =error= colour.
 
 * AI mode — coding agents as buffers
 
@@ -2027,9 +2059,9 @@ Do not ask it to act on the contents of a file you would not run.
 (=claude-sonnet-5-6=); effort is =low=, fixed in the agent. =$ANTHROPIC_BASE_URL= (the SDK's own) points the agent at
 another endpoint, which is how =scripts/test_claude.py= tests it.
 
-*Ceilings.* One question at a time. The notice collapses runs of spaces, so an
-indented line of a proposed edit loses its indentation, and the system prompt
-asks for plain text without tables or code blocks for the same reason. The
+*Ceilings.* One question at a time. The notice keeps a line's indentation and
+collapses the runs of spaces after it, so the system prompt asks for plain text
+without tables or code blocks. The
 confirm prompt takes the editor's one prompt slot: one opened while you are in
 another prompt replaces it (the label says who is asking, and only =yes=
 applies), and a turn stopped while it is up leaves it on screen, already
@@ -2126,8 +2158,8 @@ The renderer wraps =text= to the panel (64 cells at most) and caps it at 14 rows
 when the text is taller it shows the *tail*, with a thumb to say there is more
 above. Calling =notice-show= again replaces the whole notice in one step, so a
 streamed answer is redrawn by resending all of it — no clear between updates,
-and no frame with a new title over old text. Runs of spaces collapse, so an
-indented code block loses its indentation.
+and no frame with a new title over old text. A line keeps its indentation, on
+every row it wraps to; runs of spaces after that collapse.
 
 #+begin_src lisp
 (notice-show (format nil "first paragraph~%~%second") "Claude")

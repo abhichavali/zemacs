@@ -7,6 +7,7 @@
 //!   which fonts join them.
 //! - `overlays.rs` — display strings, overlay faces, images and the rows they
 //!   claim, folds, type scale and line attributes.
+//! - `git_marks.rs` — which marks a line gets.
 //! - `hit.rs` — clicks, the wheel, mouse coordinates and the modeline click.
 //! - `chrome.rs` — popups and panels, the dashboard menu, the modeline and its
 //!   bevel, truncation of chrome text.
@@ -18,6 +19,7 @@
 //!   their own before the split, kept whole.
 
 mod chrome;
+mod git_marks;
 mod hit;
 mod ligature;
 mod lines;

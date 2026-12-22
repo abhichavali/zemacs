@@ -28,8 +28,9 @@ impl Renderer {
         let cols = visible_cols(doc.w, self.cell_w);
         let fit = (doc.h / self.line_h.max(1)).max(0) as usize;
         let art = editor.dashboard.art.as_ref().filter(|_| editor.settings.theme_animation);
-        let logo = editor.dashboard.logo.filter(|_| art.is_none());
-        let logo = logo.and_then(|id| Some((id, editor.image(id)?)));
+        let mark = editor.dashboard.logo.and_then(|id| Some((id, editor.image(id)?)));
+        let logo = mark.filter(|_| art.is_none());
+        let mark = mark.filter(|_| art.is_some());
         let logo_rows = logo.map_or(0, |(_, im)| {
             (im.height as usize).div_ceil(self.line_h.max(1) as usize)
         });
@@ -87,6 +88,19 @@ impl Renderer {
             self.draw_art(editor, art, x0, y0, |_, _| true);
         }
         let y0 = y0 + (logo_rows + gap) * self.line_h;
+
+        // With the theme's picture in its place the logo is a small one, at the
+        // far end of the first heading's line. Nothing is written there, and a
+        // scene keeps clear of it already, so it costs neither of them a row.
+        let head = rows.iter().position(|r| matches!(r, Dash::Heading(_)));
+        if let (Some((id, im)), Some(head)) = (mark, head) {
+            let blank = head > 0 && matches!(rows[head - 1], Dash::Blank);
+            let h = self.line_h * if blank { 2 } else { 1 };
+            let w = im.width as i32 * h / im.height.max(1) as i32;
+            let x = x0 + block_cols as i32 * self.cell_w - w;
+            let y = y0 + (head as i32 + 1) * self.line_h - h;
+            self.blit_image(id, im, x, y, w as u32, h as u32);
+        }
 
         for (i, row) in rows.iter().enumerate() {
             let y = y0 + i as i32 * self.line_h;

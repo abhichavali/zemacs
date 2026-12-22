@@ -1577,7 +1577,7 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 
 =load-theme= sends the tagline and the colours to the editor with the
 =theme-character= verb, and draws nothing. The picture takes the logo's place on
-the dashboard, and in a short window it outlasts the banner, the footer and the
+the dashboard (the logo goes small, to the end of the first heading's line), and in a short window it outlasts the banner, the footer and the
 blank rows, but never the menu. A =:full= one is the dashboard: the banner and the
 footer go, and the scene fills the pane round the menu, down to 60 by 20 cells.
 

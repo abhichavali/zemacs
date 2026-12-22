@@ -48,7 +48,8 @@ below. It is kept true by the rule in
   against a fake API).
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
-- `assets/` — the app icon `bundle.sh` uses.
+- `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
+  app icon: `zemacs.svg` is the drawing, `zemacs.png` what both read.
 - `TODO.org` — the running work log and plan: done, open, paused, and why.
 
 Crate graph, threads and the path of one keystroke: `docs/architecture.org`.

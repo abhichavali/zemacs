@@ -17,9 +17,16 @@ Forty-odd more themes, and every theme now has a tagline and an ASCII animation.
   focused window shows the dashboard.
 - =:full t= is the whole dashboard, laid out again for each size of window.
   =crates/render/src/dashboard.rs= keeps the menu clear (=Stage=).
-- =theme-animation= is the setting; off puts the logo back.
+- =theme-animation= is the setting; off puts the logo back. While a picture plays
+  the logo is two rows tall at the end of the first heading's line.
 - =crates/lisp/tests/theme_character.rs= loads every theme in a real image and
   checks both.
+
+* DONE A logo of its own
+A Z in the hand of the Emacs E, on its purple disc and cutting through the ring, in
+place of the Lisp yin-yang.
+=assets/zemacs.svg= is the drawing and =assets/zemacs.png= the same at 1024 px, which
+the dashboard (=dashboard-default-logo=) and =scripts/bundle.sh= both read.
 
 * DONE Git in the gutter
 Bars beside added and changed lines and a notch where lines are gone, =]c= / =[c=,

@@ -36,7 +36,7 @@ cp "$bin" "$app/Contents/MacOS/zemacs"
 # whole block is optional: a bundle with no icon is a working bundle with a
 # blank tile, which is a much better outcome than a build that fails because
 # somebody moved a PNG.
-icon_src="$root/assets/Lisp_logo.svg.png"
+icon_src="$root/assets/zemacs.png"
 if [ -f "$icon_src" ] && command -v iconutil >/dev/null 2>&1; then
     iconset=$(mktemp -d)/zemacs.iconset
     mkdir -p "$iconset"

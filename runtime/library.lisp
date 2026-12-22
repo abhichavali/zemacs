@@ -1279,7 +1279,7 @@ a common lisp machine that edits text
 ;;; The logo. `image-file' answers NIL when it cannot read the file, and
 ;;; `dashboard-logo' takes NIL to mean "no logo" — so a checkout without the
 ;;; assets directory falls back to the ASCII banner alone instead of leaving a
-;;; hole where a lambda should be. That is the same contract `latex-preview'
+;;; hole where a picture should be. That is the same contract `latex-preview'
 ;;; has, for the same reason: an asset is a thing that can be missing, and a
 ;;; config must survive it.
 ;;;
@@ -1288,7 +1288,7 @@ a common lisp machine that edits text
 (defun dashboard-default-logo (&optional (ems 10))
   "Put the shipped logo above the banner, at EMS ems wide. A no-op when the
 assets directory is not there."
-  (let ((path (runtime-file "../assets/Lisp_logo.svg.png")))
+  (let ((path (runtime-file "../assets/zemacs.png")))
     (when path (dashboard-logo (image-file path ems)))))
 
 (defun dashboard-item (key label action &optional hint)

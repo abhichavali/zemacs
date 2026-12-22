@@ -109,6 +109,13 @@ from anywhere else must touch too, or the change sits undrawn.
    binding names a command, resolved by =Editor::run_action=: a built-in verb
    (listed in =BUILTIN_COMMANDS=) produces commands directly, any other name
    becomes =EditorCommand::CallLisp("(name)")=.
+
+   With several cursors (=evil/cursors.rs=) the same translation runs once per
+   cursor, and here the document *is* written: each cursor's edits go through
+   =apply= before the next one's key is decided, so none works from offsets
+   another has moved. What =handle_key= answers is then only what happens once —
+   a Lisp call, an undo, a window split. =run_keys= (=.=, =@=) is the other place
+   that does this, for the same reason.
 3. *Dispatch.* Each command goes to =App::dispatch= (=crates/app/src/main.rs=).
    App-only commands are performed there (=CallLisp= → =Lisp::eval=,
    =OpenFile=, =SaveFile=, =Git=, =Dired=, =Term=, =Project=, =CloseFrame=,

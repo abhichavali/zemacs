@@ -104,6 +104,35 @@ down makes one steady motion. A jump of more than a screenful is still a jump.
 =(set-scroll-animation 0)= in your init turns the slide off, and a larger number
 of milliseconds slows it down.
 
+* Several cursors
+
+Everything Normal, Insert and Visual can do, done in several places at once.
+
+| Keys (Normal, Visual) | Does                                                       |
+|-----------------------+------------------------------------------------------------|
+| =⌘D=                    | Select the word under the cursor; again, a cursor on the next place that says the same |
+| =⌘N=                    | Not this one: move on to the next                          |
+| =⌘⇧D=                   | A cursor on every one of them                              |
+| =⌘J=, =⌘K=                | A cursor on the line below, above, in the same column      |
+| =⌘⇧L=                   | With lines selected, a cursor on each                      |
+| =⌥-click=               | A cursor there, or not there any more                      |
+| =<esc>= in Normal       | Back to one                                                |
+
+=⌘D ⌘D c new <esc>= renames a word in two places. =V j j ⌘⇧L A;<esc>= puts a
+semicolon after three lines. From there it is the editor you know: motions with
+counts, operators and text objects, =p= (each pastes what it yanked), =.= and
+macros act at every cursor, a =<ret>= indents at each, and one =u= takes the
+whole thing back. The mode in the modeline says how many there are:
+=NORMAL ×3=.
+
+Started from a bare word, =⌘D= finds that word and not a longer one it is in;
+started from a selection, it finds the text. Cursors that run into each other
+become one. The view follows the newest.
+
+=/=, =:=, a plain click, and going to another buffer or window leave one cursor.
+A key bound to a Lisp command runs it once, at the newest cursor. A completion
+from the popup is put in at every cursor that has typed the same word.
+
 * Searching and jumping
 
 | Keys                         | Does                                                  |

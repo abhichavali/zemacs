@@ -174,6 +174,9 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
                 .map(|(s, e)| format!("({s} . {e})")),
         ),
 
+        // Every cursor's position, point first. One, nearly always.
+        "cursors" => list(ed.cursors().iter().map(|p| p.to_string())),
+
         // `a` is a marker handle. NIL once it has been deleted, or while the
         // buffer it names is not the live one, so a holder that kept it too long
         // learns that rather than being handed a position in someone else's text.

@@ -757,13 +757,13 @@ fn a_named_register_keeps_its_own_text_and_uppercase_appends() {
     let mut ed = fresh("aaa\nbbb\nccc");
     feed(&mut ed, &keys("\"ayy")); // register a: "aaa\n"
     feed(&mut ed, &keys("j\"Ayy")); // uppercase appends: "aaa\nbbb\n"
-    assert_eq!(ed.register, "bbb\n", "the unnamed one gets every yank too");
+    assert_eq!(&*ed.register, "bbb\n", "the unnamed one gets every yank too");
 
     feed(&mut ed, &keys("G\"ap"));
     assert_eq!(ed.buffer.text.to_string(), "aaa\nbbb\nccc\naaa\nbbb");
     // ...and pasting a *named* register does not disturb the unnamed one,
     // so the plain `p` that follows still pastes what was yanked last.
-    assert_eq!(ed.register, "bbb\n");
+    assert_eq!(&*ed.register, "bbb\n");
     feed(&mut ed, &keys("p"));
     assert_eq!(ed.buffer.text.to_string(), "aaa\nbbb\nccc\naaa\nbbb\nbbb");
 }

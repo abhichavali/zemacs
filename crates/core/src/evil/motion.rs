@@ -380,6 +380,10 @@ impl Editor {
     /// `C-e`/`C-y` — the *view* moves a line; point comes along only when the
     /// view would otherwise leave it behind.
     pub(super) fn scroll_line(&mut self, down: bool, n: usize) -> Vec<EditorCommand> {
+        // One view, and only the lead has to stay inside it.
+        if self.extra() {
+            return vec![];
+        }
         if self.rows_known() {
             self.scroll_rows(if down { n as i64 } else { -(n as i64) });
             return vec![];

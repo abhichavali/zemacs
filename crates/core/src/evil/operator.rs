@@ -56,7 +56,7 @@ impl Editor {
     /// **bottom-up**: every command is computed against the pre-edit buffer,
     /// and removing a later range cannot move an earlier one.
     fn op_block(&mut self, op: Op) -> Vec<EditorCommand> {
-        let ranges = self.selection_ranges();
+        let ranges = self.ranges_at(self.mode, self.visual_anchor, self.buffer.cursor);
         if ranges.is_empty() {
             return vec![EditorCommand::SetMode(Mode::Normal)];
         }
@@ -66,7 +66,7 @@ impl Editor {
             .collect::<Vec<_>>()
             .join("\n");
         let top = ranges[0].0;
-        if let Some(name) = self.vim.pending.take() {
+        if let Some(name) = self.vim.pending.take().filter(|_| !self.extra()) {
             self.vim.write(name, text.clone(), false);
         }
 
@@ -105,10 +105,13 @@ impl Editor {
         let named = self.vim.pending.take();
         let black = named == Some('_');
         let text = self.buffer.slice_string(start, end);
-        if let Some(name) = named.filter(|c| !special_register(*c)) {
+        if op != Op::Yank {
+            self.cover(start, end);
+        }
+        if let Some(name) = named.filter(|c| !special_register(*c) && !self.extra()) {
             self.vim.write(name, text.clone(), linewise);
         }
-        if !black {
+        if !black && !self.extra() {
             self.vim.record(op != Op::Yank, &text, linewise);
             self.set_mark_at('[', start);
             self.set_mark_at(']', end.saturating_sub(1).max(start));

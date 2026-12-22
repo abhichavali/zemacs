@@ -106,6 +106,18 @@ Open: a trackpad still moves three rows of text per ten points of finger, about
 seven times what other Mac applications do. It always has, so it was left; the
 number is =SCROLL_LINES= at the wheel arm in =events.rs=.
 
+* DONE Several cursors
+=⌘D= / =⌘⇧D= / =⌘N= (next, all, skip), =⌘J= / =⌘K= (a line below, above), =⌘⇧L= (one per
+selected line), ⌥-click, =<esc>= back to one. =crates/core/src/evil/cursors.rs=: a
+second cursor is the state one keystroke of the grammar reads — offset, anchor,
+mode, unnamed register, =Vim= — swapped into the live slots for its turn, so
+every key works at every cursor and there is no second implementation of any.
+A random-sequence test holds it to "what one cursor does on each line in turn".
+
+Left out: joining what several cursors yanked into one clipboard text (the
+clipboard gets the newest cursor's), dragging out a second selection with ⌥, and
+Lisp commands at every cursor — each runs once, see =docs/boundary.org=.
+
 * BLOCKING — one hole, many features
 
 ** DONE Overlays

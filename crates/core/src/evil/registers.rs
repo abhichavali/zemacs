@@ -81,7 +81,10 @@ impl Editor {
             return vec![];
         };
         let n = keys.len();
-        self.vim.macros.insert(name, keys);
+        // The lead's keys are the macro: another cursor sat some of them out.
+        if !self.extra() {
+            self.vim.macros.insert(name, keys);
+        }
         vec![EditorCommand::Message(format!("recorded {n} keys into @{name}"))]
     }
 
@@ -122,6 +125,9 @@ impl Editor {
     /// insert ended. Ordinary entries in the same map, because the only thing
     /// unusual about them is who presses `m`.
     pub(super) fn set_mark_at(&mut self, name: char, at: usize) {
+        if self.extra() {
+            return;
+        }
         let slot = (self.buffer.id, name);
         // Replacing a mark frees the marker it used, or `ma` in a loop leaves
         // one dead marker per press in the buffer for `splice` to walk — and the
@@ -196,6 +202,9 @@ impl Editor {
     /// as vim drops it: a jump made from halfway back is a new future, and the
     /// one you were retracing is gone.
     pub(super) fn push_jump(&mut self) {
+        if self.extra() {
+            return;
+        }
         let dropped = self.vim.jumps.split_off(self.vim.jump_at.min(self.vim.jumps.len()));
         for (_, id) in dropped {
             self.delete_marker(id);
@@ -230,6 +239,10 @@ impl Editor {
 
     /// `C-o` and `C-i`.
     pub(super) fn jump_walk(&mut self, back: bool, n: usize) -> Vec<EditorCommand> {
+        // One list, walked by the lead. The others stay where they are.
+        if self.extra() {
+            return vec![];
+        }
         // Standing at the newest entry, `C-o` has to file where we are or
         // `C-i` has nothing to come back to — and the index then names that
         // new entry rather than sitting past it.
@@ -326,7 +339,7 @@ impl Editor {
             None if name == Some('_') => String::new(),
             // `"+`/`"*` are the unnamed register here — it *is* the system
             // clipboard — so they need no case of their own.
-            None => self.register.clone(),
+            None => self.register.to_string(),
         };
         let mut cmds = vec![
             EditorCommand::SetMode(Mode::Normal),
@@ -377,7 +390,7 @@ impl Editor {
         // ...and put back what `""` held: vim leaves the unnamed register alone
         // when you name another one.
         cmds.push(EditorCommand::SetRegister {
-            text: self.register.clone(),
+            text: self.register.to_string(),
             linewise: self.register_linewise,
         });
         cmds

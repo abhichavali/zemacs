@@ -996,6 +996,7 @@ that show up as behaviour rather than as API.
 | ● | =runtime/rpc.lisp=             | =false=, =null=, =[]= and ={}= all decode to =NIL=; object-versus-array is inferred on encode; =json-string= encodes non-ASCII a second time. |
 | ● | =runtime/lsp.lisp=             | The buffer is still *read* whole per keystroke — the delta hook names no buffer; a completion's `textEdit` contributes its *start* and not its end, which is stale by whatever you typed while the reply was in flight; the diagnostics listing is a plain file that does not re-read. |
 | ● | =runtime/modes/modes.lisp=     | The settings baseline starts at the factory default.                 |
+| ● | =core/evil/cursors.rs=         | Several cursors run the one-cursor grammar N times, so a key costs N²: capped at 1000. A Lisp command runs once, at point; =(cursors)= is how one acts at all of them. |
 |   | =core/evil/motion.rs=          | No sticky desired column through a short line for some motions; with an operator pending =j=/=k= are buffer lines, not visual ones. |
 |   | =core/lib.rs= (=line_cells=)     | A =display= substitution is laid out by both sides now; an *image*'s *cells* are not, because they are pixels over a cell width core has not got. Its *rows* are — in the renderer, where all four counts of them live. |
 |   | =app/events.rs= (=MouseWheel=)   | Frame focus is a bare assignment in *this one arm*, so scrolling an unfocused pane moves the live buffer without adopting the window. Every other path — =FocusGained=, both mouse buttons — goes through =EditorCommand::FocusFrame=. |

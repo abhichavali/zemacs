@@ -30,6 +30,8 @@
 //!   `J`, `C-a`/`C-x`.
 //! - `registers.rs` — the pending literals (`"`, `m`, `` ` ``, `q`, `@`),
 //!   macros, marks, the jump list, and paste.
+//! - `cursors.rs` — several cursors: running a key at each of them, and the
+//!   commands that say where they are.
 //! - `search.rs` — `/` and `?`, the hits drawn on screen, and vim's regex
 //!   dialect.
 //! - `prompt.rs` — the minibuffer: its keys, history, accepting, previews,
@@ -49,6 +51,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 mod actions;
+mod cursors;
 mod dispatch;
 mod ex;
 mod insert;
@@ -62,6 +65,8 @@ mod search;
 mod tests;
 
 pub use actions::BUILTIN_COMMANDS;
+pub use cursors::Cursors;
+pub(crate) use cursors::{Caret, Fan};
 use search::compile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +130,7 @@ impl Op {
 }
 
 /// Everything the grammar needs to remember between keystrokes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Pending {
     pub count: Option<usize>,
     pub op: Option<Op>,
@@ -219,7 +224,10 @@ const FILL_COLUMN: usize = 79;
 /// One struct rather than six fields on [`Editor`], because it is *this* file
 /// that reads every one of them and none of it is the document — `apply` has
 /// no business in any of it.
-#[derive(Default)]
+///
+/// `Clone` for a second cursor, which starts as a copy of the first: see
+/// `cursors.rs`, whose `trade` lists the fields there is only one of.
+#[derive(Clone, Default)]
 pub(crate) struct Vim {
     /// `"a`–`"z`, and whatever else was typed after `"`. The **unnamed**
     /// register is still `Editor::register` and is deliberately not in here:
@@ -240,6 +248,9 @@ pub(crate) struct Vim {
     /// The last visual selection, for `gv`. Written by `set_mode` in the parent
     /// module, which is the one place that knows a selection has *ended*.
     pub(crate) last_selection: Option<(usize, usize)>,
+    /// The range `⌘D` selected as a whole word, so the next one knows to look
+    /// for whole words — for as long as that is still the selection.
+    whole: Option<(usize, usize)>,
     /// The keys of the last change, for `.`.
     ///
     /// Keys and not commands, exactly as a macro is, and for the same reason:

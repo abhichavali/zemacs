@@ -73,6 +73,13 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     "magit-rebase-continue",
     "magit-rebase-skip",
     "magit-rebase-abort",
+    "cursors-next",
+    "cursors-all",
+    "cursors-skip",
+    "cursors-below",
+    "cursors-above",
+    "cursors-lines",
+    "cursors-clear",
     "terminal",
     "terminal-normal",
     "terminal-close",
@@ -130,6 +137,13 @@ impl Editor {
             "zoom-out" => vec![EditorCommand::ZoomWindow(-1)],
             "zoom-reset" => vec![EditorCommand::ZoomWindow(0)],
             "other-window" => vec![EditorCommand::FocusNextWindow],
+            "cursors-next" => self.cursors_cmd(Cursors::Next),
+            "cursors-all" => self.cursors_cmd(Cursors::All),
+            "cursors-skip" => self.cursors_cmd(Cursors::Skip),
+            "cursors-below" => self.cursors_cmd(Cursors::Below),
+            "cursors-above" => self.cursors_cmd(Cursors::Above),
+            "cursors-lines" => self.cursors_cmd(Cursors::Lines),
+            "cursors-clear" => self.cursors_cmd(Cursors::Clear),
             // Lisp evaluation. `CallLisp` carries *source*, not a function
             // name, so core can hand the image any slice of the live buffer —
             // no round trip through disk, and nothing to save first.

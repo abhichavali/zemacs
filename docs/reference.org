@@ -948,6 +948,37 @@ stay valid:
     (insert-at (car r) ";; ")))
 #+end_src
 
+With several cursors =(region)= is the selection of the one that is point, and
+=(region-ranges)= every cursor's.
+
+* The cursors
+
+| Form                      |   | Does                                                 |
+|---------------------------+---+------------------------------------------------------|
+| =(cursors)=                 | R | Every cursor's offset, point first. One long, nearly always. |
+| =(set-cursors positions)=   | H | A cursor at each offset, the first of them point. =NIL= goes back to one. |
+
+#+begin_src lisp
+(defun cursor-on-every-blank-line ()
+  "Put a cursor on each empty line."
+  (set-cursors (loop for n from 1 to (line-count)
+                     when (string= "" (line-string n)) collect (line-start n))))
+#+end_src
+
+A key is typed at each of them, top to bottom, and what it does to the text at
+one is done before the next decides anything (=crates/core/src/evil/cursors.rs=).
+*Lisp is called once*, for point: a key bound to a command of yours moves and
+edits there only, and one that should act everywhere asks =(cursors)= and works
+back to front. The other cursors move with the text whatever changes it.
+
+What each cursor has of its own: its selection, mode, the unnamed register, what
+=.= repeats and =gv= reselects. What is point's alone: named registers, marks,
+macros, the jump list and the clipboard.
+
+=cursors-next=, =cursors-skip=, =cursors-all=, =cursors-below=, =cursors-above=,
+=cursors-lines= and =cursors-clear= are built-in verbs, on =M-d=, =M-n=, =M-D=, =M-j=,
+=M-k=, =M-L= and =<esc>= unless you bind those keys to something else.
+
 * Buffers
 
 | Form                                  |   | Answers                                           |
@@ -1233,6 +1264,7 @@ Built-in verbs, resolved by the editor before the image is asked:
 | =split-window-right= / =split-window-below=     | Split.                               |
 | =delete-window= / =other-window= / =ace-window=   | Windows.                             |
 | =new-frame= / =delete-frame=                    | Frames.                              |
+| =cursors-next= / =cursors-*=                    | Several cursors — see [[*The cursors][The cursors]]. |
 | =eval-buffer= / =eval-region= / =eval-last-sexp=  | Evaluate live buffer text.           |
 | =eval-dwim=                                   | Selection, else the form under point, else the buffer. |
 | =magit-*=                                     | A git verb.                          |
@@ -1640,7 +1672,7 @@ The codes:
 
 | Code | Expands to                                              |
 |------+---------------------------------------------------------|
-| =%m=   | The modal state — =NORMAL=, =INSERT=. Focused pane only.    |
+| =%m=   | The modal state — =NORMAL=, =INSERT ×3= with three cursors. Focused pane only. |
 | =%b=   | The buffer's name.                                      |
 | =%f=   | Its path, or the name again when it has none.           |
 | =%+=   | =●= when the buffer has unsaved changes.                  |
@@ -2523,6 +2555,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="select-frame"=                             | —     | frame index | —  |
 | ="scroll"=                                   | —     | screen rows, signed | — |
 | ="yank"= / ="yank-lines"=                      | —     | beg        | end |
+| ="set-cursors"=                              | offsets, space-separated, point's first; =""= leaves one | — | — |
+| ="replace-before"=                           | what goes in place of the text before point, and before every other cursor that has the same text there | characters | — |
 | ="set-register"=                             | text  | linewise?  | —   |
 | ="paste"=                                    | —     | after?     | —   |
 | ="git"= ="dired"= ="term"=                      | verb  | —          | —   |

@@ -3,6 +3,7 @@
 //! goes), the switch on mode, keymap lookup, and the two layers that answer
 //! before the grammar — a terminal and the dashboard.
 
+use super::cursors::per_cursor;
 use super::*;
 
 impl Editor {
@@ -52,8 +53,19 @@ impl Editor {
         if key == Key::Esc {
             self.notice = None;
         }
-        let cmds = self.dispatch_key(key);
-        self.note_change(key, &cmds);
+        // Set by a key that is not to be recorded, and read by `note_change` as
+        // that key ends. A command that sets it can also be called from Lisp,
+        // where no key ends, and it must not swallow this one.
+        self.vim.just_repeated = false;
+        let turn = |ed: &mut Self| {
+            let cmds = ed.dispatch_key(key);
+            ed.note_change(key, &cmds);
+            cmds
+        };
+        let cmds = match self.fans_out(key) {
+            true => self.at_each(turn),
+            false => turn(self),
+        };
         // The panel's one-line summary goes with it: "g-  d lsp-goto-definition"
         // left on the status line after `gg` describes keys nobody is typing.
         // Safe for the key that ended the sequence: what it says is in `cmds`,
@@ -157,7 +169,10 @@ impl Editor {
         for _ in 0..n {
             for key in keys.iter().copied() {
                 for cmd in self.handle_key(key) {
-                    if cmd.needs_app() {
+                    // With several cursors, what happens once waits for the end:
+                    // an undo or a split has no place in the middle of a macro
+                    // the others have still to run.
+                    if cmd.needs_app() || (self.fan.is_some() && !per_cursor(&cmd)) {
                         out.push(cmd);
                     } else {
                         self.apply(cmd);

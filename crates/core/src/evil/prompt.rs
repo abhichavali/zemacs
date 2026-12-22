@@ -409,6 +409,10 @@ impl Editor {
 
     /// Open one of the completing prompts.
     pub fn open_prompt(&mut self, kind: PromptKind) {
+        // The same key is opening it for the lead.
+        if self.extra() {
+            return;
+        }
         let (label, items) = match kind {
             PromptKind::Command => {
                 // Built-in verbs are commands too — `M-x new-frame` should work

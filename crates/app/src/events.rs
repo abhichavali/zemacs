@@ -4,6 +4,7 @@
 //! scene, and the terminal cell a pixel lands on.
 
 use super::*;
+use zemacs_core::Cursors as EdCursors; // `Cursors` here is the pointer's shapes
 
 pub(crate) enum InputEvent {
     Sdl(Event),
@@ -351,6 +352,13 @@ impl App {
         })
     }
 
+    /// Whether ⌥ is down now. Asked of SDL because its mouse events do not carry
+    /// the modifiers.
+    fn alt_held(&self) -> bool {
+        let alt = Mod::LALTMOD | Mod::RALTMOD;
+        self.sdl.keyboard().mod_state().intersects(alt)
+    }
+
     /// One SDL event, routed. `Break` is the window server saying quit — the one
     /// answer that ends the loop rather than the iteration.
     ///
@@ -610,6 +618,17 @@ impl App {
                         None => {
                             let target = self.renderers[i].click_target(editor, i, x, y);
                             if let Some((_, at)) = target {
+                                // ⌥-click adds a cursor there, or takes away
+                                // the one there is; a plain click is one again.
+                                if self.alt_held() {
+                                    let cmd = EditorCommand::Cursors(EdCursors::Toggle(at));
+                                    self.dispatch(editor, cmd);
+                                    return ControlFlow::Continue(());
+                                }
+                                if editor.other_cursors().next().is_some() {
+                                    let cmd = EditorCommand::Cursors(EdCursors::Clear);
+                                    self.dispatch(editor, cmd);
+                                }
                                 // A click collapses whatever was
                                 // selected, the way it does everywhere
                                 // else — without this, clicking during
@@ -764,7 +783,13 @@ impl App {
                         // `click_target` answers `None` over a dashboard or
                         // a terminal, so neither needs excluding here: one
                         // is a menu and the other is a grid the child owns.
-                        if mousestate.left() && editor.mode != zemacs_core::Mode::Terminal {
+                        //
+                        // Not with ⌥ down: that press placed a cursor, or took
+                        // one away, and the hand is still on the button.
+                        if mousestate.left()
+                            && editor.mode != zemacs_core::Mode::Terminal
+                            && !self.alt_held()
+                        {
                             let target = self.renderers[i].click_target(editor, i, x, y);
                             if let Some((window, at)) = target {
                                 // Only over the pane the press landed in. A

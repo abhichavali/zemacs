@@ -235,7 +235,7 @@ impl Editor {
     /// the others get a marker each so they are still findable after it — see
     /// [`Editor::finish_block`], which is where they are filled in.
     pub(super) fn block_insert(&mut self, append: bool) -> Vec<EditorCommand> {
-        let ranges = self.selection_ranges();
+        let ranges = self.ranges_at(self.mode, self.visual_anchor, self.buffer.cursor);
         let Some(&first) = ranges.first() else {
             return vec![EditorCommand::SetMode(Mode::Normal)];
         };

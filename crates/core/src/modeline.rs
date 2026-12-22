@@ -20,7 +20,7 @@
 //!
 //! | Code | Expands to                                          |
 //! |------|-----------------------------------------------------|
-//! | `%m` | The modal state — `NORMAL`, `INSERT`. Active pane only. |
+//! | `%m` | The modal state — `NORMAL`, `INSERT ×3` with three cursors. Active pane only. |
 //! | `%b` | The buffer's name.                                  |
 //! | `%f` | Its path, or the name again when it has none.       |
 //! | `%+` | `●` when the buffer has unsaved changes.            |
@@ -259,7 +259,12 @@ impl<'a> Fields<'a> {
             false => String::new(),
         };
         Some(match c {
-            'm' => live(self.editor.mode.label().to_string()),
+            // Beside the mode, because it changes what the next key does as
+            // much as the mode does, and may be off the screen: `NORMAL ×3`.
+            'm' => live(match self.editor.other_cursors().count() {
+                0 => self.editor.mode.label().to_string(),
+                n => format!("{} ×{}", self.editor.mode.label(), n + 1),
+            }),
             's' => live(self.editor.status.clone()),
             // A mode's standing note. `live` like the message beside it: it
             // describes work the *focused* window's editor is doing, and one

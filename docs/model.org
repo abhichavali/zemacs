@@ -10,7 +10,9 @@ Text, plus a cursor into it. A buffer owns:
 
 - the text itself (a rope, in char offsets — *every* offset in the Lisp API is a
   character index, never a byte and never a line);
-- =cursor=, one char offset;
+- =cursor=, one char offset — and, while there are several, the others, which
+  move with the text as markers do and are gone when the buffer or window loses
+  focus;
 - =path=, or =NIL= for a buffer with no file behind it;
 - =modified=;
 - =major-mode=, exactly one, a string;

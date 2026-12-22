@@ -48,6 +48,11 @@ impl Renderer {
         } else {
             Vec::new()
         };
+        // The other cursors, which like the selection are the focused window's.
+        let others: Vec<usize> = match active {
+            true => editor.other_cursors().collect(),
+            false => Vec::new(),
+        };
         // Search hits, for this pane's own window into its own buffer — *every*
         // pane, unlike the selection above, because a hit is a fact about the
         // text rather than about where the keyboard is, and a split showing the
@@ -331,6 +336,13 @@ impl Renderer {
             let cursor_at = (active && line == cur_line).then(|| {
                 cursor_pos(visual_col(&cells, cur_col), &breaks, cells.len(), lb.cols)
             });
+            let others_at: Vec<(usize, usize)> = others
+                .iter()
+                .filter(|&&at| (start..=end).contains(&at))
+                .map(|&at| {
+                    cursor_pos(visual_col(&cells, at - start), &breaks, cells.len(), lb.cols)
+                })
+                .collect();
 
             // ponytail: no horizontal scrolling. A truncated line gives up its
             // last column to the marker; the tail is simply not reachable.
@@ -353,6 +365,11 @@ impl Renderer {
                 // scaled the line.
                 let ty = y + drop;
                 let cursor_col = cursor_at.and_then(|(cr, cc)| (cr == r + skip).then_some(cc));
+                // Every column of this row that has a cursor on it. `cursor_col`
+                // is still the one that is *point*, which `caret` is about.
+                let on_row = others_at.iter().filter(|o| o.0 == r + skip).map(|o| o.1);
+                let cursor_cols: Vec<usize> = cursor_col.into_iter().chain(on_row).collect();
+                let on_cursor = |col: usize| cursor_cols.contains(&col);
                 // The marker replaces the last cell rather than following it:
                 // drawn one column further right it would be the overflow it
                 // exists to warn about.
@@ -477,7 +494,7 @@ impl Renderer {
                 }
 
                 if block_cursor {
-                    if let Some(cc) = cursor_col {
+                    for &cc in &cursor_cols {
                         let x = lx0 + cc as i32 * lb.cw;
                         // As wide as the character under it. A one-cell block on
                         // 漢 covers half a glyph and knocks out the whole of it,
@@ -485,14 +502,15 @@ impl Renderer {
                         // tab's cells are spaces, so this leaves tabs at one.
                         let w = cells.get(rs + cc).map_or(1, |&(c, _)| char_cells(c).max(1));
                         self.draw_cursor(x, y, w as i32 * lb.cw, row_h, pane, cursor_c);
-                        self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
+                        if cursor_col == Some(cc) {
+                            self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
+                        }
                     }
                 }
 
-                // Operators the font may join, drawn a run at a time: `ligature.rs`.
-                // `caret_at` is the one question it asks about cursors.
+                // Operators the font may join, drawn a run at a time and apart under
+                // any cursor: `ligature.rs`.
                 let mut ops = Operators::default();
-                let caret_at = |col: usize| cursor_col == Some(col);
                 for (col, &(ch, src)) in cells[rs..rs + shown].iter().enumerate() {
                     let x = lx0 + col as i32 * lb.cw;
                     while ri < runs.len() && runs[ri].1 <= src {
@@ -509,7 +527,7 @@ impl Renderer {
                     // theme and its weight from that one.
                     let (of, ofg, _) = overlay_face(&ov_runs, src, &editor.theme, fg);
                     let face = of.unwrap_or(kind);
-                    let color = if block_cursor && cursor_col == Some(col) {
+                    let color = if block_cursor && on_cursor(col) {
                         rgb(bg) // knocked out of the cursor block
                     } else {
                         rgb(ofg.unwrap_or_else(|| editor.theme.color(face, fg)))
@@ -532,7 +550,7 @@ impl Renderer {
                     // arithmetic. A proportional face here would put them in two
                     // different places on every line with a wide letter in it.
                     let cut = Cut { pct: draw_pct, bold, italic, family: Family::Mono };
-                    if ligatures && ops.hold(&cells[rs..rs + shown], col, block_cursor, caret_at) {
+                    if ligatures && ops.hold(&cells[rs..rs + shown], col, block_cursor, on_cursor) {
                         ops.gather(ch, x, (color, cut), |run, x, ink| {
                             self.draw_operators(run, x, ty, lb.cw, ink)
                         });
@@ -552,7 +570,7 @@ impl Renderer {
                     self.draw_image(editor, id, x, y);
                 }
                 if let Some(mc) = marker {
-                    let c = if block_cursor && cursor_col == Some(mc) {
+                    let c = if block_cursor && on_cursor(mc) {
                         rgb(bg)
                     } else {
                         marker_c
@@ -580,7 +598,7 @@ impl Renderer {
                 }
 
                 if !block_cursor {
-                    if let Some(cc) = cursor_col {
+                    for &cc in &cursor_cols {
                         let x = lx0 + cc as i32 * lb.cw;
                         self.draw_cursor(x, y, 2, row_h, pane, cursor_c);
                         // The bar cursor, which is Insert mode, which is the
@@ -589,7 +607,9 @@ impl Renderer {
                         // anyway: `caret` is "where point is", and answering
                         // that only in one mode would be a trap for the next
                         // surface that wants it.
-                        self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
+                        if cursor_col == Some(cc) {
+                            self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
+                        }
                     }
                 }
             }

@@ -96,7 +96,7 @@ is. Every caller degrades to doing nothing rather than to guessing."
 ;;; So: check first, name the cause, say what to do about it.
 
 (defparameter *required-primitives*
-  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p")
+  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p" "cursors")
   "Host functions this library calls that older builds do not have. There is no
 need to list the ones that have always existed.")
 
@@ -1883,6 +1883,14 @@ has to be trimmed to one line and taken back off again, which is
         (replace-region (car r) (cdr r)
                         (concatenate 'string left (region-text) right))
         (message "no selection"))))
+
+(defun set-cursors (positions)
+  "Put a cursor at each of POSITIONS, a list of offsets; the first is point.
+
+Every key is then typed at all of them, until `<esc>' in Normal mode. NIL goes
+back to one, where point is. `(cursors)' is the reader: the same list, one long
+when there is only point."
+  (%do "set-cursors" (format nil "~{~d~^ ~}" positions) 0 0))
 
 (defun %org-emphasis-span (&optional word)
   "What emphasis should go around: (BEG . END), or NIL when there is nothing.

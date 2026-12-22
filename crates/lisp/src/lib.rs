@@ -931,6 +931,13 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "select-frame" => EditorCommand::FocusFrame(n),
         "scroll" => EditorCommand::ScrollLines(a.clamp(i32::MIN as i64, i32::MAX as i64) as i32),
 
+        // Several cursors: the offsets as decimal text, since there may be any
+        // number of them, point's first.
+        "set-cursors" => EditorCommand::Cursors(zemacs_core::Cursors::Set(
+            arg.split_whitespace().filter_map(|p| p.parse().ok()).collect(),
+        )),
+        "replace-before" => EditorCommand::ReplaceBefore { len: n, text: arg },
+
         // The register — vim's unnamed one, which `p` pastes from.
         "yank" | "yank-lines" => {
             let (start, end) = ordered(a as c_long, b as c_long);

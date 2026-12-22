@@ -691,6 +691,13 @@ impl Editor {
             // Window splits, reachable in Normal and Visual as well as Insert.
             "C-<ret>" => vec![EditorCommand::SplitWindow(frame::Split::Columns)],
             "C-M-<ret>" => vec![EditorCommand::SplitWindow(frame::Split::Rows)],
+            // Several cursors, see `cursors.rs`. `<esc>` goes back to one.
+            "M-d" => self.run_action("cursors-next"),
+            "M-D" => self.run_action("cursors-all"),
+            "M-n" => self.run_action("cursors-skip"),
+            "M-j" => self.run_action("cursors-below"),
+            "M-k" => self.run_action("cursors-above"),
+            "M-L" => self.run_action("cursors-lines"),
             // `C-w` — vim's window prefix. The whole family is here rather than
             // in the Lisp keymap because `C-w` alone used to *be* "next
             // window", and a prefix that only sometimes waits is worse than

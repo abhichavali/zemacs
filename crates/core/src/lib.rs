@@ -32,6 +32,7 @@ use std::path::PathBuf;
 pub use ropey::Rope;
 
 pub use dashboard::Dashboard;
+pub use evil::Cursors;
 pub use frame::{BufferId, Frame, Rect, Window, WindowId};
 pub use git_marks::{hunk_at, GitHunk, GitMarks, HunkKind};
 pub use marker::{Insertion, MarkerId};
@@ -124,8 +125,9 @@ pub fn frame_held(cap: std::time::Duration) -> bool {
 }
 
 /// Editing mode — the heart of the modal ("Evil") feel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Mode {
+    #[default]
     Normal,
     Insert,
     Visual,
@@ -847,6 +849,15 @@ pub enum EditorCommand {
     },
     MoveCursor(Direction),
     MoveTo(usize),
+    /// Add, drop or place the other cursors. See [`Cursors`].
+    Cursors(Cursors),
+    /// Put `text` in place of the `len` characters before the cursor, and
+    /// before every other cursor that has the same characters there — an
+    /// accepted completion, which is typed at all of them or at one.
+    ReplaceBefore {
+        len: usize,
+        text: String,
+    },
     /// Scroll the view by whole lines; negative is toward the top of the file.
     /// The mouse wheel produces these.
     ScrollLines(i32),
@@ -1546,6 +1557,7 @@ impl EditorCommand {
                 | EditorCommand::DeleteForward
                 | EditorCommand::DeleteRange(..)
                 | EditorCommand::InsertAt(..)
+                | EditorCommand::ReplaceBefore { .. }
                 | EditorCommand::Paste { .. }
                 | EditorCommand::Undo
                 | EditorCommand::Redo
@@ -1933,6 +1945,8 @@ pub struct Buffer {
     pub read_only: bool,
     pub text: Rope,
     pub cursor: usize,
+    /// The other cursors, while there are several: `evil/cursors.rs`.
+    pub(crate) carets: Vec<evil::Caret>,
     pub path: Option<PathBuf>,
     /// lisp-api: the name Lisp asked for, for a buffer with no file behind it.
     /// Outranks everything in [`Buffer::name`] — a `*Messages*` made by
@@ -2102,6 +2116,7 @@ impl Buffer {
             read_only: false,
             text: Rope::from_str(s),
             cursor: 0,
+            carets: Vec::new(),
             path: None,
             given_name: None,
             modified: false,
@@ -2254,6 +2269,7 @@ impl Buffer {
         to.push(Snapshot {
             text: self.text.clone(),
             cursor: self.cursor,
+            carets: self.carets.iter().map(|c| c.at).collect(),
         });
         // **Applied as the edit it is, not as a whole-document swap.** A
         // snapshot is two ropes and no diff, but the diff between them is one
@@ -2286,6 +2302,14 @@ impl Buffer {
         // one every reader below depends on.
         debug_assert_eq!(self.text, snap.text, "undo did not restore the snapshot");
         self.cursor = snap.cursor.min(self.text.len_chars());
+        // Several cursors made the change, so several come back — unless you
+        // have gone down to one since, which was a decision.
+        if let Some(one) = self.carets.first().cloned() {
+            self.carets.resize(snap.carets.len(), one);
+            for (c, at) in self.carets.iter_mut().zip(snap.carets) {
+                (c.at, c.anchor) = (at.min(self.text.len_chars()), None);
+            }
+        }
         self.modified = true;
         true
     }
@@ -2590,6 +2614,9 @@ impl Buffer {
         self.markers.adjust(start, removed, inserted);
         self.overlays.adjust(start, removed, inserted);
         self.git.adjust(start, removed, inserted);
+        for c in &mut self.carets {
+            c.adjust(start, removed, inserted);
+        }
         // Recorded here for exactly the reason the markers are adjusted here:
         // this is the only place the rope moves under an edit, so it is the
         // only place a record can be produced that cannot be forgotten. A
@@ -2640,6 +2667,7 @@ impl Buffer {
     fn adopt(&mut self, text: &str) {
         self.replace_text(Rope::from_str(text));
         self.cursor = 0;
+        self.carets.clear();
         self.modified = false;
         self.undo.clear();
         self.redo.clear();
@@ -2807,6 +2835,8 @@ impl Buffer {
 struct Snapshot {
     text: Rope,
     cursor: usize,
+    /// Where the other cursors were. Written by `Editor::at_each`.
+    carets: Vec<usize>,
 }
 
 /// The whole editor model: document, mode, settings, and ephemeral input state.
@@ -3045,7 +3075,7 @@ pub struct Editor {
     /// impossible, because getting to the far side clamps the column on the way.
     pub(crate) desired_col: Option<usize>,
 
-    register: String,
+    register: std::sync::Arc<str>,
     register_linewise: bool,
     /// clipboard: bumped on every write to the unnamed register, so the app
     /// layer can tell "the register changed" from "the register is big" with an
@@ -3060,6 +3090,8 @@ pub struct Editor {
     /// five, and the struct lives in [`evil`] with everything else that reads
     /// it — none of this is the document, so none of it belongs to `apply`.
     pub(crate) vim: evil::Vim,
+    /// Set while a key is being carried out at several cursors.
+    fan: Option<evil::Fan>,
 }
 
 impl Default for Editor {
@@ -3154,12 +3186,13 @@ impl Editor {
             notice: None,
             server_socket: None,
             desired_col: None,
-            register: String::new(),
+            register: "".into(),
             register_linewise: false,
             register_revision: 0,
             last_search: String::new(),
             search_backward: false,
             vim: evil::Vim::default(), // vim-agent
+            fan: None,
         }
     }
 
@@ -3487,6 +3520,7 @@ impl Editor {
     /// rather than leaving an untitled husk in the switcher, and a generated
     /// buffer always gets its own.
     fn stack_buffer(&mut self) {
+        self.buffer.carets.clear();
         self.buffer.saved_scroll = self.scroll;
         let mut fresh = Buffer::from_str("");
         fresh.id = self.next_buffer_id;
@@ -3527,6 +3561,8 @@ impl Editor {
     /// Make the focused window's buffer and position the live ones. The
     /// inverse of [`Editor::sync_window`].
     fn adopt_window(&mut self) {
+        // Several cursors are the focused window's, and focus is leaving it.
+        self.buffer.carets.clear();
         let w = self.frame().current_window().clone();
         if w.buffer != self.buffer.id {
             if let Some(i) = self.others.iter().position(|b| b.id == w.buffer) {
@@ -3630,6 +3666,7 @@ impl Editor {
             return;
         }
         self.sync_window();
+        self.buffer.carets.clear();
         self.buffer.saved_scroll = self.scroll;
         let mut incoming = self.others.remove(index - 1);
         std::mem::swap(&mut self.buffer, &mut incoming);
@@ -3815,7 +3852,13 @@ impl Editor {
         // Undo/redo move the revision too, but must not wipe the stack they feed.
         let history = matches!(cmd, EditorCommand::Undo | EditorCommand::Redo);
         match cmd {
-            EditorCommand::Checkpoint => Self::checkpoint_buffer(&mut self.buffer),
+            // Once for all the cursors a key was typed at, so `u` is once too.
+            EditorCommand::Checkpoint => {
+                let saved = self.fan.as_mut().map(|f| std::mem::replace(&mut f.saved, true));
+                if saved != Some(true) {
+                    Self::checkpoint_buffer(&mut self.buffer);
+                }
+            }
             EditorCommand::InsertChar(c) => self.edit(|b| b.insert_char(c)),
             EditorCommand::InsertText(s) => self.edit(|b| b.insert_text(&s)),
             EditorCommand::InsertNewline => self.edit(|b| b.insert_char('\n')),
@@ -3828,7 +3871,7 @@ impl Editor {
                 end,
                 linewise,
             } => {
-                self.register = self.buffer.slice_string(start, end);
+                self.register = self.buffer.slice_string(start, end).into();
                 self.register_linewise = linewise;
                 self.register_revision += 1; // clipboard
                 let n = self.register.chars().count();
@@ -3836,8 +3879,9 @@ impl Editor {
             }
             EditorCommand::SetRegister { text, linewise } => {
                 let n = text.chars().count();
-                self.register = text;
+                self.register = text.into();
                 self.register_linewise = linewise;
+                self.share_register();
                 self.register_revision += 1; // clipboard
                 self.status = format!("yanked {n} chars");
             }
@@ -3852,6 +3896,8 @@ impl Editor {
             }
             EditorCommand::MoveCursor(d) => self.buffer.move_cursor(d),
             EditorCommand::MoveTo(i) => self.buffer.cursor = i.min(self.buffer.len_chars()),
+            EditorCommand::Cursors(what) => self.set_cursors(what),
+            EditorCommand::ReplaceBefore { len, text } => self.replace_before(len, text),
             EditorCommand::ScrollLines(d) => self.scroll_lines(d),
             EditorCommand::ScrollPixels(d) => self.scroll_pixels(d),
             EditorCommand::Undo => self.undo(),
@@ -4343,7 +4389,10 @@ impl Editor {
             self.prune_images();
         }
         self.clamp_cursor();
-        self.ensure_cursor_visible();
+        // The view follows the lead, who may not be the one whose turn it is.
+        if self.fan.is_none() {
+            self.ensure_cursor_visible();
+        }
     }
 
     /// Replace the document wholesale — used by file loading in the app layer.
@@ -4445,21 +4494,35 @@ impl Editor {
     /// block operator works on: a rectangle is genuinely several disjoint runs
     /// of text, and flattening it to its bounding span would select the middle
     /// of every line it spans.
+    ///
+    /// With several cursors, every one's, in order.
     pub fn selection_ranges(&self) -> Vec<(usize, usize)> {
-        let Some((start, end)) = self.selection() else {
+        let mut all = self.ranges_at(self.mode, self.visual_anchor, self.buffer.cursor);
+        for c in &self.buffer.carets {
+            all.extend(self.ranges_at(self.mode, c.anchor, c.at));
+        }
+        all.sort_unstable();
+        all
+    }
+
+    /// The same for one cursor and its anchor.
+    pub(crate) fn ranges_at(
+        &self,
+        mode: Mode,
+        anchor: Option<usize>,
+        cursor: usize,
+    ) -> Vec<(usize, usize)> {
+        let (Some((start, end)), Some(anchor)) = (self.selection_at(mode, anchor, cursor), anchor)
+        else {
             return Vec::new();
         };
-        if self.mode != Mode::VisualBlock {
+        if mode != Mode::VisualBlock {
             return vec![(start, end)];
         }
-        let anchor = match self.visual_anchor {
-            Some(a) => a,
-            None => return Vec::new(),
-        };
         let buf = &self.buffer;
         let n = buf.len_chars();
         let (al, ac) = line_col_of(buf, anchor.min(n));
-        let (cl, cc) = line_col_of(buf, buf.cursor.min(n));
+        let (cl, cc) = line_col_of(buf, cursor.min(n));
         let (first, last) = (al.min(cl), al.max(cl));
         let (left, right) = (ac.min(cc), ac.max(cc));
 
@@ -4481,16 +4544,21 @@ impl Editor {
     /// The inclusive char range covered by the visual selection, if any.
     /// In block mode this is the *bounding* span; see [`Editor::selection_ranges`].
     pub fn selection(&self) -> Option<(usize, usize)> {
-        let anchor = self.visual_anchor?;
-        if !self.mode.is_visual() {
+        self.selection_at(self.mode, self.visual_anchor, self.buffer.cursor)
+    }
+
+    fn selection_at(
+        &self,
+        mode: Mode,
+        anchor: Option<usize>,
+        cursor: usize,
+    ) -> Option<(usize, usize)> {
+        let anchor = anchor?;
+        if !mode.is_visual() {
             return None;
         }
-        let (a, b) = if anchor <= self.buffer.cursor {
-            (anchor, self.buffer.cursor)
-        } else {
-            (self.buffer.cursor, anchor)
-        };
-        if self.mode == Mode::VisualLine {
+        let (a, b) = (anchor.min(cursor), anchor.max(cursor));
+        if mode == Mode::VisualLine {
             let first = self.buffer.line_of(a);
             let last = self.buffer.line_of(b);
             let end = (self.buffer.line_end(last) + 1).min(self.buffer.len_chars());
@@ -4837,6 +4905,7 @@ impl Editor {
         buf.undo.push(Snapshot {
             text: buf.text.clone(),
             cursor: buf.cursor,
+            carets: Vec::new(),
         });
         if buf.undo.len() > UNDO_LIMIT {
             buf.undo.remove(0);
@@ -4885,9 +4954,20 @@ impl Editor {
     /// sets: text arriving from the system clipboard was not yanked here, and
     /// claiming it was would wipe whatever the last real command reported.
     pub fn adopt_register(&mut self, text: String, linewise: bool) {
-        self.register = text;
+        self.register = text.into();
         self.register_linewise = linewise;
         self.register_revision += 1;
+        self.share_register();
+    }
+
+    /// A register filled from outside — the clipboard, Lisp — is what *every*
+    /// cursor pastes. One filled by a key is that cursor's own.
+    fn share_register(&mut self) {
+        if self.fan.is_none() {
+            for c in &mut self.buffer.carets {
+                c.set_register(&self.register, self.register_linewise);
+            }
+        }
     }
 
     fn paste(&mut self, after: bool) {

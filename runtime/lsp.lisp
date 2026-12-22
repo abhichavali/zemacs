@@ -2572,7 +2572,12 @@ have. NIL means there is nothing to accept."
              ;; landing between them widens the range by a character. Same
              ;; window every two-reader command in this editor has; closing it
              ;; means the range travelling with the command.
-             (replace-region beg (point) (first row)))
+             ;;
+             ;; Several cursors typed the same word, so it is completed at each
+             ;; that has it in front of it, in one step.
+             (if (cdr (cursors))
+                 (%do "replace-before" (first row) (- (point) beg) 0)
+                 (replace-region beg (point) (first row))))
            (%lsp-completion-hide))))
   nil)
 

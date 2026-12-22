@@ -644,7 +644,9 @@ rows higher and clips it at the pane's edge, and point counts as on screen while
 any row of its line is. Below a row, =Window::scroll_px= holds pixels: the
 wheel's distance is spent over a few frames (=App::glide=, =ScrollPixels=) and
 the renderer draws the pane up by the remainder, so the view slides rather than
-stepping. =C-e=, =C-d= and the rest still move by rows. The ceiling: on a *wrapped* line carrying an image, the
+stepping. =C-e=, =C-d= and the rest still move by rows, at once; the renderer
+slides the picture there afterwards (=crates/render/src/slide.rs=,
+=set-scroll-animation=), so a reader never sees a position in between. The ceiling: on a *wrapped* line carrying an image, the
 bitmap goes once the visual row it sits on scrolls off (=hidden_rows=).
 
 =scroll-past-end= inherits exactly that and nothing more. Its limit is

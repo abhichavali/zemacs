@@ -73,6 +73,7 @@
 //! - `popup.rs` — the floating surfaces (completion, which-key, corfu and its
 //!   doc box, the context menu, the hover box, the notice) and where each one
 //!   sits.
+//! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, the layout cache, and
 //!   the painter.
 //! - `tests/` — the unit tests, by topic.
@@ -121,6 +122,7 @@ mod lines;
 mod mode_line;
 mod popup;
 mod scene;
+mod slide;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -363,6 +365,10 @@ pub struct Renderer {
     /// `None` until a pane draws a caret, which is every frame in a mode with no
     /// cursor and every frame that is not the focused one.
     caret: Option<Caret>,
+    /// How far each document pane's drawn view is from its real one. Rebuilt
+    /// every frame from the panes drawn, so a window that closed, or that went
+    /// to a terminal and back, starts at rest.
+    slides: HashMap<zemacs_core::frame::WindowId, slide::Slide>,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn

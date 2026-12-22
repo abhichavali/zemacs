@@ -83,8 +83,8 @@ Only the main thread and Lisp (including threads a config starts) touch the
   =zemacs_tramp= have their own =set_waker=) pushes one coalesced SDL user
   event, so the loop parked in =wait_event_timeout= comes round.
 
-The loop draws only when =Editor::generation= has moved (or a periodic safety
-net fires). =Editor::touch= moves it; =with_editor= touches on every primitive and
+The loop draws only when =Editor::generation= has moved (or a view is mid-slide,
+or a periodic safety net fires). =Editor::touch= moves it; =with_editor= touches on every primitive and
 =App::route_event= on every SDL event. Rust code that changes what is on screen
 from anywhere else must touch too, or the change sits undrawn.
 
@@ -120,7 +120,8 @@ from anywhere else must touch too, or the change sits undrawn.
    calls (mode hooks, =after-change-hook=, =point-moved-hook=,
    =buffer-switch-hook=) and turns JSON-RPC messages into Lisp forms;
    =App::housekeep= (=phases.rs=) does auto-save, revert and the other timers.
-5. *Draw.* If the generation moved, =App::draw= (=phases.rs=) calls
+5. *Draw.* If the generation moved, or a view is still sliding to where a key
+   put it (=Renderer::sliding=, =slide.rs=), =App::draw= (=phases.rs=) calls
    =Renderer::render= for each frame (=crates/render/src/frame.rs=; invariant:
    =renderers[i]= draws
    =editor.frames[i]=). The renderer also *parks measurements* on the =Editor=

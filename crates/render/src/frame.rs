@@ -92,6 +92,7 @@ impl Renderer {
             grow: 0,
             ascent,
             caret: None,
+            slides: HashMap::new(),
         })
     }
 
@@ -368,6 +369,7 @@ impl Renderer {
         }
 
         let editor = &*editor;
+        let mut slides = std::mem::take(&mut self.slides);
         for p in &panes {
             let pane = area_of(p.rect);
             if pane.w <= 0 || pane.h <= 0 {
@@ -416,7 +418,10 @@ impl Renderer {
                         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
                         self.draw_terminal(screen, doc_rect(pane, status_h, 0), rgb(bg), rgb(fg));
                     }
-                    _ => self.draw_document(editor, buf, win, pane, status_h, active),
+                    _ => {
+                        let slide = slides.remove(&p.window);
+                        self.draw_sliding(editor, buf, win, slide, pane, status_h, active)
+                    }
                 }
             }
             self.draw_modeline(editor, buf, modeline_rect(pane, status_h), active);

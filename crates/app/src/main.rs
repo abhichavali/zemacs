@@ -593,6 +593,10 @@ fn main() -> anyhow::Result<()> {
         if app.handoff.is_some() {
             batch.keys.clear();
         }
+        // Before the keys, so that a frame which has both ends on the key's
+        // move: the renderer tells the two apart by which came last, and slides
+        // only the key's.
+        app.glide(&mut editor);
         for key in batch.keys.drain(..) {
             for cmd in editor.handle_key(key) {
                 app.dispatch(&mut editor, cmd);
@@ -666,7 +670,6 @@ fn main() -> anyhow::Result<()> {
             break 'main;
         }
 
-        app.glide(&mut editor);
         app.tell_readers(&mut editor, &highlighter);
         app.housekeep(&mut editor, &highlighter)?;
 
@@ -701,7 +704,9 @@ fn main() -> anyhow::Result<()> {
         // late by the length of the redraw and never lost. A screenshot is not
         // held, since it reads back this frame and nothing else.
         let held = !shooting && zemacs_core::frame_held(LISP_HOLD);
-        let drew = (editor.generation != app.drawn_generation || due || shooting) && !held;
+        // ...and a slide moves the picture with nothing in the editor changing.
+        let sliding = app.renderers.iter().any(Renderer::sliding);
+        let drew = (editor.generation != app.drawn_generation || due || shooting || sliding) && !held;
 
         let drawing = Instant::now();
         let draws = match drew {
@@ -721,7 +726,12 @@ fn main() -> anyhow::Result<()> {
                 // reads the grid and advances nothing, so the only thing
                 // gathering it here changes is that the copy is fresher.
                 let screens = app.term.screens(&editor);
-                let n = app.draw(&mut editor, &screens)?;
+                let mut n = app.draw(&mut editor, &screens)?;
+                // A picture is of where the view is, not of a frame on the way.
+                if control.shooting_settled() && app.renderers.iter().any(Renderer::sliding) {
+                    app.renderers.iter_mut().for_each(Renderer::finish_slides);
+                    n += app.draw(&mut editor, &screens)?;
+                }
                 // *After* the draw, not before: the renderer parks each pane's
                 // width and height back on the editor and `scroll_scene` may
                 // fix up a scene's offset, so a generation read before the draw
@@ -914,6 +924,8 @@ struct App {
     /// See [`App::glide`].
     glide: f32,
     glide_at: Instant,
+    /// How fast it is spent, by what is scrolling. See [`wheel_tau`].
+    glide_tau: f32,
     revert_watch: Revert,
     /// Whether any of this application's windows has the keyboard.
     ///
@@ -1026,6 +1038,7 @@ impl App {
             arrival: None,
             glide: 0.0,
             glide_at: Instant::now(),
+            glide_tau: GLIDE_TAU,
             revert_watch: Revert {
                 watch: watch::Watch::new(),
                 ..Revert::default()

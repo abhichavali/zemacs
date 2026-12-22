@@ -67,6 +67,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= (the default) or ="truncate"=.       |
 | Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       | On or off; default =t=. Generated buffers ignore it. |
 | Theme animation      | =(set-theme-animation t)=              | =(theme-animation-p)=       | On or off; default =t=. The theme's ASCII picture moving on the dashboard; off shows the logo there. |
+| Smooth scrolling     | =(set-scroll-animation 100)=           | =(scroll-animation)=        | Milliseconds the view slides for when a key moves it, 0–2000, default =100=. 0 jumps. The wheel and the trackpad are not affected. |
 | Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating panels after telescope.nvim, with a preview beside file, buffer, line and grep pickers), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
 | Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |

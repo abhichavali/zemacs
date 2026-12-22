@@ -1665,6 +1665,10 @@ pub struct Settings {
     /// Play the loaded theme's ASCII animation on the dashboard. Off puts the
     /// logo back in its place; the tagline stays either way.
     pub theme_animation: bool,
+    /// Milliseconds the drawn view takes to slide to where a key moved it, 0
+    /// for at once. The renderer's alone: [`Editor::scroll`] and everything
+    /// read off it always jump.
+    pub scroll_animation: u32,
 }
 
 impl Default for Settings {
@@ -1691,6 +1695,9 @@ impl Default for Settings {
             // to turn it *off* that is the feature here.
             scroll_past_end: true,
             theme_animation: true,
+            // Short enough that a held key's lag stays under a row, long enough
+            // for half a page to be seen going past.
+            scroll_animation: 100,
         }
     }
 }

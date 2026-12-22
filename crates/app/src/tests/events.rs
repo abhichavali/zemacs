@@ -149,3 +149,18 @@ fn a_single_pane_frame_has_nothing_to_drag() {
     assert_eq!(mouse.press(&f, 0, AREA, 500, 300), Some(f.current));
     assert_eq!(mouse.dragging(), None);
 }
+
+// --- the wheel --------------------------------------------------------
+
+#[test]
+fn a_wheels_notches_glide_and_a_trackpads_fractions_stay_under_the_finger() {
+    let (now, later) = (Duration::from_millis(16), Duration::from_secs(1));
+    // A mouse only ever sends whole ticks, however fast it is spun.
+    assert_eq!(wheel_tau(1.0, GLIDE_TAU, later), GLIDE_TAU);
+    assert_eq!(wheel_tau(-3.0, GLIDE_TAU, now), GLIDE_TAU);
+    assert_eq!(wheel_tau(0.3, GLIDE_TAU, later), TRACKPAD_TAU);
+    // Ten points of a finger is 1.0 too, and is no notch mid-gesture...
+    assert_eq!(wheel_tau(1.0, TRACKPAD_TAU, now), TRACKPAD_TAU);
+    // ...but is one when the hand has gone back to the mouse.
+    assert_eq!(wheel_tau(1.0, TRACKPAD_TAU, later), GLIDE_TAU);
+}

@@ -596,6 +596,88 @@ fn opening_a_directory_leaves_the_file_you_were_in_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A key that moves the view slides the picture there: the model is already at
+/// the end, the drawn offset only shrinks, and then the loop has nothing left to
+/// do. A second of slide where the default is a tenth, so that a loaded machine
+/// still sees the middle of it.
+#[test]
+fn a_view_a_key_moved_is_drawn_sliding_there_and_photographed_at_rest() {
+    let dir = std::env::temp_dir().join(format!("zemacs_slide-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, (1..=500).map(|n| format!("line {n}\n")).collect::<String>()).expect("write");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command.env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let mut id = 0;
+    let mut req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id += 1;
+        (args["id"], args["op"]) = (id.into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    let form = format!("(progn (set-scroll-animation 1000) (find-file {:?}))", path.display().to_string());
+    req(&mut z, "eval_value", serde_json::json!({"form": form}));
+    let deadline = Instant::now() + PATIENCE;
+    while !req(&mut z, "state", none())["path"].as_str().unwrap_or_default().ends_with("long.txt") {
+        assert!(Instant::now() < deadline, "the file never opened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // The file's mode hooks are still to run, and one that changes the width of
+    // the text ends a slide. The image takes one form at a time, so an answer
+    // means they have been, and the second that what they asked for has landed.
+    for _ in 0..2 {
+        req(&mut z, "eval_value", serde_json::json!({"form": "1"}));
+    }
+
+    // Drawn once before the key: a buffer nobody has seen yet has nowhere to
+    // slide from, and a screenshot is the one frame that waits for no one.
+    let shot = dir.join("shot.png").display().to_string();
+    req(&mut z, "screenshot", serde_json::json!({"path": shot}));
+
+    req(&mut z, "keys", serde_json::json!({"keys": "C-d"}));
+    let mut slides = Vec::new();
+    loop {
+        let state = req(&mut z, "state", none());
+        assert!(state["top"][0].as_u64().unwrap() > 5, "the model does not wait: {}", state["top"]);
+        match state["slide"].as_i64().unwrap() {
+            0 if slides.is_empty() => {} // the key's frame is not drawn yet
+            0 => break,
+            px => slides.push(px),
+        }
+        assert!(Instant::now() < deadline, "it never came to rest");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(slides.len() > 5, "drawn on the way, not just at the end: {slides:?}");
+    assert!(slides.windows(2).all(|w| w[0] >= w[1]), "one direction: {slides:?}");
+
+    // A picture finishes the slide, unless asked not to.
+    req(&mut z, "keys", serde_json::json!({"keys": "C-d"}));
+    req(&mut z, "screenshot", serde_json::json!({"path": shot, "settle": false}));
+    assert_ne!(req(&mut z, "state", none())["slide"], 0);
+    req(&mut z, "screenshot", serde_json::json!({"path": shot}));
+    assert_eq!(req(&mut z, "state", none())["slide"], 0);
+
+    // The wheel's pixels are the model's own and are never slid as well.
+    req(&mut z, "wheel", serde_json::json!({"y": 1.0}));
+    let was = req(&mut z, "state", none())["top"].clone();
+    loop {
+        let state = req(&mut z, "state", none());
+        assert_eq!(state["slide"], 0);
+        if state["top"] != was {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the wheel moved nothing");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `zemacs .` lists the directory the shell was in and `zemacs new.txt` starts a
 /// file that is not there yet — both as absolute paths, so neither depends on
 /// where the process stands later. Each used to leave you on the dashboard with

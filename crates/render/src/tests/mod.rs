@@ -12,6 +12,8 @@
 //!   bevel, truncation of chrome text.
 //! - `window.rs` — what needs a font or a window: the headless screenshot,
 //!   finding and opening faces, DPI, corner masks, colour conversion.
+//! - `slide.rs` — a view a key moved, on its way there: how far off it is
+//!   drawn from one frame to the next, and what makes it jump instead.
 //! - `truncate_invariant.rs`, `scenes.rs` and `window_zoom.rs` — modules of
 //!   their own before the split, kept whole.
 
@@ -27,6 +29,7 @@ mod overlays;
 /// is the half that matters — it is the arithmetic a document's whole layout
 /// hangs off, and its failures are silent rather than loud.
 mod scenes;
+mod slide;
 mod truncate_invariant;
 mod window;
 mod window_zoom;

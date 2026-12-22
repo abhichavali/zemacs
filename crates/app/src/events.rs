@@ -869,7 +869,9 @@ impl App {
                         // rows' worth of distance that `App::glide` spends
                         // over the next frames, so the text slides instead of
                         // jumping. The *precise* delta, so a trackpad's
-                        // fractions of a notch count too.
+                        // fractions of a notch count too, though those are
+                        // spent sooner: see `wheel_tau`.
+                        self.glide_tau = wheel_tau(fine, self.glide_tau, self.glide_at.elapsed());
                         if self.glide == 0.0 {
                             self.glide_at = Instant::now();
                         }

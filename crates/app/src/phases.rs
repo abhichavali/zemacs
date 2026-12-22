@@ -44,7 +44,31 @@ const MAX_PARK: Duration = Duration::from_secs(1);
 /// long enough that a notch reads as motion rather than as a jump — and since
 /// each notch adds to what is left, a fast spin builds speed instead of
 /// queueing jumps.
-const GLIDE_TAU: f32 = 0.06;
+pub(crate) const GLIDE_TAU: f32 = 0.06;
+
+/// The same for a trackpad, whose deltas the system has already smoothed: a
+/// frame or so, so the text stays under the finger. Not zero, because the
+/// slowest move of a finger is several pixels of text at our three rows a
+/// notch, and spent whole those are steps the eye can count.
+pub(crate) const TRACKPAD_TAU: f32 = 0.015;
+
+/// How long after a trackpad's last movement a whole delta is still its own.
+const GESTURE: Duration = Duration::from_millis(200);
+
+/// Which of the two a wheel delta of `y` is spent at, when `last` is what the
+/// one before it was and the glide last moved `since` ago.
+///
+/// SDL does not name the device, but on macOS the number does: a wheel's notch
+/// is rounded up to a whole tick and a trackpad's points arrive divided by ten.
+/// Every tenth point is whole as well, so one of those in the middle of a
+/// gesture belongs to the gesture.
+pub(crate) fn wheel_tau(y: f32, last: f32, since: Duration) -> f32 {
+    if y.fract() != 0.0 || (last == TRACKPAD_TAU && since < GESTURE) {
+        TRACKPAD_TAU
+    } else {
+        GLIDE_TAU
+    }
+}
 
 impl App {
     /// Spend part of the wheel distance not yet scrolled, in proportion to the
@@ -56,9 +80,12 @@ impl App {
             return;
         }
         // Capped, so a frame that stalled does not spend the whole notch at once.
-        let dt = self.glide_at.elapsed().as_secs_f32().min(1.0 / 30.0);
+        let mut dt = self.glide_at.elapsed().as_secs_f32().min(1.0 / 30.0);
+        if self.glide_tau == TRACKPAD_TAU {
+            dt = dt.max(1.0 / 120.0); // the frame a finger moves in is one that moves
+        }
         self.glide_at = Instant::now();
-        let mut px = (self.glide * (1.0 - (-dt / GLIDE_TAU).exp())).round() as i32;
+        let mut px = (self.glide * (1.0 - (-dt / self.glide_tau).exp())).round() as i32;
         if px == 0 && self.glide.abs() >= 0.5 {
             px = self.glide.signum() as i32; // the tail, a pixel a frame
         }
@@ -246,8 +273,8 @@ impl App {
         if zemacs_core::frame_held(LISP_HOLD) {
             return LISP_HOLD.as_millis() as u32;
         }
-        if self.glide != 0.0 {
-            return 1; // mid-glide: the next frame is due now
+        if self.glide != 0.0 || self.renderers.iter().any(Renderer::sliding) {
+            return 1; // mid-glide or mid-slide: the next frame is due now
         }
         let until = |since: Instant, every: Duration| every.saturating_sub(since.elapsed());
         let mut next = until(self.last_autosave, AUTOSAVE_EVERY)

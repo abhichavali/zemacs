@@ -96,6 +96,14 @@ Holding a key repeats it. The mouse wheel scrolls without moving the cursor
 further than it must. =C-a= is the agent menu and =C-x= a prefix
 (=C-x C-s=, =C-x k=), so vim's increment and decrement are not on keys.
 
+* Smooth scrolling
+
+A key that moves the view (=C-d=, =C-f=, =z z=, =n=, =j= at the bottom edge) slides
+it there in about a tenth of a second instead of jumping, and holding the key
+down makes one steady motion. A jump of more than a screenful is still a jump.
+=(set-scroll-animation 0)= in your init turns the slide off, and a larger number
+of milliseconds slows it down.
+
 * Searching and jumping
 
 | Keys                         | Does                                                  |

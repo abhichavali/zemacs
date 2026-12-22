@@ -146,6 +146,16 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "scroll-animation",
+        doc: "Milliseconds the view slides for when a key moves it (C-d, z z, n, j at the edge); 0 jumps.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 2000,
+            get: |s| s.scroll_animation as i64,
+            set: |s, v| s.scroll_animation = v as u32,
+        },
+    },
+    Setting {
         name: "completion-style",
         doc: "Where completing prompts are drawn: a floating box, a panel at the bottom, or one line.",
         kind: Kind::OneOf {

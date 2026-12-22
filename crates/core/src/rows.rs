@@ -344,6 +344,79 @@ pub fn sub_row_px(scroll: usize, scroll_row: usize, (line, row, px): (usize, usi
     if (line, row) == (scroll, scroll_row) { px } else { 0 }
 }
 
+// The three walks below take the row count as a function rather than an
+// `Editor`, because the renderer's slide walks panes that are not the live one.
+
+/// The position `n` rows above `(line, row)`, stopping at the first row.
+/// `rows_of` is [`line_rows`] for the pane being asked about.
+pub fn rows_back(
+    rows_of: impl Fn(usize) -> usize,
+    (mut line, mut row): (usize, usize),
+    mut n: usize,
+) -> (usize, usize) {
+    loop {
+        if n <= row {
+            return (line, row - n);
+        }
+        n -= row;
+        // The nearest line above that is drawn at all; a fold is no rows.
+        let mut l = line;
+        let h = loop {
+            if l == 0 {
+                return (line, 0);
+            }
+            l -= 1;
+            let h = rows_of(l);
+            if h > 0 {
+                break h;
+            }
+        };
+        // One past its last row, so the next turn's `row - n` lands in it.
+        (line, row) = (l, h);
+    }
+}
+
+/// The position `n` rows below `(line, row)`, stopping at the last row of `last`.
+pub fn rows_fwd(
+    rows_of: impl Fn(usize) -> usize,
+    last: usize,
+    (mut line, mut row): (usize, usize),
+    mut n: usize,
+) -> (usize, usize) {
+    loop {
+        let h = rows_of(line);
+        if row + n < h {
+            return (line, row + n);
+        }
+        let Some(next) = (line + 1..=last).find(|&l| rows_of(l) > 0) else {
+            return (line, h.saturating_sub(1));
+        };
+        n -= h.saturating_sub(row).min(n);
+        (line, row) = (next, 0);
+    }
+}
+
+/// Rows from `a` down to `b`, negative when `b` is above, or `None` past `cap`:
+/// the walk stops there, so asking about the far end of a long file is cheap.
+pub fn rows_between(
+    rows_of: impl Fn(usize) -> usize,
+    last: usize,
+    a: (usize, usize),
+    b: (usize, usize),
+    cap: usize,
+) -> Option<i64> {
+    // `a` may name a line an edit has since deleted.
+    let [(l0, r0), (l1, r1)] = [a.min(b), a.max(b)].map(|p| if p.0 > last { (last, 0) } else { p });
+    let mut n = r1 as i64 - r0 as i64;
+    for l in l0..l1 {
+        n += rows_of(l) as i64;
+        if n - r1 as i64 > cap as i64 {
+            return None;
+        }
+    }
+    (n <= cap as i64).then_some(if a <= b { n } else { -n })
+}
+
 // --- the view, in rows ------------------------------------------------------
 //
 // A position is `(line, row)`: display row `row` of buffer line `line`. The top
@@ -423,7 +496,7 @@ impl Editor {
     }
 
     /// The cursor's line, and the first and last display row of it point is on.
-    pub(crate) fn cursor_rows(&self) -> (usize, usize, usize) {
+    pub fn cursor_rows(&self) -> (usize, usize, usize) {
         let (line, col) = self.buffer.cursor_line_col();
         let total = self.rows_of(line).max(1);
         let (breaks, cells, tall) = self.wrapped(line);
@@ -444,43 +517,13 @@ impl Editor {
     }
 
     /// The position `n` rows above `(line, row)`, stopping at the first row.
-    pub(crate) fn rows_back(&self, mut line: usize, mut row: usize, mut n: usize) -> (usize, usize) {
-        loop {
-            if n <= row {
-                return (line, row - n);
-            }
-            n -= row;
-            // The nearest line above that is drawn at all; a fold is no rows.
-            let mut l = line;
-            let h = loop {
-                if l == 0 {
-                    return (line, 0);
-                }
-                l -= 1;
-                let h = self.rows_of(l);
-                if h > 0 {
-                    break h;
-                }
-            };
-            // One past its last row, so the next turn's `row - n` lands in it.
-            (line, row) = (l, h);
-        }
+    pub(crate) fn rows_back(&self, line: usize, row: usize, n: usize) -> (usize, usize) {
+        rows_back(|l| self.rows_of(l), (line, row), n)
     }
 
     /// The position `n` rows below `(line, row)`, stopping at the last row.
-    pub(crate) fn rows_fwd(&self, mut line: usize, mut row: usize, mut n: usize) -> (usize, usize) {
-        let last = self.buffer.last_line();
-        loop {
-            let h = self.rows_of(line);
-            if row + n < h {
-                return (line, row + n);
-            }
-            let Some(next) = (line + 1..=last).find(|&l| self.rows_of(l) > 0) else {
-                return (line, h.saturating_sub(1));
-            };
-            n -= h.saturating_sub(row).min(n);
-            (line, row) = (next, 0);
-        }
+    pub(crate) fn rows_fwd(&self, line: usize, row: usize, n: usize) -> (usize, usize) {
+        rows_fwd(|l| self.rows_of(l), self.buffer.last_line(), (line, row), n)
     }
 
     /// Move the view `delta` rows and drag point only as far as keeps it drawn.

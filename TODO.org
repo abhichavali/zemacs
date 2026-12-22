@@ -69,6 +69,21 @@ font without ligatures draws what it always did.
 Open: operators only. A font that joins letters (=www=, the =x= in =0xFF=) draws
 them apart; terminals, the modeline, popups and scenes do not ligate.
 
+* DONE Smooth scrolling for keys, and a trackpad that keeps up
+The wheel glided and everything else jumped. Now =C-d=, =z z=, =n= and =j= at the edge
+slide too, in =crates/render/src/slide.rs= and nowhere else: core's view still
+jumps, and each pane remembers how many pixels short of it the last frame was
+drawn. A critically damped spring, so a held key is one motion. While it runs,
+point's row is held at the pane's edge until the text brings it inside, or a held
+=j= would keep the cursor off the screen. =set-scroll-animation= (100 ms, 0 off).
+
+A trackpad's deltas went through the wheel's 60 ms smoothing on top of the
+system's own; they get 15 ms (=wheel_tau=).
+
+Open: a trackpad still moves three rows of text per ten points of finger, about
+seven times what other Mac applications do. It always has, so it was left; the
+number is =SCROLL_LINES= at the wheel arm in =events.rs=.
+
 * BLOCKING — one hole, many features
 
 ** DONE Overlays

@@ -182,6 +182,9 @@ pub struct Control {
     /// Screenshots asked for this frame, answered after the draw. See
     /// [`Control::shoot`].
     shots: Vec<(Client, Value, PathBuf)>,
+    /// Whether any of them wants the view at rest, which is unless it said
+    /// `"settle": false`.
+    settle: bool,
     ready: bool,
     init: PathBuf,
 }
@@ -273,6 +276,7 @@ impl Control {
             next_token: 0,
             log: Vec::new(),
             shots: Vec::new(),
+            settle: false,
             ready: false,
             init,
         })
@@ -512,6 +516,9 @@ impl Control {
             "state" => {
                 let b = &editor.buffer;
                 let (line, col) = b.cursor_line_col();
+                let slide = app.renderers.get(editor.focus_frame).map_or(0, |r| {
+                    r.slide_px(editor.frames[editor.focus_frame].current)
+                });
                 ok(json!({
                     "mode": editor.mode.label(),
                     "buffer": b.name(),
@@ -526,6 +533,14 @@ impl Control {
                     "frames": editor.frames.len(),
                     // Every pane in every frame, not the focused frame's.
                     "windows": editor.frames.iter().map(|f| f.windows.len()).sum::<usize>(),
+                    // Where the view starts, as line, row of it and pixel of
+                    // that, and how many pixels short of there it was drawn.
+                    "top": [
+                        editor.scroll,
+                        editor.scroll_row,
+                        zemacs_core::rows::sub_row_px(editor.scroll, editor.scroll_row, editor.scroll_px),
+                    ],
+                    "slide": slide,
                 }))
             }
             "text" => {
@@ -618,6 +633,7 @@ impl Control {
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or("no \"path\"")?;
+                self.settle |= req.get("settle").and_then(Value::as_bool).unwrap_or(true);
                 self.shots.push((client, id.clone(), PathBuf::from(path)));
                 Ok(None)
             }
@@ -643,7 +659,13 @@ impl Control {
         !self.shots.is_empty()
     }
 
+    /// ...and wants any slide finished first. See `crates/render/src/slide.rs`.
+    pub fn shooting_settled(&self) -> bool {
+        self.settle
+    }
+
     pub fn shoot(&mut self, app: &mut App, editor: &Editor) {
+        self.settle = false;
         for (client, id, path) in std::mem::take(&mut self.shots) {
             let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
             let Some(renderer) = app.renderers.get_mut(i) else {

@@ -150,7 +150,8 @@ leaving it on would mean holding =j= offers you =ĵ= instead of moving down.
 Meta: it is how you type –, ≠ and ü.
 
 The mouse wheel scrolls the view; the cursor is dragged along only as far as
-keeping it on screen requires, so scrolling is not a motion.
+keeping it on screen requires, so scrolling is not a motion. A key that moves the
+view slides it there; =(set-scroll-animation 0)= makes it jump.
 
 In a completing prompt:
 

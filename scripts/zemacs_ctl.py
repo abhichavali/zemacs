@@ -250,9 +250,11 @@ class Zemacs:
     def screen(self):
         return self._send("screen")
 
-    def screenshot(self, path):
+    def screenshot(self, path, settle=True):
+        """Save the focused frame as a PNG. `settle=False` leaves a slide in
+        progress where it is instead of finishing it first."""
         # Absolute, because the editor resolves it and starts in $HOME.
-        return self._send("screenshot", path=os.path.abspath(path))
+        return self._send("screenshot", path=os.path.abspath(path), settle=settle)
 
     def quit(self):
         """Fire-and-forget: the process may exit before a response is written.

@@ -33,7 +33,8 @@ below. It is kept true by the rule in
 
 - `runtime/` — the shipped Lisp, read from disk at run time, not compiled in.
   `init.lisp` (the *default* config only), `library.lisp` (what every config
-  calls; holds `*runtime-modules*`), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
+  calls; holds `*runtime-modules*`), `theme-art.lisp` (the kit
+  a theme's dashboard animation is drawn with), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
   `mathsync_transcribe.py`, `claude_sdk_agent.py` (the child behind `SPC a c`,

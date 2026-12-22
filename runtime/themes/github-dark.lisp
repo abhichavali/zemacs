@@ -1,4 +1,6 @@
-;;;; github-dark — GitHub's dark default, from the Primer palette
+;;;; github-dark — something keeps eating my streak
+;;;;
+;;;; GitHub's dark default, from the Primer palette.
 ;;;;
 ;;;; The colours github.com paints code with: red keywords, purple functions, blue
 ;;;; constants, pale-blue strings and orange types on the #0d1117 canvas. Comments
@@ -88,3 +90,30 @@
   (set-face "popup-border"         border)                ; #30363d
   (set-face "accent"               accent)                ; #2f81f7
   )
+
+;;; A year of green squares, and the snake that lives in it. What it eats grows
+;;; back before it comes round again.
+(theme-art (:ms 100 :colors (("." "markup") ("-" "comment") ("+#" "heading-3") ("@" "keyword") ("O" "type") ("o" "function")))
+  ;; One lap is 192 steps, two a frame: down a row, back the next, and a rest
+  ;; off the edge. A cell is a level busier every 26 steps after being eaten.
+  (let ((path (make-array 192 :initial-element nil))
+        (year (art-still (lambda (c f)
+                                     (loop for (name row) in '(("Mon" 1) ("Wed" 3) ("Fri" 5)) do (art-text c 0 (+ f row) name))
+                                     (art-text c 5 7 "quiet . - + # busy")))))
+    (flet ((grow (k since)
+             (let ((cell (aref path (mod k 192))))
+               (when cell
+                 (art-put year (first cell) (second cell) (char ".-+#" (min (third cell) (floor since 26))))))))
+      (dotimes (k 175)
+        (multiple-value-bind (row col) (floor k 25)
+          (setf (aref path k) (list (+ 5 (* 2 (if (evenp row) col (- 24 col)))) row
+                                    (floor (sqrt (* 15.9 (art-rand k 3)))))))
+        (grow k (mod (- k) 192)))
+      (art-frames 96
+        (lambda (c f)
+          (dolist (since '(0 26 52 78))
+            (grow (- (* 2 f) since) since) (grow (- (* 2 f) since 1) since))
+          (replace c year)
+          (loop for i from 11 downto 0
+                for at = (aref path (mod (- (* 2 f) i) 192))
+                when at do (art-put c (first at) (second at) (cond ((= i 0) #\@) ((< i 8) #\O) (t #\o)))))))))

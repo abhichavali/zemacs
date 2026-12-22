@@ -460,6 +460,53 @@ started with.")
   (clrhash *face-italic*)
   (reset-faces))
 
+;;; What a theme says about itself, beyond its colours.
+;;;
+;;; The tagline is the first line of its file, `;;;; NAME — TAGLINE', and nowhere
+;;; else. The theme list has to show every theme's, and a line at a fixed place
+;;; can be read without loading the file — which, for a theme, would mean
+;;; *wearing* it. The picture is a form in the file, because it is made of the
+;;; theme's own faces: see `theme-art.lisp', loaded here so that the form is a
+;;; macro by the time a theme file is read.
+(let ((path (runtime-file "theme-art.lisp")))
+  (when (and path (probe-file path)) (load path :verbose nil :print nil)))
+
+(defun theme-tagline (name)
+  "What theme NAME says about itself, or NIL when it says nothing."
+  (let ((path (runtime-file (format nil "themes/~a.lisp" name))))
+    (when (and path (probe-file path))
+      (with-open-file (in path :external-format :utf-8)
+        (let* ((line (read-line in nil ""))
+               (dash (position (code-char #x2014) line)))
+          (when dash
+            (string-trim " " (subseq line (1+ dash)))))))))
+
+(defvar *theme-choices* nil
+  "`theme-choices's last answer and the names it was for. Kept because reading
+a line from each of seventy files is a pause you can feel when a prompt opens.")
+
+(defun theme-choices ()
+  "Every theme as the prompt lists it: its name, padded, then its tagline."
+  (let ((names (theme-names)))
+    (unless (equal names (car *theme-choices*))
+      (setf *theme-choices*
+            (cons names
+                  (mapcar (lambda (n)
+                            (let ((line (theme-tagline n)))
+                              (if line (format nil "~22a ~a" n line) n)))
+                          names))))
+    (cdr *theme-choices*)))
+
+(defun %show-theme-character (tagline)
+  "Tell the editor the TAGLINE and what kind of picture the theme just loaded has.
+Not the picture: that is drawn when somebody can see it, by `%draw-theme-art'."
+  (setf *art-reel* nil)
+  (destructuring-bind (&optional (ms 0) colors draw full) *theme-art*
+    (declare (ignore draw))
+    (%do "theme-character"
+         (format nil "~a~c~:{~a ~a~%~}" (or tagline "") #\Page (mapcar #'reverse colors))
+         ms (if full 1 0))))
+
 (defun load-theme (name)
   "Load theme NAME from the shipped themes/ directory.
 
@@ -472,13 +519,18 @@ The asking is the `interactive' declaration below and no longer a line in this
 body. It used to be `(&optional name)' plus `(unless name (return-from ...))',
 which is the hand-written version of the same thing — and was the precedent the
 declaration was generalised out of."
-  (let ((path (runtime-file (format nil "themes/~a.lisp" name))))
+  ;; The prompt offers `theme-choices', so the answer is a whole row of it.
+  (let* ((name (let ((s (string name))) (subseq s 0 (position #\Space s))))
+         (path (runtime-file (format nil "themes/~a.lisp" name))))
     (cond ((null path) (message "load-theme: cannot tell where the runtime lives"))
           ((probe-file path) (%forget-faces)
+                             (setf *theme-art* nil)
                              (load path :verbose nil :print nil)
                              (%apply-bold-constructs)
-                             (setf *current-theme* (string name))
-                             (message (format nil "theme: ~a" name)))
+                             (setf *current-theme* name)
+                             (let ((tagline (theme-tagline name)))
+                               (%show-theme-character tagline)
+                               (message (format nil "theme: ~a~@[ — ~a~]" name tagline))))
           (t (message (format nil "no such theme: ~a" name))))))
 
 ;;; Which themes exist is a question the *directory* answers, not a list kept in
@@ -494,7 +546,7 @@ declaration was generalised out of."
 
 ;; Previewing, which is the whole of what makes a theme list usable: eleven names
 ;; tell you nothing about eleven themes. Escape puts back the one that was on.
-(interactive load-theme ("Theme: " (theme-names) :preview *current-theme*))
+(interactive load-theme ("Theme: " (theme-choices) :preview *current-theme*))
 
 (defun theme ()
   "Pick a theme. Bound to `SPC t t'.
@@ -1127,7 +1179,7 @@ config may add to rather than replace.")
           ;; buffer, and it now asks for the language instead. `kill-buffer' was
           ;; never here either: no argument means the live buffer, which is
           ;; exactly what Emacs' `C-x k' does.
-          '("make-marker" "point-marker" "theme-names" "runtime-file"
+          '("make-marker" "point-marker" "theme-names" "theme-choices" "runtime-file"
             "buffer-lines" "buffer-names" "beginning-of-line" "end-of-line"
             "check-required-primitives" "server-running-p"
             ;; Zero-argument only in the sense that calling it with none means

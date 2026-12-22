@@ -1,4 +1,4 @@
-;;;; ayu-mirage — ayu with the lights half up, the same hues over a blue-grey
+;;;; ayu-mirage — there was an oasis here a second ago
 ;;;;
 ;;;; Mirage is the middle of ayu's three variants: the ground lifts off black to
 ;;;; a desaturated blue-grey and every accent lifts with it, so the theme keeps
@@ -148,3 +148,29 @@
   (set-face "popup-border"       ui-line)               ; #171b24  suggest widget edge
   (set-face "accent"             accent)                ; #ffcc66  common.accent
   )
+
+;;; A camel walks to an oasis with a fish in it, and the oasis is not there.
+;;; It comes back as soon as the camel has gone past.
+(theme-art (:ms 110 :colors (("*" "heading-3") ("&" "string") ("|" "operator") ("~" "link") ("><" "type")
+                             ("_-" "comment") ("/\\()o,'" "function") ("%" "keyword") ("?" "constant") ("." "markup")))
+  (art-frames 80
+    (lambda (c f)
+      (let* ((x (- (floor (* f 74) 80) 14))
+             ;; 1 while the camel is far off, 0 while it is standing on it.
+             (there (max 0.0 (min 1.0 (if (< x 30) (/ (- 25 x) 10.0) (/ (- x 48) 4.0)))))
+             (there (if (< f 8) (max there (/ f 8.0)) there)))
+        ;; The sun, wobbling in its own heat.
+        (loop for line in '("  .****." " ********" " ********" "  '****'") for row from 0
+              do (art-text c (+ 7 (round (* 0.8 (art-wave f 80 :laps 4 :offset (/ row 3.0))))) row line))
+        ;; The oasis: a cell is there if its own coin says so.
+        (loop for line in '("   &&&     &&" " &&\\|/&& &\\|/&" "&   |   &  |  &" "    |      |" " ~~~~~~~~~~~~~~") for row from 2
+              do (loop for ch across line for i from 0
+                       unless (or (char= ch #\Space) (>= (art-rand (+ i (* 31 row)) 2) there))
+                         do (art-put c (+ 37 i (if (< there 1) (round (art-wave (+ f row) 8)) 0)) row ch)))
+        (when (and (= there 1) (< (mod f 40) 9))
+          (let ((k (mod f 40)))
+            (art-text c (+ 41 (floor k 2)) (- 5 (round (* 2 (sin (/ (* +art-turn+ k) 16))))) "><>")))
+        (dotimes (i 56) (art-put c i 7 (if (zerop (mod (* i 7) 11)) #\. #\_)))
+        (art-sprite c x 2 '("     __     __" "   _/  \\   /o'>" "  /     \\_/ /" " '(  %%%  _/"))
+        (art-text c (+ x 2) 6 (if (evenp (floor f 3)) " /|   /|" " |\\   |\\"))
+        (when (< 31 x 41) (art-text c (+ x 14) 1 "?"))))))

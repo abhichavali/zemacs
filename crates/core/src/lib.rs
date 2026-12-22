@@ -978,6 +978,18 @@ pub enum EditorCommand {
     SetDashboardBanner(String),
     /// The picture above the banner. `None` takes it away again.
     SetDashboardLogo(Option<ImageId>),
+    /// The loaded theme's tagline and animation. One command because they are
+    /// one theme's: two would let a frame show the old picture over the new line.
+    SetThemeCharacter {
+        tagline: String,
+        art: Option<dashboard::Art>,
+    },
+    /// Some frames of that animation; see [`dashboard::Dashboard::take_frames`].
+    AddThemeFrames {
+        text: String,
+        first: usize,
+        count: usize,
+    },
     ClearDashboardItems,
     AddDashboardItem {
         key: char,
@@ -1647,6 +1659,9 @@ pub struct Settings {
     /// a click in them lands at `point-max`. The whole feature is one number,
     /// [`Editor::max_scroll`], and this is the switch on it.
     pub scroll_past_end: bool,
+    /// Play the loaded theme's ASCII animation on the dashboard. Off puts the
+    /// logo back in its place; the tagline stays either way.
+    pub theme_animation: bool,
 }
 
 impl Default for Settings {
@@ -1671,6 +1686,7 @@ impl Default for Settings {
             // lets the last line reach the top of the window. It is the switch
             // to turn it *off* that is the feature here.
             scroll_past_end: true,
+            theme_animation: true,
         }
     }
 }
@@ -3306,6 +3322,20 @@ impl Editor {
             .unwrap_or(0)
     }
 
+    /// Whether any window of any frame is showing the dashboard, as opposed to
+    /// a page a config has put over it.
+    pub fn dashboard_visible(&self) -> bool {
+        // The live buffer first: its window may still name the one before it
+        // until `sync_focused_window` has run.
+        let shows = |b: &Buffer| b.kind == BufferKind::Dashboard && b.scene.is_none();
+        shows(&self.buffer)
+            || self
+                .frames
+                .iter()
+                .flat_map(|f| &f.windows)
+                .any(|w| self.buffer_by_id(w.buffer).is_some_and(shows))
+    }
+
     /// Any buffer by handle — the renderer needs this to draw the *inactive*
     /// windows, whose buffers are not `self.buffer`.
     pub fn buffer_by_id(&self, id: BufferId) -> Option<&Buffer> {
@@ -3792,7 +3822,10 @@ impl Editor {
             EditorCommand::Redo => self.redo(),
 
             EditorCommand::SetMode(m) => self.set_mode(m),
+            // The buffer, and not only its mode: `g h` over a file used to leave
+            // the file on screen with the dashboard's keys on it.
             EditorCommand::ShowDashboard => {
+                self.switch_buffer_id(self.dashboard_buffer_id());
                 self.mode = Mode::Dashboard;
                 self.dashboard.selected = 0;
             }
@@ -3974,6 +4007,12 @@ impl Editor {
 
             EditorCommand::SetDashboardBanner(b) => self.dashboard.banner = b,
             EditorCommand::SetDashboardLogo(id) => self.dashboard.logo = id,
+            EditorCommand::SetThemeCharacter { tagline, art } => {
+                self.dashboard.set_character(tagline, art)
+            }
+            EditorCommand::AddThemeFrames { text, first, count } => {
+                self.dashboard.take_frames(&text, first, count)
+            }
             // Both of these can strand `selected` past the end of the list —
             // init.lisp rewrites the items several hundred ms after startup,
             // by which time you may already have moved the selection down.
@@ -5594,6 +5633,18 @@ mod tests {
         assert!(ed.revert_buffer(id, "one\nTWO\nfour\n"));
         assert_eq!(ed.overlay_span(kept), Some((4, 7)));
         assert_eq!(ed.revision, before, "an unchanged file is not an edit");
+    }
+
+    #[test]
+    fn showing_the_dashboard_from_a_file_shows_the_dashboard() {
+        let mut ed = Editor::default();
+        ed.apply(EditorCommand::CreateBuffer("*notes*".into()));
+        assert!(!ed.dashboard_visible() && ed.mode == Mode::Normal);
+        ed.apply(EditorCommand::ShowDashboard);
+        assert_eq!(ed.buffer.kind, BufferKind::Dashboard);
+        assert!(ed.dashboard_visible() && ed.mode == Mode::Dashboard);
+        // ...and the file is still open, where it was.
+        assert!(ed.buffers().any(|b| b.name() == "*notes*"));
     }
 
     /// An overlay id is the editor's, so an edit naming one reaches it from

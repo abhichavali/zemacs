@@ -1,4 +1,4 @@
-;;;; melange-dark — paper and ink under a lamp, and the softest theme here
+;;;; melange-dark — one lamp, one moth, one more page
 ;;;;
 ;;;; Melange is Sergio A. Vargas' `savq/melange-nvim'. The palette below is
 ;;;; `lua/melange/palettes/dark.lua' read off the source rather than off a
@@ -150,3 +150,39 @@
   (set-face "popup-border"       sel)                   ; #403a36  see the header
   (set-face "accent"             b-yellow)              ; #ebc06d  PmenuMatch
   )
+
+;;; A desk lamp, a book, and a moth who loves one of them. When it walks into
+;;; the bulb the light goes with it for a moment.
+(theme-art (:ms 110 :colors (("/\\|" "keyword") ("_" "keyword") ("." "function") (":" "function") ("'" "punctuation") ("~" "comment")
+                             ("^v" "string") ("o" "number") ("[]#" "type") ("*" "error") ("=" "heading-3") ("(){}" "default")))
+  (art-frames 72
+    (lambda (c f)
+      (let ((out (<= 36 f 38)) (turn (- f 50)))
+        (art-sprite c 22 0 '("  ______     ___________" " /      \\___/           \\" "/________\\              |"))
+        (loop for row from 3 below 8 do (art-put c 47 row #\|))
+        ;; The light, unless.
+        (unless out
+          (loop for y from 3 below 6
+                do (loop for x from (- 20 (* 2 (- y 3))) to (+ 33 (* 2 (- y 3)))
+                         do (when (= 0 (mod (+ x (* 2 y) (if (evenp (floor f 9)) 0 1)) (+ 2 (abs (floor (- x 26) 5)))))
+                              (art-put c x y (if (< (abs (- x 26)) 5) #\: #\.))))))
+        ;; The book, and the page that goes over.
+        (art-sprite c 9 5 '("  _______________ _______________"
+                            " { ~~~ ~~ ~~~~ ~ ( ~~ ~~~~ ~~ ~~ }"
+                            "{_________________(________________}"))
+        (when (<= 0 turn 13)
+          (case (floor turn 2)
+            (0 (art-sprite c 27 4 '("       ______" "  ____/")))
+            (1 (art-sprite c 27 3 '("      __" "    _/" " __/")))
+            (2 (art-sprite c 27 2 '("  _/" " /" "/" "|")))
+            (3 (art-sprite c 26 2 '(" |" " |" " |" " |")))
+            (4 (art-sprite c 22 2 '(" \\_" "   \\" "    \\" "    |")))
+            (5 (art-sprite c 16 3 '("   __" "     \\_" "       \\__")))
+            (t (art-sprite c 11 4 '("  ______" "        \\____")))))
+        ;; The moth: round the lamp until frame 36, then a moment to itself.
+        (cond (out (art-text c 31 2 "*")) ((<= 39 f 47) (art-text c 32 (+ 2 (floor (- f 39) 3)) "vov")))
+        (unless (<= 36 f 47)
+          (let ((k (mod (- f 48) 72)))        ; sixty frames, two laps
+            (art-text c (+ 26 (* 13 (art-wave k 60 :laps 2 :offset 1/4))) (+ 2 (* 2 (art-wave k 60 :laps 2)))
+                      (if (evenp f) "^o^" "vov"))))
+        (art-text c 0 7 "______") (art-text c 44 7 "[###]______")))))

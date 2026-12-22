@@ -1,4 +1,4 @@
-;;;; vesper — greyscale, and one pale orange doing all the work
+;;;; vesper — the bell goes, the colours go home
 ;;;;
 ;;;; Rauno Freiberg's Vesper, ported from `raunofreiberg/vesper', whose whole
 ;;;; theme is one file — themes/Vesper-dark-color-theme.json — small enough to
@@ -137,3 +137,41 @@
   (set-face "popup-border"   hover)                 ; #282828  its border
   (set-face "accent"         primary)               ; #ffc799  list.highlightForeground
   )
+
+;;; Vespers. The bell and the evening star have the only colour in the place,
+;;; and the birds on the ledge leave at the first stroke, as they do every day.
+(theme-art (:ms 110 :colors (("#" "function") ("O" "function") ("*" "function") ("=|_" "comment") (":" "line-number") ("-" "comment")
+                             ("()" "string") ("v" "default") ("." "line-number") ("/\\" "default")))
+  (let ((swing (make-array 19 :initial-element nil))
+        (belfry (art-still (lambda (c f)
+                                       (loop for y from 1 below 7 do (art-text c 8 y (if (oddp y) "|:.|" "|.:|")) (art-text c 42 y (if (oddp y) "|:.|" "|.:|")))
+                                       (art-text c 6 f "==========================================") (art-text c 0 7 "______========")
+                                       (art-text c 40 7 "========________")))))
+    ;; The bell at nineteen angles, each drawn once. A cell is metal if, turned
+    ;; back upright, it is inside the bell's outline.
+    (flet ((bell (k)
+             (or (aref swing k)
+                 (setf (aref swing k)
+                       (let* ((a (* 0.42 (/ (- k 9) 9.0))) (co (cos a)) (si (sin a)) (cells nil))
+                         (loop for y from 1 below 8
+                               do (loop for x from 14 to 40
+                                        do (let* ((dx (/ (- x 27) 2.3)) (u (- (* dx co) (* y si))) (v (+ (* dx si) (* y co))) (w (abs u)))
+                                             (cond ((< v 1.4) (when (< w 0.35) (push (list x y #\#) cells)))
+                                                   ((< v 5.4) (when (< w (cond ((< v 2.4) 1.0) ((< v 3.6) 1.6) ((< v 4.6) 2.1) (t 3.0))) (push (list x y #\#) cells)))
+                                                   ((and (< v 6.4) (< (abs (+ u (* 1.2 si))) 0.6)) (push (list x y #\O) cells))))))
+                         cells)))))
+      (art-frames 72
+        (lambda (c f)
+          (replace c belfry)
+          (let ((k (+ 9 (round (* 9 (art-wave f 72 :laps 3))))))
+            (dolist (cell (bell k)) (art-put c (first cell) (second cell) (third cell)))
+            (when (< k 2) (art-text c 15 4 "(") (art-text c 14 5 "(") (art-text c 15 6 "("))
+            (when (> k 16) (art-text c 39 4 ")") (art-text c 40 5 ")") (art-text c 39 6 ")")))
+          ;; The star.
+          (art-text c 51 1 (if (< (mod f 24) 12) "-*-" " *"))
+          ;; The birds: on the ledge, off it, and back in ones and twos.
+          (dotimes (i 3)
+            (let* ((off (- f 14 (* 2 i))) (home (- f 54 (* 4 i))) (perch (+ 1 (* 2 i))) (wings (if (evenp f) "\\/" "/\\")))
+              (cond ((or (< off 0) (>= home 6)) (art-text c perch 6 "v"))
+                    ((< off 14) (art-text c (+ perch (* off (- i 1) 0.4)) (- 6 (* off 0.5)) wings))
+                    ((>= home 0) (art-text c perch home wings))))))))))

@@ -1,4 +1,4 @@
-;;;; cyberdream — pure white on near-black, and the loudest theme in this directory
+;;;; cyberdream — a robot asleep at full brightness
 ;;;;
 ;;;; Nothing here is muted. `scottmckendry/cyberdream.nvim' sets its body text to
 ;;;; #ffffff — not a warm off-white, not a desaturated blue-grey, white — drops
@@ -166,3 +166,31 @@
   (set-face "popup-border"        bg-highlight)    ; #3c4048  FloatBorder
   (set-face "accent"              purple)          ; #bd5eff  CmpItemAbbrMatch
   )
+
+;;; A robot that has been switched off for the night and is dreaming that it
+;;; has wings.
+(theme-art (:ms 120 :colors (("[]" "heading-2") ("|_/\\" "function") ("-" "string") ("=#" "keyword") ("().~'" "accent") ("o" "accent")
+                             ("*" "warning") ("^v" "constant") ("01" "comment") ("zZ" "link") ("+" "string") ("O" "constant")))
+  (art-frames 60
+    (lambda (c f)
+      (let ((up (plusp (art-wave f 60 :laps 2))))
+        ;; The sleeper. The light on its aerial is the only thing still on.
+        (art-text c 8 (if up 0 1) (if (< (mod f 15) 4) "O" "."))
+        (art-sprite c 4 (if up 1 2) '("  __|__" " |     |" "=| - - |=" " |__=__|"))
+        (art-sprite c 3 (if up 5 6) (if up '("  /[###]\\" " /_[###]_\\") '("  /[###]\\")))
+        (art-text c 2 7 "______________")
+        ;; Three puffs up to the dream.
+        (art-text c 15 4 (if (< (mod f 12) 8) "." " "))
+        (art-text c 17 3 (if (< 2 (mod f 12) 10) "o" " "))
+        (art-text c 20 2 (if (< 4 (mod f 12)) "()" " "))
+        (let ((s (if up 0 1)))
+          (art-text c 26 0 (if up ".~~~~~.~~~.~~~~~~~.~~~~." ".~~~.~~~~~~~.~~~~.~~~~~."))
+          (dotimes (i 5)
+            (let ((in (mod (+ i s) 2)))
+              (art-put c (+ 23 in) (1+ i) #\() (art-put c (- 53 in) (1+ i) #\))))
+          (art-text c 26 6 (if up "'~~~'~~~~~~'~~~~~'~~~~~'" "'~~~~~~'~~~'~~~~~~'~~~~'")))
+        ;; What is in it: stars going by, and the robot, flapping.
+        (dotimes (i 9)
+          (art-put c (+ 26 (mod (- (floor (* 26 (art-rand i 7))) (floor (* f 26) 30)) 26)) (+ 1 (mod (* i 3) 5)) (char "*+01*" (mod i 5))))
+        (let ((y (+ 2 (round (* 1.2 (art-wave f 60 :laps 2))))) (x (+ 33 (round (* 3 (art-wave f 60))))))
+          (art-sprite c x y (art-step (mod f 6) 6 '(("^^\\[o_o]/^^") ("  /[o_o]\\" "vv       vv")))))))))

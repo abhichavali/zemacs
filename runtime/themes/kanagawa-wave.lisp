@@ -1,4 +1,6 @@
-;;;; kanagawa-wave — Hokusai's wave, and the warm dark the theme is known for
+;;;; kanagawa-wave — the mountain has seen bigger waves
+;;;;
+;;;; Hokusai's wave, and the warm dark the theme is known for.
 ;;;;
 ;;;; Kanagawa is named for `The Great Wave off Kanagawa', and it is a painting
 ;;;; palette rather than a terminal one: the colours are named for ink, sumi,
@@ -159,3 +161,37 @@
   (set-face "popup-border"        sumi-ink6)                     ; #54546d  ui.float.fg_border
   (set-face "accent"              crystal-blue)                  ; #7e9cd8  syn.fun
   )
+
+;;; The wave, redrawn small: it leans over the boats, the rowers duck, and the
+;;; mountain behind goes on being a mountain. An x in the drawing is water, and
+;;; is filled in with whatever is going past.
+(theme-art (:ms 120 :colors ((")" "function") (":" "link") (".,-~_`'\";" "default") ("^" "italic") ("/\\" "type") ("=" "function")
+                             ("oO" "heading-2") ("[]" "operator") ("*" "punctuation")))
+  (art-frames 48
+    (lambda (c f)
+      (let* ((lean (round (* 1.6 (art-wave f 48)))) (near (> lean 0)))
+        (art-sprite c 40 3 '("     .^^." "    /^'^'\\" "  _/      \\_"))
+        ;; Water that curls round the hollow of the wave.
+        (loop for line in (list (art-step (mod f 12) 12 '("              _.,-~~~-.,_" "              _,.-~~~-,.,"))
+                                "          _.-'xxxxxxxxxxx`-.,"
+                                "        .'xxxxxxxx,-'\"`-,xxx`,;"
+                                (art-step (mod f 12) 12 '("      .'xxxxxxxx,'      `-,x,;'" "      .'xxxxxxxx,'       `,-,';"))
+                                (art-step (mod f 12) 12 '("    .'xxxxxxxxx;           ',' ," "    .'xxxxxxxxx;            ;',"))
+                                "  .'xxxxxxxxxxxx`."
+                                ".'xxxxxxxxxxxxxxxx`-._")
+              for y from 0
+              do (loop for ch across line for i from 0
+                       do (unless (char= ch #\Space)
+                            (let* ((dx (/ (- i 24) 2.6)) (dy (- y 4.5)) (r (sqrt (+ (* dx dx) (* dy dy)))))
+                              (art-put c (+ i lean) y (if (char= ch #\x) (if (< (mod (+ (* 1.2 r) (/ f 8.0)) 2) 1.2) #\) #\:) ch))))))
+        ;; Spray off the lip.
+        (dotimes (i 6)
+          (let ((age (mod (+ f (* 8 i)) 24)))
+            (art-put c (+ 30 lean (* 0.25 age) (* 3 (art-rand i))) (+ 2 (/ (* age age) 110.0)) (if (< age 12) #\* #\'))))
+        ;; The sea, and who is on it.
+        (dotimes (x 56)
+          (art-put c x 7 (if (< (mod (- x (/ f 3.0)) 8) 5) #\= #\~))
+          (when (> x 19) (when (< (mod (- x (/ f 2.0)) 12) 5) (art-put c x 6 #\~))))
+        (let ((y (if (plusp (art-wave f 48 :offset 1/8)) 5 6)))
+          (art-text c 26 y (if near "[__.__.__.__]" "[_o__o__o__o]")))
+        (art-text c 44 (if (plusp (art-wave f 48 :offset 1/3)) 6 7) (if near "[_.__._]" "[_o__o_]"))))))

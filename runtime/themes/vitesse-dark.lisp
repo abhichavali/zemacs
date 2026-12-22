@@ -1,4 +1,6 @@
-;;;; vitesse-dark — Anthony Fu's Vitesse, dark
+;;;; vitesse-dark — allez, said the snail on wheels
+;;;;
+;;;; Anthony Fu's Vitesse, dark.
 ;;;;
 ;;;; A low-saturation theme on a neutral #121212: muted green keywords, olive
 ;;;; functions, terracotta strings and warm tan variables. The tan variables are the
@@ -87,3 +89,28 @@
   (set-face "popup-border"         border)                ; #191919
   (set-face "accent"               green)                 ; #4d9375
   )
+
+;;; Vitesse is French for speed. This is a snail who has found some, on a road
+;;; with trees that would like a word.
+(theme-art (:ms 80 :colors (("@" "heading-3") ("()" "string") ("_/\\`'." "function") ("o" "default") ("=" "variable") ("0" "constant") ("8" "constant")
+                            ("-" "comment") ("%" "keyword") ("|" "line-number-current") ("~" "type") (":" "punctuation") ("*" "warning")))
+  (art-frames 64
+    (lambda (c f)
+      ;; Three distances, three speeds.
+      (art-drift c f 64 0 "~~~  ~~~~~~~" :laps -1 :from 10)
+      (art-drift c f 64 1 "~~~~~~" :laps -1 :from 45)
+      (dolist (from '(0 21 44))
+        (art-drift c f 64 2 '("  %%%" " %%%%%" "%%%%%%%" " %%%%%" "   |" "   |") :laps -3 :from from))
+      (dotimes (i 9)
+        (let ((x (- (mod (- (* 60 (art-rand i 1)) (* f 60/16)) 60) 4)))
+          (art-text c x (+ 1 (mod (* i 5) 6)) (if (evenp i) "----" "--"))))
+      (dotimes (x 56) (art-put c x 7 (if (< (mod (+ x (* f 2)) 8) 5) #\: #\Space)))
+      ;; The bump in the road, and the hop.
+      (let* ((stone (- 60 (* 2 (- f 8)))) (y (if (<= 20 f 25) 0 1)))
+        (when (< -1 stone 56) (art-text c stone 7 "."))
+        (art-sprite c 17 y
+                    (list "     .----." "   ./ .--. \\    o  o" "   | ( @@ ) |   | /" "   | `(__)' |__/  `\\" "  _/_______________/"))
+        (art-text c 15 (+ y 5) "==========================")
+        (dolist (x '(19 34)) (art-text c x (+ y 6) (if (evenp f) "(0)" "(8)")))
+        (when (<= 26 f 29) (art-text c 14 7 "*  *"))
+        (art-text c 11 (+ y 4) (if (evenp (floor f 2)) "---" " --"))))))

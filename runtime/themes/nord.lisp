@@ -1,4 +1,4 @@
-;;;; nord — an arctic, north-bluish palette, and the quiet one in this set
+;;;; nord — quiet snow, and nobody else awake
 ;;;;
 ;;;; Arctic Ice Studio's Nord, ported from `nord-theme.el'. Nord is not a
 ;;;; sixteen-colour dark theme that happens to be blue; it is four named groups
@@ -146,3 +146,16 @@
   (set-face "popup-border"        nord3)           ; #4c566a  see the header
   (set-face "accent"              nord8)           ; #88c0d0  see the header
   )
+
+;;; Two depths of snow on a stand of firs.
+(theme-art (:ms 130 :colors (("*" "default") ("." "comment") ("/\\^|" "string") ("_" "type")))
+  (art-frames 40
+    (lambda (c f)
+      (art-fall c f 40 22 "." :speed 1 :sway 1 :seed 9 :bottom 7)
+      (loop for x in '(3 14 38 47) for tall in '(nil t t nil)
+            do (art-sprite c x (if tall 2 3)
+                           (if tall
+                               '("   ^" "  /^\\" " /^^^\\" " /^^^\\" "/^^^^^\\" "   |")
+                               '("  ^" " /^\\" " /^\\" "/^^^\\" "  |"))))
+      (art-fall c f 40 16 "*" :speed 1 :sway 2 :bottom 7)
+      (art-text c 0 7 (make-string 56 :initial-element #\_)))))

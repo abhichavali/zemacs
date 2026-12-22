@@ -1,4 +1,7 @@
-;;;; ayu-dark — Ike Ku's ayu, the deep variant, gold on something close to ink
+;;;; ayu-dark — the cormorant gets the first fish
+;;;;
+;;;; Ike Ku's ayu, the deep variant: gold on something close to ink. An ayu is
+;;;; also a river fish, which is who the animation at the end is about.
 ;;;;
 ;;;; ayu is a palette rather than a plugin: `ayu-theme/ayu-colors' is the source
 ;;;; of truth and every editor port generates from it. The values below are that
@@ -148,3 +151,37 @@
   (set-face "popup-border"       ui-line)               ; #11151c  suggest widget edge
   (set-face "accent"             accent)                ; #e6b450  common.accent
   )
+
+;;; Ayu are fished at night in Japan with cormorants and a basket of fire hung
+;;; off the bow. The bird dives, and comes up having had the better idea.
+(theme-art (:ms 110 :colors (("*%" "function") ("'\"" "keyword") ("^" "accent") ("=" "accent") ("~" "link") ("-" "region")
+                             ("><" "string") ("()_\\/|" "default") ("oO" "bold") ("{}" "comment") ("." "markup") ("u" "comment")))
+  (art-frames 48
+    (lambda (c f)
+      (let ((bob (if (plusp (art-wave f 48 :laps 2)) 1 0)))
+        ;; Sparks off the basket.
+        (dotimes (i 7)
+          (let ((age (mod (+ f (* 7 i)) 24)))
+            (when (< age 14)
+              (art-put c (+ 32 (* 0.5 age (- (art-rand i) 0.3)) (art-rand i 4)) (- 2 (/ age 5.0)) (if (< age 8) #\' #\.)))))
+        ;; The river: two rows sliding past each other, gold under the fire.
+        (dotimes (x 56)
+          (when (< (mod (+ x (floor f 4)) 12) 7) (art-put c x 6 #\~))
+          (when (< (mod (- x (floor f 3)) 16) 9) (art-put c x 7 (if (< 27 x 39) #\= #\~)))
+          (when (and (< 29 x 37) (oddp (+ x (floor f 2)))) (art-put c x 6 #\=)))
+        (art-sprite c 6 (+ 1 bob)
+          '("      /^\\            ____"
+            "       o            /    |"
+            "      /|\\_         /   {   }"
+            "\\_____/_\\_________/     {_}"
+            " \\_______________/"))
+        (art-text c 32 (+ 2 bob) (art-step f 48 '("*%" "%*'" "'%*" "%%" "*%*" "%'%" "'*%" "%*")))
+        (art-text c 31 (+ 3 bob) (art-step f 48 '("%*%" "*%%" "%%*" "%*%" "%%%" "*%*")))
+        ;; The cormorant, 48 frames in the life of.
+        (cond ((< f 14) (art-sprite c 43 5 '("   O>" "\\__)")))
+              ((< f 17) (art-sprite c 44 5 '("\\\\" " \\)")))
+              ((< f 28) (art-text c (- 47 (floor (- f 17) 4)) 7 (if (evenp f) "o" "."))
+                        (art-text c (- 50 (floor (- f 17) 2)) 7 "><>"))
+              ((< f 40) (art-sprite c 43 5 (list (if (evenp (floor f 2)) "   O><>" "   O>~<") "\\__)")))
+              ((< f 44) (art-sprite c 43 4 '("   ^" "   O" "\\__)")))
+              (t (art-sprite c 43 5 '("   O>" "\\__)"))))))))

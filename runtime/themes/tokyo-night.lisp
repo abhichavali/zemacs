@@ -1,4 +1,4 @@
-;;;; tokyo-night — folke's night lights, the darkest of the Tokyo Night variants
+;;;; tokyo-night — neon rain on the last train home
 ;;;;
 ;;;; Tokyo Night began as a VS Code theme and reached everybody else through
 ;;;; `folke/tokyonight.nvim', which is where the palette below comes from: the
@@ -150,3 +150,18 @@
   (set-face "popup-border"        fg-gutter)           ; #3b4261  see the header
   (set-face "accent"              blue)                ; #7aa2f7  selection bars, kind chips, the rule
   )
+
+;;; Rain in front of a skyline whose signs keep going on and off.
+(theme-art (:ms 90 :colors (("|'" "function") ("#" "keyword") ("*" "number") ("o" "string") ("_[]" "line-number-current")))
+  (art-frames 32
+    (lambda (c f)
+      (art-fall c f 32 34 "||'" :speed 2 :bottom 7)
+      (art-sprite c 0 2
+        '("            __                          ___"
+          "   ____    |. |  ____            __    |: |    ____"
+          "  |: ::|   |: | |:.: |   ___    |::|  _|. |   |.: :|"
+          "  |. ::| __|. |_|: ::|__|. :|___|.:|_|::: |___|:: .|"
+          "  |: .:||: ::.: |:: .|:: :. |: .|::|.: ::.|:. |: ::|"))
+      (when (art-step f 32 '(t t t nil t t nil t)) (art-text c 13 3 "*"))
+      (when (art-step f 32 '(t nil t t)) (art-text c 41 3 "o"))
+      (art-text c 0 7 (make-string 56 :initial-element #\_)))))

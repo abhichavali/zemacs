@@ -1,4 +1,4 @@
-;;;; tokyo-night-storm — Tokyo Night on the blue-grey ground, not the black one
+;;;; tokyo-night-storm — the umbrella gave up at Shibuya
 ;;;;
 ;;;; folke's Tokyo Night ships three grounds and one accent set. `night' is
 ;;;; nearly black, `day' is white, and `storm' — this one — sits on #24283b, a
@@ -136,3 +136,35 @@
   (set-face "popup-border"        border-hl)            ; #29a4bd  `FloatBorder'
   (set-face "accent"              blue)                 ; #7aa2f7  see the header
   )
+
+;;; The same city as `tokyo-night' an hour later, down at the crossing. The
+;;; wind takes the umbrella, thinks about it, and brings it back.
+(theme-art (:ms 90 :colors (("/" "function") ("|:" "comment") ("#" "keyword") ("=" "punctuation") ("o" "default") ("{}" "string")
+                            ("^" "default") ("%" "number") ("*" "string") ("Zz" "warning") ("+" "type") ("()_-.'`<>!" "variable") ("\\" "default")))
+  (let ((street (art-still (lambda (c f)
+                                       (art-sprite c 0 f '("|::::::|" "|:    :|" "|:    :|" "|::::::|" "|: :: :|" "|: :: :|" "|: :: :|"))
+                                       (art-sprite c 46 f '("  |::::::|" "  |: :: :|" "  |::::::|" "|:|: :: :|" "|:|::::::|" "|:|: :: :|" "|:|::::::|"))
+                                       (loop for x from f below 56 by 8 do (art-text c x 7 "====="))))))
+    (art-frames 72
+      (lambda (c f)
+        (replace c street)
+        ;; The big screen has not been told about the weather.
+        (loop for y from 1 to 2 do (dotimes (i 4) (art-put c (+ 2 i) y (char "%#*+%#*+" (mod (+ i (* 3 y) (floor f 6)) 8)))))
+        ;; Rain on the slant: down a row a frame, somewhere else every time.
+        (dotimes (i 26)
+          (multiple-value-bind (lap y) (floor (+ f (* 3 i)) 8)
+            (when (< y 7) (art-put c (- (mod (+ (* 13 i) (* 17 (mod lap 9)) 60) 58) y) y #\/))))
+        ;; Lightning, twice.
+        (when (member f '(12 13 15 48 49))
+          (art-sprite c (if (< f 20) 37 14) 0 '("   ZZ" "  Z" " ZZZ" "   Z" "  Z")))
+        ;; Whoever this is, and the umbrella, which keeps the rain off while it lasts.
+        (let ((held (or (< f 22) (> f 66))))
+          (when held (art-sprite c 22 3 '(".       ." ".       ." ".       ." ".       .")) (loop for y from 3 below 7 do (art-put c 22 y #\Space) (art-put c 30 y #\Space)))
+          (art-sprite c 26 4 (cond (held '("| o" "|-{}" "  ^^")) ((< (mod f 12) 6) '(" \\o" "  {}-" "  ^^")) (t '("  o_" " -{}" "  ^^"))))
+          (cond ((or (< f 17) (> f 66)) (art-sprite c 21 1 '("  _.-'-._" " (_______)" "     |")))
+                (held (art-sprite c 21 1 '(" (       )" "  `-._.-'" "     |")))
+                (t (let ((k (- f 22)))
+                     (art-sprite c (- (mod (+ 30 (floor (* k 66) 45)) 66) 9) (cond ((< k 38) (if (< (mod f 8) 4) 0 1)) (t 1))
+                                 (if (> k 38)
+                                     '("  _.-'-._" " (_______)" "     |")
+                                     (art-step (mod k 16) 16 '(("  _.-._" " (_____)" "    |") ("  .-." " (   >---" "  `-'") ("    |" " (-----)" "  `-.-'") ("      .-." " ---<   )" "      `-'")))))))))))))

@@ -5,6 +5,22 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE Themes with character
+Forty-odd more themes, and every theme now has a tagline and an ASCII animation.
+
+- The tagline is the first line of the theme's file, so the list can show all of
+  them without loading any (=theme-choices=, cached by the names it was for).
+- The animation is a =theme-art= form at the end of the file, drawn once by
+  =runtime/theme-art.lisp= the first time the dashboard is on screen, in slices of
+  8 ms (=%draw-theme-art=, =%do "theme-frames"=). The app turns the frames
+  (=App::play_art=), so the image is never asked for one twice, and only while a
+  focused window shows the dashboard.
+- =:full t= is the whole dashboard, laid out again for each size of window.
+  =crates/render/src/dashboard.rs= keeps the menu clear (=Stage=).
+- =theme-animation= is the setting; off puts the logo back.
+- =crates/lisp/tests/theme_character.rs= loads every theme in a real image and
+  checks both.
+
 * DONE A flatter look, seven more themes, and Claude inside the editor
 The complaint was that the editor did not look good and could not say why. Three
 things were doing it, and none was a colour: rows at the font's own line

@@ -1,4 +1,4 @@
-;;;; flexoki-light — ink on warm paper
+;;;; flexoki-light — practise your loops, then blot
 ;;;;
 ;;;; Steph Ango's Flexoki: an inky palette built to feel like print, with accents
 ;;;; that keep their relationships across the light and dark variants. The syntax
@@ -83,3 +83,27 @@
   (set-face "popup-border"         ui3)                   ; #cecdc3
   (set-face "accent"               cyan)                  ; #24837b
   )
+
+;;; A pen doing its handwriting drills. It writes a line, the page moves up
+;;; one, and it writes the same line again, blot included.
+(theme-art (:ms 100 :colors (("()X" "link") ("/\\_@" "default") ("-" "number") ("." "markup") ("#" "function") ("V" "keyword") ("|" "error")))
+  (let ((ink '("   _           " "  ( )          " "   X    _   _  " "--/ \\--/ \\-/ \\-")))
+    (flet ((line (c y upto)
+             (loop for row in ink for r from y
+                   do (dotimes (x upto)
+                        (let ((ch (char row (mod x 15))))
+                          (unless (char= ch #\Space) (art-put c (+ 7 x) r ch)))))
+             (when (= upto 45) (art-put c 53 (+ y 3) #\@))))
+      (let ((page (art-stills 5 (lambda (c up)  ; the page on its way up, a row at a time
+                                  (dotimes (y 8) (art-put c 4 y #\|))
+                                  (line c (- up) 45) (line c (- 4 up) 45)))))
+        (art-frames 96
+          (lambda (c f)
+            (replace c (elt page (min 4 (floor f 2))))
+            (when (> f 8)
+              (let ((pen (min 45 (floor (* (- f 9) 45) 80))))
+                (loop for x from (+ 8 pen) below 52 by 2 do (art-put c x 7 #\.))
+                (line c 4 pen)
+                ;; The nib is wherever the ink of this column is highest.
+                (let ((tip (or (position-if (lambda (row) (char/= #\Space (char row (mod pen 15)))) ink) 3)))
+                  (art-sprite c (+ 7 pen) (+ 1 tip) '("   ##" "  ##" " ##" "V")))))))))))

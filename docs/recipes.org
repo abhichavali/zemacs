@@ -182,6 +182,61 @@ left behind from the one before.
 (set-modeline-relief 2)
 #+end_src
 
+The first line is =;;;; NAME — TAGLINE=, and the tagline is shown beside the name
+in the theme list and under the picture on the dashboard. The picture is a
+=theme-art= form at the end of the file:
+
+#+begin_src lisp
+;;;; my-theme — snow on a tin roof
+
+;;; Snow, and a lamp that flickers.
+(theme-art (:ms 130 :colors (("*" "default") ("o" "string") ("_|" "type")))
+  (art-frames 40
+    (lambda (c f)                                  ; the canvas, the frame number
+      (art-fall c f 40 24 "*." :sway 1 :bottom 7)  ; 24 flakes, 40 frames a lap
+      (when (art-step f 40 '(t t t nil t t)) (art-text c 27 3 "o"))
+      (art-sprite c 27 4 '("|" "|" "|"))
+      (art-text c 0 7 (make-string 56 :initial-element #\_)))))
+#+end_src
+
+The canvas is 56 by 8 characters of plain ASCII. Frame 40 is followed by frame 0,
+so everything that moves has to end where it began; the kit's movers
+(=art-fall=, =art-stars=, =art-drift=, =art-sea=, =art-wave=, =art-step=) take the
+frame and the count and see to that. =COLORS= pairs characters with faces, and a
+character in none of them is drawn in =comment=. The frames are drawn once, when
+the dashboard is first on screen, a few milliseconds' worth at a time: nothing in
+the image runs while they play, and a key pressed meanwhile waits for a few
+milliseconds at most.
+
+What does not move is worth drawing once. =art-still= answers a canvas, and
+=(replace c still)= at the top of a frame puts it down.
+
+=:full t= makes the picture the whole dashboard. The same form then runs for the
+window it is in, and again when that changes size, with the size in =*art-width*=
+and =*art-height*= and the menu's box in =*art-menu*=:
+
+#+begin_src lisp
+;;; Snow over everything, and a cat asleep on the menu.
+(theme-art (:ms 120 :full t :colors (("*." "default") ("_" "type")))
+  (destructuring-bind (x y w h) *art-menu*          ; nothing is drawn in there
+    (declare (ignore h))
+    (let* ((n 80)
+           (still (art-still (lambda (c f)
+                    (declare (ignore f))
+                    (art-text c x (1- y) (make-string w :initial-element #\_))
+                    (art-sprite c (+ x 4) (- y 3) '(" /\\_/\\" "( -.- )__"))))))
+      (art-frames n
+        (lambda (c f)
+          (replace c still)
+          (art-fall c f n (floor (* *art-width* *art-height*) 25) "*." :sway 1))))))
+#+end_src
+
+Lay it out from those three: a window can be as small as 60 by 20 (below that the
+logo's place is used for nothing and the menu stands alone) and as large as the
+screen. Keep any one frame under about ten milliseconds, since a slice is never
+less than one frame; that means sprites and falling things, not =art-field= over
+the whole canvas. =runtime/themes/arcade.lisp= is the long example.
+
 =set-face= carries weight and slant as well as colour, and both flags are sent on
 every call whether you pass them or not. That is deliberate: a theme that leaves
 =:bold= off means /not bold/, and inheriting the previous theme's weight is exactly

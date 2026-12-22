@@ -1,4 +1,4 @@
-;;;; kanagawa-dragon — the same painting, left out in the weather
+;;;; kanagawa-dragon — it was a cloud until it blinked
 ;;;;
 ;;;; Kanagawa's second dark variant, added long after the first and drawn from
 ;;;; the `dragon*' range of the one shared `palette' table in
@@ -163,3 +163,29 @@
   (set-face "popup-border"        sumi-ink6)                     ; #54546d  ui.float.fg_border
   (set-face "accent"              dragon-blue2)                  ; #8ba4b0  syn.fun
   )
+
+;;; A dragon in the clouds, coming and going between them. The body rides a
+;;; wave that runs down it from the head, thick in the middle and thin behind.
+(theme-art (:ms 110 :colors (("^" "operator") ("%" "function") ("=" "heading-2") ("w" "constant") ("()_.-'" "comment")
+                             ("/\\`,v<>" "default") ("o" "line-number-current") ("~" "link") ("\"" "number") ("*" "warning")))
+  (art-frames 96
+    (lambda (c f)
+      (let ((head (- f 4)))
+        (flet ((y-at (x) (+ 3.2 (* 1.7 (sin (* +art-turn+ (- (/ x 27.0) (/ f 48.0))))))))
+          ;; A far cloud, behind it.
+          (art-drift c f 96 0 '("    .--.  .-." " .-(    )(   )-.") :laps -1 :from 20)
+          (loop for i from 40 downto 1
+                for x = (- head i) for y = (y-at x)
+                do (when (< -1 x 56)
+                     (cond ((> i 34) (art-put c x y #\~))
+                           ((> i 26) (art-put c x y #\=))
+                           (t (when (< (mod i 3) 2) (art-put c x (- y 1) #\^))
+                              (art-put c x y #\%)
+                              (art-put c x (+ y 1) #\=)))
+                     (when (member i '(8 9 22 23)) (art-put c x (+ y 2) (if (< (mod f 8) 4) #\w #\")))))
+          (art-sprite c (1- head) (- (y-at head) 1)
+                      (list " \\\\_,_" (if (member (mod f 24) '(12 13)) "%    -`-." "%    o `-.") "%=_vvv--'"))
+          (art-text c (+ head 8) (- (y-at (+ head 6)) (if (< (mod f 6) 3) 0 1)) "~~")
+          (when (< 26 f 40) (art-text c (+ head 10) (+ 1 (y-at head)) (art-step (mod f 4) 4 '("* *" " * *"))))))
+      ;; And a near one, in front.
+      (art-drift c f 96 5 '("      .---.   .--." "   .-(     )-(    )-." "  (________________)") :laps -1 :from 52))))

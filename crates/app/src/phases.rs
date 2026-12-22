@@ -75,7 +75,114 @@ impl App {
     }
 }
 
+/// How long a dashboard nobody touches goes on moving. Past it the picture
+/// holds still: an editor left on its start screen overnight should cost what
+/// an editor left on a file does.
+const ART_FOR: Duration = Duration::from_secs(300);
+
+/// A frame of the picture stays up for at least this many times what drawing it
+/// took, which is the most of this thread it can have: one part in ten.
+const ART_SHARE: u32 = 10;
+
+/// How long a window must keep its size before the scene is drawn again for it.
+const ART_SETTLE: Duration = Duration::from_millis(200);
+
+/// Where [`App::play_art`] has got to.
+pub(crate) struct Picture {
+    /// When the frame on screen went up, and when to look again: `None` while
+    /// nobody can see it.
+    at: Instant,
+    due: Option<Instant>,
+    /// The picture and the stage the frames are wanted for, and since when.
+    want: (u64, Option<zemacs_render::Stage>),
+    since: Instant,
+    /// How many answers had arrived when Lisp was last asked for that; `None`
+    /// before it has been.
+    asked: Option<u64>,
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        let now = Instant::now();
+        Picture { at: now, due: None, want: (0, None), since: now, asked: None }
+    }
+}
+
 impl App {
+    /// Play the theme's picture: have Lisp draw what is missing of it, and turn
+    /// it to the next frame when that is due.
+    ///
+    /// The picture is the least important thing the editor does, and is held to
+    /// that in four places:
+    ///
+    /// - Nothing happens, here or in the image, until a focused window shows the
+    ///   dashboard. Starting on a file, or trying themes over one, draws nothing.
+    /// - Lisp is asked for a few milliseconds' worth of frames at a time and
+    ///   asked again when they land, so a key bound to Lisp waits for a slice of
+    ///   a picture and never for all of one. Every question is answered at most
+    ///   once and every answer raises at most one question, so they cannot pile
+    ///   up behind a slow form.
+    /// - Playing never calls the image at all.
+    /// - A frame that was slow to draw stays up longer ([`ART_SHARE`]), so a big
+    ///   window on a busy machine gets a slower picture and not a slower editor.
+    ///
+    /// Called after the draw, which is what measures the stage.
+    pub(crate) fn play_art(&mut self, editor: &mut Editor) {
+        self.picture.due = None;
+        let watched = self.focused
+            && self.last_input.elapsed() < ART_FOR
+            && editor.settings.theme_animation
+            && editor.dashboard_visible();
+        let Some(art) = editor.dashboard.art.as_mut().filter(|_| watched) else {
+            return;
+        };
+        // ponytail: one size of scene, the first window's that has a dashboard on
+        // a stage. A second one of another size shows it centred and cut off.
+        let stage = self.renderers.iter().find_map(zemacs_render::Renderer::stage).filter(|_| art.full);
+        if art.full && stage.is_none() {
+            return; // the pane is too small for one
+        }
+        let now = Instant::now();
+        if self.picture.want != (art.serial, stage) {
+            self.picture.want = (art.serial, stage);
+            self.picture.since = now;
+            self.picture.asked = None;
+        }
+        // A window being dragged to a new size is a new stage every frame: wait
+        // for it to stop. A picture nobody has seen any of is wanted at once.
+        let settled = match art.frames.is_empty() {
+            true => now,
+            false => self.picture.since + ART_SETTLE,
+        };
+        let ask = match self.picture.asked {
+            None => now >= settled,
+            Some(chunks) => !art.complete() && art.chunks != chunks,
+        };
+        if ask {
+            self.picture.asked = Some(art.chunks);
+            self.lisp.eval(match stage {
+                None => "(%draw-theme-art)".into(),
+                Some(s) => format!(
+                    "(%draw-theme-art {} {} '({} {} {} {}))",
+                    s.cols, s.rows, s.menu.x, s.menu.y, s.menu.w, s.menu.h
+                ),
+            });
+        }
+        let mut due = self.picture.at + Duration::from_millis(art.ms).max(self.draw_cost * ART_SHARE);
+        if now >= due && art.frames.len() > 1 {
+            // One frame, however late: a picture that jumps to catch up is worse
+            // than one that ran slow for a moment.
+            art.turn();
+            self.picture.at = now;
+            due = now; // the draw it is owed
+            editor.touch();
+        }
+        if self.picture.asked.is_none() {
+            due = due.min(settled);
+        }
+        self.picture.due = Some(due);
+    }
+
     /// How long the loop may park in `SDL_WaitEventTimeout` before it has to
     /// come round on its own.
     ///
@@ -148,6 +255,9 @@ impl App {
         if self.focused {
             next = next.min(until(self.last_draw, DRAW_AT_LEAST));
         }
+        if let Some(due) = self.picture.due {
+            next = next.min(due.saturating_duration_since(Instant::now()));
+        }
         (next.as_millis() as u32).clamp(1, MAX_PARK.as_millis() as u32)
     }
 
@@ -197,7 +307,6 @@ impl App {
         highlight_completion_doc(editor);
 
         self.open_frames(editor, false)?;
-
 
         // Each OS window named for what its frame is showing. A buffer with no
         // path — a terminal, magit, the dashboard — leaves the name as it was,

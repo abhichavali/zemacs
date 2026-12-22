@@ -1,4 +1,4 @@
-;;;; everforest-light — the same forest, read off paper
+;;;; everforest-light — hold still, a butterfly has landed
 ;;;;
 ;;;; Sainnhe Park's Everforest again, ported from `sainnhe/everforest', taking
 ;;;; the `light' / `medium' pair from upstream's `palette.md' and from the
@@ -134,3 +134,27 @@
   (set-face "popup-border"        grey1)              ; #939f91  `FloatBorder'
   (set-face "accent"              green)              ; #8da101  `PmenuSel', `PmenuKind'
   )
+
+;;; The clearing from the dark variant, by day. A butterfly inspects the deer,
+;;; and the deer is being very brave about it.
+(theme-art (:ms 120 :colors (("&%" "function") ("|:" "comment") ("\";" "string") ("," "type") ("{}" "constant") ("x" "comment")
+                             ("/\\_()YlU-`'" "default") ("o^" "link") ("*" "keyword")))
+  (art-frames 72
+    (lambda (c f)
+      (art-text c 0 0 "%&&%&%&&&%&%%&&&%&&%&         &%     %&&&%&&%&&%&&%&&&%&")
+      (art-text c 0 1 "&%&  &&%&  %&&%&                    &%&  %&%& &%&  &%&&%")
+      (dolist (x '(1 11 47))
+        (loop for row from 1 below 6 do (art-sprite c x row (list (if (= 0 (mod (+ x row) 3)) "| :|" "|: |"))))
+        (art-text c (1- x) 6 ";|__|;"))
+      (art-fall c f 72 5 ",," :sway 3 :seed 6 :bottom 7)
+      (dolist (x '(19 36 41)) (art-text c x 6 "*"))
+      (let ((landed (<= 30 f 55)))
+        (art-sprite c 20 1 (list "         \\Y Y/"
+                                 (cond ((<= 50 f 57) "         `(^ `.") ((member f '(8 9 14 15 36 37 41 42)) "         -(o `.") (t "         `(o `."))
+                                 "   ______/ /-'" " '(       /" "   ll---ll" "   ll   ll"))
+        ;; Its flight: a wide loop that ends on the nose, a rest, and off.
+        (let* ((away (cond ((< f 30) (/ (- 30 f) 30.0)) (landed 0.0) (t (/ (- f 55) 17.0))))
+               (x (+ 33 (* 8 away) (* 5 away (art-wave f 18))))
+               (y (+ 2 (* 2 away) (* 1.8 away (art-wave f 12)))))
+          (art-text c x y (if (if landed (< (mod f 8) 6) (evenp (floor f 2))) "{x}" "}x{"))))
+      (dotimes (i 56) (art-put c i 7 (if (= 0 (mod (* i 5) 12)) #\; #\"))))))

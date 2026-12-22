@@ -1,4 +1,4 @@
-;;;; modus-vivendi-tinted — Modus Vivendi with the black taken out of it
+;;;; modus-vivendi-tinted — black, but it put its shades on
 ;;;;
 ;;;; Same theme, same contrast discipline, warmer ground: the background is a
 ;;;; deep desaturated indigo (#0d0e1c) rather than pure black, and the modeline
@@ -140,3 +140,32 @@
   (set-face "popup-border"        border)             ; #61647a  Modus `child-frame-border'
   (set-face "accent"              blue-cooler)        ; #00bcff  Modus `accent-0'
   )
+
+;;; A pair of tinted glasses with the evening in them. They slip, an eyebrow
+;;; goes up, and they are pushed back where they belong.
+(theme-art (:ms 110 :colors (("/\\_|'`-." "default") ("%" "modeline") (":" "divider") ("=" "accent") ("~" "variable") ("^" "bold")
+                             ("*" "warning") ("(" "string") (")" "string") ("#" "keyword") (">" "function")))
+  (art-frames 72
+    (lambda (c f)
+      (let* ((slip (cond ((< f 40) 0) ((< f 54) 1) (t 0))) (cool (<= 44 f 62)) (glint (- (* 2 (mod f 36)) 8)))
+        (flet ((lenses (y)
+                 (loop for wide in '(20 20 18 14) for in in '(0 0 1 3) for row from 0
+                       do (dotimes (i wide)
+                            (let* ((at (+ in i)) (sun (+ (expt (/ (- at 13) 2.4) 2) (expt (- row 1.6) 2)))
+                                   (ch (cond ((<= 0 (- (+ at row row) glint) 1) #\/)
+                                             ((and (< sun 3.6) (< row 2)) #\*)
+                                             ((= row 2) (if (< (mod (+ at (floor f 3)) 6) 4) #\~ #\=))
+                                             ((= row 3) (if (< (mod (- at (floor f 4)) 6) 3) #\= #\~))
+                                             ((= 0 (mod (+ (* at 3) (* row 7)) 11)) #\^)
+                                             (t #\%))))
+                              (art-put c (+ 6 at) (+ y row) ch) (art-put c (+ 30 at) (+ y row) ch))))))
+          ;; Eyebrows.
+          (art-text c 10 (if cool 0 1) "-------------") (art-text c 33 1 "-------------")
+          (when cool (art-text c 10 1 "             "))
+          (let ((y (+ 2 slip)))
+            (lenses y)
+            (dolist (x '(5 29))
+              (art-text c x y "|") (art-text c (+ x 21) y "|") (art-text c x (+ y 1) "|") (art-text c (+ x 21) (+ y 1) "|")
+              (art-text c (1+ x) (+ y 2) "\\") (art-text c (+ x 20) (+ y 2) "/") (art-text c (+ x 2) (+ y 3) "`-") (art-text c (+ x 18) (+ y 3) "-'"))
+            (art-text c 27 y "__") (art-text c 0 y "_____") (art-text c 51 y "_____"))
+          (art-text c 22 7 (if cool "`---------/" "`---------'")))))))

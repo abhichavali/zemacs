@@ -1,4 +1,6 @@
-;;;; catppuccin-macchiato — the second-darkest Catppuccin flavour
+;;;; catppuccin-macchiato — your cup was like that when i got here
+;;;;
+;;;; The second-darkest Catppuccin flavour.
 ;;;;
 ;;;; Mocha's assignments on Macchiato's palette: the style guide is the same for all
 ;;;; four flavours, so `catppuccin-mocha.lisp' is where the reasoning for each
@@ -83,3 +85,33 @@
   (set-face "popup-border"         overlay0)              ; #6e738d
   (set-face "accent"               mauve)                 ; #c6a0f6
   )
+
+;;; The cat from the latte file, a coffee, and the edge of a table. A new cup
+;;; comes down from above each time, because hope does.
+(theme-art (:ms 110 :colors (("()/\\_|<>" "default") ("[]#" "keyword") ("=" "number") ("o^-O" "function")
+                             ("w" "heading-1") ("~" "operator") ("*'," "type") (":" "markup")))
+  (art-frames 64
+    (lambda (c f)
+      (let* ((edge 34)
+             ;; Where the cup is: on the table, three taps to the right, gone.
+             (tap (cond ((< f 14) 0) ((< f 20) 1) ((< f 26) 2) ((< f 32) 3) (t 4)))
+             (paw (or (<= 12 f 15) (<= 18 f 21) (<= 24 f 27) (<= 30 f 33)))
+             (x (+ 22 (* 3 tap)))
+             (eyes (cond ((<= 14 f 17) "o o") ((< f 34) (if (evenp (floor f 6)) "o o" "O O"))
+                         ((< f 40) "O O") ((< f 54) "^ ^") (t "- -"))))
+        (art-stars c f 64 14 ".  ' " :seed 4 :top 0 :bottom 3)
+        (art-sprite c 6 1 (list "  /\\_/\\" (format nil " ( ~a )" eyes) "  > w <" "  /   \\" " (     )" " (_(_)_)"))
+        (art-sprite c 2 5 (art-step f 64 '(("(~" " \\_") (" _)" "(__") ("(~" " \\_") ("__" " \\_"))))
+        (when paw (art-text c 12 4 (format nil "\\~v,,,'_@a" (- x 13) "O")))
+        (cond ((< f 34)
+               (let ((drop (min 0 (- (* 2 f) 5))))
+                 (when (< f 3) (art-put c (+ x 3) (+ 3 drop -1) #\:))
+                 (art-sprite c x (+ 4 drop) '("=====" "[###])" "[___]"))
+                 (when (< 4 f 30) (art-put c (+ x 1 (mod (floor f 3) 3)) 3 #\~))))
+              ((< f 40)                 ; over it goes
+               (art-sprite c (+ 36 (floor (- f 34) 2)) (+ 2 (- f 34)) (art-step (- f 34) 6 '(("/==/" "[##/") ("_____" "=###=" "-----") ("\\==\\" " \\##]")))))
+              ((< f 52)
+               (let ((r (floor (- f 39) 2)))
+                 (art-text c (- 40 r) (- 7 (min 1 r)) "*") (art-text c (+ 41 r) (- 6 (mod r 2)) "'")
+                 (art-text c 38 7 (if (< f 46) "~[_,~]~" "~~_,~~~")))))
+        (dotimes (i edge) (art-put c i 7 #\=))))))

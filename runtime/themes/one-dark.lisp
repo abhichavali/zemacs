@@ -1,4 +1,6 @@
-;;;; one-dark — Atom's One Dark
+;;;; one-dark — still in orbit after all these ports
+;;;;
+;;;; Atom's One Dark.
 ;;;;
 ;;;; The palette every editor since has shipped a port of: purple keywords, blue
 ;;;; functions, yellow types, green strings and orange constants on #282c34.
@@ -86,3 +88,32 @@
   (set-face "popup-border"         sel)                   ; #3e4451
   (set-face "accent"               blue)                  ; #61afef
   )
+
+;;; An atom, in the old picture of one. An electron drops to the inner ring and
+;;; the difference leaves as light; more light comes by and puts it back.
+(theme-art (:ms 100 :colors (("." "line-number") ("O" "function") ("@" "type") ("o" "function") ("*" "type") ("+" "error") ("-=" "operator")
+                             ("()" "keyword") ("~>'" "string")))
+  (flet ((orbit (turns size)            ; SIZE 0 is the inner ring and 1 the outer
+           (let ((a (* +art-turn+ turns)))
+             (values (+ 27.5 (* (+ 12 (* 11.5 size)) (cos a))) (+ 4.0 (* (+ 1.7 (* 1.6 size)) (sin a))))))
+         (photon (c x)
+           (dotimes (i 9) (art-put c (- x i) (+ 1.0 (* 0.9 (sin (* 0.9 (- x i))))) #\~))
+           (art-text c (+ x 1) 1 ">")))
+    (let ((rings (art-still (lambda (c f)
+                                        (loop for k from f below 44 do (multiple-value-bind (x y) (orbit (/ k 44.0) 1) (art-put c x y #\.)))
+                                        (loop for k from f below 26 do (multiple-value-bind (x y) (orbit (/ k 26.0) 0) (art-put c x y #\.)))))))
+      (art-frames 96
+        (lambda (c f)
+          (replace c rings)
+          ;; The nucleus holds together, only just.
+          (art-text c (if (< (mod f 8) 4) 24 25) 3 (if (< (mod f 32) 16) "(+)-(+)" "(-)+(-)"))
+          (art-text c (if (< (mod f 8) 4) 25 24) 4 (if (< (mod f 32) 16) "(-)+(-)" "(+)-(+)"))
+          (flet ((electron (laps offset size head tail)
+                   (loop for i from 4 downto 0
+                         do (multiple-value-bind (x y) (orbit (+ offset (/ (* laps (- f (/ i laps 0.8))) 96.0)) size)
+                              (art-put c x y (if (= i 0) head tail))))))
+            (electron 2 0.1 1 #\O #\o)
+            (electron 4 0.5 0 #\O #\o)
+            (electron 2 0.6 (cond ((< f 30) 1) ((< f 36) (/ (- 36 f) 6.0)) ((< f 78) 0) ((< f 82) (/ (- f 78) 4.0)) (t 1)) #\@ #\*))
+          (when (<= 34 f 58) (photon c (+ 18 (* 2 (- f 34)))))
+          (when (<= 60 f 79) (photon c (- (* 2 (- f 60)) 14))))))))

@@ -1,4 +1,6 @@
-;;;; modus-vivendi — elegant, highly legible theme with a black background
+;;;; modus-vivendi — 7:1, or the ships hit the rocks
+;;;;
+;;;; An elegant, highly legible theme with a black background.
 ;;;;
 ;;;; Protesilaos Stavrou's Modus themes, ported to zemacs. Their point is
 ;;;; contrast: every colour below is at least 7:1 against the background it is
@@ -145,3 +147,26 @@
   (set-face "popup-border"        border)             ; #646464  Modus `child-frame-border'
   (set-face "accent"              blue-cooler)        ; #00bcff  Modus `accent-0'
   )
+
+;;; A lighthouse, whose whole trade is contrast. The little ship is hard to
+;;; see until the beam is on it, and then somebody aboard waves.
+(theme-art (:ms 110 :colors (("=" "warning") ("-" "number") ("*" "warning") ("/\\|_oA" "default") ("#" "error") (":" "divider")
+                             ("~" "link") ("." "comment") ("'" "italic") ("%" "comment")))
+  (art-frames 72
+    (lambda (c f)
+      (let* ((face (art-wave f 72 :offset 1/4)) (reach (floor (* 50 (abs face)))) (side (if (plusp face) 1 -1)))
+        (art-stars c f 72 18 ".. ." :seed 5 :bottom 5)
+        ;; The beam opens as it goes out, and swings by foreshortening.
+        (loop for d from 3 to reach
+              do (loop for y from (round (- 1 (* d 0.02))) to (round (+ 1 (* d 0.075)))
+                       do (art-put c (+ 12 (* side d)) y (if (= 0 (mod (+ d (* 2 y)) (if (< d 16) 1 (if (< d 32) 2 3)))) (if (< d 24) #\= #\-) #\Space))))
+        ;; The sea, brighter where it is lit.
+        (dotimes (x 56)
+          (let ((lit (and (> (* side (- x 12)) 6) (> reach (abs (- x 12)) (- reach 26)))))
+            (art-put c x 6 (if (< (mod (+ x (floor f 3)) 8) 5) (if lit #\~ #\:) #\Space))
+            (art-put c x 7 (if (< (mod (- x (floor f 4) -3) 12) 7) (if lit #\~ #\:) #\Space))))
+        (let ((y (if (plusp (art-wave f 72 :laps 3)) 4 3)))
+          (if (and (= side 1) (> reach 34))
+              (art-sprite c 39 y (list (if (evenp (floor f 3)) "   |\\ \\o" "   |\\  o/") " __|_\\_|_" " \\______/"))
+              (art-sprite c 39 y '("   ::" " ::::: ::" " ::::::::"))))
+        (art-sprite c 9 0 (list "  _A_" (if (> reach 8) " |=*=|" " |***|") "  |_|" "  |#|" "  | |" " /###\\" "%%%%%%%" "%%%%%%%%%"))))))

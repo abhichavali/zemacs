@@ -1,4 +1,4 @@
-;;;; dracula — the dark theme everything has a port of
+;;;; dracula — sleeps all day, compiles all night
 ;;;;
 ;;;; Zeno Rocha's Dracula: eleven colours that turn up identically in a few
 ;;;; hundred editors, which is most of the point of it. The values below are the
@@ -137,3 +137,15 @@
   (set-face "popup-border"        dracula-comment)         ; #6272a4  see the header
   (set-face "accent"              dracula-purple)          ; #bd93f9  see the header
   )
+
+;;; A moon, and bats that cross it.
+(theme-art (:ms 110 :colors (("^v\\/o" "keyword") ("(#)" "string") (".+" "comment") ("_nM" "type")))
+  (art-frames 36
+    (lambda (c f)
+      (art-stars c f 36 26 " .. +" :bottom 7)
+      (art-sprite c 38 0 '("   .####." "  ########" " ##########" "  ########" "   '####'"))
+      (let ((flap (evenp (floor f 3))))
+        (art-drift c f 36 2 (if flap '("/^v^\\") '("\\_v_/")) :from 10)
+        (art-drift c f 36 4 (if flap '("\\v/") '("^v^")) :from 34)
+        (art-drift c f 36 1 (if flap '("^v^") '("\\v/")) :laps -1))
+      (art-sprite c 6 4 '("     n" " n__|M|__n" "_|M|MMM|M|_" "MMMMMMMMMMM")))))

@@ -729,10 +729,12 @@ fn main() -> anyhow::Result<()> {
                 // redraw its own bookkeeping for ever.
                 app.drawn_generation = editor.generation;
                 app.last_draw = Instant::now();
+                app.draw_cost = drawing.elapsed();
                 n
             }
         };
         perf.draw += drawing.elapsed();
+        app.play_art(&mut editor);
         app.poll_arrival(&mut editor);
 
         // Between the draw and the present, because that is the one moment the
@@ -893,6 +895,10 @@ struct App {
     last_revert: Instant,
     /// When a person last did anything — see [`App::revert_every`].
     last_input: Instant,
+    /// The theme's animation on the dashboard. See [`App::play_art`].
+    picture: phases::Picture,
+    /// What the last draw took.
+    draw_cost: Duration,
     /// [`Editor::generation`] as it stood when the last frame was drawn. A frame
     /// whose generation matches this one is a frame nothing could have changed
     /// in, and is skipped whole. `MAX` so the first one always draws.
@@ -1012,6 +1018,8 @@ impl App {
             last_autosave: Instant::now(),
             last_revert: Instant::now(),
             last_input: Instant::now(),
+            picture: phases::Picture::default(),
+            draw_cost: Duration::ZERO,
             drawn_generation: u64::MAX,
             last_draw: Instant::now(),
             handoff: None,

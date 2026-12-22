@@ -1,4 +1,6 @@
-;;;; modus-operandi — elegant, highly legible theme with a white background
+;;;; modus-operandi — the butler used a monospaced font
+;;;;
+;;;; An elegant, highly legible theme with a white background.
 ;;;;
 ;;;; Protesilaos Stavrou's Modus themes, ported to zemacs. Their point is
 ;;;; contrast: every colour below is at least 7:1 against the background it is
@@ -149,3 +151,28 @@
   (set-face "popup-border"         border)              ; #9f9f9f  Modus `border'
   (set-face "accent"               blue)                ; #0031a9  Modus `accent-0'
   )
+
+;;; A magnifying glass going over a statement. It does not always read the
+;;; same under the glass, which is the point of a magnifying glass.
+(theme-art (:ms 110 :colors (("abcdefghijklmnopqrstuvwxyz,.:" "comment") ("AEIOU" "bold") ("BCDFGHJKLMNPQRSTVWXYZ" "accent")
+                             ("-_/\\|'" "default") ("#" "heading-2") ("=" "warning")))
+  (let* ((said '("on the night in question the buffer was saved at nine." "the butler says he was in the pantry, polishing braces."
+                 "the cook heard a semicolon drop, and thought no more." "a window was found open; also a frame and a minibuffer."
+                 "the gardener had the motive, the means and the macros." "nobody touched the config. nobody ever touches config."
+                 "the undo tree was missing several branches by morning." "the inspector leaned in and said: aha, fixed width."))
+         (meant (copy-list said))
+         (page (art-still (lambda (c f) (loop for line in said for y from f do (art-text c 1 y line))))))
+    (setf (nth 1 meant) "the butler says he was in the editor, polishing braces."
+          (nth 5 meant) "butler touched the config. butler never touches config.")
+    (art-frames 96
+      (lambda (c f)
+        (replace c page)
+        (let ((x (round (+ 18 (* 16 (art-wave f 96))))) (y (round (+ 1.4 (* 1.6 (art-wave f 96 :laps 2 :offset 1/8))))))
+          (art-sprite c x y '("  .-----------." " /             \\" "|               |" " \\             /" "  '-----------'="))
+          (art-text c (+ x 14) (+ y 5) "###") (art-text c (+ x 16) (+ y 6) "###") (art-text c (+ x 18) (+ y 7) "###")
+          (loop for row from 1 to 3
+                do (loop for col from (if (= row 2) 1 2) to (if (= row 2) 15 14)
+                         for line = (and (< -1 (+ y row) 8) (nth (+ y row) meant)) for i = (+ x col -1)
+                         do (when (and line (< -1 i (length line)))
+                              (let ((ch (char line i)))
+                                (when (alpha-char-p ch) (art-put c (+ x col) (+ y row) (char-upcase ch))))))))))))

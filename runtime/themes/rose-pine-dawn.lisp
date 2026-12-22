@@ -1,4 +1,4 @@
-;;;; rose-pine-dawn — the light one, soho vibes with the shutters open
+;;;; rose-pine-dawn — shutters open, petals everywhere
 ;;;;
 ;;;; The light variant, and the one that proves Rosé Pine is a palette rather
 ;;;; than a filter: dawn is not main inverted. `rose-pine/palette' publishes it
@@ -167,3 +167,43 @@
   (set-face "popup-border"        muted)                ; #9893a5  FloatBorder
   (set-face "accent"              iris)                 ; #907aa9  links, hints, staged hunks
   )
+
+;;; The window on the same pines. The shutters go back, the sun comes up, the
+;;; petals come in, and one of the pines looks in after them.
+(theme-art (:ms 110 :colors (("#" "string") ("%" "keyword") ("^" "error") ("|" "comment") ("=" "comment") ("_[]" "accent") ("\\/l" "type")
+                             ("()`-\"" "function") ("@" "error") (",." "error") ("~" "function") ("v" "default") ("o" "default")))
+  (art-frames 96
+    (lambda (c f)
+      (let* ((open (cond ((< f 5) 0) ((< f 19) (- f 5)) ((< f 78) 14) ((< f 92) (- 92 f)) (t 0)))
+             (sy (max 2.2 (- 8 (/ (max 0 (- f 14)) 8.0)))))
+        ;; Outside: light, the sun, a bird, the ridge.
+        (loop for y from 1 below 6
+              do (when (> y sy)
+                   (loop for x from (+ 13 (mod (- (+ 13 (* 3 y) (floor f 6))) 5)) below 41 by 5 do (art-put c x y #\~)))
+                 (let* ((dy (- (+ y 0.5) sy)) (w (- 4.2 (* dy dy))))
+                   (when (> w 0) (let ((r (* 2.4 (sqrt w)))) (loop for x from (ceiling (- 24 r)) to (floor (+ 24 r)) do (art-put c x y #\#))))))
+        (when (< 34 f 62) (art-text c (- 42 (- f 34)) (if (evenp (floor f 4)) 1 2) (if (evenp (floor f 2)) "v" "-")))
+        (art-text c 13 4 "  %     %       %      %    ") (art-text c 13 5 " %%%   %%%  %  %%%    %%%  %") (art-text c 13 6 "%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
+        ;; The one that looks in.
+        (when (<= 46 f 72)
+          (let ((up (cond ((or (< f 49) (> f 69)) 2) ((or (< f 52) (> f 66)) 1) (t 0))))
+            (loop for line in (list "   %%%" (if (member f '(58 59 63)) "  %-%-%" "  %o%o%") " %%%%%%%" "%%%%%%%%%") for y from (+ 3 up)
+                  do (when (< y 7) (art-sprite c 27 y (list line))))))
+        ;; The frame, and the shutters swinging out of it.
+        (art-text c 12 0 ".----------------------------.")
+        (loop for y from 1 below 7
+              do (art-put c 12 y #\|) (art-put c 41 y #\|)
+                 (loop for i from 0 below (- 14 open) do (art-put c (+ 13 i) y #\=) (art-put c (- 40 i) y #\=))
+                 (when (< open 14) (art-put c (- 26 open) y #\|) (art-put c (+ 27 open) y #\|))
+                 (when (> open 6)
+                   (let ((w (floor (- open 5) 1.6)))
+                     (loop for i from 1 to w do (art-put c (- 12 i) y #\=) (art-put c (+ 41 i) y #\=))
+                     (art-put c (- 11 w) y #\|) (art-put c (+ 42 w) y #\|))))
+        (art-text c 0 7 "________________________________________________________")
+        ;; The rose on the sill.
+        (art-sprite c 32 2 '("  .-\"-." " ( (@) )" "  `-.-`" "    l" "  [___]"))
+        ;; Petals, once there is somewhere for them to come from.
+        (dotimes (i 9)
+          (let ((age (- f 26 (* 5 i))))
+            (when (< 0 age 22)
+              (art-put c (- 40 (* i 2) (* age 1.5)) (+ 1 (* 5.4 (/ age 22.0)) (* 0.8 (art-wave age 11 :offset (/ i 9.0)))) (if (evenp i) #\, #\.)))))))))

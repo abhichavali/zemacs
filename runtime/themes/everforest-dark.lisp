@@ -1,4 +1,6 @@
-;;;; everforest-dark — a green-based palette that is trying not to tire you out
+;;;; everforest-dark — moss below, fireflies above
+;;;;
+;;;; A green-based palette that is trying not to tire you out.
 ;;;;
 ;;;; Sainnhe Park's Everforest, ported from `sainnhe/everforest'. The values are
 ;;;; the `dark' / `medium' pair exactly as it stands in upstream's `palette.md'
@@ -157,3 +159,30 @@
   (set-face "popup-border"        grey1)              ; #859289  `FloatBorder'
   (set-face "accent"              green)              ; #a7c080  `PmenuSel', `PmenuKind'
   )
+
+;;; A clearing after dark. The deer grazes, hears something, and goes back to
+;;; it; the light variant is the same clearing by day.
+(theme-art (:ms 130 :colors (("&%" "function") ("|:" "comment") ("\"',;" "string") ("*." "type") ("o" "operator")
+                             ("/\\_()YlU-`" "default")))
+  (art-frames 64
+    (lambda (c f)
+      (art-text c 0 0 "%&&%&%&&&%&%%&&&%&&%&         &%     %&&&%&&%&&%&&%&&&%&")
+      (art-text c 0 1 "&%&  &&%&  %&&%&                    &%&  %&%& &%&  &%&&%")
+      (dolist (x '(1 11 47))
+        (loop for row from 1 below 6 do (art-sprite c x row (list (if (= 0 (mod (+ x row) 3)) "| :|" "|: |"))))
+        (art-text c (1- x) 6 ";|__|;"))
+      ;; The deer, head up or head down.
+      (cond ((<= 26 f 47)
+             (art-sprite c 20 1 (list "         \\Y Y/"
+                                      (if (member f '(33 34 38 39)) "         -(o `." "         `(o `.")
+                                      "   ______/ /-'" " '(       /" "   ll---ll" "   ll   ll")))
+            (t (art-sprite c 20 3 (list "   ______" " '(      `\\" "   ll---ll\\ \\Y"
+                                        (if (evenp (floor f 3)) "   ll   ll (o_)" "   ll   ll (o_)'")))))
+      ;; Fireflies: each wanders on its own loop, and is out as often as lit.
+      (dotimes (i 11)
+        (let ((lit (mod (+ (* 3 f) (* 17 i)) 64)))
+          (when (< lit 34)
+            (art-put c (+ (* 5 i) 2 (* 3 (art-wave f 64 :laps (1+ (mod i 2)) :offset (art-rand i))))
+                     (+ 3.5 (* 2.4 (art-wave f 64 :offset (art-rand i 5))))
+                     (if (< 6 lit 26) #\* #\.)))))
+      (dotimes (i 56) (art-put c i 7 (char "\"'\"\",\"'\"\"\"'," (mod (* i 5) 12)))))))

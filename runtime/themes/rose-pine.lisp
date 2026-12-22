@@ -1,4 +1,7 @@
-;;;; rose-pine — all natural pine, faux fur and a bit of soho vibes
+;;;; rose-pine — all natural pine, mostly faux fur
+;;;;
+;;;; Upstream's own line for it is "all natural pine, faux fur and a bit of soho
+;;;; vibes", which the tagline above and the animation below both take literally.
 ;;;;
 ;;;; Rosé Pine is a palette before it is a theme. `rose-pine/palette' publishes
 ;;;; fifteen named roles per variant — three grounds (base, surface, overlay),
@@ -154,3 +157,33 @@
   (set-face "popup-border"        muted)                ; #6e6a86  FloatBorder
   (set-face "accent"              iris)                 ; #c4a7e7  links, hints, staged hunks
   )
+
+;;; Three pines and a rose. One of the pines is not a pine, and would like to
+;;; smell the rose while nobody is looking.
+(theme-art (:ms 110 :colors (("%;" "keyword") ("'" "type") ("|_" "comment") ("\\/" "type") ("oO^" "string") ("-" "comment") ("()`\"" "function")
+                             ("@" "error") ("," "error") ("*" "string") ("." "accent") ("l" "type") ("u" "accent")))
+  (flet ((pine (c x eyes feet wind)
+           (art-sprite c x 0
+                       (list "     '" (if wind "    ;%%" "    %%;") "   %%%%%" (format nil "  %~a%" eyes)
+                             (if wind " ;%%%%%%%%" " %%%%%%%%;") (if wind "%%%%%%%%%%;" ";%%%%%%%%%%") feet))))
+    ;; The two honest ones, with the wind from either side.
+    (let ((wood (art-stills 2 (lambda (c f)
+                                (pine c 1 "%%%%%" "    |_|" (= f 0)) (pine c 12 "%%%%%" "    |_|" (= f 1))
+                                (dotimes (x 56) (art-put c x 7 #\-))))))
+      (art-frames 96
+        (lambda (c f)
+          (replace c (elt wood (if (< (mod f 24) 12) 0 1)))
+          (art-stars c f 96 6 "  ..*. " :seed 11 :bottom 3)
+          (let* ((step (cond ((< f 24) 0) ((< f 46) (floor (- f 24) 2)) ((< f 62) 11) ((< f 84) (- 11 (floor (- f 62) 2))) (t 0)))
+                 (walking (or (< 24 f 46) (< 62 f 84))) (sniff (<= 47 f 59)) (nod (if (and sniff (evenp (floor f 4))) 1 0)))
+            (pine c (+ 23 step)
+                  (cond ((or (< f 15) (> f 88)) "%%%%%") ((member f '(15 16 30 31 70 71 88)) "%-%-%") (sniff "%^%^%") ((< 59 f 84) "%o%o%") (t "%%o%o"))
+                  (cond ((not walking) "    |_|") ((evenp (floor f 2)) "   u  u") (t "    uu"))
+                  (< (mod (+ f 17) 24) 12))
+            ;; The rose, which nods at being sniffed.
+            (art-sprite c (- 45 nod) (+ 1 nod) '("  .-\"-." " ( (@) )" "  `-.-`"))
+            (art-sprite c 45 (+ 4 nod) (if (= nod 0) '("    l" "  \\_l" "    l_/") '("  \\_l" "    l_/"))))
+          ;; A petal or two come loose.
+          (dotimes (i 3)
+            (let ((age (- f 52 (* 6 i))))
+              (when (< 0 age 20) (art-put c (+ 47 (* 2 i) (* 2 (art-wave age 16))) (+ 4 (floor age 7)) #\,)))))))))

@@ -1,4 +1,6 @@
-;;;; gruvbox-dark — Pavel Pertsev's retro groove, warm and heavy
+;;;; gruvbox-dark — side B is where the closures are
+;;;;
+;;;; Pavel Pertsev's retro groove, warm and heavy.
 ;;;;
 ;;;; Gruvbox is built from a ramp and seven hues. The ramp runs `dark0'
 ;;;; (#282828, the ground here) up through the greys to `light0'; the hues come
@@ -131,3 +133,33 @@
   (set-face "popup-border"        dark4)                ; #7c6f64  see the header
   (set-face "accent"              bright-orange)        ; #fe8019  see the header
   )
+
+;;; A turntable. The label goes round, the light goes round the grooves, and
+;;; the levels on the right have opinions.
+(theme-art (:ms 90 :colors (("." "line-number") (":" "function") ("o" "accent") ("@" "keyword") ("=" "type") ("|/\\_-" "italic")
+                            ("#" "string") ("%" "type") ("&" "keyword") ("dbP" "number") ("()[]" "bold")))
+  (art-frames 40
+    (lambda (c f)
+      ;; The record: rings of a circle, squashed to the shape of a character.
+      (loop for y from 0 below 8
+            do (loop for x from 2 below 24
+                     do (let* ((dx (/ (- x 12.5) 2.5)) (dy (- y 3.5)) (r (sqrt (+ (* dx dx) (* dy dy)))))
+                          (when (< r 4.1)
+                            (let ((a (mod (- (/ (atan dy dx) +art-turn+) (/ f 40.0)) 1.0)))
+                              (art-put c x y (cond ((< r 0.5) #\@)
+                                                   ((< r 1.4) (if (< a 0.3) #\= #\o))
+                                                   ((< (mod a 0.5) 0.09) #\:)
+                                                   (t #\.))))))))
+      ;; The arm, riding the warp in the vinyl.
+      (art-sprite c 20 0 (list "           (_)" "           /" "          /" "         /"
+                               (if (< (mod f 20) 10) "  []____/" "   []___/")))
+      ;; Levels.
+      (dotimes (i 7)
+        (let ((h (+ 3.4 (* 1.6 (art-wave f 40 :laps (+ 2 (mod (* i 3) 4)) :offset (/ i 7.0))) (* 1.4 (art-wave f 40 :laps (1+ (mod i 3)) :offset (/ i 3.0))))))
+          (loop for k from 0 below (max 1 (min 7 (round h)))
+                do (art-text c (+ 37 (* 2 i)) (- 6 k) (cond ((< k 3) "#") ((< k 5) "%") (t "&"))))))
+      (art-text c 36 7 "---------------")
+      ;; A few notes get away.
+      (dotimes (i 2)
+        (let ((age (mod (+ f (* 20 i)) 40)))
+          (when (< age 30) (art-put c (+ 26 (* 3 i) (round (* 1.4 (art-wave age 20)))) (- 6 (floor age 5)) (char "dP" i))))))))

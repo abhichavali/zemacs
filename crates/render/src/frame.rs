@@ -86,6 +86,7 @@ impl Renderer {
             draws: 0,
             cell_w,
             line_h,
+            stage: None,
             line_pct: 100,
             lead: 0,
             grow: 0,

@@ -38,11 +38,12 @@ fn themes() -> Vec<PathBuf> {
     out
 }
 
-/// The face name as a theme writes it: `"keyword"`, quotes and all. Matching on
-/// the bare word would count the prose in the header comments, which talk about
-/// `keyword' and `type' constantly.
-fn quoted(kind: HlKind) -> String {
-    format!("\"{}\"", kind.name())
+/// A face being set, as a theme writes it: `(set-face "keyword"`. The bare word
+/// would count the prose in the header comments, which talk about `keyword' and
+/// `type' constantly, and the quoted one would count the theme's picture, whose
+/// colours are named by face too.
+fn set_face(kind: HlKind) -> String {
+    format!("(set-face \"{}\"", kind.name())
 }
 
 #[test]
@@ -81,7 +82,7 @@ fn every_theme_sets_every_core_face() {
         let src = std::fs::read_to_string(&path).unwrap();
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         for &kind in HlKind::CORE {
-            let n = src.matches(&quoted(kind)).count();
+            let n = src.matches(&set_face(kind)).count();
             // Exactly once, not merely at least once: a face assigned twice is a
             // theme where one of the two lines is dead and nobody can tell which
             // by reading it.
@@ -116,7 +117,7 @@ fn no_theme_names_a_ui_face_twice() {
         let src = std::fs::read_to_string(&path).unwrap();
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         for kind in HlKind::ALL.into_iter().skip(HlKind::CORE.len()) {
-            let n = src.matches(&quoted(kind)).count();
+            let n = src.matches(&set_face(kind)).count();
             assert!(
                 n <= 1,
                 "{name}: face {:?} appears {n} times, want 0 or 1",
@@ -262,17 +263,17 @@ fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// What each text face is drawn on, and the least contrast it may have there.
 ///
 /// * Body text, 7:1 — WCAG's AAA for normal text. It is the one face that is
-///   most of every screen, and every dark theme here but one clears it.
+///   most of every screen, and nearly every dark theme here clears it.
 /// * Syntax and markup text, 3:1 — WCAG's floor for large text and for UI
-///   components, not the 4.5 of AA. At 4.5, eleven of the thirty-two published
-///   palettes fail somewhere, gruvbox's keywords and Rosé Pine's among them: a
+///   components, not the 4.5 of AA. At 4.5, many of the published palettes
+///   fail somewhere, gruvbox's keywords and Rosé Pine's among them: a
 ///   token's colour says *what kind* of word it is, and the word is the body
 ///   weight beside it, so these palettes trade some contrast for distinct
-///   hues on purpose. Under 3, only the three pastel light themes fail, and
-///   those failures are listed below by name.
+///   hues on purpose. Under 3 few do, most of them light, and those failures
+///   are listed below by name.
 /// * Comments, punctuation and markup delimiters, 2.5:1 — dim on purpose, the
 ///   point of all three being to recede, but still meant to be read.
-/// * Line numbers, 2:1 — wayfinding rather than reading, and fourteen of the
+/// * Line numbers, 2:1 — wayfinding rather than reading, and many of the
 ///   published themes put their gutter under 2.5. 2:1 is where text stops being
 ///   legible at all, so it is the floor nobody gets under without a line below.
 /// * The modeline's text, 4.5:1 on both bars — AA, since it is real information
@@ -339,6 +340,34 @@ const BELOW_FLOOR: &[(&str, &str, f64)] = &[
     ("tokyo-night-storm", "comment", 2.36),
     ("kanagawa-wave", "markup", 2.22),
     ("flexoki-light", "markup", 2.00),
+    // Solarized's body, base0 on base03 and base00 on base3, whose low contrast
+    // is the design; on base3 its accents and base1 comments are just under too.
+    ("solarized-dark", "default", 4.74),
+    ("solarized-light", "default", 4.13),
+    ("solarized-light", "keyword", 2.97),
+    ("solarized-light", "type", 2.98),
+    ("solarized-light", "string", 2.93),
+    ("solarized-light", "number", 2.93),
+    ("solarized-light", "constant", 2.93),
+    ("solarized-light", "operator", 2.97),
+    ("solarized-light", "comment", 2.48),
+    // ayu light's accents (`ayu-colors' v8.0.1) on its ui.bg.
+    ("ayu-light", "default", 5.94),
+    ("ayu-light", "keyword", 2.23),
+    ("ayu-light", "function", 1.82),
+    ("ayu-light", "type", 2.76),
+    ("ayu-light", "string", 2.35),
+    ("ayu-light", "operator", 2.22),
+    ("ayu-light", "heading-1", 2.35),
+    ("ayu-light", "link", 2.25),
+    ("ayu-light", "comment", 2.13),
+    // Two more light bodies as published: folke's inverted `fg', lotusInk1.
+    ("tokyo-night-day", "default", 4.53),
+    ("kanagawa-lotus", "default", 6.19),
+    // Iceberg light's `Title', and two comments their themes draw this faint.
+    ("iceberg-light", "heading-1", 2.94),
+    ("horizon", "comment", 1.97),
+    ("snazzy", "comment", 2.49),
     // Gutters each upstream draws fainter than 2:1.
     ("ayu-mirage", "line-number", 1.91),
     ("dracula", "line-number", 1.98),
@@ -346,6 +375,13 @@ const BELOW_FLOOR: &[(&str, &str, f64)] = &[
     ("poimandres", "line-number", 1.52),
     ("tokyo-night", "line-number", 1.74),
     ("tokyo-night-storm", "line-number", 1.48),
+    // The same of the second batch of ports; aura's and horizon's are alphas.
+    ("aura", "line-number", 1.40),
+    ("ayu-light", "line-number", 1.48),
+    ("horizon", "line-number", 1.28),
+    ("iceberg-light", "line-number", 1.98),
+    ("palenight", "line-number", 1.75),
+    ("tokyo-night-day", "line-number", 1.69),
     // Flexoki's tx-3, "faint text" in its guide; kepano's own VS Code port
     // draws the gutter fainter still, in ui-3.
     ("flexoki-light", "line-number", 2.00),

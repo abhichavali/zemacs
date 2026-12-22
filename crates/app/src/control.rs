@@ -1003,7 +1003,7 @@ fn screen(editor: &mut Editor) -> String {
 /// move.
 fn dashboard_row(row: &Row) -> String {
     match row {
-        Row::Banner(text) | Row::Footer(text) => text.clone(),
+        Row::Tagline(text) | Row::Banner(text) | Row::Footer(text) => text.clone(),
         Row::Heading(text) => (*text).to_string(),
         Row::Blank => String::new(),
         Row::Item {

@@ -1530,6 +1530,41 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 (dashboard-item #\q "Quit"       "quit")
 #+end_src
 
+** A theme's tagline and picture
+
+| Form                         |   | What it does |
+|------------------------------+---+--------------|
+| =(theme-tagline name)=         | L | What theme =NAME= says about itself: the first line of its file, after the dash. =NIL= for none. |
+| =(theme-choices)=              | L | Every theme as the prompt lists it, name then tagline. =load-theme= takes such a row as well as a bare name. |
+| =(theme-art (&key ms colors full) form)= | L | In a theme file: its animation. =FORM= ends in =art-frames=, =COLORS= is =((CHARACTERS FACE) ...)=, =FULL= makes it the whole dashboard. |
+| =(art-frames n function)=      | L | =N= frames, each to be drawn by =FUNCTION= of a blank canvas and the frame number, once and in order. |
+| =(art-still function)= =(art-stills n function)= | L | One canvas, or a list of =N=, drawn at once: what a frame starts from with =(replace canvas still)=. |
+| =*art-width*= =*art-height*= =*art-menu*= | L | The canvas being drawn for, 56 by 8 or the dashboard's size, and the menu's box =(X Y W H)= in a =:full= one. |
+
+=load-theme= sends the tagline and the colours to the editor with the
+=theme-character= verb, and draws nothing. The picture takes the logo's place on
+the dashboard, and in a short window it outlasts the banner, the footer and the
+blank rows, but never the menu. A =:full= one is the dashboard: the banner and the
+footer go, and the scene fills the pane round the menu, down to 60 by 20 cells.
+
+What keeps a picture from slowing anything down:
+
+- The frames are asked for once a focused window shows the dashboard, with
+  =(%draw-theme-art)=, which draws for =*art-slice*= milliseconds (8), sends what it
+  has with =theme-frames= and returns. The next slice is asked for when that one
+  has landed. A key bound to Lisp waits for one slice at most, unless one frame
+  takes longer than that by itself.
+- Playing them is Rust's alone (=App::play_art=), and takes at most a tenth of the
+  main thread: a frame that is slow to draw stays up longer.
+- It stops with the window unfocused, the dashboard covered, or five minutes
+  without a key.
+- A picture that errors says so in the message log and leaves the theme without
+  one. A million characters of one are kept, and frames past that are dropped.
+
+The rest of the drawing kit — =art-put=, =art-text=, =art-sprite=, =art-fall=, =art-stars=, =art-drift=,
+=art-sea=, =art-field=, =art-wave=, =art-step=, =art-rand= — is documented in
+=runtime/theme-art.lisp=.
+
 * Appearance
 
 Every setting has both halves. The ones that are one plain value — font size,
@@ -1565,6 +1600,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200, default =100=; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) are stretched over it instead, so a bordered TUI still joins. |
 | =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. Where the family was found is remembered in =~/.zemacs.d/font-cache.lisp=, so later launches set it at once without the scan. |
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On*: default =t=. Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
+| =(set-theme-animation on)=              | =(theme-animation-p)=         | Whether the dashboard plays the loaded theme's ASCII picture in place of the logo; default =t=. It moves only while a focused window shows the dashboard, and holds still after five minutes without input. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
 | =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =2=. |
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
@@ -2478,6 +2514,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="remove-overlays"=                          | —     | beg        | end |
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
+| ="theme-character"=                         | tagline and colours, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
+| ="theme-frames"=                            | frames, each after a form feed | the first one's number | how many there will be, 0 to give up |
 | ="read-from-minibuffer"=                     | label | continuation id | 0 plain, 1 completing, 2 completing and previewing |
 | ="prompt-item"=                              | one candidate | —  | —   |
 | ="prompt-items"=                             | candidates, one per line | — | — |

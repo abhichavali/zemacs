@@ -1,4 +1,4 @@
-;;;; oxocarbon — IBM Carbon at full volume, on a ground that is nearly black
+;;;; oxocarbon — two parts oxygen, one part carbon
 ;;;;
 ;;;; The reference implementation is `nyoom-engineering/oxocarbon.nvim', written
 ;;;; in Fennel, and the palette below is its dark variant. Oxocarbon is a subset
@@ -135,3 +135,31 @@
   (set-face "popup-border"       base02)              ; #393939  see the header
   (set-face "accent"             base08)              ; #3ddbd9  PmenuSel, Directory
   )
+
+;;; A glass of something fizzy, close enough to see who is in the bubbles. They
+;;; tumble on the way up and go pop at the top.
+(theme-art (:ms 110 :colors (("O" "error") ("C" "keyword") ("=" "accent") ("/\\" "accent") ("~" "heading-3") ("|_#" "default")
+                             ("." "comment") ("o" "number") ("*'`" "function") ("%" "string")))
+  (let ((glass (art-still (lambda (c f)
+                                      (loop for y from f below 7 do (art-text c (- 46 (floor y 2)) y "%%"))
+                                      (loop for y from 1 below 7 do (art-text c 7 y "|#") (art-text c 47 y "#|"))
+                                      (art-text c 7 7 "|#______________________________________#|")))))
+    (art-frames 72
+      (lambda (c f)
+        (replace c glass)
+        (dotimes (x 38)
+          (when (< (mod (+ x (floor f 4)) 6) 4) (art-put c (+ 9 x) 2 #\~)))
+        ;; Bubbles too small to read.
+        (loop for x in '(10 16 17 24 25 32 33 40 41 45) for i from 0
+              do (let ((age (mod (+ f (* 7 i)) 36)))
+                   (art-put c (+ x (if (< (mod (+ f i) 12) 6) 0 1)) (- 6 (floor age 9)) (if (< age 18) #\. #\o))))
+        ;; The molecules: a column each, end over end now and then.
+        (loop for x in '(13 21 29 37) for i from 0
+              do (let* ((age (mod (+ f (* 18 (mod (* 3 i) 4))) 72)) (y (- 6 (floor age 14))) (turn (mod (+ (* 5 i) (floor age 4)) 9)))
+                   (cond ((> age 69) (art-text c (- x 3) 0 "'") (art-text c (+ x 3) 0 "`") (art-text c x 0 "*"))
+                         ((> age 64) (art-text c (- x 2) 1 "* * *"))
+                         (t (case turn
+                              (6 (art-text c (+ x 1) (- y 1) "/O") (art-text c x y "C") (art-text c (- x 2) (min 6 (+ y 1)) "O/"))
+                              (7 (art-text c x (- y 1) "O") (art-text c x y "C") (when (< y 6) (art-text c x (+ y 1) "O")))
+                              (8 (art-text c (- x 2) (- y 1) "O\\") (art-text c x y "C") (art-text c (+ x 1) (min 6 (+ y 1)) "\\O"))
+                              (t (art-text c (- x 2) y "O=C=O")))))))))))

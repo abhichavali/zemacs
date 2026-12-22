@@ -2,6 +2,7 @@
 //! window is too short for all of it.
 
 use super::*;
+use zemacs_core::dashboard::{Art, ART_SIZE};
 
 impl Renderer {
     // --- dashboard --------------------------------------------------------
@@ -22,12 +23,35 @@ impl Renderer {
         let foot_c = rgb(mix(bg, fg, 0.45));
         let sel_bg = rgb(mix(bg, accent, 0.18));
 
-        let logo = editor.dashboard.logo.and_then(|id| Some((id, editor.image(id)?)));
+        // The theme's own picture stands where the logo would, or behind the
+        // whole screen.
+        let cols = visible_cols(doc.w, self.cell_w);
+        let fit = (doc.h / self.line_h.max(1)).max(0) as usize;
+        let art = editor.dashboard.art.as_ref().filter(|_| editor.settings.theme_animation);
+        let logo = editor.dashboard.logo.filter(|_| art.is_none());
+        let logo = logo.and_then(|id| Some((id, editor.image(id)?)));
         let logo_rows = logo.map_or(0, |(_, im)| {
             (im.height as usize).div_ceil(self.line_h.max(1) as usize)
         });
-        let fit = (doc.h / self.line_h.max(1)).max(0) as usize;
-        let (rows, logo_rows) = dashboard_fit(editor.dashboard.rows(), logo_rows, fit);
+        let rows = editor.dashboard.rows();
+        let stage = art.filter(|a| a.full).and_then(|_| Stage::new(&rows, cols, fit));
+        let (rows, logo_rows) = match (art, &stage) {
+            (_, Some((rows, _, _))) => (rows.clone(), 0),
+            // A pane too small to be a stage has the menu and no scene.
+            (Some(art), None) if art.full => dashboard_fit(rows, 0, fit),
+            (Some(_), None) => dashboard_fit_art(rows, ART_SIZE.1, fit),
+            (None, None) => dashboard_fit(rows, logo_rows, fit),
+        };
+        self.stage = stage.as_ref().map(|&(_, stage, _)| stage);
+        if let (Some(art), Some((_, stage, _))) = (art, &stage) {
+            // Centred, which is nowhere but the corner unless the window has
+            // just changed size and the scene for the new one is still coming.
+            let x0 = doc.x + (cols as i32 - art.size.0 as i32) / 2 * self.cell_w;
+            self.draw_art(editor, art, x0, doc.y, |row, col| {
+                !stage.menu.contains(row, col + (cols.saturating_sub(art.size.0)) / 2)
+            });
+        }
+        let art = art.filter(|_| logo_rows > 0);
         let logo = logo.filter(|_| logo_rows > 0);
         let logo_rows = logo_rows as i32;
 
@@ -37,8 +61,7 @@ impl Renderer {
         // is what made the old screen look like a poem rather than a menu.
         let (key_w, body_w, hint_w) = menu_widths(&rows);
         let block_cols = body_w + hint_w;
-        let x0 = doc.x + (visible_cols(doc.w, self.cell_w).saturating_sub(block_cols) / 2) as i32
-            * self.cell_w;
+        let x0 = doc.x + (cols.saturating_sub(block_cols) / 2) as i32 * self.cell_w;
         let label_x = x0 + key_w as i32 * self.cell_w;
 
         // The logo claims whole rows, so the block below it stays on the text
@@ -48,14 +71,22 @@ impl Renderer {
         // One blank row between the picture and the text, when there is one.
         let gap = if logo_rows > 0 { 1 } else { 0 };
         let total = (rows.len() as i32 + logo_rows + gap) * self.line_h;
-        let y0 = doc.y + ((doc.h - total) / 2).max(0);
+        let y0 = match &stage {
+            Some((_, _, top)) => doc.y + *top as i32 * self.line_h,
+            None => doc.y + ((doc.h - total) / 2).max(0),
+        };
 
         if let Some((id, im)) = logo {
             let x = doc.x + (doc.w - im.width as i32) / 2;
             self.draw_image_at(id, im, x, y0);
         }
+        if let Some(art) = art {
+            // Centred as a block: it is a picture, and its lines hold each
+            // other's places.
+            let x0 = doc.x + (cols.saturating_sub(ART_SIZE.0) / 2) as i32 * self.cell_w;
+            self.draw_art(editor, art, x0, y0, |_, _| true);
+        }
         let y0 = y0 + (logo_rows + gap) * self.line_h;
-        let cols = visible_cols(doc.w, self.cell_w);
 
         for (i, row) in rows.iter().enumerate() {
             let y = y0 + i as i32 * self.line_h;
@@ -69,6 +100,10 @@ impl Renderer {
                 Dash::Banner(text) => {
                     let x = doc.x + center_col(text, cols) as i32 * self.cell_w;
                     self.draw_str(text, x, y, banner_c);
+                }
+                Dash::Tagline(text) => {
+                    let x = doc.x + center_col(text, cols) as i32 * self.cell_w;
+                    self.draw_run(text, x, y, rgb(accent), Cut { italic: true, ..Cut::plain(100) });
                 }
                 Dash::Footer(text) => {
                     let x = doc.x + center_col(text, cols) as i32 * self.cell_w;
@@ -117,6 +152,30 @@ impl Renderer {
         }
     }
 
+    /// The cells a full-screen scene has to play with, as of the last draw.
+    pub fn stage(&self) -> Option<Stage> {
+        self.stage
+    }
+
+    /// The theme's picture, its top left cell at `x0`, `y0`, wherever `shows`
+    /// says a cell may be drawn.
+    fn draw_art(&mut self, editor: &Editor, art: &Art, x0: i32, y0: i32, shows: impl Fn(usize, usize) -> bool) {
+        let fg = editor.settings.foreground;
+        // The cells are sorted by character, so the colour is looked up a dozen
+        // times rather than once each, and the blits batch.
+        let mut last = (0, rgb(fg));
+        for &(c, row, col) in art.now() {
+            if !shows(row as usize, col as usize) {
+                continue;
+            }
+            if c != last.0 {
+                last = (c, rgb(editor.theme.color(art.face(c as char), fg)));
+            }
+            let (x, y) = (x0 + col as i32 * self.cell_w, y0 + row as i32 * self.line_h);
+            self.draw_char(c as char, x, y, last.1);
+        }
+    }
+
     /// A picture at an exact rectangle, for chrome rather than for a line of a
     /// document.
     ///
@@ -150,7 +209,7 @@ pub(crate) fn dashboard_fit(mut rows: Vec<Dash>, logo_rows: usize, fit: usize) -
         // A banner's own empty lines are gaps too: a config spaces its
         // epigraph out with them, and they should go before its words do.
         |r| matches!(r, Dash::Blank) || matches!(r, Dash::Banner(s) if s.trim().is_empty()),
-        |r| matches!(r, Dash::Banner(_)),
+        |r| matches!(r, Dash::Banner(_) | Dash::Tagline(_)),
         |r| matches!(r, Dash::Footer(_)),
     ];
     for drop in shed {
@@ -168,6 +227,91 @@ pub(crate) fn dashboard_fit(mut rows: Vec<Dash>, logo_rows: usize, fit: usize) -
         rows = rows.into_iter().skip(first).take(fit).collect();
     }
     (rows, 0)
+}
+
+/// A rectangle of cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cells {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Cells {
+    fn contains(&self, row: usize, col: usize) -> bool {
+        (self.x..self.x + self.w).contains(&col) && (self.y..self.y + self.h).contains(&row)
+    }
+}
+
+/// The dashboard as a full-screen scene has it: how many cells there are, and
+/// the ones the menu keeps. The scene is drawn *for* this, so that something in
+/// it can stand on the menu; the app asks Lisp for a new one when it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stage {
+    pub cols: usize,
+    pub rows: usize,
+    pub menu: Cells,
+}
+
+impl Stage {
+    /// Smaller than this and there is no room for a scene *and* a menu.
+    const LEAST: (usize, usize) = (60, 20);
+
+    /// What of `rows` to draw, the stage, and the row the text starts on. `None`
+    /// for a pane too small to be one.
+    ///
+    /// The banner and the footer go: the scene is the banner. The menu sits
+    /// below the middle, because what happens in a scene happens above it.
+    pub(crate) fn new(rows: &[Dash], cols: usize, fit: usize) -> Option<(Vec<Dash>, Stage, usize)> {
+        if cols < Self::LEAST.0 || fit < Self::LEAST.1 {
+            return None;
+        }
+        let kept = rows.iter().filter(|r| !matches!(r, Dash::Banner(_) | Dash::Footer(_))).cloned();
+        let (kept, _) = dashboard_fit(kept.collect(), 0, fit - 2);
+        let spare = fit - kept.len();
+        // At least twelve rows above it where there are twelve to have, and two
+        // thirds of what is spare in a tall window; always one row below.
+        let top = (spare * 2 / 3).max(12).min(spare - 1);
+        let (_, body, hint) = menu_widths(&kept);
+        let widest = kept.iter().fold(body + hint, |w, r| match r {
+            Dash::Tagline(t) => w.max(str_cells(t)),
+            _ => w,
+        });
+        // Two clear columns either side and a clear row above and below.
+        let w = (widest + 4).min(cols);
+        let menu = Cells {
+            x: (cols - w) / 2,
+            y: top - 1,
+            w,
+            h: (kept.len() + 2).min(fit + 1 - top),
+        };
+        Some((kept, Stage { cols, rows: fit, menu }, top))
+    }
+}
+
+/// [`dashboard_fit`] for a screen whose picture is the theme's.
+///
+/// The logo is the first thing a short window drops; this is nearly the last.
+/// The standard banner, the footer and the gaps go before it, because they say
+/// the same thing every day, and the default window is short enough that
+/// anything else would mean most people never saw their theme's picture.
+pub(crate) fn dashboard_fit_art(rows: Vec<Dash>, art_rows: usize, fit: usize) -> (Vec<Dash>, usize) {
+    let mut short = rows.clone();
+    let shed: [fn(&Dash) -> bool; 4] = [
+        |_| false,
+        |r| matches!(r, Dash::Banner(_)),
+        |r| matches!(r, Dash::Footer(_)),
+        |r| matches!(r, Dash::Blank),
+    ];
+    for drop in shed {
+        short.retain(|r| !drop(r));
+        // The blank row under the picture counts, as the logo's does.
+        if short.len() + art_rows + 1 <= fit {
+            return (short, art_rows);
+        }
+    }
+    dashboard_fit(rows, art_rows, fit)
 }
 
 /// Column at which to start drawing `s` so it lands centered in `cols` columns.

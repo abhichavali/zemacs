@@ -130,6 +130,14 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "theme-animation",
+        doc: "Play the theme's ASCII animation on the dashboard; off shows the logo there instead.",
+        kind: Kind::Boolean {
+            get: |s| s.theme_animation,
+            set: |s, v| s.theme_animation = v,
+        },
+    },
+    Setting {
         name: "completion-style",
         doc: "Where completing prompts are drawn: a floating box, a panel at the bottom, or one line.",
         kind: Kind::OneOf {

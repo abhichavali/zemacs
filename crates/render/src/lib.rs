@@ -122,6 +122,7 @@ mod tests;
 #[cfg(test)]
 use zemacs_core::rows::{LineBox, LineStyle};
 
+pub use dashboard::Stage;
 pub use font::monospace_fonts;
 pub use lines::gutter_on;
 use draw::*;
@@ -325,6 +326,8 @@ pub struct Renderer {
     draws: u32,
     cell_w: i32,
     line_h: i32,
+    /// The dashboard drawn last, when it had a full-screen scene behind it.
+    stage: Option<Stage>,
     /// `Settings::line_spacing` as last synced, and the pixels it puts *above*
     /// the glyphs of a body row — half the extra, so text sits centred in a row
     /// taller than its font. [`Renderer::draw_glyph`] is the one place it is

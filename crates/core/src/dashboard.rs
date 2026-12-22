@@ -24,6 +24,8 @@
 //! the whole layout: a block aligned as a block, a key in the accent colour, a
 //! heading in bold, and a keybinding hint set flush right.
 
+use crate::HlKind;
+
 /// One selectable row. `action` is either a built-in verb (`quit`,
 /// `find-file`, `scratch`, `config`, `open:<path>`) or the name of a Lisp
 /// function, called as `(name)`.
@@ -41,9 +43,151 @@ pub struct Item {
     pub hint: String,
 }
 
+/// One character of a picture and where it goes: `(character, row, column)`.
+pub type Cell = (u8, u16, u16);
+
+/// Columns and rows of a picture that is not a full-screen scene. The size is
+/// settled before a frame is drawn so that the menu is in its place at once
+/// rather than being pushed down when the picture arrives.
+pub const ART_SIZE: (usize, usize) = (56, 8);
+
+/// The most characters a picture may hold over all of its frames. A full-screen
+/// scene of a hundred frames comes to a third of this; past it the rest of the
+/// frames are dropped and the loop is shorter, which is better than a theme that
+/// quietly costs as much memory as a browser tab.
+const MAX_CELLS: usize = 1_000_000;
+
+/// The loaded theme's picture: ASCII frames that loop, and a colour per
+/// character.
+///
+/// Lisp draws the frames (`runtime/theme-art.lisp`) and they stay here, so
+/// playing them is an index going round and never a call into the image. They
+/// arrive a few at a time, and only once somebody can see the dashboard: see
+/// `App::play_art`, which asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Art {
+    /// Each frame's characters, blanks left out, *sorted by character*. Every
+    /// character has its own texture and its own colour, so drawing them in
+    /// this order is a dozen batches for the GPU instead of one a character,
+    /// and that is what makes a scene the size of the window cheap.
+    pub frames: Vec<Vec<Cell>>,
+    /// Frames in the whole loop; [`Art::frames`] is shorter until they are all
+    /// drawn. Zero before the first of them.
+    pub count: usize,
+    /// Columns and rows the frames were drawn for.
+    pub size: (usize, usize),
+    /// The scene takes over the dashboard, behind a menu kept clear for reading,
+    /// rather than standing where the logo would.
+    pub full: bool,
+    /// Which face each character is drawn in. A dozen pairs or so, which a
+    /// linear search goes through faster than a map hashes.
+    colors: Vec<(char, HlKind)>,
+    /// How long one frame stays up.
+    pub ms: u64,
+    pub frame: usize,
+    /// How many answers have come from Lisp, whatever was in them.
+    pub chunks: u64,
+    /// Which picture this is, counted over the session, so that an answer to a
+    /// question asked about the last one cannot be mistaken for this one's.
+    pub serial: u64,
+}
+
+impl Art {
+    /// The frame on screen, or nothing before the first has been drawn.
+    pub fn now(&self) -> &[Cell] {
+        self.frames.get(self.frame).map_or(&[], Vec::as_slice)
+    }
+
+    /// The face `c` is drawn in. `comment` for a character the theme said
+    /// nothing about: a picture's background is the part nobody lists.
+    pub fn face(&self, c: char) -> HlKind {
+        self.colors.iter().find(|(k, _)| *k == c).map_or(HlKind::Comment, |(_, f)| *f)
+    }
+
+    /// Whether every frame is here.
+    pub fn complete(&self) -> bool {
+        self.count > 0 && self.frames.len() >= self.count
+    }
+
+    /// Move to the next frame that has been drawn. The loop closes only over a
+    /// whole picture: until then it waits on the last frame there is, which in
+    /// practice is never seen, since drawing one takes a hundredth of the time
+    /// showing it does.
+    pub fn turn(&mut self) {
+        if self.frame + 1 < self.frames.len() {
+            self.frame += 1;
+        } else if self.complete() {
+            self.frame = 0;
+        }
+    }
+
+    /// Take the frames in `text`, form-feed separated, which start at `first` of
+    /// `count`. Frames from 0 replace what is here: the picture was drawn again
+    /// for a window that changed size. Frames that do not follow on are an old
+    /// answer, and dropped.
+    fn take(&mut self, text: &str, first: usize, count: usize) {
+        self.chunks += 1;
+        if first == 0 {
+            self.frames.clear();
+            self.size = (0, 0);
+        }
+        if first != self.frames.len() {
+            return;
+        }
+        self.count = count;
+        let mut held: usize = self.frames.iter().map(Vec::len).sum();
+        for frame in text.split('\u{c}').skip(1) {
+            let mut cells = Vec::new();
+            let mut rows = 0;
+            for (row, line) in frame.split('\n').enumerate() {
+                rows = row + 1;
+                self.size.0 = self.size.0.max(line.len());
+                cells.extend(
+                    line.bytes()
+                        .enumerate()
+                        .filter(|(_, c)| c.is_ascii_graphic())
+                        .map(|(col, c)| (c, row as u16, col as u16)),
+                );
+            }
+            self.size.1 = self.size.1.max(rows);
+            held += cells.len();
+            if held > MAX_CELLS {
+                self.count = self.frames.len();
+                break;
+            }
+            cells.sort_unstable();
+            self.frames.push(cells);
+        }
+        self.frame = self.frame.min(self.frames.len().saturating_sub(1));
+    }
+}
+
+/// What `load-theme` says about a theme: the tagline, a form feed, then one
+/// `FACE CHARACTERS` line per colour. `ms` is zero for a theme with no picture.
+pub fn parse_character(text: &str, ms: i64, full: bool) -> (String, Option<Art>) {
+    let (tagline, colors) = text.split_once('\u{c}').unwrap_or((text, ""));
+    let art = (ms > 0).then(|| Art {
+        colors: colors
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .filter_map(|(face, chars)| Some((HlKind::from_name(face)?, chars)))
+            .flat_map(|(face, chars)| chars.chars().map(move |c| (c, face)))
+            .collect(),
+        // Faster than the display is a spin, and slower than a minute is a still.
+        ms: ms.clamp(16, 60_000) as u64,
+        full,
+        ..Art::default()
+    });
+    (tagline.trim().to_string(), art)
+}
+
 /// One line of the screen, in pieces, so the renderer can align and colour it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// The loaded theme's line about itself, under its picture. Its own variant
+    /// because it is the one line of prose that is *about* the picture: it takes
+    /// the accent, and it stays when a short window drops the rest of the banner.
+    Tagline(String),
     /// Prose above the menu, centred line by line: the tagline, the epigraph,
     /// the version. Centred *individually* because it is prose and a ragged
     /// edge is what centred prose is supposed to look like.
@@ -70,6 +214,7 @@ const RECENT: &str = "RECENT";
 /// Above the configured items.
 const START: &str = "START";
 
+#[derive(Clone)]
 pub struct Dashboard {
     pub banner: String,
     /// A picture drawn above the banner, or `None` for the text alone.
@@ -80,6 +225,13 @@ pub struct Dashboard {
     /// Lisp makes the id with `image-file` and hands it over, which is also
     /// what keeps *which* picture a matter of configuration.
     pub logo: Option<crate::ImageId>,
+    /// The loaded theme's picture, drawn where the logo would be while
+    /// `theme-animation` is on.
+    pub art: Option<Art>,
+    /// How many pictures there have been: the last one's [`Art::serial`].
+    pub arts: u64,
+    /// The loaded theme's tagline; empty when it has none.
+    pub tagline: String,
     /// Recently opened files. Owned by the editor, seeded at startup.
     pub recents: Vec<Item>,
     /// Configured rows. Owned by Lisp.
@@ -94,6 +246,9 @@ impl Default for Dashboard {
         Self {
             banner: DEFAULT_BANNER.into(),
             logo: None,
+            art: None,
+            arts: 0,
+            tagline: String::new(),
             recents: Vec::new(),
             items: vec![
                 item('f', "Find file", "find-file", "SPC f f"),
@@ -117,6 +272,24 @@ fn item(key: char, label: &str, action: &str, hint: &str) -> Item {
 }
 
 impl Dashboard {
+    /// A theme was loaded. Its picture has no frames yet.
+    pub fn set_character(&mut self, tagline: String, art: Option<Art>) {
+        self.arts += 1;
+        self.tagline = tagline;
+        self.art = art.map(|a| Art { serial: self.arts, ..a });
+    }
+
+    /// Frames for the picture on show; see [`Art::take`]. A `count` of zero is a
+    /// picture that could not be drawn, which costs the theme its picture and
+    /// brings the logo back.
+    pub fn take_frames(&mut self, text: &str, first: usize, count: usize) {
+        match (&mut self.art, count) {
+            (art, 0) => *art = None,
+            (Some(art), _) => art.take(text, first, count),
+            (None, _) => {}
+        }
+    }
+
     /// Every selectable row, in display order — which is also the order
     /// `selected` indexes.
     pub fn entries(&self) -> Vec<&Item> {
@@ -138,11 +311,11 @@ impl Dashboard {
 
     /// The screen, top to bottom, as pieces for the renderer to arrange.
     pub fn rows(&self) -> Vec<Row> {
-        let mut out: Vec<Row> = self
-            .banner
-            .lines()
-            .map(|l| Row::Banner(l.to_string()))
-            .collect();
+        let mut out = Vec::new();
+        if !self.tagline.is_empty() {
+            out.push(Row::Tagline(self.tagline.clone()));
+        }
+        out.extend(self.banner.lines().map(|l| Row::Banner(l.to_string())));
 
         let mut row = 0;
         for (heading, items) in [(RECENT, &self.recents), (START, &self.items)] {
@@ -239,6 +412,68 @@ mod tests {
             })
             .collect();
         assert_eq!(headings, vec![START]);
+    }
+
+    /// A dashboard whose theme has a picture of `count` frames, none drawn.
+    fn with_art(count: usize) -> Dashboard {
+        let mut d = Dashboard::default();
+        let (tagline, art) = parse_character("rain, mostly\u{c}accent |'\nnonsense x\nstring o\n", 90, false);
+        d.set_character(tagline, art);
+        d.take_frames("", 0, count);
+        d
+    }
+
+    #[test]
+    fn a_theme_character_is_a_tagline_and_colours() {
+        let d = with_art(2);
+        let art = d.art.unwrap();
+        assert_eq!((d.tagline.as_str(), art.ms, art.full), ("rain, mostly", 90, false));
+        assert_eq!(art.face('\''), HlKind::Accent);
+        assert_eq!(art.face('o'), HlKind::String);
+        // A face that does not exist and a character nobody listed are both dim.
+        assert_eq!(art.face('x'), HlKind::Comment);
+        // A theme with no picture, and one with no character at all.
+        assert_eq!(parse_character("only words\u{c}", 0, false), ("only words".into(), None));
+        assert_eq!(parse_character("", 0, true), (String::new(), None));
+    }
+
+    #[test]
+    fn a_picture_plays_as_it_arrives_and_loops_once_it_is_whole() {
+        let mut d = with_art(3);
+        d.take_frames("\u{c}| o\n  o\u{c}o |\n   ", 0, 3);
+        let art = d.art.as_mut().unwrap();
+        // Blanks are gone and the rest is in character order, not reading order.
+        assert_eq!(art.now(), [(b'o', 0, 2), (b'o', 1, 2), (b'|', 0, 0)]);
+        assert_eq!((art.size, art.complete()), ((3, 2), false));
+        art.turn();
+        art.turn();
+        assert_eq!(art.frame, 1, "waits on the last frame there is");
+        // Frames that do not follow on are for a picture that is gone.
+        d.take_frames("\u{c}stale", 1, 3);
+        assert_eq!(d.art.as_ref().unwrap().frames.len(), 2);
+        d.take_frames("\u{c}!", 2, 3);
+        let art = d.art.as_mut().unwrap();
+        assert!(art.complete());
+        art.turn();
+        assert_eq!(art.now(), [(b'!', 0, 0)]);
+        art.turn();
+        assert_eq!(art.frame, 0);
+        // Drawn again for a smaller window, from the start.
+        d.take_frames("\u{c}o", 0, 3);
+        let art = d.art.as_ref().unwrap();
+        assert_eq!((art.frames.len(), art.size), (1, (1, 1)));
+        // ...and one that failed takes itself away.
+        d.take_frames("", 0, 0);
+        assert!(d.art.is_none() && d.tagline == "rain, mostly");
+    }
+
+    #[test]
+    fn a_picture_too_big_to_keep_is_a_shorter_loop() {
+        let mut d = with_art(9);
+        let frame = format!("\u{c}{}", "x".repeat(MAX_CELLS / 2 - 1));
+        d.take_frames(&frame.repeat(3), 0, 9);
+        let art = d.art.unwrap();
+        assert_eq!((art.frames.len(), art.count, art.complete()), (2, 2, true));
     }
 
     /// The banner is prose and the menu is a block, and the renderer tells them

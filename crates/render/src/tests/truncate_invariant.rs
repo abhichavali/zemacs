@@ -77,6 +77,61 @@ fn the_notice_stays_above_the_modeline_and_caps_its_height() {
     assert_eq!(notice_box(5, 3, w, 40, status_h, cw, lh).rows, 0);
 }
 
+/// The theme's picture outlasts the standard banner, the footer and the gaps,
+/// keeps its tagline, and still goes before a menu row does.
+#[test]
+fn a_short_dashboard_keeps_the_themes_picture_longer_than_the_banner() {
+    let item = Dash::Item { key: 'x', label: "l".into(), hint: String::new(), selected: true };
+    let rows = vec![
+        Dash::Tagline("t".into()),
+        Dash::Banner("b".into()),
+        Dash::Blank,
+        Dash::Heading("START"),
+        item.clone(),
+        item,
+        Dash::Blank,
+        Dash::Footer("f".into()),
+    ];
+    let has = |r: &[Dash], f: fn(&Dash) -> bool| r.iter().any(f);
+    // Eight rows, the picture's four and the blank one under it.
+    assert_eq!(dashboard_fit_art(rows.clone(), 4, 13), (rows.clone(), 4));
+    let (r, art) = dashboard_fit_art(rows.clone(), 4, 12);
+    assert!(art == 4 && !has(&r, |r| matches!(r, Dash::Banner(_))));
+    let (r, art) = dashboard_fit_art(rows.clone(), 4, 9);
+    assert!(art == 4 && r.len() == 4 && has(&r, |r| matches!(r, Dash::Tagline(_))));
+    // No room for it at all: the menu is whole.
+    let (r, art) = dashboard_fit_art(rows, 4, 3);
+    assert_eq!((r.len(), art), (3, 0));
+}
+
+/// A full-screen scene leaves the menu whole and readable: inside the pane, a
+/// clear margin round it, room above it to play in, and no stage at all in a
+/// pane where that cannot be had.
+#[test]
+fn a_full_screen_scene_goes_round_the_menu() {
+    let item = Dash::Item { key: 'x', label: "a label".into(), hint: "SPC x".into(), selected: true };
+    let mut rows = vec![Dash::Tagline("a tagline wider than every row of the menu".into())];
+    rows.push(Dash::Banner("b".into()));
+    rows.extend([Dash::Blank, Dash::Heading("START")]);
+    rows.extend(std::iter::repeat_n(item, 9));
+    rows.push(Dash::Footer("f".into()));
+    for (cols, fit) in [(60, 20), (110, 29), (200, 58), (61, 21)] {
+        let (kept, stage, top) = Stage::new(&rows, cols, fit).unwrap();
+        assert_eq!(kept.len(), 12, "the banner and the footer went and nothing else");
+        let m = stage.menu;
+        assert!(m.y < top && top + kept.len() < fit && m.y + m.h <= fit, "{stage:?} {top}");
+        assert!(m.w >= 42 + 4 && m.x + m.w <= cols, "{stage:?}");
+        assert!(top >= 7, "{fit} rows leave {top} above the menu");
+    }
+    assert!(Stage::new(&rows, 59, 40).is_none());
+    assert!(Stage::new(&rows, 100, 19).is_none());
+    // More rows than fit: the menu is windowed, and still inside.
+    rows.extend(std::iter::repeat_n(Dash::Blank, 1));
+    rows.splice(3..3, std::iter::repeat_n(rows[5].clone(), 30));
+    let (kept, stage, top) = Stage::new(&rows, 80, 20).unwrap();
+    assert!(top + kept.len() < 20 && stage.menu.y + stage.menu.h <= 20, "{stage:?} {top} {}", kept.len());
+}
+
 /// A short window sheds the logo, the gaps, the banner and the footer, in
 /// that order, before it loses a single menu row — and when even the menu
 /// does not fit, the selection is the row that stays.

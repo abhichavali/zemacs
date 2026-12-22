@@ -1,4 +1,4 @@
-;;;; gruvbox-light — the same retro groove, read off paper instead of a screen
+;;;; gruvbox-light — be kind, rewind the buffer
 ;;;;
 ;;;; Gruvbox is built from a ramp and seven hues. The ramp runs `dark0' up
 ;;;; through the greys to `light0' (#fbf1c7, the ground here, a warm cream and
@@ -142,3 +142,34 @@
   (set-face "popup-border"      light4)                 ; #a89984  `PmenuThumb', see the header
   (set-face "accent"            faded-orange)           ; #af3a03  see the header
   )
+
+;;; The dark variant has the record; this one taped it. It plays, slowly, and
+;;; then somebody remembers their manners.
+(theme-art (:ms 90 :colors (("|_.'-/\\" "default") ("*+x" "keyword") ("#" "markup") ("SIDEA" "string")
+                            (">PLY" "code") ("<RW" "keyword") ("()" "type") (":" "italic") ("0123456789" "number")))
+  (let ((shell (art-still (lambda (c f) (declare (ignore f))
+                 (art-sprite c 7 0
+                     '(" .--------------------------------------."
+                       "|  SIDE A                                |"
+                       "|    .------------------------------.    |"
+                       "|    |                              |    |"
+                       "|    |                              |    |"
+                       "|    '------------------------------'    |"
+                       "|        /  :              :  \\          |"
+                       " '--------------------------------------'"))
+                 (art-text c 23 6 "gruvbox")))))
+    (art-frames 72
+      (lambda (c f)
+        (let* ((play (< f 50))
+               (done (if play (/ f 50.0) (- 1 (/ (- f 50) 22.0)))) ; how much is on the right
+               (turn (if play (floor f 3) f)))
+          (replace c shell)
+          (flet ((reel (x much)
+                   (let ((w (round (* 5 much))))
+                     (loop for i from (- x 1 w) to (+ x 2 w) do (art-put c i 3 #\#) (art-put c i 4 #\#))
+                     (art-text c (- x 1) 3 (if (evenp turn) "(+x)" "(x+)"))
+                     (art-text c (- x 1) 4 (if (evenp turn) "(x+)" "(+x)")))))
+            (reel 20 (- 1 done)) (reel 35 done))
+          (let ((n (floor (* 400 done))))
+            (loop for d in '(100 10 1) for x from 28 do (art-put c x 1 (digit-char (mod (floor n d) 10)))))
+          (art-text c 39 1 (if play (if (< (mod f 10) 7) "> PLAY" "  PLAY") "<< REW")))))))

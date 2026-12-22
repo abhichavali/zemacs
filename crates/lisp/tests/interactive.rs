@@ -233,7 +233,8 @@ fn m_x_asks_for_the_arguments_a_command_declares() {
         let ed = shared.lock().unwrap();
         let p = ed.prompt.as_ref().unwrap();
         assert!(p.items.len() > 3, "the theme list came from theme-names: {:?}", p.items);
-        assert!(p.items.iter().any(|i| i == "nord"));
+        // A row is the name and what the theme says about itself.
+        assert!(p.items.iter().any(|i| i.starts_with("nord ") && i.contains("snow")), "{:?}", p.items);
         // ...and opening it said nothing. `read-string` answers the prompt *id*
         // and `eval-string` echoes the value of the last form it evaluated, so a
         // wrapper that returned what it collected put a bare `1` in the status
@@ -246,13 +247,13 @@ fn m_x_asks_for_the_arguments_a_command_declares() {
         );
     }
     answer(&shared, &lisp, "nord");
-    wait_message(&shared, "the theme", |m| m == "theme: nord");
+    wait_message(&shared, "the theme", |m| m.starts_with("theme: nord — "));
     wait(&shared, "the prompt closing", |ed| ed.prompt.is_none().then_some(()));
 
     // Called with the argument in hand, it is untouched — a config's
     // `(load-theme "dracula")` never sees a prompt.
     lisp.eval(r#"(load-theme "dracula")"#.into());
-    wait_message(&shared, "a direct call", |m| m == "theme: dracula");
+    wait_message(&shared, "a direct call", |m| m.starts_with("theme: dracula — "));
     {
         let ed = shared.lock().unwrap();
         assert!(ed.prompt.is_none(), "an argument given is an argument not asked for");
@@ -278,32 +279,34 @@ fn m_x_asks_for_the_arguments_a_command_declares() {
     // Nothing is previewed by *opening* — the buffer switcher does not either,
     // and a picker that changed your theme the instant it appeared would be
     // doing it before you asked for anything.
+    // A row starts with the theme's name; what follows it is the tagline.
+    let name = |row: &str| row.split_whitespace().next().unwrap().to_string();
     feed(&shared, &lisp, &[Key::Ctrl('n')]);
     let first = {
         let ed = shared.lock().unwrap();
         assert!(ed.prompt.is_some(), "a preview must not close the prompt");
-        ed.prompt.as_ref().unwrap().current().unwrap().to_string()
+        name(ed.prompt.as_ref().unwrap().current().unwrap())
     };
     wait_message(&shared, "the highlighted theme, loaded", |m| {
-        m == format!("theme: {first}")
+        m.starts_with(&format!("theme: {first} — "))
     });
 
     // ...and the next one down loads in turn, which is what "as I scroll" means.
     feed(&shared, &lisp, &[Key::Ctrl('n')]);
     let second = {
         let ed = shared.lock().unwrap();
-        ed.prompt.as_ref().unwrap().current().unwrap().to_string()
+        name(ed.prompt.as_ref().unwrap().current().unwrap())
     };
     assert_ne!(first, second, "C-n moved the highlight");
     wait_message(&shared, "the next theme, loaded", |m| {
-        m == format!("theme: {second}")
+        m.starts_with(&format!("theme: {second} — "))
     });
 
     // Escape puts back what was showing when the prompt opened. Without this a
     // preview is a trap: browsing the list would silently change your theme.
     feed(&shared, &lisp, &[Key::Esc]);
     wait(&shared, "the prompt closing", |ed| ed.prompt.is_none().then_some(()));
-    wait_message(&shared, "the theme restored", |m| m == "theme: dracula");
+    wait_message(&shared, "the theme restored", |m| m.starts_with("theme: dracula — "));
     says(&shared, &lisp, "*current-theme*", "dracula");
     says(&shared, &lisp, "(hash-table-count *prompt-previews*)", "0");
 

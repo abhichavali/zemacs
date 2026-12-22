@@ -1,4 +1,6 @@
-;;;; catppuccin-mocha — the darkest of the four Catppuccin flavours
+;;;; catppuccin-mocha — shh, someone is asleep by the mug
+;;;;
+;;;; The darkest of the four Catppuccin flavours.
 ;;;;
 ;;;; Catppuccin is a pastel palette with a published style guide that says which
 ;;;; of its twenty-six colours every kind of token gets, so porting it is mostly
@@ -143,3 +145,29 @@
   (set-face "popup-border"      overlay0)             ; #6c7086  see the header
   (set-face "accent"            mauve)                ; #cba6f7  the flavour's accent
   )
+
+;;; The same cat at the end of the day, curled up by the last of the cocoa. It
+;;; breathes, it dreams, and one ear is still on duty.
+(theme-art (:ms 150 :colors (("()/\\_|`'" "default") ("[]#" "keyword") ("=" "number") ("-" "function")
+                             ("w" "heading-1") ("~" "operator") ("zZ" "link") ("*.+" "type")))
+  (art-frames 48
+    (lambda (c f)
+      (art-stars c f 48 16 " .. *." :seed 2 :bottom 5)
+      (art-sprite c 48 0 '("  .-" " (" "  `-"))
+      ;; Steam off the mug, fainter than it was.
+      (loop for row from 1 below 3
+            do (art-put c (+ 13 (round (* 1.4 (art-wave f 48 :laps 2 :offset (/ row 3.0))))) row #\~))
+      (art-sprite c 8 3 '("==========" "[########]==." "[########]  |" "[########]=='" ))
+      (let ((in (plusp (art-wave f 48 :laps 2))) (ear (member f '(30 31 34))))
+        (when in (art-text c 33 3 "______"))
+        (art-sprite c 24 3 (list (if ear " __ /\\" " /\\_/\\") "( - - )" " > w <" "(___)___)"))
+        (art-sprite c 31 4 (if in
+                               '(" .'      `." "(          \\" "_)_________)")
+                               '("  .--------." "(          \\" "_)_________)")))
+        (art-text c 43 (if (<= 16 f 21) 5 6) (if (<= 16 f 21) "_/" "__")))
+      ;; Each z leaves the nose small and gets bigger on the way up.
+      (dotimes (i 3)
+        (let ((age (mod (+ f (* 16 i)) 48)))
+          (when (< age 36)
+            (art-put c (+ 32 (floor age 5) (round (art-wave age 24))) (- 3 (floor age 9)) (if (< age 14) #\z #\Z)))))
+      (art-text c 0 7 (make-string 56 :initial-element #\=)))))

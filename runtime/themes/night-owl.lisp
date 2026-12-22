@@ -1,4 +1,6 @@
-;;;; night-owl — Sarah Drasner's Night Owl
+;;;; night-owl — the owl has seen your commit times
+;;;;
+;;;; Sarah Drasner's Night Owl.
 ;;;;
 ;;;; Built for reading late: a deep navy ground with the contrast kept high and the
 ;;;; blue light kept down. Italic purple keywords, blue functions, sand strings and
@@ -95,3 +97,28 @@
   (set-face "popup-border"         slate)                 ; #5f7e97
   (set-face "accent"               violet)                ; #7e57c2
   )
+
+;;; An owl reading the log. It blinks, it looks all the way round, and it says
+;;; nothing about the timestamps.
+(theme-art (:ms 130 :colors (("/\\|_" "function") ("O" "heading-3") ("-" "heading-3") ("()" "type") ("V" "number") ("u" "string")
+                             ("=" "comment") ("*.+" "comment") ("0123456789:" "constant") ("abcdefghijklmnopqrstvwxyz" "default")))
+  (let ((log '("02:58 fix" "03:07 fix the fix" "03:12 wip" "03:31 revert fix" "03:33 it was a typo" "04:10 last one" "04:26 last one")))
+    (art-frames 84
+      (lambda (c f)
+        (art-stars c f 84 16 ". .+*" :seed 3 :bottom 6)
+        ;; The log, a line every twelve frames.
+        (dotimes (i 6)
+          (art-sprite c 34 i (list (nth (mod (+ i (floor f 12)) 7) log))))
+        ;; The head goes round once: the face slides off one side and on at the other.
+        (let* ((turn (cond ((< f 40) 0) ((< f 60) (- f 40)) (t 0)))
+               (off (cond ((< turn 5) (- turn)) ((< turn 14) nil) ((< turn 19) (- 19 turn)) (t 0)))
+               (off (if (<= 20 f 32) 2 off))
+               (lid (member f '(8 9 26 27 66 67 70 71)))
+               (face (make-string 11 :initial-element #\Space)) (beak (make-string 11 :initial-element #\Space)))
+          (when off
+            (loop for ch across (if lid "(-) (-)" "(O) (O)") for i from (+ 2 off) do (when (< -1 i 11) (setf (char face i) ch)))
+            (when (< -1 (+ 5 off) 11) (setf (char beak (+ 5 off)) #\V)))
+          (art-sprite c 10 0 (list "  /\\_______/\\" " /           \\" (format nil "|~a|" face) (format nil " |~a|" beak)))
+          (art-sprite c 10 2 (list (format nil " |~a|" face) (format nil " |~a|" beak) " |\\ u u u u /|" " | u u u u u |" "  \\_u_u_u_u_/"))
+          (art-text c 4 7 "===========||=||=====================")
+          (art-put c 10 2 #\Space))))))

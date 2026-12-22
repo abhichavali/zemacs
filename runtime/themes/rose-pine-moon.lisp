@@ -1,4 +1,4 @@
-;;;; rose-pine-moon — the same soho vibes, one shade further from the void
+;;;; rose-pine-moon — moonrise, and the roses stay up late
 ;;;;
 ;;;; The middle variant. Rosé Pine's moon is not the main variant lightened by a
 ;;;; slider: `rose-pine/palette' publishes it as its own set of fifteen hexes, of
@@ -160,3 +160,35 @@
   (set-face "popup-border"        muted)                ; #6e6a86  FloatBorder
   (set-face "accent"              iris)                 ; #c4a7e7  links, hints, staged hunks
   )
+
+;;; The moon goes over the pines and into the lake, and the rose keeps its face
+;;; to it all the way across, as a sunflower would if it had this job.
+(theme-art (:ms 120 :colors (("#" "string") ("%" "keyword") ("'" "type") ("|" "keyword") ("\\/" "type") ("l" "type") ("()`-\"" "function")
+                             ("@" "error") ("." "accent") ("*" "default") ("~" "comment") ("=" "string") ("_" "keyword") ("o" "number")))
+  (let* ((shore (art-still (lambda (c f)
+                                      (dolist (x '(0 48)) (art-sprite c x 1 '("   '" "  %%%" " %%%%%" " %%%%%" "%%%%%%%")))
+                                      (dolist (x '(8 41)) (art-sprite c x 2 '("   '" "  %%%" " %%%%%" "%%%%%%%")))
+                                      (art-text c 0 (+ f 6) "___|_______|________________________________|______|____"))))
+         (cells (loop for i from 0 below (length shore) when (find (char shore i) "%'_|") collect i)))
+    (art-frames 96
+      (lambda (c f)
+        (art-stars c f 96 14 " ..* " :seed 21 :bottom 4)
+        ;; The moon, a disc two rows and a bit across the middle.
+        (let* ((mx (- (* f 0.75) 8)) (my (- 6.6 (* 4.8 (sin (/ (* 3.14159 f) 96.0))))))
+          (loop for y from 0 below 6
+                do (let* ((dy (- (+ y 0.5) my)) (w (- 5.3 (* dy dy))))
+                     (when (> w 0)
+                       (let ((r (* 2.4 (sqrt w))))
+                         (loop for x from (ceiling (- mx r)) to (floor (+ mx r))
+                               do (art-put c x y (if (and (< 0 (- x mx) 2.2) (< -1 dy 0.2)) #\o #\#)))))))
+          ;; Pines and shore over the top of it.
+          (dolist (i cells) (setf (char c i) (char shore i)))
+          ;; The lake has its own copy, in pieces.
+          (dotimes (x 56)
+            (let ((near (abs (- x mx))))
+              (art-put c x 7 (cond ((and (< near 6) (< (mod (+ x (floor f 3)) 4) 3)) #\=) ((< (mod (+ x (floor f 4)) 8) 6) #\~) (t #\Space)))))
+          ;; The rose.
+          (let ((lean (cond ((< mx 14) -3) ((< mx 22) -2) ((< mx 34) 0) ((< mx 42) 2) (t 3))))
+            (art-sprite c (+ 24 lean) (if (= (abs lean) 3) 2 1) '("  .-\"-." " ( (@) )" "  `-.-`"))
+            (art-text c 28 4 (cond ((< lean 0) "\\") ((> lean 0) "/") (t "l")))
+            (art-text c 28 5 "l") (art-text c 28 6 "l") (art-text c 26 5 "\\_") (art-text c 29 6 "_/")))))))

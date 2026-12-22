@@ -1,4 +1,6 @@
-;;;; poimandres — pmndrs' gloomy blue, and mint on deep navy
+;;;; poimandres — counting sheep, off by one again
+;;;;
+;;;; Poimandres is usually read as "shepherd of men"; hence the shepherd.
 ;;;;
 ;;;; drcmda's theme for the pmndrs collective. The palette below is the one in
 ;;;; `drcmda/poimandres-theme', src/theme.js — the file the shipped VS Code
@@ -153,3 +155,32 @@
   (set-face "popup-border"   focus)                   ; #303340  notifications.border
   (set-face "accent"         bright-mint)             ; #5de4c7  suggestWidget.highlightFg
   )
+
+;;; Sheep over a fence, and a shepherd who counts from zero. The fourth one has
+;;; found that the gate was open all along.
+(theme-art (:ms 110 :colors (("@" "default") ("&" "comment") ("o" "warning") (",'_`" "variable") ("=|" "type") ("l" "comment")
+                             ("/\\()-" "function") ("J" "keyword") ("0123" "keyword") ("." "markup") ("+*" "function") ("z" "warning")))
+  (art-frames 96
+    (lambda (c f)
+      (art-stars c f 96 8 ". .+ *" :seed 8 :bottom 4)
+      (art-sprite c 3 0 '("  .-" " (" "  `-"))
+      ;; The fence, and its gate.
+      (let ((open (<= 74 f 89)))
+        (art-sprite c 18 5 (if open '("|      |" "|      |" "|      |") '("|======|" "|======|" "|      |")))
+        (when open (art-sprite c 14 5 '("==" "=="))))
+      (dotimes (i 4)
+        (let* ((x (- (mod (floor (- (* 11 f) (* 264 i)) 8) 132) 14))
+               (black (= i 3)) (over (- x 9))
+               (lift (cond ((and (not black) (< 0 over 16)) (round (* 3.3 (sin (* +art-turn+ (/ over 32.0))))))
+                           ((= 0 (mod (floor f 2) 4)) 1)
+                           (t 0))))
+          (when (< -14 x 46)
+            (art-sprite c x (- 4 lift)
+                        (if black '(" ,&&&&&," "&&&&&&&(o_" "'&&&&&&'") '(" ,@@@@@," "@@@@@@@(o_" "'@@@@@@'")))
+            (art-text c (+ x 1) (- 7 lift) (if (evenp (floor f 2)) "l l  l l" " ll  ll")))))
+      ;; The shepherd on his hill, which the flock goes round the back of.
+      (let* ((count (mod (floor (+ f 4) 24) 4)) (doze (= count 3)))
+        (art-sprite c 36 0 (list "         __" "        /__\\  J" (if doze "        (--)  |" "        (oo)  |") "        /||\\--|"
+                                 "     .-'`--'`-'-." "   .'            `." " .'                `." "'                    `"))
+        (art-text c 41 1 (format nil "~d" count))
+        (when doze (art-text c 48 (- 1 (mod (floor f 6) 2)) "z"))))))

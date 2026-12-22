@@ -368,6 +368,11 @@ are reloaded in their buffers. =M-x help=, AI mode and Claude, for the rest.
 | =SPC t w=              | Wrap long lines in this buffer, or not        |
 | =SPC t f=, =SPC t F=, =SPC t u= | Fold here, fold all, open all        |
 
+Every theme has a tagline, shown beside its name in the list, and an animation
+of its own on the dashboard (=SPC b d=). Some take the whole dashboard: =arcade= is
+two fighters and a menu to fight on. Typing part of a tagline finds the theme
+too. =(set-theme-animation nil)= holds the logo there instead.
+
 To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
 =(set-font "JetBrainsMono NFM")=, =(set-line-spacing 120)=,
 =(set-relative-line-numbers t)=. =(settings)= lists every such setting;

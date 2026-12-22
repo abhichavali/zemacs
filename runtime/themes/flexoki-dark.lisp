@@ -1,4 +1,4 @@
-;;;; flexoki-dark — ink on black paper
+;;;; flexoki-dark — hot off the press, mind the ink
 ;;;;
 ;;;; Steph Ango's Flexoki: an inky palette built to feel like print, with accents
 ;;;; that keep their relationships across the light and dark variants. The syntax
@@ -83,3 +83,24 @@
   (set-face "popup-border"         ui3)                   ; #403e3c
   (set-face "accent"               cyan)                  ; #3aa99f
   )
+
+;;; A web press. The paper comes in blank off the reel; the first pair of
+;;; rollers prints the vowels, the second the consonants, and it reads.
+(theme-art (:ms 110 :colors (("aeiou" "function") ("bcdfghjklmnpqrstvwxyz," "string") ("=" "markup") ("()/\\|-'." "comment")
+                             ("@" "type") ("[]" "number")))
+  (let ((text "stet, said the ink, and the paper let it be.    ")) ; 48 characters, one a frame
+    (art-frames 48
+      (lambda (c f)
+        (flet ((roller (x y k ink)
+                 (art-sprite c x y (list " .---." (format nil "( ~a~a~a )" ink (char "|/-\\" (mod k 4)) ink) " '---'"))))
+          ;; The reel, unwinding.
+          (art-sprite c 1 1 '("  .---." " /     \\" "|       |" "|" " \\     /" "  '---'"))
+          (loop for ch across "@---" for quarter from 0
+                do (art-put c (+ 5.5 (* 2.3 (art-wave f 24 :offset (/ (1+ quarter) 4)))) (+ 4 (* 1.2 (art-wave f 24 :offset (/ quarter 4)))) ch))
+          ;; The paper.
+          (loop for x from 9 below 56
+                for ch = (char text (mod (- x f 1) 48))
+                for vowel = (find ch "aeiou")
+                do (art-put c x 4 (if (or (< x 21) (and (< x 38) (not vowel)) (find ch " .")) #\= ch)))
+          (roller 17 1 f #\o) (roller 17 5 (- f) #\o) (roller 34 1 f #\n) (roller 34 5 (- f) #\n)
+          (art-text c 18 0 "[ooo]") (art-text c 35 0 "[nnn]"))))))

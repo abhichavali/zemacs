@@ -1,4 +1,6 @@
-;;;; catppuccin-latte — the light flavour, the one Catppuccin starts from
+;;;; catppuccin-latte — good morning, the cat has tried it
+;;;;
+;;;; The light flavour, the one Catppuccin starts from.
 ;;;;
 ;;;; Same theme as catppuccin-mocha and the same style guide; only the flavour
 ;;;; is different, and a flavour in Catppuccin is a whole second set of hexes
@@ -152,3 +154,28 @@
   (set-face "popup-border"        overlay0)           ; #9ca0b0  Inactive Border
   (set-face "accent"              mauve)              ; #8839ef  the default accent
   )
+
+;;; A latte on a café table, and a cat who leans over for a sip when it thinks
+;;; nobody is looking. Its cousins are in the macchiato and mocha files.
+(theme-art (:ms 120 :colors (("()/\\_|" "default") ("[]#" "keyword") ("~" "operator") ("=." "number")
+                             ("ouU-" "function") ("w" "heading-1") ("%" "type") ("*" "type")))
+  (art-frames 48
+    (lambda (c f)
+      (flet ((cat (x y eyes nose)
+               (art-sprite c x y (list "  /\\_/\\" (format nil " ( ~a )" eyes) (format nil "  > ~a <" nose)))))
+        ;; Steam, a column of it that leans one way and then the other.
+        (dotimes (i 3)
+          (loop for row below 3
+                do (when (/= 0 (mod (+ row i (floor f 4)) 3))
+                     (art-put c (+ 15 (* 3 i) (round (art-wave f 48 :laps 2 :offset (/ (+ row i) 4.0)))) row #\~))))
+        ;; The morning, in the window behind.
+        (art-sprite c 46 0 '("  * | *" " *  _  *" "-- (%) --" " *     *" "  * | *"))
+        (let ((sip (<= 20 f 33)) (lean (cond ((<= 18 f 35) 4) ((<= 16 f 37) 2) (t 0))))
+          (art-sprite c 31 4 (if (evenp (floor f 4))
+                                 '("  /   \\   _" " (     )_/ )" " (_(_)_)__/")
+                                 '("  /   \\  _" " (     )( \\" " (_(_)_)__/")))
+          (cat (- 31 lean) (if sip 2 1)
+               (cond (sip "- -") ((member f '(6 7 44)) "- -") ((< 37 f 43) "^ ^") (t "o o"))
+               (if sip (if (evenp (floor f 2)) "u" "w") "w")))
+        (art-sprite c 11 3 '(" .=========." " [#########]==." " [#########]  =" "  [#######]=='"))
+        (art-text c 0 7 (make-string 56 :initial-element #\=))))))

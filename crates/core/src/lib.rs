@@ -1636,6 +1636,9 @@ pub struct Settings {
     /// of the difference between a page that reads as cramped and one that does
     /// not. The extra is split above and below the glyphs by the renderer.
     pub line_spacing: i32,
+    /// Draw `!=` and `->` as the one glyph the font has for them, where it has
+    /// one. Pixels only: a ligature covers the cells its characters did.
+    pub ligatures: bool,
     /// Truncate a too-wide line with a marker, or wrap it.
     pub line_overflow: LineOverflow,
     /// Count from the cursor rather than from the top of the file. Orthogonal
@@ -1678,6 +1681,7 @@ impl Default for Settings {
             modeline_relief: 2,
             modeline_pad: 8,
             line_spacing: 100,
+            ligatures: true,
             line_overflow: LineOverflow::default(),
             relative_line_numbers: false,
             text_width: 0,

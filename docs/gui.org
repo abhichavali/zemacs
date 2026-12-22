@@ -386,7 +386,9 @@ One verb into core, =scene-set=.
 - *No incremental layout.* A scene relays out whole. Ceiling: a document long
   enough that a full relayout is felt on a keystroke that changes it, which
   nothing does today because nothing types into one.
-- *No RTL, no bidi, no shaping beyond what SDL_ttf does.* Same as the grid, and
+- *No RTL, no bidi, no shaping beyond what SDL_ttf does.* Same as the grid (whose
+  ligatures, =crates/render/src/ligature.rs=, a scene does not get: a code line
+  in one draws =->= as two characters), and
   now with a sharper edge on it: the prose face is *stepped per glyph*, so its
   kerning pairs are ignored and =AV= sets a pixel or two loose. Measuring and
   drawing agree exactly, which is the property that matters; what is lost is the

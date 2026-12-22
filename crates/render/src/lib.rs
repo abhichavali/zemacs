@@ -4,8 +4,8 @@
 //! (`Canvas::fill_rect`) and single-glyph textures blitted at monospace cell
 //! positions. That is *why* SDL instead of a GPU text stack: the cursor, the
 //! visual selection, the current-line highlight and the modeline — bevel and
-//! all — are just rects, and the text is a grid — no shaping, no atlas, no
-//! pipeline.
+//! all — are just rects, and the text is a grid — no atlas, no pipeline, and no
+//! shaping but the one a run of operators gets (`ligature.rs`).
 //!
 //! Glyphs are cached one texture per `char`, rasterised white/blended once and
 //! recoloured per draw with `set_color_mod`. So a frame costs one `copy` per
@@ -58,6 +58,8 @@
 //!   the clip, fills and rounded panels, glyph and image blits, and the
 //!   textures behind them.
 //! - `document.rs` — one pane's text (`draw_document`) and a terminal's grid.
+//! - `ligature.rs` — programming ligatures: which operators of a row are drawn
+//!   as one string, and the textures of the ones the font joins.
 //! - `lines.rs` — the arithmetic of a line with no window: the text
 //!   rectangle, wrapping and truncation, folds, the gutter, overlays and type
 //!   scale, and the rows an image claims.
@@ -75,6 +77,7 @@
 //!   the painter.
 //! - `tests/` — the unit tests, by topic.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -113,6 +116,7 @@ mod draw;
 mod font;
 mod frame;
 mod hit;
+mod ligature;
 mod lines;
 mod mode_line;
 mod popup;
@@ -127,6 +131,7 @@ pub use font::monospace_fonts;
 pub use lines::gutter_on;
 use draw::*;
 use font::*;
+use ligature::*;
 use lines::*;
 use mode_line::*;
 use popup::*;
@@ -390,6 +395,8 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         self.body.glyphs.clear();
         self.bold.glyphs.clear();
+        self.body.runs.clear();
+        self.bold.runs.clear();
         self.faces.clear();
         self.images.clear();
         // Read before the renderer goes: `window()` walks through the context we
@@ -438,6 +445,13 @@ struct Face {
     /// close to a millisecond of a keystroke's draw on a full screen of text.
     /// A glyph's size is fixed the moment it is rasterised, so it is kept then.
     glyphs: HashMap<char, Option<(Texture<'static>, u32, u32)>>,
+    /// The same for the runs of operators it has been asked to join, `None` for
+    /// one it draws as plain characters. See [`MAX_FACE_RUNS`].
+    runs: HashMap<Box<str>, Option<(Texture<'static>, u32, u32)>>,
+    /// [`Face::ligates`]'s answer, once it has been asked.
+    ligates: OnceCell<bool>,
+    /// Its advance in pixels, which is what a run's texture is measured in.
+    advance: i32,
 }
 
 /// What identifies a [`Face`]: an absolute point size — already through the

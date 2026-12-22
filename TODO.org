@@ -58,6 +58,17 @@ that is not logged (=status-message=), box-drawing glyphs stretching with line
 spacing, and a dashboard that sheds decoration instead of its menu in a short
 window.
 
+* DONE Programming ligatures
+=!==, =->=, =<!--= as the font joins them, on by default (=set-ligatures=).
+=crates/render/src/ligature.rs=: neighbouring operators of one colour and cut are
+rendered through SDL_ttf as one string, which HarfBuzz shapes, and blitted over
+exactly the cells they had. A run the font would draw as its plain characters is
+found by comparing glyph indices, once, and stays on the per-character path, so a
+font without ligatures draws what it always did.
+
+Open: operators only. A font that joins letters (=www=, the =x= in =0xFF=) draws
+them apart; terminals, the modeline, popups and scenes do not ligate.
+
 * BLOCKING — one hole, many features
 
 ** DONE Overlays

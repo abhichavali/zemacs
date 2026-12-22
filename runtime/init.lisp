@@ -29,6 +29,7 @@
 ;;;;   (set-font-size n)                       point size
 ;;;;   (set-font "Family")                     a monospace family; M-x choose-font
 ;;;;   (set-line-spacing percent)              row height, 100 is the font's own
+;;;;   (set-ligatures t)                       or NIL; != and -> drawn joined
 ;;;;   (set-background r g b)                  components 0.0 .. 1.0
 ;;;;   (set-foreground r g b)
 ;;;;   (set-syntax-color "keyword" r g b)      keyword function type string

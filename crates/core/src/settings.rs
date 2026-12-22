@@ -102,6 +102,14 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "ligatures",
+        doc: "Draw operators like != and -> joined, where the font has ligatures; apart under the cursor.",
+        kind: Kind::Boolean {
+            get: |s| s.ligatures,
+            set: |s, v| s.ligatures = v,
+        },
+    },
+    Setting {
         name: "relative-line-numbers",
         // Editor-wide, unlike `line-numbers-p`, and deliberately: counting from
         // the cursor is about how you navigate, not about what a buffer holds.

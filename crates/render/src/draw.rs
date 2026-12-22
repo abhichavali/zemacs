@@ -327,25 +327,17 @@ impl Renderer {
             canvas,
             ..
         } = self;
-        let face = match body {
-            Some(false) => plain,
-            Some(true) => bold,
-            None => {
-                let path = face_file(key, font_path, prose_path.as_deref());
-                let Some(face) = cached_face(faces, path, key) else {
-                    return;
-                };
-                // Emptied rather than evicted one by one: there is no access
-                // order to evict by without keeping one, and a face that has
-                // drawn this many distinct characters is a document whose
-                // repertoire is the whole cache anyway. Costs a re-rasterisation
-                // of what is on screen, once.
-                if face.glyphs.len() >= MAX_FACE_GLYPHS && !face.glyphs.contains_key(&c) {
-                    face.glyphs.clear();
-                }
-                face
-            }
+        let path = face_file(key, font_path, prose_path.as_deref());
+        let Some(face) = face_mut(body, plain, bold, faces, path, key) else {
+            return;
         };
+        // Emptied rather than evicted one by one: there is no access order to
+        // evict by without keeping one, and a face that has drawn this many
+        // distinct characters is a document whose repertoire is the whole cache
+        // anyway. Costs a re-rasterisation of what is on screen, once.
+        if body.is_none() && face.glyphs.len() >= MAX_FACE_GLYPHS && !face.glyphs.contains_key(&c) {
+            face.glyphs.clear();
+        }
         // The face the key names may simply not have this character, and asking
         // is the whole of the terminal-icon fix: SDL_ttf answers a missing glyph
         // with a tofu box rather than with a refusal, so a face that is never
@@ -426,6 +418,8 @@ const TAG_FILL: u64 = 1 << 27;
 
 const TAG_CLIP: u64 = 1 << 28;
 
+pub(crate) const TAG_RUN: u64 = 1 << 29;
+
 pub(crate) const TAG_SCENE: u64 = 1 << 30;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
@@ -458,7 +452,16 @@ pub(crate) fn glyph_texture(
     // path applies the glyph's left bearing for us, so blitting at the cell
     // origin lines up.
     let mut buf = [0u8; 4];
-    let surface = font.render(c.encode_utf8(&mut buf)).blended(Color::WHITE).ok()?;
+    text_texture(textures, font, c.encode_utf8(&mut buf))
+}
+
+/// A string rasterised white, for [`glyph_texture`] and for a run of operators.
+pub(crate) fn text_texture(
+    textures: &'static TextureCreator<WindowContext>,
+    font: &Font,
+    text: &str,
+) -> Option<(Texture<'static>, u32, u32)> {
+    let surface = font.render(text).blended(Color::WHITE).ok()?;
     // A known layout to walk: `blended` picks its own, and the alpha byte is
     // not in the same place in all of them.
     let mut surface = surface.convert_format(PixelFormat::ARGB8888).ok()?;

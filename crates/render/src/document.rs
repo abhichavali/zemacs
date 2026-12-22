@@ -81,6 +81,7 @@ impl Renderer {
         //      paintable over.
         let overlays: &[Overlay] = buf.overlays();
         let block_cursor = editor.mode != Mode::Insert;
+        let ligatures = set.ligatures && self.body.ligates();
 
         let digits = gutter_digits(buf);
         // The *same* question `gutter_w` answers, asked once and used twice.
@@ -488,6 +489,10 @@ impl Renderer {
                     }
                 }
 
+                // Operators the font may join, drawn a run at a time: `ligature.rs`.
+                // `caret_at` is the one question it asks about cursors.
+                let mut ops = Operators::default();
+                let caret_at = |col: usize| cursor_col == Some(col);
                 for (col, &(ch, src)) in cells[rs..rs + shown].iter().enumerate() {
                     let x = lx0 + col as i32 * lb.cw;
                     while ri < runs.len() && runs[ri].1 <= src {
@@ -526,13 +531,14 @@ impl Renderer {
                     // cursor's column and the glyph's column are the same
                     // arithmetic. A proportional face here would put them in two
                     // different places on every line with a wide letter in it.
-                    self.draw_glyph(
-                        ch,
-                        x,
-                        ty,
-                        color,
-                        Cut { pct: draw_pct, bold, italic, family: Family::Mono },
-                    );
+                    let cut = Cut { pct: draw_pct, bold, italic, family: Family::Mono };
+                    if ligatures && ops.hold(&cells[rs..rs + shown], col, block_cursor, caret_at) {
+                        ops.gather(ch, x, (color, cut), |run, x, ink| {
+                            self.draw_operators(run, x, ty, lb.cw, ink)
+                        });
+                    } else {
+                        self.draw_glyph(ch, x, ty, color, cut);
+                    }
                 }
                 // Images last of the text, over the blanks their substitution
                 // reserved. One that started on an earlier display row is

@@ -263,6 +263,25 @@ pub(crate) fn cached_face<'a>(
         .as_mut()
 }
 
+/// The face behind `key`, out of the renderer's fields rather than the renderer:
+/// both callers blit what they get, and so hold the canvas at the same time.
+/// `held` is [`Renderer::body_face`]'s answer, which is still where the choice
+/// is made.
+pub(crate) fn face_mut<'a>(
+    held: Option<bool>,
+    body: &'a mut Face,
+    bold: &'a mut Face,
+    faces: &'a mut HashMap<FaceKey, Option<Face>>,
+    path: &std::path::Path,
+    key: FaceKey,
+) -> Option<&'a mut Face> {
+    match held {
+        Some(false) => Some(body),
+        Some(true) => Some(bold),
+        None => cached_face(faces, path, key),
+    }
+}
+
 /// `key` as this machine can actually honour it: a prose face on a box with no
 /// proportional font becomes the monospace face of the same size and weight.
 ///
@@ -443,8 +462,11 @@ pub(crate) fn open_face(path: &std::path::Path, key: FaceKey) -> anyhow::Result<
     }
     font.set_style(style);
     Ok(Face {
+        advance: metrics(&font).0,
         font,
         glyphs: HashMap::new(),
+        runs: HashMap::new(),
+        ligates: OnceCell::new(),
     })
 }
 

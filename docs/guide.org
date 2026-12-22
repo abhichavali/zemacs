@@ -378,6 +378,21 @@ To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
 =(set-relative-line-numbers t)=. =(settings)= lists every such setting;
 [[file:config.org][config.org]] is the full list.
 
+* Ligatures
+
+Where the font has them, neighbouring operators are drawn as one sign: =->= is an
+arrow, =!== a struck-through equality. The text does not change, and neither does
+the width: every character keeps its column, for the cursor, the mouse and the
+selection. Put the cursor on one and it comes apart into its characters, so you
+can see which you are on; move off and it joins again. While you type, it comes
+apart only when the cursor is between two of its characters.
+
+JetBrains Mono, Fira Code, Iosevka and Maple Mono have ligatures; JetBrains Mono
+NL is the same font without them. Terminals always draw plain characters.
+
+=(set-ligatures nil)= in your init turns them off, and
+=(set-mode-local 'org-mode 'ligatures nil)= turns them off in one mode.
+
 * Configuring
 
 Your configuration is =~/.zemacs.d/init.lisp=, ordinary Lisp. It is copied from

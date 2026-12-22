@@ -3,6 +3,8 @@
 //!
 //! - `lines.rs` — spans across lines, wide characters, wrapping and
 //!   truncation, viewport lines, the gutter, panes and terminals.
+//! - `ligature.rs` — runs of operators: where they break, the cache's bound, and
+//!   which fonts join them.
 //! - `overlays.rs` — display strings, overlay faces, images and the rows they
 //!   claim, folds, type scale and line attributes.
 //! - `hit.rs` — clicks, the wheel, mouse coordinates and the modeline click.
@@ -15,6 +17,7 @@
 
 mod chrome;
 mod hit;
+mod ligature;
 mod lines;
 mod overlays;
 /// What can be tested about scenes with no window open.

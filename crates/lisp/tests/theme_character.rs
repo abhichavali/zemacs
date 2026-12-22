@@ -136,6 +136,7 @@ fn every_theme_has_a_tagline_and_a_picture_that_moves() {
         .cloned()
         .collect();
     assert!(wrong.is_empty() && errors.is_empty(), "\n  {}\n{errors:#?}", wrong.join("\n  "));
+    assert!(full > 0, "no theme takes the whole dashboard, so none of that was tried");
 
     // What the prompt answers with is a row of the list, tagline and all.
     let d = after(

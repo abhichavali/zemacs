@@ -136,6 +136,10 @@ seconds; the first turn waits a few for the SDK's bundled CLI to start.
   concurrent build an ordinary answer can take longer than that too, and the
   failure then reads like an infinite loop. Re-run it alone
   (=cargo test -p zemacs-lisp --test tutor=) before believing it.
+- *=the_limit_stops_ripgrep_instead_of_waiting_for_it= can lose under load.* In
+  =crates/project/tests/project.rs=: it asks that a stopped search beat a whole one,
+  and both take about 40 ms, so three other suites beside it are enough to swap them.
+  Run it alone before believing it.
 - *Waiting on the wrong thing.* =lisp.eval= only queues a form. Everything after
   it must =wait= for an observable result; reading the =Editor= on the next line
   races the Lisp thread.

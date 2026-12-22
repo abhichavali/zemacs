@@ -147,15 +147,210 @@
   (set-face "accent"              nord8)           ; #88c0d0  see the header
   )
 
-;;; Two depths of snow on a stand of firs.
-(theme-art (:ms 130 :colors (("*" "default") ("." "comment") ("/\\^|" "string") ("_" "type")))
-  (art-frames 40
-    (lambda (c f)
-      (art-fall c f 40 22 "." :speed 1 :sway 1 :seed 9 :bottom 7)
-      (loop for x in '(3 14 38 47) for tall in '(nil t t nil)
-            do (art-sprite c x (if tall 2 3)
-                           (if tall
-                               '("   ^" "  /^\\" " /^^^\\" " /^^^\\" "/^^^^^\\" "   |")
-                               '("  ^" " /^\\" " /^\\" "/^^^\\" "  |"))))
-      (art-fall c f 40 16 "*" :speed 1 :sway 2 :bottom 7)
-      (art-text c 0 7 (make-string 56 :initial-element #\_)))))
+;;; Heavy snow, a forest either side, and one chimney. A small person comes up
+;;; it with a lantern and a broom, does the whole roof, tips the lot off the end,
+;;; and has a look at the sky, which has not stopped. Then he goes back down, and
+;;; by the time the picture starts again there is nothing to show he was here.
+(theme-art (:ms 120 :full t
+            :inks ("error" "default" "keyword" "warning" "type" "string" "line-number" "comment")
+            :colors (("*" "default") ("+" "type") (".'" "comment")))
+  (let* ((w *art-width*) (h *art-height*) (n 152))
+    (destructuring-bind (mx my mw mh) *art-menu*
+      (let* ((right (+ mx mw)) (size (if (< my 8) :small :usual))
+             (deep (max 1.2 (min 3.4 (* 0.22 my)))) ; how much a night brings
+             ;; Two steps of him and one of him looking up: the middle column, the rows
+             ;; that are hat, where his coat starts and stops, and then the drawings.
+             (him (ecase size
+                    (:small '(3 2 1 6 (("  /\\" " /__\\" "('o')__" " u u   \\;")
+                                       ("  |\\" " /__\\" "('o')___"
+                                          " uu     \\;") ("  _" " (__\\" "('o')__" " u u   \\;"))))
+                    (:usual '(9 4 5 14
+                              (("         ," "        / \\" "       /   \\" "      /_____\\"
+                                  "     ( '.o.' )" "  .--/'.._..'\\__" " [*] |_______|  \\" "      (_) (_)    \\;;")
+                               ("        ," "        |\\" "       /  '." "      /_____\\" "     ( '.o.' )"
+                                  "  .--/'.._..'\\___" " [*] |_______|   \\" "     (_)  (_)     \\;;")
+                               ("" "    ,_" "     \\'-._" "      \\___'-." "     ( .o. ')"
+                                   "  .--/'.._..'\\__" " [*] |_______|  \\" "      (_) (_)    \\;;"))))))
+             (chimney (ecase size
+                        (:small '("_______" "|_____|"))
+                        (:usual '("_______________" "|_____________|" " |___|_____|_|" " |_|____|____|"))))
+             (flue (+ mx (if (eq size :small) 1 2))) (pot (- my (length chimney)))
+             (flue-mid (+ flue (floor (length (second chimney)) 2)))
+             (from (+ flue (length (second chimney))
+                      (if (eq size :small) 3 7))) (to (- right (if (eq size :small) 10 18)))
+             (ground (- h (max 2 (floor h 12))))
+             (owl (and (> (- w right) 24)
+                       (list (+ right (floor (- w right) 7)) (+ my (floor (- ground my) 4)))))
+             (still nil))
+        (labels
+            ((pen (c x y level)         ; a surface somewhere in the cell at Y, by quarters
+               (art-put c x (- (floor y) (floor level)) (char "_.-'" (floor (* 4 (mod level 1.0))))))
+             (roll (x seed) (* 0.5 (+ 1 (* 0.6 (sin (+ (* x 0.09) seed)))
+                                      (* 0.4 (sin (+ (* x 0.23) (* 2 seed)))))))
+             (pine (c x foot size ink)
+               (let ((tier (max 3 (min 6 (floor size 4)))))
+                 (dotimes (k size)
+                   (multiple-value-bind (tiers down) (floor k tier)
+                     (let ((half (if (= k 0) 0 (+ down (floor (* tiers tier 0.42)))))
+                           (y (+ (- foot size) k)) (last (or (= down (1- tier)) (= k (1- size)))))
+                       (when (< -1 y h)
+                         (let ((l (* y (1+ w))) (a (max 0 (- x half))) (b (min w (+ x half 1)))
+                               (hit (+ x (floor (* 2 half (- (art-rand (+ k (* 31 x)) 5) 0.5))))))
+                           ;; What the branches are holding, or the dark inside them.
+                           (when (< a b) (fill c (if last (art-inked #\_ (if (= ink 6) 2 ink))
+                                                     #\Space) :start (+ l a) :end (+ l b)))
+                           (let ((*art-ink* ink))
+                             (when (> half 1) (art-put c hit y (if last #\_ #\')))
+                             (art-put c (- x half) y (if (= k 0)
+                                                         #\^ #\/)) (when (> k 0)
+                                                                     (art-put c (+ x half) y #\\))))))))
+                 (let ((*art-ink* 8)) (art-text c (if (> size 14)
+                                                      (1- x) x) foot (if (> size 14) "|_|" "|")))))
+             (swept (x) (+ 36 (* 56.0 (/ (- x from) (- to from)))))
+             (cover (x f)               ; how deep it is on the roof
+               (let ((at (cond ((< x (- from 3)) nil) ((> x to) 95) (t (max 34 (swept x))))))
+                 (* deep (+ 0.72 (* 0.28 (roll (* 3 x) 1)))
+                    (if at (min 1.0 (/ (mod (- f at) n) (* 0.62 n))) 1.0))))
+             ; BACK to go the other way, COAT for only the middle of him
+             (person (c x foot frame &key back (below 999) coat)
+               (destructuring-bind (middle hat left right drawings) him
+                 (let ((lines (nth frame drawings)))
+                   (loop with rows = (length lines) for l in lines for row from 0 for y =
+                         (+ (- foot rows -1) row)
+                         do (loop for i from (or (position #\Space l :test-not #'char=) 99) below (length l)
+                                  do (let* ((ch (char l i))
+                                            (*art-ink* (cond ((< row hat) (if (char= ch #\o) 2 1))
+                                                             ((and (< i left) (find ch "[]*#"))
+                                                              4) ((>= i right) 5)
+                                                             ((and (<= left i) (find ch "'.o-()")
+                                                                   (< row (- rows 1))) 2) (t 3))))
+                                       (when (and (< y below) (or (not coat) (< (1- left) i right)))
+                                         (art-put c (if back (- x (- i middle)) (+ x (- i middle))) y
+                                                  (if back (case ch (#\/ #\\) (#\\ #\/) (#\( #\)) (#\) #\()
+                                                             (#\[ #\]) (#\] #\[) (t ch)) ch))))))))))
+          (setf still
+                (art-still
+                 (lambda (c f) (declare (ignore f))
+                   ;; Hills a long way off, and the edge of the forest on them.
+                   (let ((*art-ink* 7))
+                     (dotimes (x w)
+                       (let ((level (* my 0.55 (roll (* 0.8 x) 3))))
+                         (pen c x (- my 2) level)
+                         (when (< (art-rand x 6) 0.16) (art-put c x (- my 3 (floor level)) #\^)))))
+                   ;; The trees, the far ones first.
+                   (dolist (row '(0 1 2))
+                     (dolist (side (list (list 0 mx) (list right w)))
+                       (let* ((wide (- (second side) (first side)))
+                              (count (max 1 (floor wide (nth row '(7 11 15))))))
+                         (dotimes (i count)
+                           (let* ((x (+ (first side)
+                                        (floor (* wide (/ (+ i 0.2
+                                                             (* 0.6 (art-rand (+ i (* 7 row)
+                                                                                 (first side)) 7))) count)))))
+                                  (foot (- ground (nth row (list (floor (- h my) 4) (floor (- h my) 9) 0))))
+                                  (high (floor (* (- foot (* my (nth row '(0.8 0.7 0.3))))
+                                                  (+ 0.55 (* 0.45 (art-rand (+ i (* 7 row)
+                                                                               (first side)) 8))))))
+                                  )
+                             (when (and (> high 4) (not (and owl (= row 2) (< (abs (- x (first owl))) 9))))
+                               (pine c x foot high (nth row '(7 8 6)))))))))
+                   (dotimes (x w)
+                     (let* ((*art-ink* 2) (level (* (floor h 14) (roll x 2))))
+                       (loop for y from (- ground (floor level)) below h do
+                             (art-put c x y (if (< (art-rand (+ x (* y w)) 9) 0.06) #\. #\Space)))
+                       (pen c x ground level)))
+                   (when owl            ; a dead trunk, for sitting on
+                     (let ((*art-ink* 8))
+                       (loop for y from (+ (second owl) 1) to ground do
+                             (art-text c (1- (first owl)) y (if (< (art-rand y 10) 0.3) "|:|" "| |")))
+                       (art-text c (- (first owl) 2) (+ (second owl) 1) "_| |_"))))))
+          (art-frames n
+            (lambda (c f)
+              (replace c still)
+              (art-fall c f n (floor (* w h) 32) "." :speed (if (> h 45) 2 3) :sway 1 :seed 9)
+              ;; What is on the roof.
+              (let ((*art-ink* 2))
+                (loop for x from mx below right
+                      do (let ((d (cover x f)))
+                           (loop for i below (floor d) do (art-put c x (- my 1 i)
+                                                                   (if (< (art-rand (+ x (* 50 i)) 11) 0.12)
+                                                                       #\. #\Space)))
+                           (pen c x (1- my) d))))
+              ;; Smoke, except while the chimney is in use.
+              (dotimes (i 9)
+                (let* ((k (mod (+ (/ i 9.0) (/ (* 4 f) (float n))) 1.0)) (born (- f (* k (/ n 4.0)))))
+                  (unless (or (< 16 born 40) (< 130 born 146) (< -22 born -6))
+                    (let ((*art-ink* 7))
+                      (art-put c (+ flue-mid (* 12 k k) (* 2 (sin (+ (* 7 k) i)))) (- pot 1 (* k pot))
+                               (char "~~'" (floor (* k 2.99))))))))
+              (let* ((roof (1- my)) (step (mod (floor f 3) 2)) (rows (length (first (fifth him))))
+                     (inside (+ pot rows -1)))
+                (flet ((in-flue (up)    ; UP of him out of the top of it
+                         (person c flue-mid (- inside
+                                               (round (* up (min rows pot (+ 1 (second him)
+                                                                             (if (eq size :small) 0
+                                                                                 2)))))) (if (< up 0.95) 0
+                                                                                             1) :below pot :coat t))
+                       (heap (x much)   ; what he is pushing
+                         (let* ((*art-ink* 2) (long (max 2 (round (* deep (+ 1.2 (* 2.6 much))))))
+                                (high (* deep (+ 0.5 (* 0.9 much)))))
+                           (dotimes (i long)
+                             (let ((d (* high (sin (* 3.1416 (/ (+ i 0.5) long)))) ))
+                               (when (< (+ x i) right)
+                                 (loop for j below (floor d) do
+                                       (art-put c (+ x i) (- roof j)
+                                                (if (< (art-rand (+ i (* 9 j) (* 5 f)) 12) 0.4)
+                                                    #\: #\Space)))
+                                 (pen c (+ x i) roof d)))))))
+                  (cond ((< 16 f 24) (in-flue (/ (- f 16) 8.0)))
+                        ((<= 24 f 30) (in-flue 1.0))
+                        ((< 30 f 36)    ; over the edge and down
+                         (let ((k (/ (- f 30) 6.0)))
+                           (person c (+ flue-mid (* k (- from flue-mid)))
+                                   (- roof (* (length chimney) (- 1 (* k k)))) 0)))
+                        ((<= 36 f 92)
+                         (let ((x (floor (+ from (* (- to from) (/ (- f 36) 56.0)))))
+                               (tip (- (length (first (last (first (fifth him))))) (first him))))
+                           (heap (+ x tip) (/ (- f 36) 56.0))
+                           (person c x roof step)
+                           (dotimes (i (if (eq size :small) 2 6)) ; and some gets away
+                             (art-put c (+ x tip (* deep 5 (art-rand (+ i (* 7 f)) 13)))
+                                      (- roof (* deep (+ 1 (* 2 (art-rand (+ i (* 7 f)) 14))))) #\*))))
+                        ((<= 93 f 112) (person c to roof (if (< 99 f 110) 2 0)))
+                        ((<= 113 f 134)
+                         (person c (+ to (* (- from to) (/ (- f 112) 22.0))) roof step :back t))
+                        ((< 134 f 140)
+                         (let ((k (/ (- 140 f) 6.0)))
+                           (person c (+ flue-mid (* k (- from flue-mid)))
+                                   (- roof (* (length chimney) (- 1 (* k k)))) 0 :back t)))
+                        ((<= 140 f 147) (in-flue (/ (- 147 f) 7.0)))))
+                (let ((*art-ink* 3)) (art-sprite c flue pot chimney))
+                (let ((*art-ink* 2)) (art-text c flue pot (substitute #\- #\_ (first chimney) :count 0))
+                  (loop for i below (length (first chimney)) do
+                        (art-put c (+ flue i) pot (char "_..-_.--" (mod i 8)))))
+                ;; Off the end with it, all at once.
+                (when (<= 93 f 108)
+                  (let ((*art-ink* 2) (land (- ground 1)))
+                    (dotimes (i (floor (* deep 16)))
+                      (let* ((late (* 4 (art-rand i 15))) (k (- f 92 late))
+                             (y (+ (- my (* deep (art-rand i 16))) (* (- h my) 0.011 k k))))
+                        (when (and (> k 0) (< y land))
+                          (art-put c (+ right (* deep 0.4 k (art-rand i 17))) y (if (< i 9) #\: #\*)))))))
+                (when (>= f 101)        ; where it all went
+                  (let* ((*art-ink* 2) (k (max 0.0 (- 1 (/ (- f 101) 50.0)))) (long (round (* deep 6))))
+                    (dotimes (i long)
+                      (let ((d (* k deep 0.9 (sin (* 3.1416 (/ (+ i 0.5) long))))))
+                        (when (and (> d 0.4) (< (+ right i) w)) (pen c (+ right i) (- ground 1) d)))))))
+              (when owl
+                (let ((*art-ink* 2) (x (- (first owl) 2)) (y (- (second owl) 2)))
+                  (art-sprite c x y (list "^___^" (cond ((or (< f 18) (> f 149)) "(- -)") ((< f 24) "(o -)")
+                                                        ((< f 40) "(oo )") ((< f 92)
+                                                                            (if (= 0 (mod f 19)) "(- -)"
+                                                                                "(o o)"))
+                                                       ((< f 108) "(O O)") ((< f 114) "( oo)") ((< f 140)
+                                                                                                (if (= 0 (mod f 17)) "(- -)" "(oo )")) (t "(o -)"))
+                                          "(_v_)"))))
+              (art-fall c f n (floor (* w h) 75) "+" :speed (if (> h 45) 4 5) :sway 2 :seed 4)
+              (art-fall c f n (floor (* w h) 120) "*" :speed (if (> h 45) 7 8) :sway 3 :seed 2)
+              (loop for y from my below (min h (+ my mh))
+                    do (fill c #\Space :start (+ mx (* y (1+ w))) :end (+ right (* y (1+ w))))))))))))

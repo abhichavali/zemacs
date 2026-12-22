@@ -43,8 +43,9 @@ pub struct Item {
     pub hint: String,
 }
 
-/// One character of a picture and where it goes: `(character, row, column)`.
-pub type Cell = (u8, u16, u16);
+/// One character of a picture and where it goes: `(character, row, column)`. The
+/// character is ASCII, with the number of its ink above the low seven bits.
+pub type Cell = (u16, u16, u16);
 
 /// Columns and rows of a picture that is not a full-screen scene. The size is
 /// settled before a frame is drawn so that the menu is in its place at once
@@ -82,6 +83,9 @@ pub struct Art {
     /// Which face each character is drawn in. A dozen pairs or so, which a
     /// linear search goes through faster than a map hashes.
     colors: Vec<(char, HlKind)>,
+    /// The faces of the numbered inks, for a character that is drawn in more
+    /// than one colour. The first is ink 1.
+    inks: Vec<HlKind>,
     /// How long one frame stays up.
     pub ms: u64,
     pub frame: usize,
@@ -98,10 +102,16 @@ impl Art {
         self.frames.get(self.frame).map_or(&[], Vec::as_slice)
     }
 
-    /// The face `c` is drawn in. `comment` for a character the theme said
-    /// nothing about: a picture's background is the part nobody lists.
-    pub fn face(&self, c: char) -> HlKind {
-        self.colors.iter().find(|(k, _)| *k == c).map_or(HlKind::Comment, |(_, f)| *f)
+    /// The character of a cell and the face it is drawn in: its ink's, or else
+    /// the one that goes with the character. `comment` for a character the theme
+    /// said nothing about: a picture's background is the part nobody lists.
+    pub fn glyph(&self, cell: u16) -> (char, HlKind) {
+        let c = (cell as u8 & 0x7f) as char;
+        let face = match (cell >> 7).checked_sub(1) {
+            Some(ink) => self.inks.get(ink as usize).copied(),
+            None => self.colors.iter().find(|(k, _)| *k == c).map(|(_, f)| *f),
+        };
+        (c, face.unwrap_or(HlKind::Comment))
     }
 
     /// Whether every frame is here.
@@ -141,13 +151,15 @@ impl Art {
             let mut rows = 0;
             for (row, line) in frame.split('\n').enumerate() {
                 rows = row + 1;
-                self.size.0 = self.size.0.max(line.len());
-                cells.extend(
-                    line.bytes()
-                        .enumerate()
-                        .filter(|(_, c)| c.is_ascii_graphic())
-                        .map(|(col, c)| (c, row as u16, col as u16)),
-                );
+                for (col, c) in line.chars().enumerate() {
+                    self.size.0 = self.size.0.max(col + 1);
+                    // Which is also what drops a character that is not ASCII:
+                    // nobody has that many inks.
+                    let c = c as u32;
+                    if (c as u8 & 0x7f).is_ascii_graphic() && (c >> 7) as usize <= self.inks.len() {
+                        cells.push((c as u16, row as u16, col as u16));
+                    }
+                }
             }
             self.size.1 = self.size.1.max(rows);
             held += cells.len();
@@ -163,10 +175,16 @@ impl Art {
 }
 
 /// What `load-theme` says about a theme: the tagline, a form feed, then one
-/// `FACE CHARACTERS` line per colour. `ms` is zero for a theme with no picture.
+/// `FACE CHARACTERS` line per colour and an `ink FACE` line per ink. `ms` is zero
+/// for a theme with no picture.
 pub fn parse_character(text: &str, ms: i64, full: bool) -> (String, Option<Art>) {
     let (tagline, colors) = text.split_once('\u{c}').unwrap_or((text, ""));
     let art = (ms > 0).then(|| Art {
+        inks: colors
+            .lines()
+            .filter_map(|l| l.strip_prefix("ink "))
+            .map(|face| HlKind::from_name(face).unwrap_or(HlKind::Comment))
+            .collect(),
         colors: colors
             .lines()
             .filter_map(|l| l.split_once(' '))
@@ -417,7 +435,7 @@ mod tests {
     /// A dashboard whose theme has a picture of `count` frames, none drawn.
     fn with_art(count: usize) -> Dashboard {
         let mut d = Dashboard::default();
-        let (tagline, art) = parse_character("rain, mostly\u{c}accent |'\nnonsense x\nstring o\n", 90, false);
+        let (tagline, art) = parse_character("rain, mostly\u{c}accent |'\nnonsense x\nstring o\nink error\n", 90, false);
         d.set_character(tagline, art);
         d.take_frames("", 0, count);
         d
@@ -428,10 +446,12 @@ mod tests {
         let d = with_art(2);
         let art = d.art.unwrap();
         assert_eq!((d.tagline.as_str(), art.ms, art.full), ("rain, mostly", 90, false));
-        assert_eq!(art.face('\''), HlKind::Accent);
-        assert_eq!(art.face('o'), HlKind::String);
+        assert_eq!(art.glyph(b'\''.into()), ('\'', HlKind::Accent));
+        assert_eq!(art.glyph(b'o'.into()), ('o', HlKind::String));
+        // The same letter in the first ink, whatever its own colour is.
+        assert_eq!(art.glyph(u16::from(b'o') + 128), ('o', HlKind::Error));
         // A face that does not exist and a character nobody listed are both dim.
-        assert_eq!(art.face('x'), HlKind::Comment);
+        assert_eq!(art.glyph(b'x'.into()), ('x', HlKind::Comment));
         // A theme with no picture, and one with no character at all.
         assert_eq!(parse_character("only words\u{c}", 0, false), ("only words".into(), None));
         assert_eq!(parse_character("", 0, true), (String::new(), None));
@@ -443,7 +463,7 @@ mod tests {
         d.take_frames("\u{c}| o\n  o\u{c}o |\n   ", 0, 3);
         let art = d.art.as_mut().unwrap();
         // Blanks are gone and the rest is in character order, not reading order.
-        assert_eq!(art.now(), [(b'o', 0, 2), (b'o', 1, 2), (b'|', 0, 0)]);
+        assert_eq!(art.now(), [(b'o'.into(), 0, 2), (b'o'.into(), 1, 2), (b'|'.into(), 0, 0)]);
         assert_eq!((art.size, art.complete()), ((3, 2), false));
         art.turn();
         art.turn();
@@ -455,9 +475,14 @@ mod tests {
         let art = d.art.as_mut().unwrap();
         assert!(art.complete());
         art.turn();
-        assert_eq!(art.now(), [(b'!', 0, 0)]);
+        assert_eq!(art.now(), [(b'!'.into(), 0, 0)]);
         art.turn();
         assert_eq!(art.frame, 0);
+        // An inked character is one column. One in an ink there is none of, which
+        // is what anything that is not ASCII amounts to, is a blank.
+        d.take_frames("\u{c}\u{ef}\u{2588}o", 0, 3);
+        let art = d.art.as_ref().unwrap();
+        assert_eq!((art.now(), art.size), (&[(b'o'.into(), 0, 2), (0xef, 0, 0)][..], (3, 1)));
         // Drawn again for a smaller window, from the start.
         d.take_frames("\u{c}o", 0, 3);
         let art = d.art.as_ref().unwrap();

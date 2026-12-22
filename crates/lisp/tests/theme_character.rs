@@ -122,7 +122,6 @@ fn every_theme_has_a_tagline_and_a_picture_that_moves() {
             };
             check(art.complete(), format!("only {} of {} frames at {cols}x{rows}", art.frames.len(), art.count));
             check((8..=160).contains(&art.count), format!("{} frames", art.count));
-            // In bytes, so a character that is not ASCII makes a line too wide.
             check(art.size == (cols, rows), format!("{:?}, not {cols}x{rows}", art.size));
             let different: std::collections::HashSet<_> = art.frames.iter().collect();
             check(different.len() >= 4, format!("only {} different frames", different.len()));
@@ -147,6 +146,16 @@ fn every_theme_has_a_tagline_and_a_picture_that_moves() {
     let current = after("current", "(message (format nil \"now ~s\" *current-theme*))".into());
     assert_eq!(current.tagline, d.tagline);
     assert!(shared.lock().unwrap().messages.iter().any(|m| m == "now \"nord\""));
+
+    // A question about the last theme's small picture that `load-theme' overtook:
+    // the full-screen one that took its place would error without its menu, and
+    // must not be asked to draw without it.
+    let d = after(
+        "overtaken",
+        "(progn (theme-art (:full t) (art-frames (first *art-menu*) (lambda (c f) (art-put c f 0 #\\x))))
+                (%show-theme-character \"overtaken\") (%draw-theme-art) (%draw-theme-art 60 20 '(9 5 46 14)))".into(),
+    );
+    assert_eq!(d.art.map(|a| (a.count, a.size)), Some((9, (60, 20))));
 
     // No picture and a broken one both leave the tagline and take the old one away.
     let d = after("none", "(progn (setf *theme-art* nil) (%show-theme-character \"plain\") (%draw-theme-art))".into());

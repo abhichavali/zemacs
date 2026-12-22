@@ -1569,7 +1569,8 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 |------------------------------+---+--------------|
 | =(theme-tagline name)=         | L | What theme =NAME= says about itself: the first line of its file, after the dash. =NIL= for none. |
 | =(theme-choices)=              | L | Every theme as the prompt lists it, name then tagline. =load-theme= takes such a row as well as a bare name. |
-| =(theme-art (&key ms colors full) form)= | L | In a theme file: its animation. =FORM= ends in =art-frames=, =COLORS= is =((CHARACTERS FACE) ...)=, =FULL= makes it the whole dashboard. |
+| =(theme-art (&key ms colors inks full) form)= | L | In a theme file: its animation. =FORM= ends in =art-frames=, =COLORS= is =((CHARACTERS FACE) ...)=, =INKS= a list of faces, =FULL= makes it the whole dashboard. |
+| =*art-ink*= =(art-inked char ink)=  | L | Bound to a number, everything drawn is in that one of the =INKS=, from 1, whatever the character; 0, the default, colours by character. =art-inked= is the same for a theme that writes to the canvas itself. |
 | =(art-frames n function)=      | L | =N= frames, each to be drawn by =FUNCTION= of a blank canvas and the frame number, once and in order. |
 | =(art-still function)= =(art-stills n function)= | L | One canvas, or a list of =N=, drawn at once: what a frame starts from with =(replace canvas still)=. |
 | =*art-width*= =*art-height*= =*art-menu*= | L | The canvas being drawn for, 56 by 8 or the dashboard's size, and the menu's box =(X Y W H)= in a =:full= one. |

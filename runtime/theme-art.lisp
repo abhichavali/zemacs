@@ -19,6 +19,10 @@
 ;;;; is in `*art-width*' and `*art-height*', and `*art-menu*' is the rectangle
 ;;;; the menu keeps, where nothing is drawn. Something can stand on it.
 ;;;;
+;;;; Colour goes with the character, which is all most pictures need. Two figures
+;;;; that must differ and be drawn with the same strokes take an ink each: name
+;;;; the faces in `:inks', and bind `*art-ink*' to one's number to draw in it.
+;;;;
 ;;;; Plain ASCII only. Block and braille characters come out as the wrong glyph
 ;;;; in a font that is missing some of them, which is the reason the dashboard
 ;;;; gave up its old lettering.
@@ -41,15 +45,20 @@ dashboard's rows, while a `:full' one is drawn.")
 The menu is in there, with a clear margin round it.")
 
 (defvar *theme-art* nil
-  "What the theme being loaded said about its picture: (MS COLORS THUNK FULL).")
+  "What the theme being loaded said about its picture: (MS COLORS THUNK FULL INKS).")
 
-(defmacro theme-art ((&key (ms 110) colors full) &body frames)
+(defvar *art-ink* 0
+  "Which of the theme's `:inks' to draw in, counted from 1, whatever the
+character. 0 leaves the colour to the character.")
+
+(defmacro theme-art ((&key (ms 110) colors full inks) &body frames)
   "Give the theme being loaded its animation.
 MS is how long each frame stays up. COLORS is a list of (CHARACTERS FACE);
-a character in none of them is drawn in the `comment' face. FULL makes it the
+a character in none of them is drawn in the `comment' face. INKS is a list of
+faces for `*art-ink*' to choose from. FULL makes it the
 whole dashboard rather than a picture above the menu. FRAMES ends in the
 `art-frames' that draws it, and is run again for a window of another size."
-  `(setf *theme-art* (list ,ms ',colors (lambda () ,@frames) ,full)))
+  `(setf *theme-art* (list ,ms ',colors (lambda () ,@frames) ,full ',inks)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The canvas
@@ -65,8 +74,11 @@ once each and in order, so DRAW may remember where the last one left off."
   (cons n draw))
 
 (defun %art-blank ()
+  ;; An inked character does not fit in a base one, and a string of those is a
+  ;; quarter of the size to copy.
   (let ((blank (make-string (1- (* *art-height* (1+ *art-width*)))
-                            :initial-element #\Space :element-type 'base-char)))
+                            :initial-element #\Space
+                            :element-type (if (fifth *theme-art*) 'character 'base-char))))
     (loop for i from *art-width* below (length blank) by (1+ *art-width*)
           do (setf (char blank i) #\Newline))
     blank))
@@ -96,7 +108,10 @@ The editor calls this, and calls it again when the frames have landed until it
 has them all. A different size than last time starts the picture over; asking
 once it is finished does nothing. A picture that errors costs the theme its
 picture and nothing else, with the reason in the message log."
-  (when *theme-art*
+  ;; A picture is asked for by its kind, and a question can be overtaken by a
+  ;; `load-theme'. A `:full' picture drawn without a menu would be an error, and
+  ;; the theme would lose it for a question about the one before.
+  (when (and *theme-art* (eq (null menu) (null (fourth *theme-art*))))
     (handler-case
         (let ((*art-width* width) (*art-height* height) (*art-menu* menu)
               (stage (list width height menu)))
@@ -124,11 +139,15 @@ picture and nothing else, with the reason in the message log."
         (setf *theme-art* nil)
         (%do "theme-frames" "" 0 0)))))
 
+(defun art-inked (char ink)
+  "CHAR as a canvas holds it in INK. For a theme that writes to one itself."
+  (if (or (eql ink 0) (char= char #\Space)) char (code-char (+ (char-code char) (* 128 ink)))))
+
 (defun art-put (c x y char)
-  "CHAR at column X, row Y; off the canvas is off the canvas."
+  "CHAR at column X, row Y, in `*art-ink*'; off the canvas is off the canvas."
   (let ((x (floor x)) (y (floor y)))
     (when (and (< -1 x *art-width*) (< -1 y *art-height*))
-      (setf (char c (+ x (* y (1+ *art-width*)))) char))))
+      (setf (char c (+ x (* y (1+ *art-width*)))) (art-inked char *art-ink*)))))
 
 (defun art-text (c x y string)
   "STRING from column X. Its spaces are transparent."

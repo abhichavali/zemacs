@@ -85,34 +85,140 @@
   (set-face "accent"               pink)          ; #ff7edb
   )
 
-;;; One car, one road, one enormous sun.
-(theme-art (:ms 90 :colors (("#" "keyword") ("=" "number") ("-" "variable")
-                            ("/\\|_" "accent") ("[]ow" "function") ("Y*!" "code")
-                            ("." "comment") ("+" "default")))
-  (art-frames 40
-    (lambda (c f)
-      (art-stars c f 40 16 " .. +" :bottom 3)
-      ;; The sun, going down in slats.
-      (loop for half in '(5 9 11 12) for y from 0
-            for chars in '("#" "#" "=" "-")
-            do (loop for x from (- 28 half) below (+ 28 half) do (art-put c x y (char chars 0))))
-      (art-text c 0 3 "________________")
-      (art-text c 40 3 "________________")
-      ;; The grid: lines across, coming at you, then the ones that converge.
-      (dotimes (i 3)
-        (let ((p (mod (+ (/ (* 2 f) 40.0) (/ i 3.0)) 1)))
-          (art-text c 0 (+ 4 (* 3.9 p p)) (make-string 56 :initial-element #\_))))
-      (loop for y from 4 to 7
-            do (loop for k from -7 to 7
-                     do (art-put c (+ 27.5 (* k (- y 2.4) 2.6)) y
-                                 (cond ((< k 0) #\/) ((> k 0) #\\) (t #\|)))))
-      ;; Palms, further apart the nearer they are.
-      (dotimes (i 2)
-        (let* ((p (mod (+ (/ f 40.0) (/ i 2.0)) 1)) (far (* p p)) (y (+ 3 (* 5 far))))
-          (dolist (side '(-1 1))
-            (let ((x (+ 28 (* side (+ 15 (* 20 far))))))
-              (cond ((< p 0.35) (art-text c x y "Y"))
-                    ((< p 0.65) (art-sprite c (1- x) (- y 2) '("*Y*" " !")))
-                    (t (art-sprite c (- x 2) (- y 4) '(" *Y*" "*YYY*" "* ! *" "  !" "  !"))))))))
-      (art-sprite c (+ 23 (* 4 (art-wave f 40))) 5
-                  '("   ____" " _/____\\_" "[o]=ww=[o]")))))
+;;; The drive, on tape. The grid comes at you, the palms go by, the car changes
+;;; lanes behind the menu; and when the sun has nearly set somebody holds down
+;;; REW until it is up again, which is also how the picture loops.
+(theme-art (:ms 90 :full t
+            :colors (("#" "keyword") ("%" "string") ("&" "number") ("$/\\|_-.'`" "accent")
+                     ("[]()=" "function") ("Vv^\"" "code") ("H" "link") ("@" "error") ("*" "comment")
+                     ("+:<>0123456789PLAYREW" "default")))
+  (destructuring-bind (mx my mw mh) *art-menu*
+    (let* ((w *art-width*) (h *art-height*) (n 150) (cx (floor w 2))
+           (hy (max 3 (- my 2)))                         ; the horizon
+           (deep (- h hy)) (r (/ hy 1.12)) (gx (/ w 7.0 deep))
+           (big (> h 45)) (side (> mx 26))
+           (car (cond (big '("             ==================="
+                             "           =[[                 ]]="
+                             "         =[[                     ]]="
+                             "        =[[=======================]]="
+                             "     [=================================]"
+                             "  [[ (@@@@@@@) =============== (@@@@@@@) ]]"
+                             "  [[ (@@@@@@@) [  PLAY 1984  ] (@@@@@@@) ]]"
+                             "  [[ (@@@@@@@) =============== (@@@@@@@) ]]"
+                             " [[=======================================]]"
+                             "[=====()=============================()=====]"
+                             "    (00000)                       (00000)"
+                             "    (00000)                       (00000)"))
+                      (side '("       =========="
+                              "     =[          ]="
+                              "   [================]"
+                              " [[@@@@ [1984] @@@@]]"
+                              " [[================]]"
+                              "  (000)        (000)"))
+                      (t '("  =====" "[@@===@@]" " (0) (0)"))))
+           (car-w (reduce #'max (mapcar #'length car))))
+      (labels ((bar (c y x0 x1 ch)
+                 (let ((x0 (max 0 (floor x0))) (x1 (min w (floor x1))))
+                   (when (and (< -1 y h) (< x0 x1))
+                     (fill c ch :start (+ x0 (* y (1+ w))) :end (+ x1 (* y (1+ w)))))))
+               (peak (c x top)
+                 ;; Steep on its left, longer on its right, with one fold down it.
+                 (loop for y from top below hy for k from 0
+                       do (bar c y (- x k) (+ x (* 2 k) 2) #\Space)
+                          (art-put c (- x k) y #\/)
+                          (art-text c (+ x 1 (* 2 k)) y "`.")
+                          (when (> k 1) (art-put c (+ x (floor k 3) (mod k 2)) y (if (evenp k) #\\ #\/)))))
+               (palm (c x y tall)
+                 (let ((lean (if (< x cx) 0.12 -0.12)) (top (- y tall)) (reach (* 1.15 tall)))
+                   (loop for row from (floor top) to (floor y) for k from 0
+                         for at = (+ x (* lean k (/ k (max 1.0 tall)) 2))
+                         do (art-put c at row #\H) (when (> tall 9) (art-put c (1+ at) row #\H)))
+                   (let ((x (+ x (* lean tall 0.1))))
+                     (loop for (out up down) in '((1.0 0.9 1.3) (0.8 1.7 1.5) (0.55 0.1 1.1))
+                           for steps = (max 1 (floor (* out reach)))
+                           do (loop for i from 0 to steps
+                                    for u = (/ i (float steps))
+                                    for dy = (* 0.42 tall (- (* down u u) (* up u)))
+                                    do (dolist (dx (list i (- i)))
+                                         (art-put c (+ x dx) (+ top dy) (if (evenp i) #\V #\v))
+                                         ;; What hangs off a frond, longest half way out.
+                                         (when (and (> tall 9) (< 0.25 u) (evenp i))
+                                           (art-put c (+ x dx) (+ top dy 1) #\")))))))))
+        (let* ((sky (art-still (lambda (c f) (declare (ignore f))
+                                 (let ((m (if (< hy 8) 1 (floor hy 2.2))))
+                                   (loop for (at . top) in '((0.02 . 0.2) (0.17 . 0) (0.30 . 0.45) (0.9 . 0.25) (0.74 . 0.1) (0.66 . 0.5))
+                                         do (peak c (floor (* at w)) (floor (- hy (* m (- 1 top))))))))))
+               (grid (art-still
+                      (lambda (c f) (declare (ignore f))
+                        (loop for k from -8 to 8 for dx = (* k gx)
+                              do (loop for d from (ceiling 6 gx) below deep
+                                       for x = (+ cx (* dx d)) for y = (+ hy d)
+                                       do (cond ((< (abs dx) 0.5) (art-put c x y #\|))
+                                                ((< (abs dx) 1.7) (art-put c x y (if (plusp k) #\\ #\/)))
+                                                (t (let ((run (ceiling (abs dx))))
+                                                     (dotimes (i run)
+                                                       (art-put c (if (plusp k) (+ x i) (- x i)) y
+                                                                (char (if (plusp k) "`-." "'-.") (floor (* 3 i) run))))))))))))
+               ;; The same with a line of the grid across every row, low in it and high in it.
+               (ruled (mapcar (lambda (ch)
+                                (let ((c (copy-seq grid)))
+                                  (loop for i from (* hy (1+ w)) below (length c)
+                                        when (char= (char c i) #\Space) do (setf (char c i) ch))
+                                  c))
+                              '(#\_ #\-))))
+          (art-frames n
+            (lambda (c f)
+              (let* ((rew (< 118 f)) 
+                     (tape (cond ((< f 112) f) ((< f 119) 112)
+                                 (t (let ((u (/ (- f 118) 32.0))) (* 112 (- 1 (* u u (- 3 (* 2 u)))))))))
+                     (late (/ tape 112.0)) (cy (+ hy (* r (- (* 0.55 late) 0.12)))))
+                (replace c grid)
+                (art-stars c tape 112 (floor (* w hy) 45) "+ *.*" :bottom (max 2 (floor hy 1.8)))
+                ;; The sun: solid above, then slats that slip down it as it goes.
+                (loop for y from (max 0 (floor (- cy r))) below hy
+                      for d = (/ (- (+ y 0.5) cy) r)
+                      when (< -1 d 1)
+                        do (let ((half (* 2.15 r (sqrt (- 1 (* d d))))) (slat (mod (- y (floor tape 8)) 3)))
+                             (unless (or (and (> d -0.45) (= slat 0)) (and (> d 0.4) (= slat 1)))
+                               (bar c y (- cx half) (+ cx half)
+                                    (let ((d (+ d (* 0.45 late))))
+                                      (cond ((< d -0.6) #\#) ((< d -0.3) #\%) ((< d 0.05) #\&) (t #\$)))))))
+                ;; Mountains in front of it.
+                (loop for i from 0 below (* hy (1+ w))
+                      do (setf i (or (position #\Space sky :start i :end (* hy (1+ w)) :test-not #'char=) (length c)))
+                         (when (< i (length c)) (unless (char= (char sky i) #\Newline) (setf (char c i) (char sky i)))))
+                (bar c hy 0 w #\_)
+                ;; Lines across the grid, a row's half at a time.
+                (loop for i from 0 below 40
+                      for z = (+ 1 (* 0.7 (- i (mod (* 0.07 tape) 1)))) for y = (+ hy (/ deep (max 0.1 z)))
+                      while (> y (+ hy 2))
+                      do (multiple-value-bind (row part) (floor y)
+                           (when (< row h)
+                             (replace c (if (< part 0.5) (second ruled) (first ruled))
+                                      :start1 (* row (1+ w)) :start2 (* row (1+ w)) :end1 (+ w (* row (1+ w)))))))
+                ;; Palms, far ones first.
+                (loop with gap = 1.6 with phase = (/ (* 0.049 tape) gap)
+                      for i from (if (< hy 8) 0 1) downto 0
+                      for z = (+ 0.75 (* gap (- (1+ i) (mod phase 1))))
+                      for y = (+ hy (/ deep z)) for out = (/ (* 0.8 w) z)
+                      ;; One comes up out of the ground a long way off rather than all at once.
+                      for tall = (* (/ (* 1.5 deep) z) (min 1 (* 1.6 (- 3.95 z))))
+                      when (> tall 1)
+                        do (palm c (- cx out) y tall) (palm c (+ cx out) y tall))
+                ;; One lane, then the other, then back again backwards.
+                (let* ((u (max 0 (min 1 (/ (- tape 38) 34.0)))) (u (* u u (- 3 (* 2 u))))
+                       (room (if side mx w)) (x0 (if side (floor (- room car-w) 2) 6))
+                       (x (+ x0 (* u (- w car-w (* 2 x0))) (* 1.4 (art-wave tape 112 :laps 4))))
+                       (y (if side (- h (length car) 1) (- my 3))))
+                  (art-sprite c x y car))
+                ;; What the machine says, and what it does to the picture.
+                (bar c 1 1 10 #\Space) (bar c 1 (- w 8) (- w 1) #\Space)
+                (art-text c 2 1 (cond (rew (if (< (mod f 6) 4) "<< REW" "")) ((> f 111) "PLAY :") (t "PLAY >")))
+                (art-text c (- w 7) 1 (format nil "~2,'0d:~2,'0d" (floor tape 60) (floor (mod tape 60))))
+                (when (< 112 f)
+                  (dotimes (i 2)
+                    (let ((row (mod (- (* 13 i) (* 2 f)) h)))
+                      (dotimes (k (floor w 9))
+                        (let ((x (floor (* w (art-rand k (+ f (* 200 i)))))))
+                          (bar c row x (+ x 3 (floor (* 9 (art-rand k f)))) (if (evenp k) #\: #\Space)))))))
+                (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx (+ mx mw) #\Space))))))))))

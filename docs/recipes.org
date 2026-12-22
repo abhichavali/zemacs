@@ -203,7 +203,9 @@ The canvas is 56 by 8 characters of plain ASCII. Frame 40 is followed by frame 0
 so everything that moves has to end where it began; the kit's movers
 (=art-fall=, =art-stars=, =art-drift=, =art-sea=, =art-wave=, =art-step=) take the
 frame and the count and see to that. =COLORS= pairs characters with faces, and a
-character in none of them is drawn in =comment=. The frames are drawn once, when
+character in none of them is drawn in =comment=. For two figures drawn with the
+same strokes, name faces in =:inks= too and bind =*art-ink*= to 1, 2 and so on around
+what each should colour. The frames are drawn once, when
 the dashboard is first on screen, a few milliseconds' worth at a time: nothing in
 the image runs while they play, and a key pressed meanwhile waits for a few
 milliseconds at most.

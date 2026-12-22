@@ -163,16 +163,17 @@ impl Renderer {
         let fg = editor.settings.foreground;
         // The cells are sorted by character, so the colour is looked up a dozen
         // times rather than once each, and the blits batch.
-        let mut last = (0, rgb(fg));
+        let mut last = (0, ' ', rgb(fg));
         for &(c, row, col) in art.now() {
             if !shows(row as usize, col as usize) {
                 continue;
             }
             if c != last.0 {
-                last = (c, rgb(editor.theme.color(art.face(c as char), fg)));
+                let (glyph, face) = art.glyph(c);
+                last = (c, glyph, rgb(editor.theme.color(face, fg)));
             }
             let (x, y) = (x0 + col as i32 * self.cell_w, y0 + row as i32 * self.line_h);
-            self.draw_char(c as char, x, y, last.1);
+            self.draw_char(last.1, x, y, last.2);
         }
     }
 

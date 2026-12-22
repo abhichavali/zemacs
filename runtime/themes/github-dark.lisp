@@ -91,29 +91,117 @@
   (set-face "accent"               accent)                ; #2f81f7
   )
 
-;;; A year of green squares, and the snake that lives in it. What it eats grows
-;;; back before it comes round again.
-(theme-art (:ms 100 :colors (("." "markup") ("-" "comment") ("+#" "heading-3") ("@" "keyword") ("O" "type") ("o" "function")))
-  ;; One lap is 192 steps, two a frame: down a row, back the next, and a rest
-  ;; off the edge. A cell is a level busier every 26 steps after being eaten.
-  (let ((path (make-array 192 :initial-element nil))
-        (year (art-still (lambda (c f)
-                                     (loop for (name row) in '(("Mon" 1) ("Wed" 3) ("Fri" 5)) do (art-text c 0 (+ f row) name))
-                                     (art-text c 5 7 "quiet . - + # busy")))))
-    (flet ((grow (k since)
-             (let ((cell (aref path (mod k 192))))
-               (when cell
-                 (art-put year (first cell) (second cell) (char ".-+#" (min (third cell) (floor since 26))))))))
-      (dotimes (k 175)
-        (multiple-value-bind (row col) (floor k 25)
-          (setf (aref path k) (list (+ 5 (* 2 (if (evenp row) col (- 24 col)))) row
-                                    (floor (sqrt (* 15.9 (art-rand k 3)))))))
-        (grow k (mod (- k) 192)))
-      (art-frames 96
-        (lambda (c f)
-          (dolist (since '(0 26 52 78))
-            (grow (- (* 2 f) since) since) (grow (- (* 2 f) since 1) since))
-          (replace c year)
-          (loop for i from 11 downto 0
-                for at = (aref path (mod (- (* 2 f) i) 192))
-                when at do (art-put c (first at) (second at) (cond ((= i 0) #\@) ((< i 8) #\O) (t #\o)))))))))
+;;; The contribution graph, and the reason for the gaps in it. It goes round the
+;;; menu after whatever was committed last, a word longer each time, until the
+;;; whole of it is squashed and merged. The figures at the top are real: they
+;;; count what is left.
+(theme-art (:ms 90 :full t
+            :colors (("." "markup") ("-" "comment") ("+#" "heading-3") ("@" "keyword") ("&" "type") ("%" "function")
+                     ("<>^~" "keyword") (":" "accent")
+                     ("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!'" "default")))
+  (destructuring-bind (mx my mw mh) *art-menu*
+    (let* ((w *art-width*) (h *art-height*) (n 160)
+           (cw (if (> h 45) 4 2)) (ch (if (> h 45) 2 1)) (big (= cw 4))
+           (gw (floor (- w 5) cw)) (gh (floor (- h 2) ch))
+           ;; The last column and row clear of the menu on one side, the first on the other.
+           ;; Where there is no room to go round it, it goes behind.
+           (ax (max 0 (1- (floor (- mx 5) cw)))) (bx (min (1- gw) (ceiling (- (+ mx mw) 5) cw)))
+           (ay (max 0 (1- (floor (- my 2) ch)))) (by (min (1- gh) (ceiling (- (+ my mh) 2) ch)))
+           (path (let ((x 1) (y ay) (cells nil) (k 0))
+                   (labels ((chance (a b) (+ a (floor (* (max 1 (- (1+ b) a)) (art-rand (incf k) 5)))))
+                            (go-x (to) (loop until (= x to) do (push (cons x y) cells) (incf x (signum (- to x)))))
+                            (go-y (to) (loop until (= y to) do (push (cons x y) cells) (incf y (signum (- to y))))))
+                     ;; Along the top in strokes up and down, down the right in strokes across,
+                     ;; back under the menu, and up the left.
+                     (loop for up = t then (not up) while (< x (- gw 5))
+                           do (go-y (if up (chance 0 (floor ay 3)) (chance (ceiling (* 2 ay) 3) ay))) (go-x (min (- gw 2) (+ x (chance 3 6)))))
+                     (go-y (chance 0 (floor ay 3))) (go-x (1- gw)) (go-y (min (+ ay 1) (1- gh)))
+                     (loop for in = t then (not in) while (< y (- by 3))
+                           do (go-x (if in (chance bx (+ bx (floor (- gw bx) 4))) (chance (- gw 1 (floor (- gw bx) 4)) (1- gw)))) (go-y (min (1- gh) (+ y (chance 2 3)))))
+                     (go-y (min (1- gh) (max y by)))
+                     (loop for down = t then (not down) while (> x (+ ax 5))
+                           do (go-y (if down (- gh 1) (min (1- gh) by))) (go-x (max ax (- x (chance 4 8)))))
+                     (go-x ax)
+                     (loop for out = t then (not out) while (> y (+ ay 4))
+                           do (go-x (if out (chance 0 (floor ax 4)) (chance (- ax (floor ax 4)) ax))) (go-y (max (+ ay 2) (- y (chance 2 3)))))
+                     (go-x 1) (go-y ay))
+                   (coerce (nreverse cells) 'vector)))
+           (long (length path)) (rate (/ long (float n))) (start 9) (meal (max 3 (floor long 38)))
+           ;; What it is after, and the frame it gets there.
+           (food (loop for word in '("fix" "wip" "typo" "fix fix" "oops" "lgtm" "yolo" "undo" "wip 2")
+                       for at from 9 by 14 collect (list word at (floor (* rate at)))))
+           (busy (coerce (loop for i below long collect (min 3 (floor (* 4.6 (art-rand i 3))))) 'vector))
+           (since (make-array long :initial-element 0)))
+      (labels ((bar (c y x0 x1 ch)
+                 (let ((x0 (max 0 x0)) (x1 (min w x1)))
+                   (when (and (< -1 y h) (< x0 x1)) (fill c ch :start (+ x0 (* y (1+ w))) :end (+ x1 (* y (1+ w)))))))
+               (col (cell) (+ 5 (* cw (car cell))))
+               (row (cell) (+ 2 (* ch (cdr cell))))
+               (square (c cell level) (let ((x (col cell))) (bar c (row cell) x (+ x (1- cw)) (char ".-+#" level))))
+               (size (f)
+                 ;; A meal takes a few frames to become a length of snake, and at the end
+                 ;; it all goes at once.
+                 (let ((most (+ start (* meal (loop for (nil at) in food sum (max 0 (min 1 (/ (- f at) 6.0))))))))
+                   (if (< f 142) most (max start (- most (* (/ (- f 141) 14.0) (- most start)))))))
+               (tail (f) (floor (- (* f rate) (size (mod f n))))))
+        ;; When the tail leaves each square. Those it leaves in the last act are merged.
+        (loop for f from n below (* 2 n)
+              do (loop for k from (tail f) below (tail (1+ f))
+                       do (setf (aref since (mod k long)) (- (1+ f) n))
+                          (when (>= (- f n) 141) (setf (aref busy (mod k long)) 3))))
+        (let ((year (art-still
+                     (lambda (c f) (declare (ignore f))
+                       (dotimes (x gw)
+                         (dotimes (y gh)
+                           (unless (and (< ax x bx) (< ay y by))
+                             (square c (cons x y) (min 3 (floor (* 4.6 (art-rand x y))))))))
+                       (loop for y from 0 below gh
+                             do (case (mod y 7) (1 (art-text c 1 (row (cons 0 y)) "Mon")) (3 (art-text c 1 (row (cons 0 y)) "Wed"))
+                                  (5 (art-text c 1 (row (cons 0 y)) "Fri"))))))))
+          (art-frames n
+            (lambda (c f)
+              (replace c year)
+              (let* ((head (floor (* f rate))) (body (floor (size f))) (total 0)
+                     (cell (aref path (mod head long))) (neck (aref path (mod (1- head) long)))
+                     (dx (- (car cell) (car neck))) (dy (- (cdr cell) (cdr neck)))
+                     (hungry (find-if (lambda (it) (<= 0 (- (third it) head) 4)) food)))
+                ;; Squares it has been over come back a shade at a time.
+                (dotimes (k long)
+                  (let ((level (if (>= (aref since k) 142) 3 (min (aref busy k) (floor (mod (- f (aref since k)) n) 14)))))
+                    (when (>= (mod (- head k) long) body) (incf total level))
+                    (square c (aref path k) level)))
+                (dolist (it food)
+                  (destructuring-bind (word at k) it
+                    (when (> (mod (- f at) n) 48)
+                      (let* ((cell (aref path k)) (x (- (+ (col cell) (floor cw 2)) (floor (length word) 2)))
+                             (x (cond ((not (< (1- my) (row cell) (+ my mh))) x) ((> (col cell) mx) (max x (+ mx mw))) (t (min x (- mx (length word))))))
+                             (x (min x (- w (length word)))))
+                        (bar c (row cell) (1- x) (+ x (length word) 1) #\Space)
+                        (art-text c x (row cell) word)))))
+                ;; The snake, tail first, scales and all, with what it has eaten on its way down.
+                (loop for i from body downto 1
+                      for cell = (aref path (mod (- head i) long)) for x = (col cell) for y = (row cell)
+                      for ink = (cond ((some (lambda (it) (<= 0 (- i (* 3 (- f (second it)))) 2)) food) #\@)
+                                      ((< (mod i 7) 4) #\&) (t #\%))
+                      do (dotimes (r (if (> i (- body 2)) 1 ch))
+                           (bar c (+ y r) x (+ x (if (> i (- body 2)) (1- cw) cw)) ink)))
+                (let ((x (col cell)) (y (row cell)) (tongue (and (not hungry) (< (mod f 9) 4))))
+                  (flet ((face (x y lines) (art-sprite c x y lines)))
+                    (cond ((= dx 1)
+                           (face x y (cond (big (if hungry '("@@@0@<" "@@@0@<") '("@@@0@>" "@@@0@>"))) (hungry '("@0<")) (t '("@0>"))))
+                           (when tongue (art-text c (+ x (if big 6 3)) y (if big "~~<" "~<"))))
+                          ((= dx -1)
+                           (face (- x (if big 2 1)) y (cond (big (if hungry '(">@0@@@" ">@0@@@") '("<@0@@@" "<@0@@@"))) (hungry '(">0@")) (t '("<0@"))))
+                           (when tongue (art-text c (- x (if big 5 3)) y (if big ">~~" ">~"))))
+                          ((= dy 1)
+                           (face x y (if big (list "@@@@" "@@@@" "@00@" (if hungry "^  ^" " vv ")) (list "@@" "00" (if hungry "^^" "vv"))))
+                           (when tongue (art-put c (+ x (floor cw 2)) (+ y (if big 4 3)) #\~)))
+                          (t
+                           (face x (- y 2) (if big (list (if hungry "v  v" " ^^ ") "@00@" "@@@@" "@@@@") (list (if hungry "vv" "^^") "00" "@@")))
+                           (when tongue (art-put c (+ x (floor cw 2)) (- y 3) #\~))))))
+                (bar c 0 0 w #\Space)
+                (art-text c 5 0 (format nil "~:d contributions in the last year" (+ 1204 total)))
+                (let* ((last (loop for (nil at) in food minimize (mod (- f at) n)))
+                       (note (if (< 141 f 158) (if (< w 70) "squashed" "squashed and merged") (format nil "streak: ~d day~:p" (floor last 2)))))
+                  (when (> w 58) (art-text c (- w (length note) 1) 0 note)))
+                (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx (+ mx mw) #\Space))))))))))

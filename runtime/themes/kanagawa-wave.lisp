@@ -162,36 +162,199 @@
   (set-face "accent"              crystal-blue)                  ; #7e9cd8  syn.fun
   )
 
-;;; The wave, redrawn small: it leans over the boats, the rowers duck, and the
-;;; mountain behind goes on being a mountain. An x in the drawing is water, and
-;;; is filled in with whatever is going past.
-(theme-art (:ms 120 :colors ((")" "function") (":" "link") (".,-~_`'\";" "default") ("^" "italic") ("/\\" "type") ("=" "function")
-                             ("oO" "heading-2") ("[]" "operator") ("*" "punctuation")))
-  (art-frames 48
-    (lambda (c f)
-      (let* ((lean (round (* 1.6 (art-wave f 48)))) (near (> lean 0)))
-        (art-sprite c 40 3 '("     .^^." "    /^'^'\\" "  _/      \\_"))
-        ;; Water that curls round the hollow of the wave.
-        (loop for line in (list (art-step (mod f 12) 12 '("              _.,-~~~-.,_" "              _,.-~~~-,.,"))
-                                "          _.-'xxxxxxxxxxx`-.,"
-                                "        .'xxxxxxxx,-'\"`-,xxx`,;"
-                                (art-step (mod f 12) 12 '("      .'xxxxxxxx,'      `-,x,;'" "      .'xxxxxxxx,'       `,-,';"))
-                                (art-step (mod f 12) 12 '("    .'xxxxxxxxx;           ',' ," "    .'xxxxxxxxx;            ;',"))
-                                "  .'xxxxxxxxxxxx`."
-                                ".'xxxxxxxxxxxxxxxx`-._")
-              for y from 0
-              do (loop for ch across line for i from 0
-                       do (unless (char= ch #\Space)
-                            (let* ((dx (/ (- i 24) 2.6)) (dy (- y 4.5)) (r (sqrt (+ (* dx dx) (* dy dy)))))
-                              (art-put c (+ i lean) y (if (char= ch #\x) (if (< (mod (+ (* 1.2 r) (/ f 8.0)) 2) 1.2) #\) #\:) ch))))))
-        ;; Spray off the lip.
-        (dotimes (i 6)
-          (let ((age (mod (+ f (* 8 i)) 24)))
-            (art-put c (+ 30 lean (* 0.25 age) (* 3 (art-rand i))) (+ 2 (/ (* age age) 110.0)) (if (< age 12) #\* #\'))))
-        ;; The sea, and who is on it.
-        (dotimes (x 56)
-          (art-put c x 7 (if (< (mod (- x (/ f 3.0)) 8) 5) #\= #\~))
-          (when (> x 19) (when (< (mod (- x (/ f 2.0)) 12) 5) (art-put c x 6 #\~))))
-        (let ((y (if (plusp (art-wave f 48 :offset 1/8)) 5 6)))
-          (art-text c 26 y (if near "[__.__.__.__]" "[_o__o__o__o]")))
-        (art-text c 44 (if (plusp (art-wave f 48 :offset 1/3)) 6 7) (if near "[_.__._]" "[_o__o_]"))))))
+;;; The wave. It draws the sea back, rears up over the menu, hangs there, and
+;;; breaks along its roof; one crew goes over the top with it and is put down on
+;;; the other side. The mountain does not look up.
+(theme-art (:ms 100 :full t
+            :colors ((")}|" "function") (":;!" "link") ("~=" "type") ("\"^',.*`cj" "default")
+                     ("[]_" "operator") ("o" "heading-2") ("\\/" "punctuation") ("-v" "comment") ("#" "error")))
+  (destructuring-bind (mx my mw mh) *art-menu*
+    (let* ((w *art-width*) (h *art-height*) (n 160) (big (> h 45))
+           (sea (- h (max 3 (floor h 6)))) (right (- w mx mw))
+           (far (floor (+ my (* 0.55 (- sea my)))))      ; the horizon, which Fuji stands on
+           ;; The outline of the water, corner by corner, at the moments that matter:
+           ;; up the back of the wave, over the crest, round the lip, down the hollow.
+           ;; Across, 0 1 2 3 are the window, the menu's two sides and the window;
+           ;; down, 0 1 2 are the top, the roof and the sea.
+           (poses '((0 (-.15 1.95) (.1 1.95) (.3 1.97) (.5 2.0) (.6 2.03) (.7 2.05) (.75 2.07) (.8 2.08) (.85 2.1) (.9 2.12) (.95 2.14) (1.05 2.2))
+                    (26 (-.15 1.55) (.05 1.45) (.22 1.42) (.38 1.5) (.48 1.62) (.54 1.7) (.57 1.76) (.6 1.82) (.65 1.88) (.7 1.95) (.8 2.05) (1.05 2.2))
+                    (46 (-.15 .9) (.1 .68) (.35 .6) (.6 .68) (.75 .82) (.78 .97) (.7 .98) (.62 1.05) (.55 1.2) (.53 1.5) (.65 1.85) (1.02 2.15))
+                    (64 (-.15 .4) (.25 .1) (.75 -.02) (1.2 .06) (1.5 .28) (1.58 .56) (1.38 .42) (1.1 .42) (.82 .65) (.68 1.15) (.76 1.75) (1.02 2.1))
+                    (77 (-.15 .35) (.3 .08) (.85 -.04) (1.4 .06) (1.72 .34) (1.76 .7) (1.55 .5) (1.2 .42) (.9 .62) (.72 1.1) (.8 1.75) (1.02 2.1))
+                    (86 (-.15 .4) (.3 .2) (.9 .12) (1.5 .28) (1.85 .62) (1.86 1.0) (1.68 .9) (1.35 .8) (1.05 .85) (.9 1.1) (.92 1.7) (1.05 2.0))
+                    (94 (-.15 .7) (.3 .55) (.9 .55) (1.5 .66) (2.0 .8) (2.08 1.0) (1.9 1.0) (1.5 1.0) (1.15 1.0) (1.0 1.02) (1.0 1.6) (1.1 1.9))
+                    (106 (-.15 1.1) (.3 .95) (.8 .9) (1.4 .93) (1.8 .95) (2.02 1.0) (1.8 1.0) (1.4 1.0) (1.1 1.0) (1.0 1.05) (1.0 1.6) (1.1 1.85))
+                    (122 (-.15 1.6) (.3 1.55) (.55 1.6) (.8 1.66) (.9 1.72) (.95 1.78) (.97 1.82) (.98 1.85) (1.0 1.9) (1.0 1.92) (1.02 1.95) (1.05 2.0))))
+           (levels '((0 (2.15)) (46 (2.3)) (76 (2.35)) (94 (2.0)) (108 (1.55)) (130 (1.9))))
+           ;; Where a crew is: on from the left as the sea settles, over, off to the right.
+           (crew '((-40 (-.7 2.0)) (0 (.32 1.85)) (30 (.42 1.5)) (48 (.5 .95)) (62 (.72 .28)) (74 (.98 .1)) (84 (1.5 .22)) (92 (1.82 .85))
+                   (101 (2.12 .92)) (109 (2.42 1.5)) (118 (2.5 1.8)) (160 (2.5 2.1)) (210 (2.62 2.25)) (262 (3.5 2.0))))
+           (period 11) (drops nil) (weave (loop for row below 7
+                                    collect (let ((s (make-string (+ w 40) :element-type 'base-char)))
+                                              (dotimes (i (length s))
+                                                (setf (char s i) (char (nth row '("))}  ::   }" ")))  ::   )" "}))  ::   )" "))}  :     )" "}))  ::   )" "}))  ::    " ")))   :   )"))
+                                                                       (mod i period))))
+                                              s)))
+           (swell (loop for row below 9
+                        collect (let ((s (make-string (* 2 w) :initial-element #\Space :element-type 'base-char)))
+                                  (dotimes (i (floor w 6) s)
+                                    (let ((at (floor (* w (art-rand i row)))) (long (+ 3 (floor (* 6 (art-rand i (+ 40 row)))))))
+                                      (dolist (at (list at (+ w at)))
+                                        (fill s (if (oddp i) #\~ #\=) :start (min at (* 2 w)) :end (min (+ at long) (* 2 w))))))))))
+      (labels ((across (u) (cond ((< u 1) (* u mx)) ((< u 2) (+ mx (* (- u 1) mw))) (t (+ mx mw (* (- u 2) right)))))
+               (down (v) (cond ((< v 1) (* v my)) (t (+ my (* (- v 1) (- sea my))))))
+               (bar (c y x0 x1 ch)
+                 (let ((x0 (max 0 x0)) (x1 (min w x1)))
+                   (when (and (< -1 y h) (< x0 x1)) (fill c ch :start (+ x0 (* y (1+ w))) :end (+ x1 (* y (1+ w)))))))
+               (lay (c y x0 x1 from start)
+                 (let ((a (max 0 x0)) (b (min w x1)))
+                   (when (and (< -1 y h) (< a b))
+                     (replace c from :start1 (+ a (* y (1+ w))) :end1 (+ b (* y (1+ w))) :start2 (+ start (- a x0))))))
+               (moment (keys f lap)
+                 ;; The pose at frame F, by a curve through all of them, so that nothing
+                 ;; stops dead at one on its way to the next.
+                 (let* ((last (length keys)) (i (or (position-if (lambda (k) (> (first k) f)) keys) last)))
+                   (flet ((key (i) (if lap
+                                       (let ((k (nth (mod i last) keys))) (cons (+ (first k) (* n (floor i last))) (rest k)))
+                                       (nth (max 0 (min (1- last) i)) keys))))
+                     (destructuring-bind ((ta . a) (tb . b) (tc . c) (td . d)) (list (key (- i 2)) (key (- i 1)) (key i) (key (+ i 1)))
+                       (let* ((span (float (max 1 (- tc tb)))) (u (/ (- f tb) span)) (uu (* u u)) (uuu (* uu u))
+                              (h1 (+ (- (* 2 uuu) (* 3 uu)) 1)) (h2 (- 1 h1)) (h3 (* span (+ uuu (* -2 uu) u))) (h4 (* span (- uuu uu))))
+                         (mapcar (lambda (a b c d)
+                                   (mapcar (lambda (a b c d)
+                                             (+ (* h1 b) (* h2 c) (* h3 (/ (- c a) (max 1 (- tc ta)))) (* h4 (/ (- d b) (max 1 (- td tb))))))
+                                           a b c d))
+                                 a b c d))))))
+               (smooth (points)
+                 ;; Four steps between every two corners.
+                 (loop for (p a b q) on (append (list (first points)) points (last points))
+                       while q
+                       append (loop for u in '(0 0.25 0.5 0.75)
+                                    collect (flet ((mix (i)
+                                                     (let ((p (nth i p)) (a (nth i a)) (b (nth i b)) (q (nth i q)))
+                                                       (* 0.5 (+ (* 2 a) (* u (- b p)) (* u u (+ (* 2 p) (* -5 a) (* 4 b) (- q)))
+                                                                 (* u u u (+ (* 3 a) (- p) (* -3 b) q)))))))
+                                              (cons (mix 0) (mix 1))))))
+               (boat (c x y tilt f)
+                 (let* ((long (if big 26 16)) (x (- x (floor long 2))) (crew (if big 7 4)) (scared (> (abs tilt) 0.12)))
+                   (flet ((at (i) (floor (+ y (* tilt (- (floor long 2) i))))))
+                     (loop for i from 0 below long
+                           do (art-put c (+ x i) (at i) (cond ((< i 1) #\[) ((> i (- long 2)) #\]) (t #\_)))
+                              (art-put c (+ x i) (1- (at i)) #\Space))
+                     (art-put c (+ x long) (1- (at long)) #\])
+                     (loop for k below crew for i = (+ 2 (floor (* k (- long 3)) crew))
+                           do (art-put c (+ x i) (- (at i) 1) #\o)
+                              (if scared
+                                  (progn (art-put c (+ x i -1) (- (at i) 1) #\') (art-put c (+ x i 1) (- (at i) 1) #\'))
+                                  (art-put c (+ x i (if (< (mod f 14) 7) 1 -1)) (at i) (if (< (mod f 14) 7) #\/ #\\)))))))
+               (fuji (c)
+                 (art-sprite c (if (< right 28) (- (+ mx mw) 24) (across (if big 2.35 2.12)))
+                             (- (if (< right 28) my far) (if big 8 6))
+                             (if big
+                                 '("                  .-^-^-." "                 /^\"'^'\"\\" "               /'^ \"^' ^\"'\\"
+                                   "            .-' ' ^\" '^ \" '`-." "         .-'  '  ^ ' \"  ^ '  `-." "      .-'      '    ^  '       `-."
+                                   "  .--'            '    '         `--." "-'                                   `-")
+                                 '("          .-^-." "         /^\"'^\\" "       /'^ \"^ '^\\" "    .-' '  ^ ' '  `-." " .-'      '         `-." "'                      `"))))
+               (drop (x y vx vy life ink) (push (list x y vx vy life ink) drops)))
+        (let ((still (art-still (lambda (c f) (declare (ignore f))
+                                  (when (> my 4) (fuji c))
+                                  ;; Flat water out to the horizon.
+                                  (loop for y from far below h for gap from 0
+                                        do (dotimes (i (floor w (+ 6 (* 1.5 gap))))
+                                             (let ((x (floor (* w (art-rand i y))))) (bar c y x (+ x 3 (floor (* 5 (art-rand i 2)))) #\-))))
+                                  (loop for (u v s) in '((2.75 .12 "-- ------- -") (2.1 .3 "--- -") (2.6 .42 "- ----")) do (art-text c (across u) (* v my) s))
+                                  (art-sprite c (- w 8) (max 1 (floor my 6)) (if (> my 8) '("#####" "#~^~#" "#####") '("#~#")))))))
+          (art-frames n
+            (lambda (c f)
+              (replace c still)
+              (let* ((level (down (first (first (moment levels f t)))))
+                     (points (moment poses f t))
+                     (line (mapcar (lambda (p) (cons (across (car p)) (down (cdr p))))
+                                   (smooth (append '((-.15 3.4)) points '((1.1 3.4))))))
+                     (rough (max 0 (min 1.0 (/ (- (second (fourth points)) 1.7) -0.7))))
+                     (cross (make-array h :initial-element nil)))
+                ;; The sea, on both sides and under.
+                (dotimes (x w)
+                  (let ((y (+ level (* 0.9 (sin (- (* x 0.13) (/ (* 4 +art-turn+ f) n)))) (* 0.6 (sin (+ (* x 0.051) (/ (* 2 +art-turn+ f) n)))))))
+                    (bar c (floor y) x (1+ x) (if (< (mod y 1) 0.5) #\- #\~))))
+                (loop for y from (+ 2 (floor level)) below h
+                      do (lay c y 0 w (nth (mod y 9) swell) (mod (floor (* (if (evenp y) 1 -1) w f) n) w)))
+                ;; Gulls, who can see it coming.
+                (when (> right 28)
+                  (let ((flee (exp (- (expt (/ (- f 92) 18.0) 2)))))
+                    (dotimes (i (if big 9 5))
+                      (let ((a (+ (/ f (float n)) (art-rand i 3))))
+                        (art-text c (+ (across (+ 1.7 (* 0.9 (art-rand i 1)) (* 1.6 flee))) (* 0.09 w (art-wave a 1)))
+                                  (+ (* my (+ 0.25 (* 0.5 (art-rand i 2)) (* -0.5 flee))) (* 0.12 my (art-wave a 1 :laps 2)))
+                                  (if (< (mod (+ f (* 5 i)) 10) 5) "\\v/" "-v-"))))))
+                ;; The wave: where its outline crosses each row, and water between.
+                (progn
+                  (loop for ((xa . ya) (xb . yb)) on (append line (list (first line)))
+                        while xb
+                        unless (= ya yb)
+                          do (let ((x0 xa) (y0 ya) (x1 xb) (y1 yb))
+                               (when (> y0 y1) (rotatef x0 x1) (rotatef y0 y1))
+                               (loop with slope = (/ (- x1 x0) (- y1 y0))
+                                     for y from (max 0 (ceiling (- y0 0.5))) below (min h (ceiling (- y1 0.5)))
+                                     do (push (+ x0 (* slope (- (+ y 0.5) y0))) (aref cross y)))))
+                  (dotimes (y h)
+                    (setf (aref cross y) (sort (aref cross y) #'<))
+                    (loop for (a b) on (aref cross y) by #'cddr
+                          while b
+                          do (let* ((a (floor a)) (b (floor b)) (long (- b a)))
+                               ;; Bands that follow the edge in front of them, so that they
+                               ;; curl up the hollow as the water does.
+                               (lay c y a b (nth (mod y 7) weave) (mod (+ (- long) (floor f 2)) period))
+                               (when (> long 3) (art-put c (1- b) y #\:))))))
+                ;; Foam along the crest and round the lip, and the fingers it ends in.
+                (when (> rough 0.05)
+                  (loop for ((xa . ya) (xb . yb)) on (nthcdr 5 line) for k from 0 below 28
+                        while xb
+                        do (let ((steps (max 1 (ceiling (max (abs (- xb xa)) (* 2 (abs (- yb ya))))))))
+                             (dotimes (i steps)
+                               (let* ((x (+ xa (* (/ i steps) (- xb xa)))) (y (+ ya (* (/ i steps) (- yb ya)))) (r (art-rand (+ i (* 17 k)) (floor f 3))))
+                                 (when (< r (* 1.1 rough))
+                                   (art-put c x y (char "\"^'\"*.,'^\"" (floor (* 10 r)))))
+                                 (when (and (> k 12) (zerop (mod (+ i (* 3 k)) 3)))
+                                   (dotimes (j (floor (* rough (+ 1.5 (* 2.4 (art-rand (+ i (* 5 k)) 8))))))
+                                     (art-put c (+ x (* 0.7 j)) (+ y 1 j) (char "cj," (min j 2))))))))))
+                ;; Spray: off the crest while it stands, up from the roof when it lands, and
+                ;; over the far edge as it drains.
+                (when (= f 0) (setf drops nil))
+                (flet ((some-of (k) (let ((k (* k (/ (+ w h h) 170.0)))) (+ (floor k) (if (< (art-rand f 77) (mod k 1)) 1 0))))
+                       (chance (i k) (art-rand (+ (* 64 f) i) k)))
+                  (when (< 44 f 90)
+                    (dotimes (i (some-of 3))
+                      (let ((p (nth (+ 10 (floor (* 14 (chance i 1)))) line)))
+                        (drop (car p) (- (cdr p) 1) (+ 0.5 (* 1.5 (chance i 2))) (- (* 0.3 (chance i 3)) 0.4) 16 #\.))))
+                  (when (< 85 f 99)
+                    (dotimes (i (some-of 15))
+                      (drop (+ (across (+ 1.75 (* 0.35 (chance i 1)))) 0) (- my 1.5) (* (/ w 110.0) (- (* 5 (chance i 2)) 1.9))
+                            (* (sqrt (/ my 14.0)) (- -0.35 (* 1.45 (chance i 3)))) 34 (char "*o\"*'" (floor (* 5 (chance i 4)))))))
+                  (when (< 93 f 122)
+                    (dotimes (i (some-of (* 0.45 (- 122 f))))
+                      (drop (+ mx mw (* 3 (chance i 1))) (- my 1) (+ 0.1 (* 0.7 (chance i 2))) 0.25 40 (char "|!:|" (floor (* 4 (chance i 3))))))
+                    ;; What is left on the roof.
+                    (dotimes (i mw)
+                      (when (< (art-rand i (floor f 2)) (/ (- 122 f) 24.0)) (art-put c (+ mx i) (1- my) (char "~\"^~,*" (mod (+ i f) 6)))))))
+                (setf drops (loop for (x y vx vy life ink) in drops
+                                  for wet = (or (>= y (- level 0.5)) (and (< mx x (+ mx mw)) (>= y (- my 0.6)) (> vy 0)))
+                                  do (art-put c x y (cond (wet #\~) ((< life 5) #\') (t ink)))
+                                  unless (or wet (< life 1))
+                                    collect (list (+ x vx) (+ y vy) (* 0.97 vx) (+ vy (if (char= ink #\.) 0.03 0.1)) (1- life) ink)))
+                (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx (+ mx mw) #\Space))
+                (flet ((surface (x)
+                         (min level (or (position-if (lambda (row) (loop for (a b) on row by #'cddr thereis (<= a x b))) cross) h))))
+                  (dolist (life (list f (+ f n) (- f n)))
+                    (when (<= -40 life 262)
+                      (let* ((here (first (moment crew life nil))) (x (across (first here))) (half (if big 11 7)))
+                        ;; Afloat they sit on the water, whatever that is doing; between the
+                        ;; crest and the far side they go where they are thrown.
+                        (if (< 72 life 114)
+                            (let ((next (first (moment crew (+ life 3) nil))))
+                              (boat c x (max 2 (down (second here)))
+                                    (max -0.45 (min 0.45 (/ (- (down (second here)) (down (second next)))
+                                                            (max 3 (- (across (first next)) x)))))
+                                    f))
+                            (let ((stern (surface (- x half))) (bow (surface (+ x half))))
+                              (boat c x (max 2 (- (/ (+ stern bow) 2.0) 0.5)) (max -0.45 (min 0.45 (/ (- stern bow) (* 2.0 half)))) f)))))))))))))))

@@ -173,7 +173,7 @@ pub(crate) fn grep(root: &Path, pattern: &str) -> Vec<String> {
 /// Mirrors [`refresh_file_completions`]: core does no IO, so the candidates are
 /// pushed in from here.
 pub(crate) fn refresh_grep(editor: &mut Editor, grep: &mut Grep) {
-    adopt_grep(editor, &grep.hits, &mut grep.root);
+    adopt_grep(editor, &grep.hits, &mut grep.shown);
     let Some(prompt) = editor.prompt.as_mut() else {
         grep.last = None;
         return;
@@ -203,7 +203,7 @@ pub(crate) fn refresh_grep(editor: &mut Editor, grep: &mut Grep) {
 pub(crate) fn adopt_grep(
     editor: &mut Editor,
     hits: &std::sync::mpsc::Receiver<(String, PathBuf, Vec<String>)>,
-    shown_root: &mut Option<PathBuf>,
+    shown: &mut Option<(PathBuf, String)>,
 ) {
     while let Ok((pattern, root, found)) = hits.try_recv() {
         let Some(prompt) = editor.prompt.as_mut() else {
@@ -211,7 +211,7 @@ pub(crate) fn adopt_grep(
         };
         if prompt.kind == PromptKind::Grep && prompt.text == pattern {
             prompt.set_items(found);
-            *shown_root = Some(root);
+            *shown = Some((root, pattern));
             editor.touch();
         }
     }
@@ -249,4 +249,129 @@ pub(crate) fn highlight_completion_doc(editor: &mut Editor) {
         None => Vec::new(),
     };
     editor.set_completion_doc_spans(spans);
+}
+
+/// Lines a preview holds: more than any pane shows, so the renderer can put
+/// the focus line a third of the way down without running out.
+const PREVIEW_LINES: usize = 200;
+
+/// Fill the picker's preview pane for the highlighted candidate, once per
+/// change of selection: core does no IO, so the file is read here. A file
+/// already open is shown from its buffer, with the buffer's colours.
+///
+/// ponytail: a file read on the frame, bounded by `PREVIEW_LINES` lines past
+/// the focus and by skipping anything that looks binary. Ceiling: a grep hit
+/// deep in a very long file reads every line before it. Upgrade path: read on
+/// the IO thread `remote` already has, and draw the pane when it lands.
+pub(crate) fn refresh_preview(editor: &mut Editor, grep_root: &Path) {
+    let Some(source) = editor.prompt.as_ref().and_then(|p| p.preview_source()) else {
+        editor.preview = None;
+        return;
+    };
+    let key = format!("{source:?}");
+    if editor.preview.as_ref().is_some_and(|p| p.key == key) {
+        return;
+    }
+    let (preview, path) = match source {
+        zemacs_core::PreviewSource::Buffer(id) => match editor.buffer_by_id(id) {
+            Some(b) => (Some(from_buffer(b, None)), b.path.clone()),
+            None => (None, None),
+        },
+        zemacs_core::PreviewSource::Line(l) => (Some(from_buffer(&editor.buffer, Some(l))), editor.buffer.path.clone()),
+        zemacs_core::PreviewSource::Path(path, focus) => {
+            let file = grep_root.join(expand_tilde(&path));
+            match editor.buffers().find(|b| b.path.as_deref() == Some(file.as_path())) {
+                Some(b) => (Some(from_buffer(b, focus)), Some(file)),
+                None => (from_disk(&file, focus), Some(file)),
+            }
+        }
+    };
+    let mut preview = preview.unwrap_or_default();
+    // Coloured by the same grammars as an open buffer, over just these lines,
+    // when nothing has coloured them yet: a file not open, or a buffer that was
+    // never live long enough to be highlighted. A window into the middle of a
+    // file parses a little wrong at its top edge, which a preview survives.
+    if preview.runs.iter().all(Vec::is_empty) {
+        if let Some(lang) = path.as_deref().and_then(zemacs_syntax::language_for_path) {
+            preview.runs = line_runs(&preview.lines, zemacs_syntax::highlight(&lang, &preview.lines.join("\n")));
+        }
+    }
+    preview.key = key;
+    editor.preview = Some(preview);
+}
+
+/// The lines around `focus` (or the top) of a buffer, with its highlight runs.
+fn from_buffer(b: &zemacs_core::Buffer, focus: Option<usize>) -> zemacs_core::Preview {
+    let focus = focus.or_else(|| Some(b.cursor_line_col().0).filter(|&l| l > 0));
+    let first = focus.unwrap_or(0).saturating_sub(PREVIEW_LINES / 4);
+    let last = (first + PREVIEW_LINES).min(b.len_lines());
+    let (mut lines, mut runs) = (Vec::new(), Vec::new());
+    for l in first..last {
+        let (start, end) = (b.line_start(l), b.line_end(l));
+        lines.push(b.slice_string(start, end).replace('\t', "    "));
+        runs.push(
+            b.highlights
+                .iter()
+                .filter(|s| s.end > start && s.start < end)
+                .map(|s| (s.start.max(start) - start, s.end.min(end) - start, s.kind))
+                .collect(),
+        );
+    }
+    zemacs_core::Preview { title: b.name(), lines, first, focus, runs, ..Default::default() }
+}
+
+/// A file or a directory from disk: the lines around `focus`, or the listing.
+fn from_disk(path: &Path, focus: Option<usize>) -> Option<zemacs_core::Preview> {
+    use std::io::{BufRead, Read};
+    let title = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
+    if tramp::parse(&path.to_string_lossy()).is_some() {
+        return None; // a round trip to the host per keystroke is not a preview
+    }
+    if path.is_dir() {
+        let mut names: Vec<String> = std::fs::read_dir(path)
+            .ok()?
+            .flatten()
+            .map(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if e.path().is_dir() { n + "/" } else { n }
+            })
+            .collect();
+        names.sort();
+        names.truncate(PREVIEW_LINES);
+        return Some(zemacs_core::Preview { title: title + "/", lines: names, ..Default::default() });
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 4096];
+    let n = file.read(&mut head).ok()?;
+    if head[..n].contains(&0) {
+        let lines = vec!["(binary file)".to_string()];
+        return Some(zemacs_core::Preview { title, lines, ..Default::default() });
+    }
+    let first = focus.unwrap_or(0).saturating_sub(PREVIEW_LINES / 4);
+    let reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let lines = reader
+        .lines()
+        .skip(first)
+        .take(PREVIEW_LINES)
+        .map(|l| l.unwrap_or_default().replace('\t', "    "))
+        .collect();
+    Some(zemacs_core::Preview { title, lines, first, focus, ..Default::default() })
+}
+
+/// Spans over `lines` joined with newlines, cut into per-line runs.
+fn line_runs(lines: &[String], spans: Vec<zemacs_core::Span>) -> Vec<Vec<(usize, usize, zemacs_core::HlKind)>> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut start = 0;
+    for line in lines {
+        let end = start + line.chars().count();
+        out.push(
+            spans
+                .iter()
+                .filter(|s| s.end > start && s.start < end)
+                .map(|s| (s.start.max(start) - start, s.end.min(end) - start, s.kind))
+                .collect(),
+        );
+        start = end + 1;
+    }
+    out
 }

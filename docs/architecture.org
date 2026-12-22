@@ -197,3 +197,10 @@ file loads =runtime/library.lisp= (which loads =modes/modes.lisp=, which loads
 =modes/library.lisp=), sets up keys and appearance, and calls =(load-runtime-modules)=, which loads each file in
 =*runtime-modules*= in order inside its own =handler-case=. After that, the
 thread evaluates whatever =Lisp::eval= queues, each form through =eval-string=.
+
+A start made by =load-new-build= adds one step. =main= reads and clears
+=ZEMACS_RESTORE*= before anything else, opens the first window hidden at the
+old geometry, and, once =App= exists, calls =App::arrive=. That restores the
+session through =zemacs_core::session::restore=, queues each buffer's mode hook
+pinned to its buffer, and leaves the windows hidden until =Lisp::settled=.
+See =crates/app/src/restart.rs=.

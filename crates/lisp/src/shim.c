@@ -864,7 +864,7 @@ static const char *QUERIES_FORM =
     "              \"window-list\" \"window-id\" \"frame-index\""
     "              \"key-bindings\" \"command-list\" \"status\" \"face-list\""
     "              \"text-width\" \"line-numbers-p\" \"line-overflow\""
-    "              \"server-socket\""
+    "              \"server-socket\" \"new-build-p\""
     "     \"background\" \"foreground\"))"
     /* LET* so each closure captures its own binding: DOLIST is allowed to
      * reuse one for the whole loop, which would leave every reader asking the

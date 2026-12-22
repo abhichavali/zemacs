@@ -855,10 +855,23 @@ records, that the record names no *buffer*, and closing that is one argument in
                  ;; A delimiter changes what every line below it *means* without
                  ;; necessarily changing how many lines there are, which is the
                  ;; one thing `%org-modern-in-block-p' cannot notice for itself.
-                 ;; The full pass supersedes the rest of the window, so stop.
-                 (setf *org-modern-blocks* nil)
-                 (%org-modern-redraw)
-                 (return)))))
+                 ;;
+                 ;; *Only when the blocks moved.* Typing `python' after
+                 ;; `#+begin_src ' leaves every block where it was, and a
+                 ;; delimiter line carries no substitutions of its own — so this
+                 ;; used to redraw the whole buffer per keystroke for nothing,
+                 ;; which is the flicker of typing a block's header. One
+                 ;; `buffer-string' to rebuild the ranges and compare is far
+                 ;; cheaper than an overlay per substitution in the file.
+                 (let ((known (and (equal name (first *org-modern-blocks*))
+                                   (eql count (second *org-modern-blocks*))))
+                       (was (cddr *org-modern-blocks*)))
+                   (setf *org-modern-blocks* nil)
+                   (%org-modern-in-block-p n name count)
+                   (unless (and known (equal was (cddr *org-modern-blocks*)))
+                     ;; The full pass supersedes the rest of the window, so stop.
+                     (%org-modern-redraw)
+                     (return)))))))
   ;; A hook as well as a command, so it answers NIL rather than a count.
   nil)
 
@@ -908,7 +921,11 @@ org-appear, in a dozen lines and no state worth the name: at most one overlay
 is revealed at a time, so the work is `is the cursor still in the one I
 revealed' and, when it is not, two `overlay-put's. That is what makes this
 affordable on every keystroke where a full rescan is not."
-  (when (and (minor-mode-p 'org-modern)
+  ;; ...or in a buffer hosting org prose (`*org-hosts*'), which draws its own
+  ;; glyphs with `%org-modern-draw' and never turns the minor mode on, because
+  ;; the mode's change hook would re-read the whole buffer — Python and all — as
+  ;; org.
+  (when (and (or (minor-mode-p 'org-modern) (%org-host))
              (notany #'derived-mode-p *org-modern-appear-inhibit-modes*))
     (let ((now (%org-modern-openable (point))))
       (unless (eql now *org-modern-revealed*)

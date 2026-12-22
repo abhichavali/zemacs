@@ -65,7 +65,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Text column          | =(set-text-width 0)=                   | =(text-width)=              | Columns, centred in the pane; 0, the default, is full width. |
 | Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= (the default) or ="truncate"=.       |
 | Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       | On or off; default =t=. Generated buffers ignore it. |
-| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating box), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
+| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating panels after telescope.nvim, with a preview beside file, buffer, line and grep pickers), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
 | Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
 | Bold code            | =(setf *bold-constructs* nil)=         | =*bold-constructs*=         | Face names made bold on top of any theme; set it *before* =load-theme=. =NIL= is the theme as published. |
@@ -206,10 +206,12 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*jupyter-remote-program*= | The =jupyter= run over =ssh HOST=, through the login shell; a full path when it is only on =PATH= in interactive shells. |
 | =*jupyter-servers-file*=  | Where =SPC m k= remembers the servers it connected to; =~/.zemacs.d/jupyter-servers.lisp=. |
 | =*notebook-image-width*=  | The widest a notebook plot is drawn, in ems; default =50=. |
+| =*notebook-cell-keys*=   | Keys that stay the notebook's inside a markdown cell, where org's keys otherwise apply: the cell commands (=SPC m m=, =SPC m d=, =] ]=, …). |
 | =*notebook-code-band*= =*notebook-header-band*= | Faces whose colours are the bands behind a code cell and a cell's header; ="popup"=, ="current-line"=. |
 
 Language servers: =(lsp-register-server 'rust-mode "rust-analyzer")=, below
-=(load-runtime-modules)=.
+=(load-runtime-modules)=. A notebook uses the server registered for
+=LANGUAGE-mode=, from its kernelspec (=python-mode= for Python).
 
 =(server-start)= (off by default) lets a program attach to this editor over a
 socket in =~/.zemacs.d/server/= — =zemacs-ctl --attach=, or the MCP server
@@ -239,5 +241,5 @@ The rest of these, with reasons, are in [[file:threading.org][threading.org]] an
 
 =ZEMACS_INIT= (config path), =ZEMACS_RUNTIME= (the shipped Lisp), =ZEMACS_FONT=,
 =ZEMACS_PROSE_FONT=, =ANTHROPIC_API_KEY= (=SPC a c=; else =*claude-key-file*=),
-=ZEMACS_CLAUDE_MODEL= (default =claude-opus-5-5=), =ANTHROPIC_BASE_URL= (another
+=ZEMACS_CLAUDE_MODEL= (default =claude-sonnet-5-6=, always at low effort), =ANTHROPIC_BASE_URL= (another
 endpoint for =SPC a c=; how its test reaches a fake).

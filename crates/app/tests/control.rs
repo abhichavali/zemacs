@@ -217,13 +217,25 @@ fn org_structure_edits_an_outline() {
 
     // Tick it: the box and the keyword move together, and the parent counts.
     req(&mut z, "keys", r#","keys":"C-c C-c""#);
-    let after = req(&mut z, "state", "");
-    assert_eq!(
-        (after["line"].clone(), after["col"].clone()),
-        (line, col),
-        "C-c C-c moved the cursor; the cookie pass rewrites the parent's line",
-    );
     text_becomes!("* Release [1/2]\n** DONE [X] docs\n** [ ] ship\n");
+    // Where the cursor *ends up*, read once the command is done. Read straight
+    // after the keys, this caught it mid-command — at the end of a line the
+    // command had just rewritten, before it put the cursor back — whenever the
+    // image got to the command quickly; and when it did not, it read the cursor
+    // before anything had moved it and proved nothing.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let after = req(&mut z, "state", "");
+        let at = (after["line"].clone(), after["col"].clone());
+        if at == (line.clone(), col.clone()) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "C-c C-c moved the cursor to {at:?}; the cookie pass rewrites the parent's line"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     // ...and back, through the *other* name for the same state. `C-c C-t` off
     // DONE is the end of the cycle, so the keyword goes and the box clears.
@@ -251,7 +263,18 @@ fn org_structure_edits_an_outline() {
     let before = req(&mut z, "state", "");
     req(&mut z, "keys", r#","keys":"M-S-<right>""#);
     text_becomes!("** Release [0/4]\n*** [ ] docs\n*** TODO [ ] api\n*** [ ] tests\n*** [ ] ship\n");
-    let after = req(&mut z, "state", "");
+    // The demote is Lisp: the rewrite lands, then point is put back, and those
+    // are two writes a `state` can fall between. So wait for point to settle as
+    // `text_becomes!` waits for the text, and assert on where it settled.
+    let want_col = before["col"].as_i64().unwrap() + 1;
+    let deadline = Instant::now() + PATIENCE;
+    let after = loop {
+        let now = req(&mut z, "state", "");
+        if now["col"].as_i64() == Some(want_col) || Instant::now() >= deadline {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
     // The same *character*, which is one column further along: a star goes in at
     // the front of the line, so everything after it moves, and that is what
     // Emacs does too — `org-demote` inserts and every position past the insert
@@ -573,6 +596,44 @@ fn opening_a_directory_leaves_the_file_you_were_in_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `zemacs .` lists the directory the shell was in and `zemacs new.txt` starts a
+/// file that is not there yet — both as absolute paths, so neither depends on
+/// where the process stands later. Each used to leave you on the dashboard with
+/// an error in the status line.
+#[test]
+fn a_directory_or_a_new_file_named_on_the_command_line_opens() {
+    let dir = std::env::temp_dir().join(format!("zemacs_cli_arg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    // Resolved, because the child's working directory is: the temporary
+    // directory is behind a symlink on macOS, and `getcwd` answers the far end.
+    let dir = dir.canonicalize().expect("it was just made");
+    let want = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+    for (arg, path) in [(".", want("")), ("new.txt", want("new.txt"))] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+        command.current_dir(&dir).arg(arg);
+        let mut z = Zemacs::launch(command);
+        z.until("ready", |f| (f["event"] == "ready").then_some(()));
+        let deadline = Instant::now() + PATIENCE;
+        let mut id = 0;
+        loop {
+            id += 1;
+            z.send(&format!(r#"{{"id":{id},"op":"state"}}"#));
+            let state = z.until("a reply", |f| (f["id"] == id).then(|| f["result"].clone()));
+            let live = state["path"].as_str().unwrap_or_default();
+            if Path::new(live) == Path::new(&path) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "`zemacs {arg}` is showing {live:?}, not {path:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(!dir.join("new.txt").exists(), "nothing is written until the first save");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `(server-start)`: a second client attaches over the socket and speaks the
 /// same protocol, `eval_value` answers with the value, and the socket is the
 /// user's alone and goes away on `server-stop` and on a clean exit.
@@ -669,5 +730,109 @@ fn an_attached_client_speaks_the_protocol_over_the_server_socket() {
     z.until("the exit event", |f| (f["event"] == "exit").then_some(()));
     assert!(z.child.wait().expect("wait").success());
     assert!(!Path::new(&path).exists(), "a clean exit left the socket behind");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `(load-new-build t)` under `--control`: the process `exec`s itself, and what
+/// comes back on the same pipe is the same session.
+///
+/// End to end because every claim lives between two processes: the snapshot
+/// the old one writes on its way out, the `ready` the new one prints on the
+/// same stdout, and the restore that reads the snapshot back. The unsaved line
+/// carries an emoji on purpose — the session file is the one place buffer text
+/// is written outside a save, and a wrong encoding there shows up as mojibake
+/// in a buffer that still claims to be the same file.
+#[test]
+fn load_new_build_comes_back_with_the_same_buffers_unsaved_text_and_split() {
+    // Short, for the same socket-path cap as the server test; and scratch, so
+    // the session file lands in a `~/.zemacs.d/restart/` nobody else uses.
+    let home = std::env::temp_dir().join(format!("zlnb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let (a, b) = (home.join("a.txt"), home.join("b.txt"));
+    std::fs::write(&a, "alpha\n").expect("write a");
+    std::fs::write(&b, "beta\n").expect("write b");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command
+        .env("HOME", &home)
+        .env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    /// The printed value of FORM, which must not signal.
+    fn value(z: &mut Zemacs, form: &str) -> String {
+        let req = serde_json::json!({"id": 7, "op": "eval_value", "form": form});
+        z.send(&req.to_string());
+        let reply = z.until("an eval_value reply", |f| (f["id"] == 7).then(|| f.clone()));
+        assert_eq!(reply["ok"], true, "{form} failed: {reply}");
+        reply["result"]["value"].as_str().unwrap_or_default().to_string()
+    }
+    /// `find-file` and the window commands land a frame later; ask until the
+    /// reader says so, paced so the poll does not starve what it waits for.
+    fn becomes(z: &mut Zemacs, form: &str, want: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let got = value(z, form);
+            if got == want {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{form} never became {want}; it is {got}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    becomes(&mut z, &format!("(progn (find-file {:?}) (buffer-name))", b.display().to_string()), "\"b.txt\"");
+    becomes(&mut z, &format!("(progn (find-file {:?}) (buffer-name))", a.display().to_string()), "\"a.txt\"");
+    value(&mut z, "(progn (goto-char (point-max)) (insert \"ünï 😀\n\"))");
+    becomes(&mut z, "(buffer-modified-p)", "T");
+    value(&mut z, "(split-window-right)");
+    becomes(&mut z, "(length (window-list))", "2");
+    let point = value(&mut z, "(point)");
+
+    // The pid is the session file's name, and the same after: `exec` keeps it.
+    let session = home.join(format!(".zemacs.d/restart/session-{}", z.child.id()));
+    value(&mut z, "(load-new-build t)");
+    // The client is never told the editor exited, because it did not: the next
+    // thing on the pipe that matters is the new build's `ready`. An `exit`
+    // before it is the exec failing and the old process leaving instead.
+    z.until("the new build's ready", |f| {
+        assert_ne!(f["event"], "exit", "the editor exited instead of becoming the new build");
+        (f["event"] == "ready").then_some(())
+    });
+
+    // The restore runs on the new process's first turns, so the session is back
+    // when the log says so rather than at `ready`.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        z.send(r#"{"id":8,"op":"messages","since":0}"#);
+        let log = z.until("the messages reply", |f| {
+            (f["id"] == 8).then(|| f["result"]["messages"].as_array().cloned().unwrap_or_default())
+        });
+        if log.iter().any(|m| m.as_str().is_some_and(|m| m.starts_with("new build:"))) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the new build never said it restored: {log:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    assert_eq!(value(&mut z, "(buffer-name)"), "\"a.txt\"");
+    assert_eq!(value(&mut z, "(point)"), point, "the cursor moved across the restart");
+    assert_eq!(value(&mut z, "(buffer-modified-p)"), "T", "the carried edit is not marked unsaved");
+    let text = value(&mut z, "(buffer-string)");
+    assert!(text.contains("ünï 😀"), "the unsaved line did not come across intact: {text}");
+    assert_eq!(std::fs::read_to_string(&a).expect("read a"), "alpha\n", "the restart saved a.txt");
+    assert_eq!(value(&mut z, "(length (window-list))"), "2", "the split did not come back");
+    assert!(
+        value(&mut z, "(buffer-names)").contains("\"b.txt\""),
+        "b.txt did not come back"
+    );
+    assert!(!session.exists(), "the restore left its session file behind");
+
+    // The new build leaves through the ordinary exit, like the one it replaced
+    // would have: a restart that broke shutdown would hang a client here.
+    z.send(r#"{"id":999,"op":"quit"}"#);
+    z.until("the exit event", |f| (f["event"] == "exit").then_some(()));
+    assert!(z.child.wait().expect("wait").success());
     let _ = std::fs::remove_dir_all(&home);
 }

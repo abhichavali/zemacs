@@ -96,7 +96,7 @@ is. Every caller degrades to doing nothing rather than to guessing."
 ;;; So: check first, name the cause, say what to do about it.
 
 (defparameter *required-primitives*
-  '("zemacs-file" "set-face-style" "%dashboard-item")
+  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p")
   "Host functions this library calls that older builds do not have. There is no
 need to list the ones that have always existed.")
 
@@ -566,6 +566,45 @@ The scan costs a few hundred file opens, so it is done once a session. `(setf
            (%do "list-fonts" "" 0 0)
            nil)))
 
+;;; The scan is the slowest thing a config can ask for: it opens every font on
+;;; the machine, on the main thread, and measured between half a second and a
+;;; second and a half here. `(set-font ...)' in an init file used to pay that on
+;;; every launch — and because the main thread was inside the scan, the theme
+;;; queued behind it went undrawn too, which is why the editor came up in the
+;;; default colours and font and changed a second later. So the one answer a
+;;; config needs, which file a family is, is remembered across sessions.
+;;;
+;;; ponytail: the scan itself still runs on the main thread the first time
+;;; `choose-font' opens. A worker thread in `App::dispatch' is the upgrade.
+
+(defun %font-cache-file ()
+  (zemacs-file "font-cache.lisp"))
+
+(defun %cached-font (family)
+  "`(FAMILY . PATH)' as the last scan resolved FAMILY, or NIL.
+NIL too when the file it names has gone, so an uninstalled font falls back to a
+fresh scan instead of to a path that opens nothing."
+  (ignore-errors
+    (with-open-file (in (%font-cache-file) :if-does-not-exist nil)
+      (when in
+        (let ((hit (let ((*read-eval* nil)) (read in nil nil))))
+          (and (consp hit) (stringp (car hit)) (stringp (cdr hit))
+               (string-equal (car hit) (string family))
+               (probe-file (cdr hit))
+               hit))))))
+
+(defun %remember-font (hit)
+  (ignore-errors
+    (with-open-file (out (%font-cache-file) :direction :output
+                                            :if-exists :supersede
+                                            :if-does-not-exist :create)
+      (prin1 hit out))))
+
+(defun %use-font (hit)
+  (setf *current-font* (car hit))
+  (%do "font-path" (cdr hit) 0 0)
+  (message (format nil "font: ~a" (car hit))))
+
 (defun set-font (family)
   "Set the body font to FAMILY, one of `list-fonts'.
 
@@ -573,18 +612,24 @@ The editor is handed a *path*: it has no font library to resolve a name with,
 and the name-to-path table is the scan this file already holds. NIL goes back to
 whichever font the editor finds for itself, which is what an empty path means.
 
-Safe to call from an init file: before the scan has run this asks for it and
-sets the font when it lands, a frame or two after startup."
+Safe to call from an init file. The first time a family is asked for this
+fetches the scan and sets the font when it lands, a second or so later; where
+the family was is then remembered in `~/.zemacs.d/font-cache.lisp', so every
+later launch sets it at once, without scanning."
   (cond ((null family) (setf *current-font* nil) (%do "font-path" "" 0 0))
         ;; Asked before the scan exists, which is every `(set-font ...)' in an
-        ;; init file. Fetch the list and come back, rather than answering "no
-        ;; such font" about a font nobody has looked for yet.
-        ((null *fonts*) (list-fonts (lambda () (when *fonts* (set-font family)))))
+        ;; init file: the remembered answer if there is one, else fetch the
+        ;; list and come back, rather than answering "no such font" about a
+        ;; font nobody has looked for yet.
+        ((null *fonts*)
+         (let ((hit (%cached-font family)))
+           (if hit
+               (%use-font hit)
+               (list-fonts (lambda () (when *fonts* (set-font family)))))))
         (t (let ((hit (assoc (string family) *fonts* :test #'string-equal)))
              (cond ((null hit) (message (format nil "no such font: ~a" family)))
-                   (t (setf *current-font* (car hit))
-                      (%do "font-path" (cdr hit) 0 0)
-                      (message (format nil "font: ~a" (car hit)))))))))
+                   (t (%remember-font hit)
+                      (%use-font hit)))))))
 
 (defun choose-font ()
   "Scroll the installed monospace fonts, with the editor set in each as you go.
@@ -790,6 +835,22 @@ with its line; the forms above it stay applied."
       (%eval-file *config-file*)
       (message "no config file to reload")))
 
+(defun load-new-build (&optional anyway)
+  "Restart into the build of zemacs now on disk — after `cargo build' or
+`scripts/install.sh' — keeping every buffer, unsaved edits, cursors, scroll,
+windows, splits and zoom. The old window stays up until the new one is ready in
+its place; if the new build fails to start, you stay where you were.
+Terminals, coding agents and notebook kernels do not come across. With no new
+build on disk it says so, and `(load-new-build t)' restarts anyway. The build it
+looks for is this process's own file: `cargo build' replaces target/debug/zemacs,
+and only `scripts/install.sh' replaces the app.
+
+`reload-config' is the one for a change to Lisp alone: that needs no restart."
+  (if (or anyway (new-build-p))
+      (%do "restart" nil 0 0)
+      (message "load-new-build: the binary has not changed since this editor started. The app is replaced by scripts/install.sh, not by cargo build; (load-new-build t) restarts anyway"))
+  nil)
+
 (defun edit-config ()
   "Open the init file for editing."
   (if *config-file*
@@ -900,6 +961,63 @@ key binding or a dashboard item."
                         "no messages yet"))
     (goto-char (point-max))
     (message (format nil "~a message~:p" (length log)))))
+
+;;; `M-x help' reads docs/guide.org and docs/reference.org rather than copies
+;;; of them, so the help a user sees is the documentation the code is held to
+;;; and cannot drift from it. The guide comes first: it is the user's half (one
+;;; heading per feature, its keys), and the reference after it is the Lisp
+;;; author's. The runtime is read from the checkout (see `*runtime-dir*'), and
+;;; docs/ sits beside it there.
+(defun %reference-sections ()
+  "docs/guide.org then docs/reference.org as (HEADING . TEXT) pairs, one per
+top-level heading, in order; NIL when neither file can be found."
+  (let (sections)
+    (dolist (name '("../docs/guide.org" "../docs/reference.org"))
+      (let ((path (ignore-errors (probe-file (runtime-file name)))))
+        (when path
+          (with-open-file (in path :external-format :utf-8)
+            ;; A file's preamble (before its first heading) is not a section,
+            ;; and must not run on into the previous file's last one.
+            (let ((mine nil))
+              (loop for line = (read-line in nil) while line
+                    do (if (and (> (length line) 2) (string= "* " line :end2 2))
+                           (progn (push (list (subseq line 2) line) sections)
+                                  (setf mine t))
+                           (when mine (push line (cdr (first sections)))))))))))
+    (mapcar (lambda (s) (cons (first s) (format nil "~{~a~%~}" (reverse (rest s)))))
+            (nreverse sections))))
+
+(defun help (topic)
+  "Show one section of the user guide or the Lisp reference as a rendered page
+in a split to the right, reusing the help split if one is open. It asks,
+completing on every heading, the guide's first: `SPC h h', RET is Start here,
+the map of the rest; `SPC h h', type org, RET for org.
+A word that is not a whole heading picks the first heading containing it.
+j/k, C-d/C-u, gg/G scroll; SPC m z shows the text, to search or copy."
+  (let* ((secs (%reference-sections))
+         (hit (or (assoc topic secs :test #'string-equal)
+                  (find-if (lambda (s) (search topic (car s) :test #'char-equal))
+                           secs))))
+    (cond ((null secs) (message "help: cannot find docs/guide.org or docs/reference.org"))
+          ((null hit) (message (format nil "help: no section matches ~a" topic)))
+          (t ;; Beside what you were reading, as Emacs' *Help* is: a help window
+             ;; already open is reused, so asking again does not keep splitting.
+             (let ((shown (find-if (lambda (w) (eql 0 (search "*help: " (second w))))
+                                   (window-list))))
+               (if shown (select-window (first shown)) (split-window-right)))
+             (create-buffer (format nil "*help: ~a*" (car hit)))
+             ;; A second `M-x help' on the same topic lands in the page the first
+             ;; one froze, and a page refuses every edit: thaw it to write.
+             (when (derived-mode-p 'org-frozen-mode) (org-mode))
+             (set-buffer-read-only nil)
+             (replace-region 0 (point-max) (cdr hit))
+             (goto-char 0)
+             ;; Drawn as a page — tables as tables, no =markup= — because the
+             ;; reference's wide tables wrap into noise as text. `SPC m z' shows
+             ;; the text, for `/' and copying.
+             (org-frozen-mode)))))
+
+(interactive help ("Help on: " (mapcar #'car (%reference-sections))))
 
 (defun yank-buffer-file-name ()
   "Put this buffer's path in the register, and say what it copied.
@@ -1393,6 +1511,10 @@ here makes the binding work, `define-key' does that."
 ;;; ending in `/') moves the file into it.
 (define-leader "SPC f R" "dired-rename")
 
+;;; `M-x help', above, on the key Doom gives it: beside `SPC h t', the tutorial,
+;;; and here for the same reason as `SPC f R'.
+(define-leader "SPC h h" "help")
+
 ;;; ---------------------------------------------------------------------------
 ;;; A project you do not have yet
 ;;;
@@ -1874,12 +1996,6 @@ buffer."
 ;;;                   a scene shows it. `j'/`k' scroll and turn the page, `/'
 ;;;                   searches, `m' inverts. After `gui.lisp', which it is
 ;;;                   written on.
-;;;   notebook.lisp   `.ipynb' as cells you edit as text, outputs under them, and
-;;;                   kernels on a Jupyter server — local, a URL, or over ssh
-;;;                   (`SPC m k'). `jupyter_bridge.py' is the child that speaks
-;;;                   HTTP and the kernel websocket; `set-codec' is what makes
-;;;                   `:w' write the notebook's JSON rather than the buffer.
-;;;                   After `rpc.lisp', which it talks to that child through.
 ;;;   lisp-mode.lisp  one scanner for the shape of Lisp text, and the motion,
 ;;;                   kill, slurp/barf and indentation commands built on it.
 ;;;   repl.lisp       `C-c C-e' and friends, evaluating in *this* image and
@@ -1923,10 +2039,19 @@ buffer."
 ;;;                   what it was built to display.
 ;;;   org-export.lisp `SPC m X': this org buffer as LaTeX in `*org-latex*',
 ;;;                   one line at a time. Its `ponytail:' says what it skips.
+;;;   notebook.lisp   `.ipynb' as cells you edit as text, outputs under them, and
+;;;                   kernels on a Jupyter server — local, a URL, or over ssh
+;;;                   (`SPC m k'). `jupyter_bridge.py' is the child that speaks
+;;;                   HTTP and the kernel websocket; `set-codec' is what makes
+;;;                   `:w' write the notebook's JSON rather than the buffer.
+;;;                   Markdown cells are org, drawn and typeset as org. After
+;;;                   `rpc.lisp', which it talks to that child through, and
+;;;                   after the org files, whose `*org-hosts*' it joins.
 ;;;   mathsync.lisp   photographs dropped in `~/Public/MathSync' become org
 ;;;                   LaTeX (`SPC n m'): the directory is the queue, and
 ;;;                   `mathsync_transcribe.py' asks a vision model. After
 ;;;                   `org-modern.lisp' for its `*org-mode-functions*' hook.
+;;;                   On in notebooks too, whose markdown cells are org.
 ;;;   math.lisp       a whole maths curriculum as one org file — units, problems,
 ;;;                   and a place for your answer, all of it ordinary org with
 ;;;                   `#+ZEMACS_*' properties on the headings. The format is
@@ -1966,7 +2091,7 @@ buffer."
     ;; matters is that both are loaded before a key is pressed.
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
-    "modes/magit.lisp" "modes/pdf.lisp" "modes/notebook.lisp"
+    "modes/magit.lisp" "modes/pdf.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-fold.lisp"
     ;; ...and `org-table.lisp' after both of them, because its three keys are
@@ -1977,6 +2102,9 @@ buffer."
     ;; ...and the agenda after the table, because it is a scanner over
     ;; `xref-show' and reads `*org-todo-keywords*' out of `org-modern.lisp'.
     "modes/org-agenda.lisp" "modes/org-frozen.lisp" "modes/org-export.lisp"
+    ;; After every org file: a notebook's markdown cells are org, drawn by
+    ;; `org-modern.lisp' and typeset by `org-latex.lisp''s `*org-hosts*'.
+    "modes/notebook.lisp"
     ;; After `org-modern.lisp', which is where `*org-mode-functions*' is
     ;; declared and therefore where the hook this adds itself to has to exist.
     "modes/mathsync.lisp"

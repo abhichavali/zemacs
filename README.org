@@ -65,7 +65,9 @@ on the code is in [[file:AGENTS.md][AGENTS.md]].
 #+begin_src sh
 cargo run -p zemacs-app          # or: cargo run --bin zemacs
 cargo run -p zemacs-app -- FILE  # open a file instead of the dashboard
-scripts/install.sh               # release build to ~/.local/bin and ~/Applications
+scripts/install.sh               # release build: ~/Applications/zemacs.app, and `zemacs` on $PATH
+zemacs .                         # after installing: this directory in dired
+zemacs notes.org                 # a file, or a new one if it is not there yet
 cargo test -p zemacs-lisp --test pdf_mode   # one test file; see docs/testing.org
 #+end_src
 
@@ -123,6 +125,7 @@ all work as you'd expect.
 | Normal | =:lisp FORM=       | evaluate Common Lisp                    |
 | Insert | =Esc= / =C-c=      | back to Normal                          |
 | any    | =M-x=              | run any Lisp command, with completion   |
+| any    | =SPC h h= / =M-x help= | a page of the user guide or the reference: =RET= for the map, or org, notebook… |
 | any    | =C-c=              | evaluate Lisp (selection / form / buffer) |
 | Normal | =SPC j j= / =C-⌘-j= | switch buffer                          |
 | Normal | =SPC f f=          | find file                               |
@@ -133,7 +136,7 @@ all work as you'd expect.
 | any    | =M-+= / =M--=      | magnify / shrink (=M-0= resets)         |
 | any    | =C-<ret>=          | split side by side                      |
 | any    | =C-M-<ret>=        | split stacked                           |
-| Normal | =C-w=              | other window                            |
+| Normal | =C-w C-w=          | other window (=C-w= is vim's window prefix) |
 
 The cursor is a *block* in Normal and a *bar* in Insert.
 

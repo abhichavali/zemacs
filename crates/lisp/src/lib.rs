@@ -65,7 +65,7 @@ pub mod scene;
 
 use std::ffi::{c_char, c_double, c_int, c_long, CStr, CString};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 
@@ -151,6 +151,10 @@ fn with_editor_locked<T>(host: &Host, f: impl FnOnce(&mut Editor) -> T) -> T {
 /// Pure commands are applied on the spot, so a read that follows one sees it.
 /// The rest need the app layer and land on the next turn of the main loop.
 fn emit(cmd: EditorCommand) {
+    // Every write a form makes goes through here: the draw loop holds its frame
+    // until the form, and the forms queued behind it, are done. See
+    // [`zemacs_core::frame_held`].
+    zemacs_core::lisp_wrote();
     if cmd.needs_app() {
         if let Some(host) = HOST.get() {
             let _ = host.tx.send(cmd);
@@ -185,6 +189,17 @@ fn ask(name: &str, a: i64, b: i64) -> String {
 /// a pass over the whole buffer, and no keystroke should wait behind one.
 fn ask_here(name: &str) -> Option<String> {
     match name {
+        // Whether the binary this process was started from has been replaced
+        // since — a `cargo build` or `scripts/install.sh` — which is what
+        // `load-new-build` asks before restarting into it. By modification time
+        // against the one noted at boot: the path is the same, the file is not.
+        "new-build-p" => {
+            let now = std::env::current_exe().ok().and_then(|p| p.metadata().ok()?.modified().ok());
+            Some(match (now, BOOT_EXE_STAMP.get().copied().flatten()) {
+                (Some(now), Some(then)) if now != then => "t".into(),
+                _ => "nil".into(),
+            })
+        }
         "latex-fragments" => {
             let text = with_editor(|ed| ed.buffer.text.to_string())?;
             let rows: Vec<String> = zemacs_syntax::latex_fragments(&text)
@@ -897,6 +912,9 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "redo" => EditorCommand::Redo,
         // Index into `buffer-list`; 0 is the live buffer and means nothing.
         "switch-buffer" => EditorCommand::SwitchBuffer(n),
+        // By id rather than by place in the list, which moves as buffers are
+        // visited. A restart pins each restored buffer's mode hook to it this way.
+        "switch-buffer-id" => EditorCommand::SwitchBufferId(n),
 
         // Named after the result rather than the divider, as core does: vim and
         // Emacs disagree about what a "horizontal split" is, and nobody
@@ -907,6 +925,8 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "other-window" => EditorCommand::FocusNextWindow,
         "select-window" => EditorCommand::FocusWindow(n),
         "new-frame" => EditorCommand::NewFrame,
+        // `load-new-build`: hand the session to the binary now on disk.
+        "restart" => EditorCommand::Restart,
         "delete-frame" => EditorCommand::CloseFrame,
         "select-frame" => EditorCommand::FocusFrame(n),
         "scroll" => EditorCommand::ScrollLines(a.clamp(i32::MIN as i64, i32::MAX as i64) as i32),
@@ -1455,6 +1475,15 @@ fn ordered(a: c_long, b: c_long) -> (usize, usize) {
 
 // --- Public API -----------------------------------------------------------
 
+/// The running binary's modification time when this process started; see the
+/// `new-build-p` reader.
+static BOOT_EXE_STAMP: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
+
+/// True once the init file has loaded, and false again while a form runs: with
+/// an empty queue, what [`Lisp::settled`] reports.
+static BOOTED: AtomicBool = AtomicBool::new(false);
+static EVALUATING: AtomicBool = AtomicBool::new(false);
+
 /// A handle on the running Common Lisp image.
 ///
 /// Dropping it closes the request channel, which ends the Lisp thread's loop.
@@ -1472,6 +1501,13 @@ impl Lisp {
     pub fn eval(&self, form: String) {
         let _ = self.tx.send(form);
     }
+
+    /// The init file has loaded and the image has nothing queued or running.
+    /// What a restart waits for before showing its windows: by then the theme
+    /// is the config's and each restored buffer's mode has drawn itself.
+    pub fn settled(&self) -> bool {
+        BOOTED.load(Ordering::Acquire) && !EVALUATING.load(Ordering::Acquire) && self.tx.is_empty()
+    }
 }
 
 /// Boot ECL on a dedicated thread, register the host primitives, and load
@@ -1485,6 +1521,8 @@ impl Lisp {
 /// continues — a typo in your config must not cost you your editor.
 pub fn spawn(tx: Sender<EditorCommand>, editor: Shared, init_path: PathBuf) -> Lisp {
     let (req_tx, req_rx) = crossbeam_channel::unbounded::<String>();
+    let _ = BOOT_EXE_STAMP
+        .set(std::env::current_exe().ok().and_then(|p| p.metadata().ok()?.modified().ok()));
     let thread = thread::Builder::new()
         .name("zemacs-lisp".into())
         .spawn(move || unsafe {
@@ -1497,12 +1535,23 @@ pub fn spawn(tx: Sender<EditorCommand>, editor: Shared, init_path: PathBuf) -> L
             if let Ok(path) = CString::new(init_path.into_os_string().into_encoded_bytes()) {
                 zemacs_load_init(path.as_ptr());
             }
+            zemacs_core::lisp_idle();
+            BOOTED.store(true, Ordering::Release);
 
             // Interior NULs are the only way this can fail; such a form could
             // never have been read anyway, so dropping it is the whole recovery.
-            for src in req_rx {
+            for src in req_rx.iter() {
                 if let Ok(src) = CString::new(src) {
+                    EVALUATING.store(true, Ordering::Release);
                     zemacs_eval(src.as_ptr());
+                    EVALUATING.store(false, Ordering::Release);
+                }
+                // Idle only once the queue is empty: a keystroke queues its
+                // hooks as separate forms (`after-change-hook', then
+                // `point-moved-hook'), and a frame between them would show the
+                // first one's redraw without the second's.
+                if req_rx.is_empty() {
+                    zemacs_core::lisp_idle();
                 }
             }
         })

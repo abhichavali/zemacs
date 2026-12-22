@@ -22,6 +22,7 @@ pub mod overlay;
 pub mod query;
 pub mod rows;
 pub mod scene;
+pub mod session;
 pub mod settings;
 
 use std::collections::HashMap;
@@ -32,7 +33,7 @@ use ropey::Rope;
 pub use dashboard::Dashboard;
 pub use frame::{BufferId, Frame, Rect, Window, WindowId};
 pub use marker::{Insertion, MarkerId};
-pub use minibuffer::{CompletionStyle, Prompt, PromptKind};
+pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt, PromptKind};
 pub use overlay::{fold_hiding, fold_starts_in, Image, ImageId, Overlay, OverlayEdit, OverlayId};
 
 /// The editor, as the app and the Lisp image both hold it.
@@ -72,6 +73,52 @@ pub fn wake() {
     if let Some(f) = WAKE.get() {
         f();
     }
+}
+
+/// When the Lisp work now running first wrote to the editor, as milliseconds
+/// since [`hold_origin`] plus one; 0 when nothing is half-written.
+///
+/// Every primitive takes the editor lock on its own, so a redraw written as
+/// "delete this line's overlays, make them again" could be drawn between the two
+/// halves: the markup flashed bare under every keystroke, and a full org-modern
+/// pass or a notebook redecorate flashed the whole buffer. The draw loop asks
+/// [`frame_held`] and waits for the work to finish instead — bounded, so a
+/// long-running form (a cold LaTeX pass) still shows its progress.
+static HELD_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn hold_origin() -> std::time::Instant {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(std::time::Instant::now)
+}
+
+/// The Lisp thread wrote to the editor. The first write since it was last idle
+/// starts the hold; later ones do not extend it.
+pub fn lisp_wrote() {
+    let now = hold_origin().elapsed().as_millis() as u64 + 1;
+    let _ = HELD_SINCE.compare_exchange(
+        0,
+        now,
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The Lisp thread has nothing left queued: what it wrote is whole.
+pub fn lisp_idle() {
+    if HELD_SINCE.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 {
+        wake();
+    }
+}
+
+/// True while Lisp is part-way through writing and has been for less than `cap`.
+///
+/// ponytail: one cap for every form, 32 ms — two frames at 60 Hz, long enough
+/// for a line or a whole-buffer org-modern pass and short enough that a key
+/// typed meanwhile is not felt. A form slower than that is drawn as it goes, as
+/// before; per-form budgets are the upgrade if one needs to stay atomic longer.
+pub fn frame_held(cap: std::time::Duration) -> bool {
+    let since = HELD_SINCE.load(std::sync::atomic::Ordering::Relaxed);
+    since != 0 && hold_origin().elapsed().as_millis() as u64 + 1 - since < cap.as_millis() as u64
 }
 
 /// Editing mode — the heart of the modal ("Evil") feel.
@@ -790,6 +837,9 @@ pub enum EditorCommand {
     /// Scroll the view by whole lines; negative is toward the top of the file.
     /// The mouse wheel produces these.
     ScrollLines(i32),
+    /// Scroll the view by pixels, for a wheel that glides rather than jumps.
+    /// Whole rows go to `scroll`/`scroll_row`; the rest is `scroll_px`.
+    ScrollPixels(i32),
     Undo,
     Redo,
 
@@ -887,6 +937,13 @@ pub enum EditorCommand {
     /// A new OS window, opening on the dashboard.
     NewFrame,
     CloseFrame,
+    /// Replace the running process with a fresh start of its own binary —
+    /// `load-new-build` — carrying the editor across in a [`session`] snapshot,
+    /// so the buffers, unsaved text, cursors and layout come back as they were.
+    ///
+    /// The app's alone: core cannot exec anything, and the window geometry and
+    /// the OS windows the frames live in are the app's to save and remake.
+    Restart,
     /// Move focus to another frame. Not a bare assignment to `focus_frame`:
     /// the live buffer belongs to the *focused* window, so switching frames
     /// has to park it and adopt the new frame's window, or clicking between
@@ -1505,6 +1562,7 @@ impl EditorCommand {
                 | EditorCommand::TermKey(_)
                 | EditorCommand::CallLisp(_)
                 | EditorCommand::CloseFrame
+                | EditorCommand::Restart
                 | EditorCommand::Server(_)
                 | EditorCommand::ControlReply { .. }
         )
@@ -2787,6 +2845,8 @@ pub struct Editor {
 
     /// `Some` while the `:` or `/` prompt is active.
     pub prompt: Option<Prompt>,
+    /// The picker's preview pane, filled by the app. See [`Preview`].
+    pub preview: Option<Preview>,
     /// What a [`PromptKind::Confirm`] runs if the answer is `yes`. Parked here
     /// for exactly as long as that prompt is open — [`Editor::confirm`] sets it,
     /// and both accepting and cancelling take it back out, so a question that
@@ -2842,9 +2902,15 @@ pub struct Editor {
     /// First visible line, and how many lines fit (set by the renderer).
     pub scroll: usize,
     /// Display rows of line `scroll` above the pane's top edge: the view may
-    /// start partway down a wrapped line, which is the only way a match deep in
-    /// a line taller than the pane can be shown at all. See `rows.rs`.
+    /// start partway down a wrapped line, a heading or a figure — the only way a
+    /// match deep in a line taller than the pane can be shown at all, and what
+    /// lets the wheel move through a picture smoothly. See `rows.rs`.
     pub scroll_row: usize,
+    /// Pixels of the top row above the pane's edge, as `(scroll, scroll_row,
+    /// px)`: it counts only while the view is still at the position it was set
+    /// for, so whatever else moves the view voids it without having to know it
+    /// exists. Read it through [`rows::sub_row_px`].
+    pub scroll_px: (usize, usize, i32),
     /// The focused pane as the renderer last measured it. See [`rows::Pane`].
     pub pane: rows::Pane,
     pub viewport_lines: usize,
@@ -3008,6 +3074,7 @@ impl Editor {
             mode_keymap: HashMap::new(),
             no_gutter_modes: Vec::new(),
             prompt: None,
+            preview: None,
             status: String::from("zemacs — Common Lisp inside."),
             modeline_note: String::new(),
             messages: Vec::new(),
@@ -3016,6 +3083,7 @@ impl Editor {
             generation: 0,
             scroll: 0,
             scroll_row: 0,
+            scroll_px: (0, 0, 0),
             pane: rows::Pane::default(),
             viewport_lines: 24,
             wrap_cols: 0,
@@ -3322,7 +3390,7 @@ impl Editor {
     /// renderer draws every pane from and one still naming the buffer that left
     /// would swap it straight back in on the next focus change.
     fn sync_window(&mut self) {
-        let (row, pane) = (self.scroll_row, self.pane);
+        let (row, px, pane) = (self.scroll_row, self.scroll_px, self.pane);
         let (cursor, scroll, lines, cols, id) = (
             self.buffer.cursor,
             self.scroll,
@@ -3334,6 +3402,7 @@ impl Editor {
         w.cursor = cursor;
         w.scroll = scroll;
         w.scroll_row = row;
+        w.scroll_px = px;
         w.pane = pane;
         w.viewport_lines = lines;
         w.wrap_cols = cols;
@@ -3408,6 +3477,7 @@ impl Editor {
         self.buffer.cursor = w.cursor.min(self.buffer.len_chars());
         self.scroll = w.scroll;
         self.scroll_row = w.scroll_row;
+        self.scroll_px = w.scroll_px;
         self.pane = w.pane;
         self.viewport_lines = w.viewport_lines;
         self.wrap_cols = w.wrap_cols;
@@ -3717,6 +3787,7 @@ impl Editor {
             EditorCommand::MoveCursor(d) => self.buffer.move_cursor(d),
             EditorCommand::MoveTo(i) => self.buffer.cursor = i.min(self.buffer.len_chars()),
             EditorCommand::ScrollLines(d) => self.scroll_lines(d),
+            EditorCommand::ScrollPixels(d) => self.scroll_pixels(d),
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
 
@@ -3964,7 +4035,30 @@ impl Editor {
             // a delete of an overlay carrying no image cannot orphan one, and
             // paying a walk over every buffer to discover that is what made
             // clearing a mode's overlays quadratic in the whole editor.
-            EditorCommand::Overlay(edit) => self.buffer.overlays.edit(edit),
+            //
+            // Ids are the editor's, not the buffer's, so an edit naming one the
+            // live buffer does not hold goes to the buffer that does. Without
+            // that, a mode that kept an overlay and touched it after a switch
+            // (show-paren's lit pair, org-modern's revealed markup) reached
+            // nothing, and the overlay stayed as it was in the buffer left
+            // behind. The live buffer is asked first, so the common case is
+            // the one lookup it always was.
+            EditorCommand::Overlay(edit) => {
+                let elsewhere = edit
+                    .id()
+                    .filter(|&id| self.buffer.overlays.span(id).is_none())
+                    .and_then(|id| self.others.iter_mut().find(|b| b.overlays.span(id).is_some()));
+                match elsewhere {
+                    Some(b) => {
+                        b.overlays.edit(edit);
+                        // The drain at the end of `apply` asks the live buffer only.
+                        if b.overlays.take_dropped() {
+                            self.prune_images();
+                        }
+                    }
+                    None => self.buffer.overlays.edit(edit),
+                }
+            }
 
             // --- lisp-api ----------------------------------------------------
             EditorCommand::CreateBuffer(name) => self.create_buffer(name),
@@ -4144,6 +4238,7 @@ impl Editor {
             // above: core answers the request by saying it cannot, rather than
             // leaving the caller waiting for a reply that never comes.
             EditorCommand::ClipboardImage => self.status = "no clipboard here".into(),
+            EditorCommand::Restart => self.status = "cannot restart: no app".into(),
             // Only reachable with no app under core — a keystroke aimed at a
             // shell that is not there is nothing, not an error worth reporting
             // on every key.
@@ -5081,6 +5176,23 @@ fn clamp3(c: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::*;
 
+    /// A frame waits while Lisp is half-way through writing, and only so long:
+    /// a form that runs past the cap is drawn as it goes, as before.
+    #[test]
+    fn a_frame_waits_for_lisp_to_finish_writing_but_not_for_ever() {
+        let cap = std::time::Duration::from_millis(40);
+        lisp_idle();
+        assert!(!frame_held(cap), "nothing written, nothing to wait for");
+        lisp_wrote();
+        assert!(frame_held(cap), "half-written: wait");
+        std::thread::sleep(cap + std::time::Duration::from_millis(10));
+        assert!(!frame_held(cap), "past the cap: draw what there is");
+        lisp_idle();
+        lisp_wrote();
+        lisp_idle();
+        assert!(!frame_held(cap), "finished: draw");
+    }
+
     /// Feed keys, applying every produced command — the real app loop.
     pub(crate) fn feed(ed: &mut Editor, keys: &[Key]) {
         for &k in keys {
@@ -5482,6 +5594,28 @@ mod tests {
         assert!(ed.revert_buffer(id, "one\nTWO\nfour\n"));
         assert_eq!(ed.overlay_span(kept), Some((4, 7)));
         assert_eq!(ed.revision, before, "an unchanged file is not an edit");
+    }
+
+    /// An overlay id is the editor's, so an edit naming one reaches it from
+    /// any buffer: show-paren clears the pair it lit after you have switched
+    /// away, rather than leaving it lit in the buffer behind you.
+    #[test]
+    fn an_overlay_is_edited_and_deleted_from_whichever_buffer_is_live() {
+        let mut ed = Editor::new();
+        ed.load("( one two )", None, None);
+        let home = ed.buffer.id;
+        let lit = ed.make_overlay(0, 1);
+        ed.apply(EditorCommand::CreateBuffer("*elsewhere*".into()));
+        assert_ne!(ed.buffer.id, home);
+
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Bold(lit, Some(true))));
+        ed.switch_buffer_id(home);
+        assert_eq!(ed.buffer.overlays()[0].bold, Some(true), "the edit reached it");
+
+        ed.apply(EditorCommand::CreateBuffer("*again*".into()));
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Delete(lit)));
+        ed.switch_buffer_id(home);
+        assert_eq!(ed.overlay_span(lit), None, "and so did the delete");
     }
 
     /// The reason every edit is a splice: a path that forgets to adjust is the

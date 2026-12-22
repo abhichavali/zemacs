@@ -317,6 +317,29 @@ pub enum OverlayEdit {
     RemoveIn(usize, usize),
 }
 
+impl OverlayEdit {
+    /// The overlay this edit names; `None` for [`OverlayEdit::RemoveIn`], which
+    /// names a range of the live buffer instead.
+    pub fn id(&self) -> Option<OverlayId> {
+        match *self {
+            OverlayEdit::Face(id, _)
+            | OverlayEdit::Background(id, _)
+            | OverlayEdit::Display(id, _)
+            | OverlayEdit::Image(id, _)
+            | OverlayEdit::Scale(id, _)
+            | OverlayEdit::Bold(id, _)
+            | OverlayEdit::Italic(id, _)
+            | OverlayEdit::LineBackground(id, _)
+            | OverlayEdit::LinePrefix(id, _)
+            | OverlayEdit::Gutter(id, _)
+            | OverlayEdit::HelpEcho(id, _)
+            | OverlayEdit::Fold(id, _)
+            | OverlayEdit::Delete(id) => Some(id),
+            OverlayEdit::RemoveIn(..) => None,
+        }
+    }
+}
+
 /// The overlays of one buffer, in char offsets, in the order they were made.
 ///
 /// ponytail: a `Vec` scanned linearly, for the same reason [`crate::marker`] is
@@ -396,7 +419,8 @@ impl Overlays {
     }
 
     /// Editing one this buffer does not have is silently nothing — the handle
-    /// may name a deleted overlay, or one another buffer owns.
+    /// may name a deleted overlay. One another buffer owns never gets here:
+    /// `Editor::apply` routes it to that buffer.
     ///
     /// Sets the [`take_dropped`] flag when the edit **let go of an
     /// [`ImageId`]**, which is the same question [`adjust`] and [`clamp`]
@@ -436,18 +460,7 @@ impl Overlays {
                 self.retain_freeing(|o| !(o.end > start && o.start < end));
                 return;
             }
-            OverlayEdit::Face(id, _)
-            | OverlayEdit::Background(id, _)
-            | OverlayEdit::Display(id, _)
-            | OverlayEdit::Image(id, _)
-            | OverlayEdit::Scale(id, _)
-            | OverlayEdit::Bold(id, _)
-            | OverlayEdit::Italic(id, _)
-            | OverlayEdit::LineBackground(id, _)
-            | OverlayEdit::LinePrefix(id, _)
-            | OverlayEdit::Gutter(id, _)
-            | OverlayEdit::HelpEcho(id, _)
-            | OverlayEdit::Fold(id, _) => id,
+            _ => edit.id().expect("every other edit names one"),
         };
         let Some(o) = self.live.iter_mut().find(|o| o.id == id) else {
             return;
@@ -529,6 +542,17 @@ impl Overlays {
     /// knows.
     pub fn adjust(&mut self, start: usize, removed: usize, inserted: usize) -> bool {
         for o in &mut self.live {
+            // Swallowed by a deletion that began in front of it and ended at its
+            // end. The marker rule alone collapses the start onto the edit but
+            // carries an end sitting on the deletion's end past everything
+            // inserted, so the overlay comes back stretched over text it never
+            // saw: show-paren's lit `}` at the end of a notebook's JSON came
+            // back as one `keyword` face over every cell. Only the exact
+            // replacement of its own range keeps it (the test below says why).
+            if start < o.start && o.end <= start + removed {
+                (o.start, o.end) = (start, start);
+                continue;
+            }
             o.start = adjust_pos(o.start, Insertion::Stay, start, removed, inserted);
             o.end = adjust_pos(o.end, Insertion::Stay, start, removed, inserted);
         }
@@ -650,6 +674,9 @@ mod tests {
         // ...but a replacement of exactly the range keeps it, over the new text:
         // there is still something for the payload to be about.
         assert_eq!(after((5, 5, 3)), Some((5, 8)));
+        // A replacement reaching in front of it is not that: what was inserted
+        // replaced more than its text, and covering all of it is a lie.
+        assert_eq!(after((3, 7, 20)), None);
     }
 
     #[test]

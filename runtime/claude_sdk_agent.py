@@ -73,7 +73,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-MODEL = os.environ.get("ZEMACS_CLAUDE_MODEL", "claude-opus-5-5")
+MODEL = os.environ.get("ZEMACS_CLAUDE_MODEL", "claude-sonnet-5-6")
 MAX_RESULT = 20_000  # characters of one eval sent back to the model
 
 KEY_FILE, CONFIG, RUNTIME = (sys.argv + [None] * 4)[1:4]
@@ -336,7 +336,7 @@ def options():
     home = os.path.join(os.path.dirname(KEY_FILE or os.path.expanduser("~/.zemacs.d/x")), "claude-agent")
     return ClaudeAgentOptions(
         model=MODEL,
-        effort="medium",
+        effort="low",
         system_prompt=SYSTEM % {"config": CONFIG, "docs": DOCS, "runtime": RUNTIME} + reference,
         cwd=DOCS,
         tools=["Read", "Grep", "Glob", "Edit"],

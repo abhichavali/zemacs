@@ -31,9 +31,49 @@ use super::*;
 /// the `due` line in the loop.
 pub(crate) const DRAW_AT_LEAST: Duration = Duration::from_secs(30);
 
+/// The longest a frame waits for Lisp to finish a redraw it is part-way
+/// through. See `zemacs_core::frame_held`.
+pub(crate) const LISP_HOLD: Duration = Duration::from_millis(32);
+
 /// The longest the loop will park without being woken, and the floor under
 /// [`App::park_ms`]. See its header for what it is a net against.
 const MAX_PARK: Duration = Duration::from_secs(1);
+
+/// The glide's time constant: how long a wheel notch takes to spend about two
+/// thirds of its distance. Short enough that the view still answers the hand,
+/// long enough that a notch reads as motion rather than as a jump — and since
+/// each notch adds to what is left, a fast spin builds speed instead of
+/// queueing jumps.
+const GLIDE_TAU: f32 = 0.06;
+
+impl App {
+    /// Spend part of the wheel distance not yet scrolled, in proportion to the
+    /// time since the last frame. Draws come from the generation this touches,
+    /// and are paced by the present, so this runs once per display frame while
+    /// there is distance left; [`App::park_ms`] keeps the loop from parking.
+    pub(crate) fn glide(&mut self, editor: &mut Editor) {
+        if self.glide == 0.0 {
+            return;
+        }
+        // Capped, so a frame that stalled does not spend the whole notch at once.
+        let dt = self.glide_at.elapsed().as_secs_f32().min(1.0 / 30.0);
+        self.glide_at = Instant::now();
+        let mut px = (self.glide * (1.0 - (-dt / GLIDE_TAU).exp())).round() as i32;
+        if px == 0 && self.glide.abs() >= 0.5 {
+            px = self.glide.signum() as i32; // the tail, a pixel a frame
+        }
+        self.glide -= px as f32;
+        if self.glide.abs() < 0.5 {
+            self.glide = 0.0;
+        }
+        let view = |e: &Editor| (e.scroll, e.scroll_row, e.scroll_px);
+        let before = view(editor);
+        self.dispatch(editor, EditorCommand::ScrollPixels(px));
+        if view(editor) == before {
+            self.glide = 0.0; // against an end of the document: nothing left to spend
+        }
+    }
+}
 
 impl App {
     /// How long the loop may park in `SDL_WaitEventTimeout` before it has to
@@ -64,7 +104,44 @@ impl App {
     /// costs a second of staleness — a lag somebody notices and reports —
     /// rather than a pane that never updates again, which is the bug nobody can
     /// describe.
+    /// Where `M-x new-frame` becomes a window. Core pushes the frame, the
+    /// loop notices it has no renderer for it. Emacs spells extra frames
+    /// `<2>`, `<3>`; so do we, so they are tellable apart in the dock. A restart
+    /// opens its frames `hidden`, to be shown once the session is drawn.
+    pub(crate) fn open_frames(&mut self, editor: &mut Editor, hidden: bool) -> anyhow::Result<()> {
+        while self.renderers.len() < editor.frames.len() {
+            let title = format!("zemacs <{}>", self.renderers.len() + 1);
+            let mut renderer = Renderer::open(&self.sdl, &title, WINDOW_W, WINDOW_H, hidden)?;
+            // Keys are routed to `focus_frame`, not to whichever window the OS
+            // considers frontmost, so a new frame has to claim it here. macOS
+            // does not always send `FocusGained` for a window the application
+            // opened itself, and without this every keystroke kept going to the
+            // frame you opened the new one *from*.
+            renderer.focus();
+            editor.focus_frame = self.renderers.len();
+            self.renderers.push(renderer);
+            // Text input is per-window in SDL3, and this one was born with
+            // SDL's default rather than the editor's mode — so a frame opened
+            // from Insert mode would take keys and compose nothing.
+            self.apply_text_input(self.text_input_on);
+        }
+        Ok(())
+    }
+
     pub(crate) fn park_ms(&self) -> u32 {
+        // Either end of a restart is watching for something no event announces:
+        // a file appearing, a child exiting, the image going quiet.
+        if self.handoff.is_some() || self.arrival.is_some() {
+            return crate::restart::RESTART_POLL_MS;
+        }
+        // A held frame is owed at the end of the hold even if Lisp, past it,
+        // writes nothing more to wake us.
+        if zemacs_core::frame_held(LISP_HOLD) {
+            return LISP_HOLD.as_millis() as u32;
+        }
+        if self.glide != 0.0 {
+            return 1; // mid-glide: the next frame is due now
+        }
         let until = |since: Instant, every: Duration| every.saturating_sub(since.elapsed());
         let mut next = until(self.last_autosave, AUTOSAVE_EVERY)
             .min(until(self.last_revert, self.revert_every()));
@@ -109,30 +186,18 @@ impl App {
 
         refresh_file_completions(editor, &mut self.last_file_query, &mut self.remote);
         refresh_grep(editor, &mut self.grep);
+        let grep_root = match &self.grep.shown {
+            Some((root, _)) => root.clone(),
+            None => self.project.search_root(editor),
+        };
+        refresh_preview(editor, &grep_root);
 
         adopt_highlights(editor, highlighter);
 
         highlight_completion_doc(editor);
 
-        // Where `M-x new-frame` becomes a window. Core pushes the frame, the
-        // loop notices it has no renderer for it. Emacs spells extra frames
-        // `<2>`, `<3>`; so do we, so they are tellable apart in the dock.
-        while self.renderers.len() < editor.frames.len() {
-            let title = format!("zemacs <{}>", self.renderers.len() + 1);
-            let mut renderer = Renderer::new(&self.sdl, &title, WINDOW_W, WINDOW_H)?;
-            // Keys are routed to `focus_frame`, not to whichever window the OS
-            // considers frontmost, so a new frame has to claim it here. macOS
-            // does not always send `FocusGained` for a window the application
-            // opened itself, and without this every keystroke kept going to the
-            // frame you opened the new one *from*.
-            renderer.focus();
-            editor.focus_frame = self.renderers.len();
-            self.renderers.push(renderer);
-            // Text input is per-window in SDL3, and this one was born with
-            // SDL's default rather than the editor's mode — so a frame opened
-            // from Insert mode would take keys and compose nothing.
-            self.apply_text_input(self.text_input_on);
-        }
+        self.open_frames(editor, false)?;
+
 
         // Each OS window named for what its frame is showing. A buffer with no
         // path — a terminal, magit, the dashboard — leaves the name as it was,

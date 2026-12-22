@@ -58,6 +58,20 @@ pub(crate) fn open_file(editor: &mut Editor, path: &Path, init_path: &Path, remo
             editor.apply(EditorCommand::Message(format!("opened {shown}")));
             remember_recent(&path);
         }
+        // A name with nothing behind it yet, in a directory that is there: a
+        // new file, as `vim notes.txt` and Emacs' `find-file` both read it. The
+        // buffer is empty and nothing touches the disk until the first save.
+        // A missing *directory* stays an error — that is a typo far more often
+        // than a plan, and the save would fail on it anyway.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && path.parent().is_some_and(Path::is_dir) =>
+        {
+            let lang = zemacs_syntax::language_for_path(&path);
+            let shown = display_path(&path);
+            editor.load("", Some(path.clone()), lang);
+            editor.apply(EditorCommand::Message(format!("{shown} (new file)")));
+        }
         Err(e) => editor.apply(EditorCommand::Message(format!(
             "{}: {e}",
             display_path(&path)
@@ -65,12 +79,26 @@ pub(crate) fn open_file(editor: &mut Editor, path: &Path, init_path: &Path, remo
     }
 }
 
-/// Open the file a ripgrep hit names and put the cursor on its line.
+/// Open the file a ripgrep hit names and put the cursor on its line — on the
+/// match itself when `pattern` is the search that found it.
 ///
 /// The hit is `path:line:text`, so it is split from the *left* twice and no
 /// further — a match whose text contains a colon is the common case, not an
 /// edge one.
-pub(crate) fn open_at(editor: &mut Editor, root: &Path, hit: &str, init_path: &Path, remote: &mut Remote) {
+///
+/// The column is found again in the opened line rather than carried in the
+/// row: the row is the line trimmed, and `path:line:text` is a format `xref`
+/// and `find-file-at` share that a fourth field would break for both.
+/// ponytail: a remote hit lands on the line only — its text arrives frames
+/// from now, and the pattern would have to ride the request as the line does.
+pub(crate) fn open_at(
+    editor: &mut Editor,
+    root: &Path,
+    hit: &str,
+    pattern: Option<&str>,
+    init_path: &Path,
+    remote: &mut Remote,
+) {
     let mut parts = hit.splitn(3, ':');
     let (Some(path), Some(line)) = (parts.next(), parts.next()) else {
         editor.apply(EditorCommand::Message(format!("not a match: {hit}")));
@@ -88,6 +116,15 @@ pub(crate) fn open_at(editor: &mut Editor, root: &Path, hit: &str, init_path: &P
     open_file(editor, &file, init_path, remote);
     if let Ok(line) = line.parse::<usize>() {
         goto_hit_line(editor, line);
+        let b = &mut editor.buffer;
+        let (row, _) = b.cursor_line_col();
+        let (start, end) = (b.line_start(row), b.line_end(row));
+        let found = pattern.and_then(|p| {
+            zemacs_core::grep_spans(p, &b.slice_string(start, end)).first().copied()
+        });
+        if let Some((col, _)) = found {
+            b.cursor = start + col;
+        }
     }
 }
 

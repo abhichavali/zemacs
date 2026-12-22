@@ -310,12 +310,19 @@ pub fn line_rows(
 }
 
 /// Display rows of line `l` that sit above the pane's top edge when the view
-/// starts `scroll_row` rows into it. Whole visual rows only, and never the last
-/// one: the draw loop, the row count and the click map all subtract this.
+/// starts `scroll_row` rows into it: any number of them, never the last. The
+/// draw loop, the row count and the click map all subtract this.
 ///
-/// ponytail: only *wrapped text* rows can be scrolled through. A line an image
-/// made tall (a display equation) is still shown whole or not at all. Upgrade
-/// path: clip the blit at the pane's top edge.
+/// Any number, rather than whole visual rows, so the wheel moves through a
+/// heading or a figure a row at a time. Rounding down to whole visual rows made
+/// a 2-row heading a wall one notch could not climb, and a figure a line shown
+/// whole or not at all. The renderer skips the whole visual rows and draws the
+/// line the rest higher, clipped at the pane's top edge.
+///
+/// ponytail: on a *wrapped* line carrying an image, a skipped visual row takes
+/// its bitmap with it (`draw_document` blits only from the row it starts on).
+/// Ceiling: a figure inside a wrapped paragraph vanishes once its row scrolls
+/// off. Upgrade path: blit images from rows above the top edge too.
 pub fn hidden_rows(
     m: Metrics,
     buf: &Buffer,
@@ -325,16 +332,16 @@ pub fn hidden_rows(
     tab_width: usize,
     scroll_row: usize,
 ) -> usize {
-    if scroll_row == 0 || !wrap || l >= buf.len_lines() {
+    if scroll_row == 0 || l >= buf.len_lines() {
         return 0;
     }
-    let start = buf.line_start(l);
-    if fold_hiding(buf.overlays(), start).is_some() {
-        return 0;
-    }
-    let b = line_box(&line_style(buf.overlays(), start, start + buf.line_len(l)), text_w, m.cell_w);
-    let visual = wrap_breaks(&line_cells(buf, l, tab_width), b.cols).len();
-    (scroll_row / b.tall).min(visual.saturating_sub(1)) * b.tall
+    scroll_row.min(line_rows(m, buf, l, text_w, wrap, tab_width).saturating_sub(1))
+}
+
+/// The pixels of the top row above the pane's edge, given where the view is and
+/// what `scroll_px` was set for: zero once anything else has moved the view.
+pub fn sub_row_px(scroll: usize, scroll_row: usize, (line, row, px): (usize, usize, i32)) -> i32 {
+    if (line, row) == (scroll, scroll_row) { px } else { 0 }
 }
 
 // --- the view, in rows ------------------------------------------------------
@@ -373,16 +380,20 @@ impl Editor {
         (self.scroll, self.hidden(self.scroll, self.scroll_row))
     }
 
-    /// Put the top of the view at `(line, row)`, no further than the end allows.
-    pub(crate) fn set_top(&mut self, (line, row): (usize, usize)) {
+    /// The furthest down the top of the view may go.
+    fn top_limit(&self) -> (usize, usize) {
         let last = self.buffer.last_line();
-        let limit = if self.settings.scroll_past_end && !self.buffer.kind.is_generated() {
+        if self.settings.scroll_past_end && !self.buffer.kind.is_generated() {
             (last, usize::MAX)
         } else {
             // The last row of the document on the last row of the pane.
             self.rows_back(last, self.rows_of(last).saturating_sub(1), self.pane.rows - 1)
-        };
-        let (line, row) = (line, row).min(limit);
+        }
+    }
+
+    /// Put the top of the view at `(line, row)`, no further than the end allows.
+    pub(crate) fn set_top(&mut self, (line, row): (usize, usize)) {
+        let (line, row) = (line, row).min(self.top_limit());
         self.scroll = line;
         self.scroll_row = self.hidden(line, row);
     }
@@ -402,6 +413,13 @@ impl Editor {
             false => vec![0],
         };
         (breaks, cells, b.tall)
+    }
+
+    /// Whether point is drawn with the view's top at `top`: any row of it, not
+    /// all. A heading or a figure is several rows, and demanding all of them
+    /// pulled the view straight back each time the wheel moved it partway in.
+    fn point_shown(&self, (line, r0, r1): (usize, usize, usize), top: (usize, usize)) -> bool {
+        (line, r1) >= top && (line, r0) <= self.rows_fwd(top.0, top.1, self.pane.rows - 1)
     }
 
     /// The cursor's line, and the first and last display row of it point is on.
@@ -476,6 +494,9 @@ impl Editor {
         let top = self.top();
         let bottom = self.rows_fwd(top.0, top.1, self.pane.rows - 1);
         let (line, r0, r1) = self.cursor_rows();
+        if self.point_shown((line, r0, r1), top) {
+            return;
+        }
         let to = if (line, r0) < top {
             top
         } else if (line, r1) > bottom {
@@ -484,6 +505,26 @@ impl Editor {
             return;
         };
         self.buffer.cursor = self.offset_at_row(to.0, to.1, self.cursor_vcol());
+    }
+
+    /// Move the view `d` pixels: whole rows through [`Editor::scroll_rows`], the
+    /// rest as an offset into the top row that the renderer draws everything up
+    /// by. Pinned to zero at either end, so the first row is never pushed down
+    /// and the last never scrolled away.
+    pub(crate) fn scroll_pixels(&mut self, d: i32) {
+        if !self.rows_known() {
+            return;
+        }
+        let h = self.pane.line_h.max(1);
+        let total = sub_row_px(self.scroll, self.scroll_row, self.scroll_px) + d;
+        self.scroll_rows(total.div_euclid(h) as i64);
+        let t = self.top();
+        let pinned = match total < 0 {
+            true => self.rows_back(t.0, t.1, 1) == t,
+            false => t >= self.top_limit() || self.rows_fwd(t.0, t.1, 1) == t,
+        };
+        let px = if pinned { 0 } else { total.rem_euclid(h) };
+        self.scroll_px = (self.scroll, self.scroll_row, px);
     }
 
     /// Put the cursor's row at the top (`0`), middle (`1`) or bottom (`2`).
@@ -498,41 +539,17 @@ impl Editor {
     }
 
     /// `ensure_cursor_visible`, counted in rows: the least movement of the view
-    /// that puts the rows point is on inside the pane.
+    /// that puts point on screen — see [`Editor::point_shown`] for "on".
     pub(crate) fn ensure_cursor_rows_visible(&mut self) {
-        let rows = self.pane.rows;
         let (line, r0, r1) = self.cursor_rows();
         let top = self.top();
-        if (line, r0) < top {
-            return self.set_top((line, r0));
-        }
-        // Rows from the top of the view down to point's last row. The walk
-        // stops once the pane is full, so a jump of 50k lines costs a screenful.
-        let mut used = 0usize;
-        let mut l = top.0;
-        let visible = loop {
-            let above = if l == top.0 { top.1 } else { 0 };
-            if l == line {
-                break used + (r1 + 1).saturating_sub(above) <= rows;
-            }
-            used += self.rows_of(l).saturating_sub(above);
-            if used >= rows {
-                break false;
-            }
-            l += 1;
-        };
-        if visible {
-            return self.set_top(top); // only the end-of-document clamp
-        }
-        let want = self.rows_back(line, r1, rows - 1);
-        self.set_top(want);
-        // The renderer hides whole wrapped rows only. If it will show more of
-        // the top line than was asked for, point is pushed off the bottom —
-        // start at the next line instead.
-        if self.top() < want && self.scroll < line {
-            let next = (self.scroll + 1..=line).find(|&l| self.rows_of(l) > 0).unwrap_or(line);
-            self.set_top((next, 0));
-        }
+        self.set_top(if self.point_shown((line, r0, r1), top) {
+            top // only the end-of-document clamp
+        } else if (line, r0) < top {
+            (line, r0)
+        } else {
+            self.rows_back(line, r1, self.pane.rows - 1)
+        });
     }
 }
 
@@ -588,5 +605,60 @@ mod tests {
         // Back to the top, and the offset goes with it.
         ed.apply(EditorCommand::MoveTo(0));
         assert_eq!((ed.scroll, ed.scroll_row), (0, 0));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_through_a_tall_image_a_row_at_a_time() {
+        let mut ed = Editor::new();
+        ed.mode = Mode::Normal;
+        ed.buffer = Buffer::from_str(&format!("above\n[[fig.png]]\n{}", "below\n".repeat(30)));
+        ed.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+        // 200 px tall: eleven rows on a 20 px line, taller than the pane.
+        ed.add_image(1, crate::overlay::Image { width: 40, height: 200, depth: 0, rgba: vec![0; 40 * 200 * 4] });
+        let fig = ed.buffer.line_start(1);
+        ed.make_overlay_with(fig, fig + 11, |o| o.image = Some(1));
+        assert_eq!(ed.rows_of(1), 11);
+
+        // Point on the figure, view a row above it: each notch moves one row,
+        // into the figure, and point stays on it.
+        ed.apply(EditorCommand::MoveTo(fig));
+        for want in 1..=5 {
+            ed.apply(EditorCommand::ScrollLines(1));
+            assert_eq!(ed.top(), (1, want - 1), "notch {want}");
+        }
+        assert_eq!(ed.top(), (1, 4), "half the figure is above the edge");
+        assert_eq!(ed.buffer.cursor_line_col().0, 1, "point was not dragged off it");
+
+        // And back up through it the same way.
+        ed.apply(EditorCommand::ScrollLines(-2));
+        assert_eq!(ed.top(), (1, 2));
+    }
+
+    #[test]
+    fn the_glide_moves_the_view_by_pixels_and_never_past_either_end() {
+        let mut ed = wrapped(); // 20 px rows
+        let px = |ed: &Editor| sub_row_px(ed.scroll, ed.scroll_row, ed.scroll_px);
+
+        // Up from the very top: nothing to show above the first row.
+        ed.apply(EditorCommand::ScrollPixels(-7));
+        assert_eq!((ed.top(), px(&ed)), ((0, 0), 0));
+
+        // 7 px is part of a row; 7 more and 30 more carry into whole rows.
+        ed.apply(EditorCommand::ScrollPixels(7));
+        assert_eq!((ed.top(), px(&ed)), ((0, 0), 7));
+        ed.apply(EditorCommand::ScrollPixels(37));
+        assert_eq!((ed.top(), px(&ed)), ((2, 0), 4));
+        ed.apply(EditorCommand::ScrollPixels(-10));
+        assert_eq!((ed.top(), px(&ed)), ((1, 0), 14));
+
+        // Anything else that moves the view voids the offset.
+        ed.apply(EditorCommand::MoveTo(ed.buffer.line_start(20)));
+        assert_eq!(px(&ed), 0);
+
+        // And the last row is never scrolled away.
+        ed.apply(EditorCommand::ScrollPixels(100_000));
+        assert_eq!(px(&ed), 0);
+        ed.apply(EditorCommand::ScrollPixels(5));
+        assert_eq!(px(&ed), 0);
     }
 }

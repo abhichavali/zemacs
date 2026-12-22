@@ -247,7 +247,9 @@ pub(crate) fn offset_at(
     // below is the arithmetic it was before a view could start mid-line.
     let hidden = hidden_rows(m, buf, win.scroll, text_w, wrap, set.tab_width, win.scroll_row);
     let rows = rows + hidden;
-    let want_row = ((y - doc.y).max(0) / line_h.max(1)) as usize + hidden;
+    // ...and the pixels the glide has the pane drawn up by.
+    let px = sub_row_px(win.scroll, win.scroll_row, win.scroll_px);
+    let want_row = ((y - doc.y).max(0) + px) as usize / line_h.max(1) as usize + hidden;
     let want_x = (x - doc.x - gutter).max(0);
 
     let (mut row, mut line) = (0usize, win.scroll);

@@ -54,8 +54,13 @@ impl Editor {
         }
         let cmds = self.dispatch_key(key);
         self.note_change(key, &cmds);
-        if self.pending.keys.is_empty() {
+        // The panel's one-line summary goes with it: "g-  d lsp-goto-definition"
+        // left on the status line after `gg` describes keys nobody is typing.
+        // Safe for the key that ended the sequence: what it says is in `cmds`,
+        // applied after this returns, so it lands on the cleared line.
+        if self.pending.keys.is_empty() && !self.which_key.is_empty() {
             self.which_key.clear();
+            self.status.clear();
         }
         cmds
     }

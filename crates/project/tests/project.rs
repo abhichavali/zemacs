@@ -413,14 +413,45 @@ fn a_pattern_matching_nothing_is_an_empty_list_and_not_an_error() {
         .is_empty());
 }
 
+/// Code is what gets searched for, and code is not a regular expression.
 #[test]
-fn a_pattern_that_will_not_compile_reports_ripgreps_own_complaint() {
+fn a_pattern_that_will_not_compile_is_searched_for_as_text() {
     if !have("rg") {
         return;
     }
     let temp = Temp::new("badregex");
-    temp.write("src/lib.rs", "fn one() {}\n");
-    assert!(zemacs_project::search(temp.path(), "a(b").is_err());
+    temp.write("src/lib.rs", "fn one() {}\nfn two(a: u8) {}\n");
+    let hits = zemacs_project::search(temp.path(), "fn two(").unwrap();
+    assert_eq!(hits, ["src/lib.rs:2:fn two(a: u8) {}"]);
+    // A pattern that compiles and means something else — `two(a` is a regex
+    // for `twoa` — falls back the same way once it has found nothing.
+    let hits = zemacs_project::search(temp.path(), "two(a: u8)").unwrap();
+    assert_eq!(hits, ["src/lib.rs:2:fn two(a: u8) {}"]);
+    // ...and text that is nowhere is still no hits, not the regex error back.
+    assert!(zemacs_project::search(temp.path(), "fn three(").unwrap().is_empty());
+}
+
+/// A file's hits sit together, in line order, whichever of ripgrep's threads
+/// finished first; and a row starts at its text, not at its indentation.
+#[test]
+fn hits_are_ordered_by_file_then_line_and_lose_their_indentation() {
+    if !have("rg") {
+        return;
+    }
+    let temp = Temp::new("ordered");
+    for name in ["c.rs", "a.rs", "b.rs"] {
+        // Lines 9 and 10, which a sort on the digits as text gets backwards.
+        let body = "x\n".repeat(7) + "        needle nine\nneedle ten\n";
+        temp.write(name, &format!("    needle one\n{body}"));
+    }
+    let hits = zemacs_project::search(temp.path(), "needle").unwrap();
+    let want: Vec<String> = ["a.rs", "b.rs", "c.rs"]
+        .iter()
+        .flat_map(|f| {
+            [format!("{f}:1:needle one"), format!("{f}:9:needle nine"), format!("{f}:10:needle ten")]
+        })
+        .collect();
+    assert_eq!(hits, want);
 }
 
 /// The limit stops ripgrep rather than slicing what it already finished writing.

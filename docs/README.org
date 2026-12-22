@@ -22,6 +22,7 @@ cannot, and why the line is where it is.
 
 | File                       | What it answers                                                       |
 |----------------------------+-----------------------------------------------------------------------|
+| [[file:guide.org][guide.org]]              | Using the editor: each feature and its keys. =SPC h h= shows it. |
 | [[file:model.org][model.org]]              | What a buffer, window, frame, major mode and modal state are, and how they relate. |
 | [[file:threading.org][threading.org]]          | Why Lisp never freezes the editor, and what that costs you.            |
 | [[file:reference.org][reference.org]]          | Every primitive, reader and helper: arguments, return value, example.  |

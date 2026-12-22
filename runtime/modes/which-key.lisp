@@ -154,6 +154,23 @@ is waiting for it. If that ever shows up, the answer is a cache invalidated by
 wrapping `define-key', not a table filled in by hand."
   (which-key-show prefix (which-key-rows prefix maps)))
 
+(defun pending-keys ()
+  "The key sequence typed so far and waiting for more, as \"SPC f\"; \"\" when none."
+  (%query "pending-keys" 0 0))
+
+(defun which-key-pressed (prefix)
+  "What the editor calls when PREFIX is pressed: `which-key', if PREFIX is still
+pending. The call is queued behind whatever the image is doing, and keys typed
+quickly — `g g' — have finished the sequence before it runs; drawing then would
+leave a panel up for a prefix that is gone, since the editor cleared it already."
+  (when (string= (pending-keys) prefix)
+    (which-key prefix)))
+;; Out of M-x when the library that keeps the list is loaded; a test that loads
+;; this file alone has no list to join.
+(when (boundp '*hidden-commands*)
+  (pushnew 'pending-keys *hidden-commands*)
+  (pushnew 'which-key-pressed *hidden-commands*))
+
 (defun which-key-show (prefix rows)
   "Draw ROWS — (TOKEN . LABEL), as `which-key-rows' answers them — as the panel
 for PREFIX, and the same on one line. The half of `which-key' that draws, on its

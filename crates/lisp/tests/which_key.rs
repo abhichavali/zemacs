@@ -165,6 +165,10 @@ fn a_pending_prefix_reaches_which_key_and_lands_in_the_status_line() {
         shared.lock().unwrap().which_key.is_empty(),
         "a cancelled prefix takes its panel with it"
     );
+    assert!(
+        !shared.lock().unwrap().status.contains("SPC f-"),
+        "and its summary on the status line"
+    );
 
     // --- the bug this file was written for ----------------------------------
     //
@@ -200,4 +204,18 @@ fn a_pending_prefix_reaches_which_key_and_lands_in_the_status_line() {
             "{mode:?}: and the panel is filled there too, not only the line"
         );
     }
+
+    // --- a prefix finished before the image got to it -----------------------
+    //
+    // `g g` typed quickly: the call for `g` lands after `gg` has run and core
+    // has emptied the panel, so it must not fill it again for a prefix that is
+    // no longer pending.
+    press(&shared, &lisp, Key::Esc);
+    shared.lock().unwrap().mode = Mode::Normal;
+    lisp.eval(r#"(progn (which-key-pressed "SPC") (message "late call done"))"#.into());
+    wait(&shared, "the late call", |ed| (ed.status == "late call done").then_some(()));
+    assert!(
+        shared.lock().unwrap().which_key.is_empty(),
+        "nothing is pending, so the late call draws nothing"
+    );
 }

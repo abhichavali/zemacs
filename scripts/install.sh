@@ -58,8 +58,31 @@ for dir in "$bindir" "$appdir"; do
 done
 
 cargo build --release --manifest-path "$root/Cargo.toml"
-install -m 755 "$root/target/release/zemacs" "$bindir/zemacs"
 sh "$root/scripts/bundle.sh" --release >/dev/null
+
+# `zemacs` on $PATH is a launcher for the binary *inside the bundle*, not a copy
+# of it. A bare executable has no application identity (see bundle.sh), so the
+# copy this used to install came up as a second, generic "exec" tile beside the
+# real one in the Dock. Run from inside a bundle, the same binary is that
+# application: its icon, its tile, its microphone grant. `exec`, so the shell's
+# directory, arguments, stdio and signals all reach it — `zemacs .` and
+# `zemacs --control` behave as they did.
+#
+# Which bundle: the one the Dock already has a tile for, when that is the copy
+# in target/ (the tile is a path, and a process from the other copy would get a
+# tile of its own). Otherwise the installed one.
+launch="$appdir/zemacs.app"
+if defaults read com.apple.dock persistent-apps 2>/dev/null |
+        grep -q "file://$root/target/zemacs.app/"; then
+    launch="$root/target/zemacs.app"
+fi
+# Removed first: writing through `>` would follow a symlink somebody left here.
+rm -f "$bindir/zemacs"
+cat > "$bindir/zemacs" <<LAUNCHER
+#!/bin/sh
+exec "$launch/Contents/MacOS/zemacs" "\$@"
+LAUNCHER
+chmod 755 "$bindir/zemacs"
 
 # /usr/local/bin usually means this script is run under sudo, which means cargo
 # and bundle.sh just ran as root and everything they left in target/ is owned by
@@ -87,7 +110,7 @@ cp -R "$root/target/zemacs.app" "$appdir/zemacs.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 [ -x "$lsregister" ] && "$lsregister" -f "$appdir/zemacs.app" || :
 
-echo "installed $bindir/zemacs"
+echo "installed $bindir/zemacs (runs $launch)"
 echo "installed $appdir/zemacs.app (and refreshed $root/target/zemacs.app)"
 case ":$PATH:" in
     *":$bindir:"*) ;;
@@ -95,7 +118,7 @@ case ":$PATH:" in
 esac
 # `-q` is a Linux pgrep flag and not a BSD one, so the redirect does that job.
 if pgrep -x zemacs >/dev/null 2>&1; then
-    echo "note:     a zemacs is still running — quit it to pick this build up"
+    echo "note:     a zemacs is still running — M-x load-new-build in it picks this build up (one too old to have the command: quit and reopen)"
 fi
 if [ -f "$HOME/.zemacs.d/init.lisp" ]; then
     echo "config:   $HOME/.zemacs.d/init.lisp"

@@ -2073,6 +2073,37 @@ ran org-mode's whole body over it and then, on the way back, handed it to
 (define-key "org-frozen-mode" "<ret>" "org-open-at-point")
 (define-key "org-frozen-mode" "SPC m o" "org-open-at-point")
 
+;;; Scrolling by keys. A scene has no cursor, so `j' and `C-d' moved a point
+;;; nobody could see and the page stayed put: the wheel was the only way down.
+;;; These move the scene's own offset instead. Past the end is not checked here
+;;; because it cannot be: the page's height needs a font, and the app clamps the
+;;; offset on the next draw (`scroll_scene'), which is also what makes `G' a
+;;; large number rather than a measured one.
+(defun %org-frozen-scroll (fraction)
+  "Scroll the page FRACTION of the window's height; negative goes up."
+  (scene-scroll (max 0 (+ (or (scene-scroll) 0)
+                          (round (* fraction (or (second (window-pixel-size)) 800))))))
+  nil)
+
+(defun org-frozen-scroll-down () "Scroll the page down a line or so." (%org-frozen-scroll 0.1))
+(defun org-frozen-scroll-up () "Scroll the page up a line or so." (%org-frozen-scroll -0.1))
+(defun org-frozen-scroll-down-half () "Scroll the page down half a window." (%org-frozen-scroll 0.5))
+(defun org-frozen-scroll-up-half () "Scroll the page up half a window." (%org-frozen-scroll -0.5))
+(defun org-frozen-scroll-down-window () "Scroll the page down a window." (%org-frozen-scroll 0.9))
+(defun org-frozen-scroll-up-window () "Scroll the page up a window." (%org-frozen-scroll -0.9))
+(defun org-frozen-top () "Go to the top of the page." (scene-scroll 0) nil)
+(defun org-frozen-bottom () "Go to the end of the page." (scene-scroll 1000000) nil)
+
+(loop for (keys command) on
+      '("j" "org-frozen-scroll-down"            "k" "org-frozen-scroll-up"
+        "<down>" "org-frozen-scroll-down"       "<up>" "org-frozen-scroll-up"
+        "C-d" "org-frozen-scroll-down-half"     "C-u" "org-frozen-scroll-up-half"
+        "C-f" "org-frozen-scroll-down-window"   "C-b" "org-frozen-scroll-up-window"
+        "g g" "org-frozen-top"
+        "G" "org-frozen-bottom")
+      by #'cddr
+      do (define-key "org-frozen-mode" keys command))
+
 (define-key "org-frozen-mode" "SPC m m" "org-frozen-refresh")
 (define-key "org-frozen-mode" "SPC m z" "org-frozen-toggle")
 ;;; ...and the way *in*, from an ordinary org buffer. One key, both directions.

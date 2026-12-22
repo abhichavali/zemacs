@@ -31,6 +31,48 @@
 
 (in-package :zemacs)
 
+;;; ---------------------------------------------------------------------------
+;;; Org prose in a buffer that is not org
+;;;
+;;; A notebook's markdown cells are written in org, and the rest of its buffer is
+;;; Python. Everything that makes org prose look like org — typesetting LaTeX as
+;;; you leave a line, revealing markup under the cursor — is gated on being in
+;;; `org-mode', and a notebook is not. So a mode can *host* org: it names a
+;;; function answering where its prose is, and those gates open for it, with
+;;; LaTeX found only inside that prose. A `$' in Python code stays a dollar sign.
+;;;
+;;; Declared here because this is the first org file loaded, and `org-modern.lisp'
+;;; asks the same question for its reveal.
+
+(defvar *org-hosts* nil
+  "(MODE . RANGES) per mode whose buffers hold org prose in places. RANGES is a
+function of no arguments answering (BEG . END) for each stretch of org in the
+live buffer. `notebook.lisp' adds its markdown cells.")
+
+(defun %org-host ()
+  "The live buffer's `*org-hosts*' entry, or NIL — always NIL in org itself.
+One `major-mode' query however many hosts there are, because this runs on every
+keystroke of every buffer."
+  (when *org-hosts*
+    (let ((mode (major-mode)))
+      (and (not (derived-mode-p 'org-mode mode))
+           (find-if (lambda (h) (derived-mode-p (car h) mode)) *org-hosts*)))))
+
+(defun %org-here-p ()
+  "True in an org buffer, or in one hosting org prose."
+  (or (derived-mode-p 'org-mode) (%org-host)))
+
+(defun %org-latex-fragments ()
+  "`latex-fragments', less any outside a host's org prose."
+  (let ((host (%org-host)))
+    (if (null host)
+        (latex-fragments)
+        (let ((prose (funcall (cdr host))))
+          (remove-if-not (lambda (f)
+                           (some (lambda (r) (and (<= (car r) (first f)) (<= (second f) (cdr r))))
+                                 prose))
+                         (latex-fragments))))))
+
 (defun org-latex-previews (beg end)
   "Handles of the preview overlays this file made, overlapping BEG..END."
   (remove-if-not (lambda (o) (overlay-get o :latex))
@@ -129,6 +171,11 @@ per fragment being drawn and `buffer-string' is a copy of the document."
            1))
      (if display *org-latex-display-scale* 1)))
 
+(defvar *org-latex-em* 0
+  "How many times the body text's pixel size has changed this session. A preview
+remembers the value it was made at as `:em', so one made at another size is told
+apart without asking the renderer — see `org-latex-refresh'.")
+
 (defun %org-latex-draw (fbeg fend &optional (scale 1))
   "Typeset the fragment between FBEG and FEND and hang an overlay on it. T when
 an image went up, NIL when LaTeX would not give one — which is the answer every
@@ -153,6 +200,7 @@ equation is *typeset* large instead of being a small one scaled up."
         (when ov
           (overlay-put ov :latex t)
           (overlay-put ov 'image image)
+          (overlay-put ov :em *org-latex-em*)
           ;; A `\begin{align}' spans several lines and the image draws on the
           ;; first of them. Without this the others stay as the blank rows their
           ;; source became — the equation sitting at the top of a hole as deep as
@@ -189,7 +237,7 @@ long the rendering takes."
         ;; on and there is no reader for that. A buffer with no equations in it
         ;; pays nothing.
         (text nil))
-    (dolist (f (reverse (latex-fragments)) done)
+    (dolist (f (reverse (%org-latex-fragments)) done)
       (destructuring-bind (fbeg fend display) f
         (when (and (< fbeg end) (> fend beg))
           (unless text (setf text (buffer-string)))
@@ -209,7 +257,7 @@ equation to anyone who just typed it, and a rule that said otherwise would make
 `C-c r' silently do the whole buffer from the one position you are most likely
 to press it from."
   (let ((p (point)))
-    (dolist (f (latex-fragments))
+    (dolist (f (%org-latex-fragments))
       (destructuring-bind (fbeg fend display) f
         (declare (ignore display))
         (when (and (<= fbeg p) (<= p fend))
@@ -321,7 +369,7 @@ Quietly matters too: a `3 fragments previewed' in the status line every time you
 leave a line would be the editor talking over you, and a failure has already
 said its piece from inside `latex-preview' — once per source, and never twice
 for the same one, which is `*org-latex-failed*''s whole job."
-  (when (and *org-latex-auto* (derived-mode-p 'org-mode))
+  (when (and *org-latex-auto* (%org-here-p))
     (let ((have (%org-latex-previewed-ranges))
           (at (point))
           ;; Fetched on the first fragment that actually needs drawing — see
@@ -329,7 +377,7 @@ for the same one, which is `*org-latex-failed*''s whole job."
           ;; overwhelmingly common answer is "everything is already drawn", so
           ;; the copy has to stay off that path.
           (text nil))
-      (dolist (f (reverse (latex-fragments)))
+      (dolist (f (reverse (%org-latex-fragments)))
         (destructuring-bind (fbeg fend display) f
           (cond
             ;; Already drawn. Overlap and not containment: an overlay shifts
@@ -360,7 +408,7 @@ for the same one, which is `*org-latex-failed*''s whole job."
 (defun org-latex-note-change ()
   "Remember that this line now wants typesetting. On `after-change-hook', so it
 must stay this cheap: one reader and one SETF, no scan."
-  (when (derived-mode-p 'org-mode)
+  (when (%org-here-p)
     (setf *org-latex-edited-line* (line-number)
           ;; ...and the walk flag goes, because its offsets have just moved. See
           ;; `*org-latex-revealed*'.
@@ -428,9 +476,70 @@ the dirty one, and the equation point just *left* would then never be drawn."
     (setf *org-latex-edited-line* nil
           *org-latex-revealed* nil)
     (org-latex-preview-new))
-  (when (derived-mode-p 'org-mode)
+  (when (%org-here-p)
     (org-latex-reveal-at-point))
   nil)
 
 (add-hook '*after-change-functions* 'org-latex-note-change)
 (add-hook '*point-moved-functions* 'org-latex-maybe-preview)
+
+;;; ---------------------------------------------------------------------------
+;;; Previews at the size of the text
+;;;
+;;; A preview is a bitmap rasterised at the em the renderer had parked when it
+;;; was made, and drawn at its own pixel size for good. So one made before the
+;;; first frame (at the unscaled default — half height on a Retina display), or
+;;; before a font-size change or a zoom, stayed the wrong size until the cursor
+;;; walked into it and it was made again. The renderer now says when the em
+;;; changes (`em-changed-hook'), and the stale previews are re-typeset *in place*:
+;;; the old image stays up until the new one replaces it, so nothing flashes back
+;;; to source on the way.
+;;;
+;;; ponytail: only the buffer on screen is re-typeset at once; another org buffer
+;;; catches up when it next comes on screen, so one showing in a second window is
+;;; stale until you visit it.
+
+(defun %org-latex-retypeset (stale-only)
+  "Re-typeset this buffer's previews at the current size, keeping each one up
+until its new image is ready. Only those made at an older size when STALE-ONLY.
+Answers how many were redone."
+  (let ((ovs (remove-if-not
+              (lambda (o)
+                (and (overlay-get (first o) :latex)
+                     (not (and stale-only (eql (overlay-get (first o) :em) *org-latex-em*)))))
+              (overlays-in (point-min) (point-max))))
+        (n 0) (text nil))
+    (when ovs
+      (dolist (f (%org-latex-fragments))
+        (destructuring-bind (fbeg fend display) f
+          (let ((o (find-if (lambda (o) (and (< (second o) fend) (> (third o) fbeg))) ovs)))
+            (when o
+              (unless text (setf text (buffer-string)))
+              (let ((image (latex-preview (buffer-substring fbeg fend)
+                                          (%org-latex-scale text fbeg display))))
+                (when image
+                  (overlay-put (first o) 'image image)
+                  (overlay-put (first o) :em *org-latex-em*)
+                  (incf n))))))))
+    n))
+
+(defun org-latex-refresh ()
+  "Re-typeset every equation in this buffer at the current text size, in place.
+
+This happens by itself when the font size, a zoom or the display changes; this
+is the same thing, by hand, for every preview whether it looks stale or not."
+  (message (format nil "~d preview~:p re-typeset" (%org-latex-retypeset nil))))
+
+(defun org-latex-em-changed ()
+  "The text changed size: re-typeset what is on screen. On `em-changed-hook'."
+  (incf *org-latex-em*)
+  (when (%org-here-p) (%org-latex-retypeset t))
+  nil)
+
+(defun org-latex-catch-up ()
+  "Re-typeset a buffer's previews made at an older size as it comes on screen."
+  (when (and (plusp *org-latex-em*) (%org-here-p)) (%org-latex-retypeset t))
+  nil)
+
+(add-hook '*em-changed-functions* 'org-latex-em-changed)
+(add-hook '*buffer-switch-functions* 'org-latex-catch-up)

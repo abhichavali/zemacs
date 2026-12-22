@@ -89,8 +89,19 @@ impl Editor {
             return self.literal_key(kind, key);
         }
 
-        // 2. Esc always unwinds.
-        if key == Key::Esc || key == Key::Ctrl('g') {
+        // 2. Esc always unwinds, and so does `C-g` — unless a keymap has
+        // claimed it and there is nothing half-typed to unwind. The shipped
+        // config binds `C-g` to `search-project`, and with this test missing
+        // that binding was dead in every Normal-mode buffer: the grammar
+        // answered the key before step 4 could look it up.
+        let idle = self.pending.keys.is_empty()
+            && self.pending.op.is_none()
+            && self.pending.count.is_none()
+            && !self.mode.is_visual();
+        let claimed = key == Key::Ctrl('g')
+            && idle
+            && (self.mode_binding("C-g").is_some() || self.keymap_lookup("C-g").is_some());
+        if key == Key::Esc || (key == Key::Ctrl('g') && !claimed) {
             let was_visual = matches!(self.mode, Mode::Visual | Mode::VisualLine);
             self.pending.clear();
             // A register named for a verb that never came must not attach
@@ -152,8 +163,10 @@ impl Editor {
             // Lisp cannot see for itself, so which-key is told about it. The
             // `fboundp` guard means a config that never loaded which-key gets
             // silence rather than an undefined-function report per prefix key.
+            // `which-key-pressed` and not `which-key`: the call lands later, and
+            // by then `gg` may be done; it draws only if `seq` is still pending.
             return vec![EditorCommand::CallLisp(format!(
-                "(when (fboundp 'which-key) (which-key {seq:?}))"
+                "(when (fboundp 'which-key-pressed) (which-key-pressed {seq:?}))"
             ))];
         }
 

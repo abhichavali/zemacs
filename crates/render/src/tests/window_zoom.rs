@@ -74,6 +74,7 @@ fn a_click_in_a_zoomed_pane_lands_on_the_character_under_it() {
         scroll: 0,
         viewport_lines: 8,
         scroll_row: 0,
+        scroll_px: (0, 0, 0),
         pane: Default::default(),
         wrap_cols: 0,
         zoom: 200,

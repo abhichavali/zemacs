@@ -111,6 +111,18 @@ across arbitrary Lisp. It is to make it *one* primitive:
 That is why =replace-region= exists next to =delete-region= and =insert=, and it is
 the shape of every "wrap the selection in something" command.
 
+** What is drawn mid-form
+
+*On screen* a form's writes do appear together. The draw loop does not draw a
+frame while the Lisp thread is part-way through writing: from a form's first
+write until the queue of forms is empty (=zemacs_core::frame_held=, set in
+=emit= and cleared by the Lisp thread's loop). So "delete this line's overlays,
+make them again" is never drawn half-done, and the hooks one keystroke queues
+are drawn as one. The wait is capped at 32 ms (=LISP_HOLD= in
+=crates/app/src/phases.rs=): a longer form, a cold LaTeX pass, is drawn as it
+goes. This is about the screen only. A keystroke can still land between two
+primitives, as above.
+
 ** The rule
 
 When a sequence must be all-or-nothing, *build the whole answer in Lisp and

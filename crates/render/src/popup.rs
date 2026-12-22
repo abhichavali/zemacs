@@ -15,6 +15,42 @@ pub(crate) const CENTER_PCT: i32 = 66;
 
 const CENTER_MIN_COLS: i32 = 40;
 
+/// Whether the open prompt is drawn in a popup (input line included) rather
+/// than on the status strip — which then has no need to repeat it.
+///
+/// A question with no candidate list — a `read-string`, or the
+/// yes-or-no guard in front of a discard — gets the centered box too
+/// when that is the style, minus the rows. The complaint it answers is
+/// that such a prompt landed on the modeline of whichever pane was
+/// focused, one line high, in the corner. `:` and `/` stay on the strip:
+/// `/` moves the buffer under it as you type, and a scrim over the match
+/// would hide the one thing an incremental search exists to show.
+pub(crate) fn popup_draws_input(editor: &Editor) -> bool {
+    let Some(p) = editor.prompt.as_ref() else {
+        return false;
+    };
+    let style = editor.settings.completion_style;
+    let asking = matches!(p.kind, zemacs_core::PromptKind::Lisp { .. } | zemacs_core::PromptKind::Confirm);
+    style != CompletionStyle::Minibuffer
+        && (p.completes() || (style == CompletionStyle::Center && asking))
+}
+
+/// What the picker's input starts with, where the label used to be repeated:
+/// the label is the panel's title now.
+const PICKER_GLYPH: &str = "❯ ";
+
+/// The frame of a picker with a preview pane: most of the window, centred. `None`
+/// when the window is too small to split into a list and a preview worth
+/// reading, which falls back to the single column.
+pub(crate) fn picker_box(w: i32, avail: i32, line_h: i32, cell_w: i32) -> Option<Popup> {
+    if w < 100 * cell_w || avail < 14 * line_h {
+        return None;
+    }
+    let bw = (w * 9 / 10).min(220 * cell_w);
+    let bh = (avail * 85 / 100).min(avail - 2 * line_h);
+    Some(Popup { x: (w - bw) / 2, y: (avail - bh) / 2, w: bw, h: bh, rows: 0 })
+}
+
 pub(crate) const CENTER_MAX_COLS: i32 = 100;
 
 impl Renderer {
@@ -31,42 +67,42 @@ impl Renderer {
         let Some(p) = editor.prompt.as_ref() else {
             return;
         };
-        let style = editor.settings.completion_style;
-        // A question with no candidate list — a `read-string`, or the
-        // yes-or-no guard in front of a discard — gets the centered box too
-        // when that is the style, minus the rows. The complaint it answers is
-        // that such a prompt landed on the modeline of whichever pane was
-        // focused, one line high, in the corner. `:` and `/` stay on the strip:
-        // `/` moves the buffer under it as you type, and a scrim over the match
-        // would hide the one thing an incremental search exists to show.
-        let listing = p.completes();
-        let asking = matches!(
-            p.kind,
-            zemacs_core::PromptKind::Lisp { .. } | zemacs_core::PromptKind::Confirm
-        );
-        let framed = style == CompletionStyle::Center;
-        if style == CompletionStyle::Minibuffer || !(listing || (framed && asking)) {
+        if !popup_draws_input(editor) {
             return;
+        }
+        let listing = p.completes();
+        if editor.settings.completion_style == CompletionStyle::Center {
+            return self.draw_picker(editor, p, w, h, status_h, listing);
         }
 
         // One row for "no matches" so the box never collapses to nothing, and
         // none at all for a prompt that has nothing to list.
         let want = if listing { p.matches.len().clamp(1, POPUP_ROWS) } else { 0 };
-        let mut b = if framed {
-            center_popup(w, h, status_h, self.line_h, self.cell_w, want)
-        } else {
-            bottom_popup(w, h, status_h, self.line_h, want)
-        };
+        let mut b = bottom_popup(w, h, status_h, self.line_h, want);
         if !listing {
             // No candidate rule under the input line, so no room for one.
             b.h -= 2 * PADV + 1;
         }
+        // The input wraps rather than running off the right edge, and the box
+        // grows down by a line for each extra one — losing candidate rows first
+        // when the window is short, never the text being typed.
+        let cols = ((b.w - 2 * PAD).max(0) / self.cell_w) as usize;
+        let reserve = format!("{}/{}", p.matches.len(), p.items.len()).chars().count() + 2;
+        let avail = (h - status_h).max(self.line_h);
+        let max_lines = ((avail / 2) / self.line_h).max(1) as usize;
+        let (input, caret) = wrap_input(&p.label, &p.text, p.cursor(), cols.saturating_sub(reserve), max_lines);
+        let extra = (input.len() - 1) as i32 * self.line_h;
+        b.h += extra;
+        while b.h > avail && b.rows > 1 {
+            b.rows -= 1;
+            b.h -= self.line_h;
+        }
+        b.y = (avail - b.h).max(0);
 
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
         let accent = accent(editor);
         let panel_c = rgb(popup_bg(editor, 0.0));
         let rule_c = rgb(mix(bg, fg, 0.20));
-        let border_c = rgb(popup_border(editor, 0.50));
         let sel_bg = rgb(mix(bg, accent, 0.22));
         let row_c = rgb(mix(bg, fg, 0.78));
         let label_c = rgb(editor.theme.color(HlKind::Keyword, fg));
@@ -83,65 +119,31 @@ impl Renderer {
         // what makes this work on a light theme too.
         self.fill(0, 0, w, h, rgba(bg, DIM_ALPHA));
 
-        let inset = if framed { 1 } else { 0 };
-        let x0 = b.x + inset + PAD;
-        let cols = ((b.w - 2 * (inset + PAD)).max(0) / self.cell_w) as usize;
+        let x0 = b.x + PAD;
         let bottom = b.y + b.h;
         let count = format!("{}/{}", p.matches.len(), p.items.len());
 
         let mut y = b.y;
-        if framed {
-            // Rounded, and the four edge fills that used to draw the border are
-            // gone with the corners: `panel` paints the border by filling the
-            // larger rounded shape underneath, which is the only way to get a
-            // one-pixel outline that follows a curve.
-            //
-            // Only in this branch. The unframed style is a strip growing off the
-            // bottom edge of the window, and a strip with rounded corners meeting
-            // a straight edge is a strip that looks broken rather than soft.
-            self.drop_shadow(b.x, b.y, b.w, b.h);
-            self.panel(b.x, b.y, b.w, b.h, panel_c, border_c);
+        self.fill(b.x, b.y, b.w, b.h, panel_c);
+        self.fill(b.x, b.y, b.w, 1, rule_c); // top edge of the panel
+        y += PADV;
 
-            y += PADV;
-            self.draw_str(&truncate(title_of(&p.label), cols), x0, y, rgb(accent));
-            if listing {
-                self.draw_right(&count, b.x + b.w - inset - PAD, y, count_c);
-            }
-            y += self.line_h + PADV;
-            self.fill(b.x + inset, y, b.w - 2 * inset, 1, rule_c);
-            y += 1 + PADV;
-        } else {
-            self.fill(b.x, b.y, b.w, b.h, panel_c);
-            self.fill(b.x, b.y, b.w, 1, rule_c); // top edge of the panel
-            y += PADV;
+        // The input: label and what was typed, wrapped, with the caret where
+        // the prompt's cursor is. `reserve` keeps the text from running under
+        // the count when there is no title row to put the count on.
+        for (i, (label, text)) in input.iter().enumerate() {
+            let ly = y + i as i32 * self.line_h;
+            let end = self.draw_str(label, x0, ly, label_c);
+            self.draw_str(text, end, ly, rgb(fg));
         }
-
-        // Input line: label, what was typed, caret. `reserve` keeps the typed
-        // text from running under the count when there is no title row to put
-        // the count on.
-        let reserve = if framed { 0 } else { count.chars().count() + 2 };
-        let label_cols = p.label.chars().count();
-        let text_cols = cols.saturating_sub(label_cols).saturating_sub(reserve);
-        // ponytail: the typed text is truncated at its *tail*, so on a very
-        // narrow window you stop seeing the characters you just typed. Ceiling:
-        // a long path in a 40-column window. Upgrade path: scroll the input line
-        // to keep the caret visible, like the candidate list already does.
-        let end = self.draw_str(&truncate(&p.label, cols), x0, y, label_c);
-        let end = self.draw_str(&truncate(&p.text, text_cols), end, y, rgb(fg));
-        self.fill(end, y, 2, self.line_h, rgb(fg));
-        if !framed {
-            self.draw_right(&count, b.x + b.w - PAD, y, count_c);
-        }
-        y += self.line_h;
+        let cy = y + caret.0 as i32 * self.line_h;
+        self.fill(x0 + caret.1 as i32 * self.cell_w, cy, 2, self.line_h, rgb(fg));
+        self.draw_right(&count, b.x + b.w - PAD, y, count_c);
+        y += self.line_h + extra;
         if !listing {
             return;
         }
 
-        if framed {
-            y += PADV;
-            self.fill(b.x + inset, y, b.w - 2 * inset, 1, rule_c);
-            y += 1 + PADV;
-        }
 
         // Candidates. `visible` has already scrolled the window to hold the
         // selection, so row 0 here is whatever it decided row 0 is.
@@ -159,7 +161,7 @@ impl Renderer {
                 break;
             }
             let c = if selected {
-                self.fill(b.x + inset, ry, b.w - 2 * inset, self.line_h, sel_bg);
+                self.fill(b.x, ry, b.w, self.line_h, sel_bg);
                 self.draw_str("▸", x0, ry, rgb(accent));
                 rgb(accent)
             } else {
@@ -189,6 +191,195 @@ impl Renderer {
                 }
                 false => self.draw_coloured(&shown, &runs, rx, ry, c, editor),
             }
+        }
+    }
+
+    /// The `center` style, after telescope.nvim: a prompt panel with the title
+    /// set into its border, the results under it, and — for a picker whose
+    /// candidates are files, buffers or lines — the highlighted one previewed
+    /// in a panel of its own to the right.
+    ///
+    /// The preview's text is read by the app into `Editor::preview`; this only
+    /// lays it out. Without a preview (`M-x`, a `read-string`, a window too
+    /// small to split) it is one column, sized as [`center_popup`] sizes it.
+    fn draw_picker(
+        &mut self,
+        editor: &Editor,
+        p: &zemacs_core::Prompt,
+        w: i32,
+        h: i32,
+        status_h: i32,
+        listing: bool,
+    ) {
+        let (lh, cw) = (self.line_h, self.cell_w.max(1));
+        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
+        let accent = accent(editor);
+        let panel_c = rgb(popup_bg(editor, 0.0));
+        let border_c = rgb(popup_border(editor, 0.50));
+        let pill_c = rgb(mix(bg, accent, 0.28));
+        let sel_bg = rgb(mix(bg, accent, 0.16));
+        let dim = rgb(mix(bg, fg, 0.45));
+        let row_c = rgb(mix(bg, fg, 0.80));
+        let avail = (h - status_h).max(lh);
+
+        // Scrim over everything drawn so far, so the panels read as floating.
+        self.fill(0, 0, w, h, rgba(bg, DIM_ALPHA));
+
+        // The frame everything sits in, and how wide the left column is.
+        let wide = (listing && p.has_preview_pane())
+            .then(|| picker_box(w, avail, lh, cw))
+            .flatten();
+        let want = if listing { p.matches.len().clamp(1, POPUP_ROWS) } else { 0 };
+        let small = center_popup(w, h, status_h, lh, cw, want);
+        let (bx, bw, left_w) = match wide {
+            Some(b) => (b.x, b.w, b.w * 2 / 5),
+            None => (small.x, small.w, small.w),
+        };
+
+        // The input, wrapped to the prompt panel with room for the count.
+        let count = format!("{}/{}", p.matches.len(), p.items.len());
+        let reserve = if listing { count.chars().count() + 2 } else { 0 };
+        let cols = ((left_w - 2 * PAD - 2) / cw).max(1) as usize;
+        let (input, caret) = wrap_input(PICKER_GLYPH, &p.text, p.cursor(), cols.saturating_sub(reserve), 8);
+        let prompt_h = 2 + 2 * PADV + input.len() as i32 * lh;
+
+        // Results take what is left of the frame: all of it beside a preview,
+        // and what the candidates need (as `center_popup` counted) otherwise.
+        let top = |box_y: i32| box_y + lh / 2; // room for the title over the border
+        let (by, results_h) = match wide {
+            Some(b) => (b.y, b.h - lh / 2 - prompt_h - PADV),
+            None => {
+                let rows = small.rows.min(((avail - lh - prompt_h - 2 - 3 * PADV) / lh).max(0) as usize);
+                let results_h = if listing { 2 + 2 * PADV + rows as i32 * lh } else { 0 };
+                let total = lh / 2 + prompt_h + PADV + results_h;
+                (((avail - total) / 3).max(0), results_h)
+            }
+        };
+
+        // The prompt panel.
+        let py = top(by);
+        self.drop_shadow(bx, py, left_w, prompt_h);
+        self.panel(bx, py, left_w, prompt_h, panel_c, border_c);
+        self.border_title(title_of(&p.label), bx, py, left_w, pill_c, rgb(accent));
+        let tx = bx + 1 + PAD;
+        for (i, (glyph, text)) in input.iter().enumerate() {
+            let ly = py + 1 + PADV + i as i32 * lh;
+            let end = self.draw_weighted(glyph, tx, ly, rgb(accent), true);
+            self.draw_str(text, end, ly, rgb(fg));
+        }
+        let cy = py + 1 + PADV + caret.0 as i32 * lh;
+        self.fill(tx + caret.1 as i32 * cw, cy, 2, lh, rgb(accent));
+        if listing {
+            self.draw_right(&count, bx + left_w - 1 - PAD, py + 1 + PADV, dim);
+        }
+
+        if listing && results_h > 2 + 2 * PADV {
+            let ry0 = py + prompt_h + PADV;
+            self.drop_shadow(bx, ry0, left_w, results_h);
+            self.panel(bx, ry0, left_w, results_h, panel_c, border_c);
+            let rows = ((results_h - 2 - 2 * PADV) / lh).max(0) as usize;
+            let shown = p.visible(rows);
+            if shown.is_empty() {
+                self.draw_str("no matches", tx + 2 * cw, ry0 + 1 + PADV, dim);
+            }
+            let text_cols = cols.saturating_sub(2);
+            let skip = p.shared_dir();
+            for (i, &(item, text, selected)) in shown.iter().enumerate() {
+                let ry = ry0 + 1 + PADV + i as i32 * lh;
+                let base = if selected { rgb(fg) } else { row_c };
+                if selected {
+                    self.fill_rounded(bx + 4, ry, left_w - 8, lh, 4, sel_bg);
+                    self.fill_rounded(bx + 4, ry + 3, 3, lh - 6, 1, rgb(accent));
+                }
+                // The shared directory left off, and the hits shifted with it.
+                let rest: String = text.chars().skip(skip).collect();
+                let shown_text = truncate(&rest, text_cols);
+                let runs = candidate_runs(editor, p, item, &shown_text);
+                // With no colours of its own, a row's annotation — an `M-x`
+                // docstring, a buffer's mode — is dimmed after its name.
+                let name_n = match runs.is_empty() {
+                    true => p.name_of(text).chars().count().saturating_sub(skip),
+                    false => usize::MAX,
+                };
+                let hits: Vec<(usize, usize)> = p
+                    .match_spans(text)
+                    .into_iter()
+                    .map(|(s, e)| (s.saturating_sub(skip), e.saturating_sub(skip)))
+                    .collect();
+                let style = |i: usize| {
+                    if hits.iter().any(|&(s, e)| i >= s && i < e) {
+                        return (rgb(accent), true);
+                    }
+                    let c = runs
+                        .iter()
+                        .rev()
+                        .find(|&&(s, e, _)| i >= s && i < e)
+                        .map(|&(_, _, k)| rgb(editor.theme.color(k, fg)));
+                    (c.unwrap_or(if i >= name_n { dim } else { base }), false)
+                };
+                self.draw_styled(&shown_text, tx + 2 * cw, ry, style);
+            }
+        }
+
+        // The preview panel, beside the other two.
+        let Some(b) = wide else { return };
+        let (vx, vw) = (bx + left_w + PAD, bw - left_w - PAD);
+        let (vy, vh) = (top(by), b.h - lh / 2);
+        self.drop_shadow(vx, vy, vw, vh);
+        self.panel(vx, vy, vw, vh, panel_c, border_c);
+        let Some(pv) = editor.preview.as_ref().filter(|pv| !pv.lines.is_empty()) else {
+            self.draw_str("no preview", vx + 1 + PAD, vy + 1 + PADV, dim);
+            return;
+        };
+        self.border_title(&pv.title, vx, vy, vw, pill_c, rgb(accent));
+        let rows = ((vh - 2 - 2 * PADV) / lh).max(0) as usize;
+        let start = pv.focus.map_or(pv.first, |f| f.saturating_sub(rows / 3)).max(pv.first);
+        let digits = (pv.first + pv.lines.len()).to_string().len();
+        let text_x = vx + 1 + PAD + (digits as i32 + 2) * cw;
+        let text_cols = ((vx + vw - 1 - PAD - text_x) / cw).max(0) as usize;
+        for r in 0..rows {
+            let l = start + r;
+            let Some(line) = pv.lines.get(l - pv.first) else { break };
+            let ly = vy + 1 + PADV + r as i32 * lh;
+            let focus = pv.focus == Some(l);
+            if focus {
+                self.fill(vx + 1, ly, vw - 2, lh, sel_bg);
+            }
+            let num_c = if focus { rgb(accent) } else { dim };
+            self.draw_str(&format!("{:>digits$}", l + 1), vx + 1 + PAD, ly, num_c);
+            let runs = pv.runs.get(l - pv.first).map(Vec::as_slice).unwrap_or(&[]);
+            let style = |i: usize| {
+                let c = runs.iter().rev().find(|&&(s, e, _)| i >= s && i < e);
+                (c.map_or(rgb(fg), |&(_, _, k)| rgb(editor.theme.color(k, fg))), false)
+            };
+            self.draw_styled(&truncate(line, text_cols), text_x, ly, style);
+        }
+    }
+
+    /// A panel's title, in a pill set into its top border.
+    fn border_title(&mut self, title: &str, x: i32, y: i32, w: i32, pill: Color, color: Color) {
+        let cols = ((w - 6 * PAD) / self.cell_w.max(1)).max(0) as usize;
+        if title.is_empty() || cols == 0 {
+            return;
+        }
+        let s = truncate(title, cols);
+        let tw = str_cells(&s) as i32 * self.cell_w;
+        let (px, py) = (x + 2 * PAD, y - self.line_h / 2);
+        self.fill_rounded(px - PAD, py, tw + 2 * PAD, self.line_h, self.line_h / 2, pill);
+        self.draw_weighted(&s, px, py, color, true);
+    }
+
+    /// `text` with each character's colour and weight from `style(index)`,
+    /// drawn as runs of equal style so a row is a few blits, not one per glyph.
+    fn draw_styled(&mut self, text: &str, x: i32, y: i32, style: impl Fn(usize) -> (Color, bool)) {
+        let chars: Vec<char> = text.chars().collect();
+        let (mut x, mut at) = (x, 0);
+        while at < chars.len() {
+            let s = style(at);
+            let end = (at + 1..chars.len()).find(|&i| style(i) != s).unwrap_or(chars.len());
+            let piece: String = chars[at..end].iter().collect();
+            x = self.draw_weighted(&piece, x, y, s.0, s.1);
+            at = end;
         }
     }
 
@@ -799,6 +990,44 @@ pub(crate) fn bottom_popup(w: i32, h: i32, status_h: i32, line_h: i32, want: usi
         h: box_h,
         rows,
     }
+}
+
+/// The prompt's input wrapped at `cols` columns, at spaces where it can be, as
+/// the document wraps: per line, the part of the label and the part of the
+/// typed text on it, and the caret as (line, column). At most `max_lines`
+/// lines, the ones up to the caret's, so a pasted page cannot push the box off
+/// the window.
+///
+/// ponytail: one column per character, so a line of CJK text wraps late by its
+/// wide characters. Upgrade path: cells from `line_cells`, as the document has.
+pub(crate) fn wrap_input(
+    label: &str,
+    text: &str,
+    cursor: usize,
+    cols: usize,
+    max_lines: usize,
+) -> (Vec<(String, String)>, (usize, usize)) {
+    let w = cols.max(1);
+    let label_n = label.chars().count();
+    let cells: Vec<(char, usize)> = label.chars().chain(text.chars()).zip(0..).collect();
+    let caret = label_n + cursor.min(cells.len() - label_n);
+    let mut breaks = wrap_breaks(&cells, w);
+    let mut row = wrap_row_of(&breaks, caret);
+    // A caret just past a full last line has no cell there: it starts a line.
+    if caret - breaks[row] >= w {
+        breaks.push(caret);
+        row += 1;
+    }
+    let first = (row + 1).saturating_sub(max_lines.max(1));
+    let shown = (first..breaks.len().min(first + max_lines.max(1)))
+        .map(|r| {
+            let (a, b) = wrap_row_range(&breaks, r, cells.len());
+            let split = label_n.clamp(a, b);
+            let chars = |x: usize, y: usize| cells[x..y].iter().map(|c| c.0).collect::<String>();
+            (chars(a, split), chars(split, b))
+        })
+        .collect();
+    (shown, (row - first, caret - breaks[row]))
 }
 
 /// A floating box, horizontally centered and sitting a third of the free space

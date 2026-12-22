@@ -81,6 +81,14 @@ pub(crate) const SYMBOL_CANDIDATES: &[&str] = &[
     "/System/Library/Fonts/Supplemental/STIXTwoMath.otf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    // Last, so the faces above keep the symbols they own: whole scripts no
+    // coding font carries, which drew as blank cells — Chinese and kana, then
+    // Hangul, then Arial Unicode for the long tail. Linux's Noto CJK covers
+    // all three.
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 ];
 
 impl Renderer {
@@ -405,6 +413,9 @@ pub(crate) const MAX_FACE_GLYPHS: usize = 256;
 /// One opener for all of them; the two callers differ only in what they do with a
 /// refusal.
 pub(crate) fn open_face(path: &std::path::Path, key: FaceKey) -> anyhow::Result<Face> {
+    let (bold, italic) = (key.style & 1 != 0, key.style & 2 != 0);
+    let designed = designed_cut(path, bold, italic);
+    let path = designed.as_deref().unwrap_or(path);
     let mut font = ttf()?.load_font(path, f32::from(key.point_size)).map_err(|e| {
         anyhow::anyhow!("cannot open font {} at {}pt: {e}", path.display(), key.point_size)
     })?;
@@ -414,26 +425,48 @@ pub(crate) fn open_face(path: &std::path::Path, key: FaceKey) -> anyhow::Result<
     // here next to a native application. Light hints vertically only, which keeps
     // the baseline crisp without distorting letterforms sideways.
     font.set_hinting(Hinting::LIGHT);
-    // Synthetic, both of them: FreeType smears the outline for bold and shears
-    // it for italic rather than loading designed faces, which is what keeps the
-    // advance the grid's and not the font's. A designed italic would need a
-    // second file, a second search path, and a per-family table — and would
-    // still be drawn on the same monospace grid. It is also exactly what the
-    // *body* bold wants: the advance is unchanged, so a bold run occupies the
-    // columns a plain one would and the modeline's segments do not shift when a
-    // mode name changes.
+    // The family's own bold and italic when it ships them beside its regular,
+    // and synthetic only when it does not. FreeType's bold smears the regular
+    // outline outward, which at a heading's size reads as blotchy rather than
+    // bold; the designed cut is what the type designer drew. A monospace
+    // family's cuts share the regular's advance, so the grid and the
+    // modeline's columns do not move; a prose face is measured through this
+    // same `Face`, so its bold is measured as it is drawn.
     let mut style = sdl3::ttf::FontStyle::NORMAL;
-    if key.style & 1 != 0 {
-        style |= sdl3::ttf::FontStyle::BOLD;
-    }
-    if key.style & 2 != 0 {
-        style |= sdl3::ttf::FontStyle::ITALIC;
+    if designed.is_none() {
+        if bold {
+            style |= sdl3::ttf::FontStyle::BOLD;
+        }
+        if italic {
+            style |= sdl3::ttf::FontStyle::ITALIC;
+        }
     }
     font.set_style(style);
     Ok(Face {
         font,
         glyphs: HashMap::new(),
     })
+}
+
+/// The file holding `regular`'s designed bold, italic or bold italic, when it
+/// sits beside it under the usual name: `Family-Regular.ttf` next to
+/// `Family-Bold.ttf`, `Family-Italic.ttf`, `Family-BoldItalic.ttf`.
+///
+/// ponytail: the file name is the whole search. A family named otherwise, or
+/// a `.ttc` holding its cuts at other indices (Menlo), gets FreeType's
+/// synthetic styles as before; the upgrade is asking each face's style name.
+pub(crate) fn designed_cut(regular: &std::path::Path, bold: bool, italic: bool) -> Option<PathBuf> {
+    let cut = match (bold, italic) {
+        (false, false) => return None,
+        (true, false) => "Bold",
+        (false, true) => "Italic",
+        (true, true) => "BoldItalic",
+    };
+    let name = regular.file_name()?.to_str()?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    let family = stem.strip_suffix("-Regular")?;
+    let path = regular.with_file_name(format!("{family}-{cut}.{ext}"));
+    path.is_file().then_some(path)
 }
 
 /// Where a font file lives on this machine. Searched in order, and the *user's*

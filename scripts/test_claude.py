@@ -185,6 +185,7 @@ class Fake(BaseHTTPRequestHandler):
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
 threading.Thread(target=server.serve_forever, daemon=True).start()
+os.environ.pop("ZEMACS_CLAUDE_MODEL", None)  # the default is what is tested
 os.environ.update(
     ZEMACS_INIT=CONFIG,
     ZEMACS_RUNTIME=os.path.join(ROOT, "runtime"),
@@ -296,6 +297,9 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check("(set-tab-width 8)" not in txt, "a declined edit is not applied")
         check(os.path.exists(CONFIG + ".before-claude"), "the config before the first edit is kept")
 
+        check(all(b.get("model") == "claude-sonnet-5-6" and (b.get("output_config") or {}).get("effort") == "low"
+                  for b in requests), "every request asks for the default model at low effort: %r" % (
+                      {(b.get("model"), json.dumps(b.get("output_config")), json.dumps(b.get("thinking"))) for b in requests},))
         check(any(not e and "3" in t for e, t in results("toolu_1")), "the eval result reached the model")
         check(any(not e for e, _ in results("toolu_2")), "Read of the config is allowed")
         check(any(e and "readable" in t for e, t in results("toolu_3")), "Read outside the fence is denied")

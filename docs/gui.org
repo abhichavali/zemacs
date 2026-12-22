@@ -393,13 +393,14 @@ One verb into core, =scene-set=.
   last bit of fit. Upgrade path is one shaped run per piece, which needs a shaper
   this editor does not have — and the measure has to move with it in the same
   edit, or the overlap comes back.
-- *One proportional face, and its bold and italic are synthetic.* FreeType smears
-  the outline for bold and shears it for slant rather than loading the designed
-  cuts, which for a *text* face is more visible than it was on the grid — a real
-  italic is a different alphabet, not a slanted one. Ceiling: emphasis that reads
-  as emphasis but not as typography. Upgrade path is a per-family table of four
-  files, which is four more entries in the search list and a wider =FaceKey=, and
-  nothing else.
+- *One proportional face; its bold and italic are designed only when found by
+  name.* A face opened as =Family-Regular.ttf= is drawn bold, italic and bold
+  italic from =Family-Bold.ttf=, =Family-Italic.ttf= and =Family-BoldItalic.ttf=
+  beside it (=designed_cut= in =crates/render/src/font.rs=, which the coding
+  font goes through too). Any other naming, or a =.ttc= collection, gets
+  FreeType's synthetic cuts: a smeared outline for bold, a sheared one for
+  slant. Upgrade path is asking each file's style name rather than its file
+  name.
 - *One scroll offset per scene*, so a scene with two independently scrolling
   panes inside it is not expressible. Upgrade path: the offset moves onto the
   =Block=.

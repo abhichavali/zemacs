@@ -348,6 +348,14 @@ impl Control {
         }
     }
 
+    /// Stop the server and answer its name, so `load-new-build` can hand the
+    /// socket to the new build and take it back if that never comes up.
+    pub fn release_server(&mut self) -> Option<String> {
+        let name = self.server.as_ref()?.path.file_stem()?.to_string_lossy().into_owned();
+        self.stop();
+        Some(name)
+    }
+
     fn start_server(&mut self, editor: &mut Editor, name: &str) {
         if let Some(s) = &self.server {
             let said = format!("server: already listening on {}", s.path.display());
@@ -579,6 +587,30 @@ impl Control {
                     "line": line,
                     "tooltip": editor.tooltip.as_ref().map(|t| t.text.clone()),
                 }))
+            }
+            // A wheel turn over the middle of the focused frame, through
+            // `route_event` like the real one, so the glide it starts is the
+            // glide a mouse starts. `y` is in notches as SDL reports them
+            // with no flip: positive scrolls toward the end of the buffer.
+            "wheel" => {
+                let dy = req.get("y").and_then(Value::as_f64).ok_or("no \"y\"")? as f32;
+                let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
+                let r = app.renderers.get(i).ok_or("no window to scroll")?;
+                let a = r.content_area();
+                let event = Event::MouseWheel {
+                    timestamp: 0,
+                    window_id: r.window_id(),
+                    which: 0,
+                    x: 0.0,
+                    y: dy,
+                    direction: sdl3::mouse::MouseWheelDirection::Normal,
+                    mouse_x: (a.x + a.w / 2) as f32,
+                    mouse_y: (a.y + a.h / 2) as f32,
+                    integer_x: 0,
+                    integer_y: dy as i32,
+                };
+                let _ = app.route_event(editor, crate::events::InputEvent::Sdl(event), batch);
+                ok(json!({"ok": true}))
             }
             "screen" => ok(json!({"screen": screen(editor)})),
             "screenshot" => {

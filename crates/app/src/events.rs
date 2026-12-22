@@ -387,6 +387,10 @@ impl App {
             }
         };
         match event {
+            // Mid-handoff: see the quit guard in the main loop.
+            Event::Quit { .. } if self.handoff.is_some() => editor.apply(EditorCommand::Message(
+                "loading the new build — this one quits when it is up".into(),
+            )),
             Event::Quit { .. } => return ControlFlow::Break(()),
             // Event-driven rather than polled: reading the clipboard is a
             // trip through the window server, and SDL is already watching
@@ -798,25 +802,29 @@ impl App {
             // trackpad delivers a stream of fractions — where SDL2's `y` was the
             // quantised notch count this arm is written against. `integer_y` is
             // that notch count, so it is the port of the old field and not the
-            // similarly-named new one; taking `y` compiles and then scrolls
-            // either not at all or wildly, depending on where you truncate.
+            // similarly-named new one; taking `y` as a count of lines compiles
+            // and then scrolls either not at all or wildly, depending on where
+            // you truncate. A document takes `y` anyway, as a distance in
+            // pixels (notches times three lines), which is where fractions
+            // belong; terminals and scenes still count notches.
             Event::MouseWheel {
                 window_id,
                 integer_y: y,
+                y: fine,
                 direction,
                 mouse_x,
                 mouse_y,
                 ..
             } => {
-                let y = -match direction {
-                    MouseWheelDirection::Flipped => -y,
-                    _ => y,
+                let (y, fine) = match direction {
+                    MouseWheelDirection::Flipped => (y, fine),
+                    _ => (-y, -fine),
                 };
                 // The one gesture that moves the text under a pointer that has
                 // not moved, so nothing else will notice the box has gone stale.
                 editor.tooltip = None;
                 let frame = self.pointer(window_id, mouse_x as i32, mouse_y as i32);
-                if let (true, Some((i, px, py))) = (y != 0, frame) {
+                if let (true, Some((i, px, py))) = (y != 0 || fine != 0.0, frame) {
                     // Scroll the pane under the pointer — by focusing it
                     // first. `ScrollLines` moves the *live* window, and
                     // focusing is the only way to make a pane live without
@@ -835,7 +843,9 @@ impl App {
                     // that is already all there is. `wheel` also knows to
                     // hand the notch to a program that asked for mouse
                     // events, or to send arrow keys to `less`.
-                    if editor.mode == zemacs_core::Mode::Terminal {
+                    if y == 0 && (editor.mode == zemacs_core::Mode::Terminal || editor.buffer.scene.is_some()) {
+                        // A fraction of a notch, which only a document glides by.
+                    } else if editor.mode == zemacs_core::Mode::Terminal {
                         let (col, row, _) = cell_at(editor, &self.renderers, px, py);
                         self.term.wheel(editor, -y * SCROLL_LINES, col, row);
                     } else if let Some(at) = editor.buffer.scene.as_ref().map(|s| s.scroll) {
@@ -855,12 +865,16 @@ impl App {
                         // is what an unconditional invalidate got wrong in
                         // the second case.
                     } else {
-                        // In *rows*: once a pane has drawn, core's scroll
-                        // counts display rows, so a notch moves three of them
-                        // through a wrapped paragraph instead of three
-                        // paragraphs. See `zemacs_core::rows`.
-                        let rows = -y * SCROLL_LINES;
-                        self.dispatch(editor, EditorCommand::ScrollLines(rows));
+                        // In *pixels*, and not at once: a notch is three
+                        // rows' worth of distance that `App::glide` spends
+                        // over the next frames, so the text slides instead of
+                        // jumping. The *precise* delta, so a trackpad's
+                        // fractions of a notch count too.
+                        if self.glide == 0.0 {
+                            self.glide_at = Instant::now();
+                        }
+                        let line_h = self.renderers[i].cell_size().1 as f32;
+                        self.glide += -fine * SCROLL_LINES as f32 * line_h;
                     }
                 }
             }

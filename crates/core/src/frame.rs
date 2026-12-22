@@ -108,6 +108,8 @@ pub struct Window {
     pub scroll: usize,
     /// Rows of line `scroll` hidden above the top edge. See `Editor::scroll_row`.
     pub scroll_row: usize,
+    /// Pixels of the top row above the edge. See `Editor::scroll_px`.
+    pub scroll_px: (usize, usize, i32),
     /// This pane's measurements, written by the renderer each frame.
     pub pane: crate::rows::Pane,
     /// Lines that fit, written by the renderer each frame.
@@ -172,6 +174,7 @@ impl Frame {
                 cursor: 0,
                 scroll: 0,
                 scroll_row: 0,
+                scroll_px: (0, 0, 0),
                 pane: Default::default(),
                 viewport_lines: 24,
                 wrap_cols: 0,
@@ -181,6 +184,17 @@ impl Frame {
             current: 0,
             next_id: 1,
         }
+    }
+
+    /// A frame put back together from its windows and their tree — what
+    /// restoring a session needs, since [`Frame::split`] can only grow a tree
+    /// one half-and-half at a time and the saved one has its own ratios.
+    ///
+    /// The caller promises every leaf names one of `windows`; the next id is
+    /// taken past the largest, so a later split cannot reuse one.
+    pub fn from_parts(windows: Vec<Window>, layout: Layout, current: WindowId) -> Self {
+        let next_id = windows.iter().map(|w| w.id + 1).max().unwrap_or(0);
+        Self { windows, layout, current, next_id }
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {
@@ -215,6 +229,7 @@ impl Frame {
             cursor: current.cursor,
             scroll: current.scroll,
             scroll_row: current.scroll_row,
+            scroll_px: current.scroll_px,
             pane: current.pane,
             viewport_lines: current.viewport_lines,
             wrap_cols: current.wrap_cols,
@@ -336,7 +351,7 @@ impl Frame {
 
 // --- tree helpers ---------------------------------------------------------
 
-fn leaves(node: &Layout) -> Vec<WindowId> {
+pub(crate) fn leaves(node: &Layout) -> Vec<WindowId> {
     match node {
         Layout::Leaf(id) => vec![*id],
         Layout::Split { first, second, .. } => {

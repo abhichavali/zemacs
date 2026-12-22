@@ -545,3 +545,34 @@ fn the_divider_is_its_own_shade() {
         assert!(from_bg(d) > from_bg(modeline_bg(&ed, true)), "{background:?}");
     }
 }
+
+#[test]
+fn a_long_prompt_wraps_and_the_caret_follows_the_cursor() {
+    use crate::popup::wrap_input;
+    // "Ask: " plus words at 10 columns: broken at spaces, caret at the end.
+    let (lines, caret) = wrap_input("Ask: ", "one two three", 13, 10, 10);
+    let flat: Vec<String> = lines.iter().map(|(l, t)| format!("{l}{t}")).collect();
+    assert_eq!(flat, ["Ask: one ", "two three"]);
+    assert_eq!(lines[0].0, "Ask: ");
+    assert_eq!(caret, (1, 9));
+    // ...and in the middle, where the cursor was moved to.
+    assert_eq!(wrap_input("Ask: ", "one two three", 4, 10, 10).1, (1, 0));
+
+    // Exactly full: the caret needs a cell of its own on the next line.
+    let (lines, caret) = wrap_input("", "abcdefgh", 8, 8, 10);
+    assert_eq!((lines.len(), caret), (2, (1, 0)));
+
+    // Capped: only the lines up to the caret's are shown.
+    let (lines, caret) = wrap_input("", &"x".repeat(40), 40, 8, 2);
+    assert_eq!((lines.len(), caret), (2, (1, 0)));
+}
+
+#[test]
+fn the_picker_splits_for_a_preview_only_in_a_window_big_enough_to_read_both() {
+    use crate::popup::picker_box;
+    let b = picker_box(1600, 900, LH, CW).expect("room for a list and a preview");
+    assert!(b.x >= 0 && b.x + b.w <= 1600 && b.y >= 0 && b.y + b.h <= 900, "{b:?}");
+    assert_eq!(b.x, (1600 - b.w) / 2);
+    assert!(picker_box(60 * CW, 900, LH, CW).is_none(), "too narrow: one column");
+    assert!(picker_box(1600, 6 * LH, LH, CW).is_none(), "too short: one column");
+}

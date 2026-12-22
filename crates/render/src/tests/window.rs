@@ -288,3 +288,21 @@ fn a_scaled_face_opens_and_is_bigger_than_the_body() {
         }
     }
 }
+
+/// A family that ships its bold and italic beside its regular is drawn in
+/// them, not in FreeType's smeared regular; one that does not falls back.
+#[test]
+fn a_bold_face_opens_the_familys_own_bold_file_when_it_has_one() {
+    let dir = std::env::temp_dir().join(format!("zemacs-cuts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let regular = dir.join("Mono-Regular.ttf");
+    for f in ["Mono-Regular.ttf", "Mono-Bold.ttf", "Mono-BoldItalic.ttf"] {
+        std::fs::write(dir.join(f), b"").unwrap();
+    }
+    assert_eq!(designed_cut(&regular, true, false), Some(dir.join("Mono-Bold.ttf")));
+    assert_eq!(designed_cut(&regular, true, true), Some(dir.join("Mono-BoldItalic.ttf")));
+    assert_eq!(designed_cut(&regular, false, true), None, "no italic file: synthetic");
+    assert_eq!(designed_cut(&regular, false, false), None, "the regular is the regular");
+    assert_eq!(designed_cut(&dir.join("Menlo.ttc"), true, false), None, "no -Regular in the name");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

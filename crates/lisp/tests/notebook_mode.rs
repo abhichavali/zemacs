@@ -6,7 +6,10 @@
 //! unmodified with no undo to walk back into JSON; and `:save` answers with the
 //! file *byte for byte* as nbformat wrote it — `false` and `{}` in the metadata
 //! included, which the editor's own JSON decoder cannot tell from `null` — and
-//! with exactly the edited line changed once a cell is edited.
+//! with exactly the edited line changed once a cell is edited. A markdown
+//! cell is drawn as org: its `*text*` shows as emphasis, stars hidden. A
+//! language server is shown the code cells line for line, and org's keys are
+//! on in a markdown cell and off in a code cell.
 //!
 //! Needs `python3` on PATH (standard library only). Running a kernel needs
 //! Jupyter and is not tested here.
@@ -154,10 +157,18 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
         format!(
             "(in-package :zemacs)\n(defparameter *runtime-dir* #p\"{}/\")\n\
              (load {:?} :verbose nil :print nil)\n(load {:?} :verbose nil :print nil)\n\
-             (load {:?} :verbose nil :print nil)\n(message \"notebook test init loaded\")\n",
+             (load {:?} :verbose nil :print nil)\n(load {:?} :verbose nil :print nil)\n\
+             (load {:?} :verbose nil :print nil)\n(load {:?} :verbose nil :print nil)\n\
+             (clrhash *lsp-servers*)\n(message \"notebook test init loaded\")\n",
             runtime(""),
             runtime("library.lisp"),
             runtime("rpc.lisp"),
+            // For the view a language server is shown; `clrhash` so no real
+            // pylsp is started underneath the test.
+            runtime("lsp.lisp"),
+            // Markdown cells are drawn as org, by these two.
+            runtime("modes/org-latex.lisp"),
+            runtime("modes/org-modern.lisp"),
             runtime("modes/notebook.lisp"),
         ),
     )
@@ -190,10 +201,49 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
         assert!(!ed.buffer.modified, "a notebook just opened has nothing to save");
         assert_eq!(ed.buffer.language.as_deref(), Some("python"));
     }
-    wait(&shared, "the cell headers drawn as Jupyter draws them", |ed| {
+    wait(&shared, "the cell headers drawn as Jupyter draws them, the markdown as org", |ed| {
         let shown: Vec<_> = ed.buffer.overlays().iter().filter_map(|o| o.display.clone()).collect();
-        (shown == ["Markdown", "In [1]:", "Out[1]:", "In [ ]:"]).then_some(())
+        // `text' is the markdown cell's `*text*', drawn as org emphasis with
+        // its stars hidden: markdown cells are org.
+        (shown == ["Markdown", "text", "In [1]:", "Out[1]:", "In [ ]:"]).then_some(())
     });
+    // A language server is the kernel language's, shown the code cells and
+    // every other line as a bare comment, so its lines are the buffer's lines.
+    lisp.eval(r#"(message (format nil "LSPVIEW ~a ~s" (%lsp-mode) (%lsp-text)))"#.into());
+    let view = wait(&shared, "the LSP view", |ed| {
+        ed.messages.iter().find_map(|m| m.strip_prefix("LSPVIEW ").map(str::to_owned))
+    });
+    assert_eq!(
+        view,
+        "python-mode \"# %% [markdown] 1161fb9e\n#\n#\n#\n\
+         # %% [code] 0bd715e2\nimport sys\nprint('hi')\n1+1\n\
+         # %% [out] 0bd715e2\n#\n#\n#\n\
+         # %% [code] ba4e897d\n\n\""
+    );
+
+    // Org's keys in a markdown cell: a minor mode holding org-mode's bindings,
+    // on while point is in prose — less the cell's own keys — and off in code.
+    let prose = |at: usize, tag: &str| {
+        lisp.eval(format!(
+            "(progn (goto-char {at}) (%nb-org-keys-follow) \
+               (message (format nil \"{tag} ~:[off~;on~]\" (minor-mode-p \"notebook-prose\"))))"
+        ));
+        let want = tag.to_owned();
+        wait(&shared, tag, |ed| {
+            ed.messages.iter().rev().find_map(|m| m.strip_prefix(&format!("{want} ")).map(str::to_owned))
+        })
+    };
+    let in_title = text.find("# Title").unwrap() + 2;
+    assert_eq!(prose(in_title, "PROSE-IN"), "on");
+    {
+        let ed = shared.lock().unwrap();
+        let bound = |k: &str| ed.mode_keymap.get(&("notebook-prose".into(), k.into())).cloned();
+        assert_eq!(bound("SPC m M").as_deref(), Some("org-modern"), "org's own keys are copied");
+        assert_eq!(bound("SPC m m"), None, "a cell key stays the notebook's");
+    }
+    let in_code = text.find("import sys").unwrap();
+    assert_eq!(prose(in_code, "PROSE-OUT"), "off");
+
     shared.lock().unwrap().apply(EditorCommand::Undo);
     assert!(
         shared.lock().unwrap().buffer.text.to_string().starts_with("# %%"),

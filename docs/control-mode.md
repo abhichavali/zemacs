@@ -38,6 +38,7 @@ independently and interleaved with responses — a slow `eval` doesn't block a
 | `text` | `{"buffer": "<name>"}` optional | `{"text": "..."}` | defaults to current buffer |
 | `messages` | `{"since": <int>}` optional, default 0 | `{"messages": [...], "total": <int>}` | the *Messages* log; Lisp errors and init.lisp load failures show up here as `"lisp error: ..."` / `"init.lisp error: ..."` |
 | `mouse` | `{"x": <px>, "y": <px>}` | `{"x","y","line","tooltip"}` | move the pointer, in **pixels of the focused frame**. `line` is the 1-based buffer line under it (`null` outside a pane), `tooltip` is what hovering there put on screen (`null` for nothing) |
+| `wheel` | `{"y": <notches>}` | `{"ok": true}` | turn the mouse wheel over the middle of the focused frame, through the same handler as a real one; positive scrolls toward the end of the buffer. A document then glides there over the next frames (`App::glide`), so wait a few hundred ms before reading the result |
 | `screen` | — | `{"screen": "<text rendering of the visible panes>"}` | cheap inspection path; works even when screenshots don't |
 | `screenshot` | `{"path": "/tmp/shot.png"}` | `{"path","w","h"}` | works headless on macOS with the dummy driver; an error response on a backend that can't read pixels back is expected, not a crash |
 | `quit` | — | — | editor exits |
@@ -202,6 +203,10 @@ without a window ever appearing, and all scriptable from an agent loop.
   actual value or error shows up later as a `message` event. Poll `messages`
   or use `wait_for_message`, don't expect it in the `eval` response — or use
   `eval_value`, which answers with the value.
+- **`(load-new-build)` under `--control` `exec`s in place**: the same PID, the
+  same pipes, and a second `ready` once the new binary has loaded its init and
+  restored the session. There is no `exit` event, because nothing exited. A
+  client that sent it waits for that `ready` again before anything else.
 - **Always wait for `ready`** before sending anything — `Zemacs.start()` /
   the `with` block does this for you; don't skip it if you're talking to the
   process directly.

@@ -35,9 +35,23 @@ const FALLBACK: &str = "/opt/homebrew/bin/rg";
 /// contains an uppercase letter (ripgrep's `--smart-case`). An empty pattern is
 /// an empty list rather than every line in the project.
 ///
-/// Errors when ripgrep is missing or the pattern will not compile — both are
-/// things the user has to be told, and neither is distinguishable from "no
-/// matches" if reported as an empty list.
+/// A pattern that is not a regular expression, or is one that matches
+/// nothing, is searched for as the text it is. What gets typed into a project
+/// search is mostly code, and code is full of regex syntax it does not mean:
+/// `fn run(` will not compile — and used to answer `regex parse error` for the
+/// whole time it took to type the rest of the line, since this runs per
+/// keystroke — while `run(x)` compiles and looks for `runx`. The regex reading
+/// goes first, so a pattern that works as one behaves exactly as it did.
+///
+/// Hits come back ordered by path and then line, so one file's hits sit
+/// together and the list does not reshuffle between keystrokes: ripgrep prints
+/// in whichever order its threads finish. Sorted here, over at most
+/// [`SEARCH_LIMIT`] rows, rather than with `--sort`, which makes ripgrep
+/// single-threaded.
+///
+/// Errors when ripgrep is missing or fails outright — things the user has to
+/// be told, and not distinguishable from "no matches" if reported as an empty
+/// list.
 pub fn search(root: &Path, pattern: &str) -> Result<Vec<String>> {
     if pattern.trim().is_empty() {
         return Ok(Vec::new());
@@ -51,19 +65,39 @@ pub fn search(root: &Path, pattern: &str) -> Result<Vec<String>> {
         return Ok(zemacs_tramp::search(&there, pattern, SEARCH_LIMIT)?);
     }
 
-    let out = match run("rg", root, pattern) {
-        Err(e) if e.kind() == ErrorKind::NotFound => run(FALLBACK, root, pattern),
+    let attempt = |literal| match run("rg", root, pattern, literal) {
+        Err(e) if e.kind() == ErrorKind::NotFound => run(FALLBACK, root, pattern, literal),
         other => other,
     };
-    let (hits, failure) = match out {
+    let (mut hits, failure) = match attempt(false) {
         Ok(out) => out,
         Err(e) if e.kind() == ErrorKind::NotFound => bail!("ripgrep (rg) is not installed"),
         Err(e) => return Err(e).context("running rg"),
     };
-    if let Some(msg) = failure {
-        bail!("{msg}");
+    // A pattern with nothing a regex would read specially is already the
+    // literal search, and "no matches" for it is the answer rather than a
+    // reason to scan the tree a second time.
+    let special = pattern.chars().any(|c| r"\.+*?()|[]{}^$".contains(c));
+    if failure.is_some() || (hits.is_empty() && special) {
+        // Not asked which failure it was: a second run that also fails leaves
+        // the first complaint standing, and the only failure a literal run
+        // cures is the pattern.
+        match (attempt(true), failure) {
+            (Ok((literal, None)), _) => hits = literal,
+            (_, Some(msg)) => bail!("{msg}"),
+            _ => {}
+        }
     }
+    hits.sort_by(|a, b| place(a).cmp(&place(b)));
     Ok(hits)
+}
+
+/// `(path, line)` of a `path:line:text` hit, for ordering. A row that is not
+/// one sorts first rather than panicking; ripgrep does not print any.
+fn place(hit: &str) -> (&str, u64) {
+    let mut parts = hit.splitn(3, ':');
+    let path = parts.next().unwrap_or("");
+    (path, parts.next().and_then(|n| n.parse().ok()).unwrap_or(0))
 }
 
 /// At most [`SEARCH_LIMIT`] hits, and — when ripgrep failed outright rather than
@@ -82,7 +116,12 @@ pub fn search(root: &Path, pattern: &str) -> Result<Vec<String>> {
 /// tree nothing ignores — 683 MB of vendored sources — a pattern of `e` was
 /// 1.17 s and 152 MB buffered to show two thousand lines; stopping at the limit
 /// is 8 ms. `--max-count` bounds the hits per file, this bounds the run.
-fn run(program: &str, root: &Path, pattern: &str) -> std::io::Result<(Vec<String>, Option<String>)> {
+fn run(
+    program: &str,
+    root: &Path,
+    pattern: &str,
+    literal: bool,
+) -> std::io::Result<(Vec<String>, Option<String>)> {
     let mut child = Command::new(program)
         .current_dir(root)
         .args([
@@ -93,7 +132,14 @@ fn run(program: &str, root: &Path, pattern: &str) -> std::io::Result<(Vec<String
             // An unreadable file is one missing hit, not an error banner.
             "--no-messages",
             "--max-count=50",
+            // A row is read in a list, where eight levels of indentation are
+            // most of its width and push the match itself off the edge.
+            "--trim",
+            // A minified bundle is one line, and a megabyte of it per row.
+            "--max-columns=400",
+            "--max-columns-preview",
         ])
+        .args(literal.then_some("--fixed-strings"))
         .arg("--")
         .arg(pattern)
         // Not inherited, which `spawn` would do and `output` never did: given no

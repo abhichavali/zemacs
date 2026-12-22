@@ -263,7 +263,7 @@ pub(crate) fn queue_point_moved(editor: &mut Editor, last: &mut Option<(BufferId
 /// A `String` rather than a send, because [`after_edit_form`] has to build its
 /// call under the lock and hand it over — the delta is only meaningful sliced
 /// from the document that produced it. [`App::call_lisp`] is the other four.
-fn lisp_call(name: &str, args: &str) -> String {
+pub(crate) fn lisp_call(name: &str, args: &str) -> String {
     format!(
         "(let ((h (find-symbol {} :zemacs))) (when (and h (fboundp h)) (funcall h {args})))",
         zemacs_rpc::lisp::string(name)

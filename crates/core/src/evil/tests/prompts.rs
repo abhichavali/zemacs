@@ -510,3 +510,47 @@ fn completion_style_is_configurable() {
     ed.apply(EditorCommand::Set { name: "completion-style".into(), value: "consult".into() });
     assert_eq!(ed.settings.completion_style, crate::CompletionStyle::Bottom);
 }
+
+#[test]
+fn the_arrows_move_inside_what_was_typed_and_edits_land_there() {
+    let mut ed = fresh("");
+    ed.open_prompt(PromptKind::Ex);
+    feed(&mut ed, &keys("helo world"));
+    let text = |ed: &Editor| ed.prompt.as_ref().unwrap().text.clone();
+
+    // Back over " world" and the "o", then the missing "l".
+    for _ in 0..7 {
+        ed.handle_key(Key::Left);
+    }
+    feed(&mut ed, &keys("l"));
+    assert_eq!(text(&ed), "hello world");
+
+    // Backspace takes the character before the cursor, not the last one.
+    ed.handle_key(Key::Backspace);
+    assert_eq!(text(&ed), "helo world");
+
+    // ⌥← by word, C-a and C-e to the ends, and typing at each.
+    ed.handle_key(Key::Ctrl('e'));
+    ed.handle_key(Key::MetaLeft);
+    feed(&mut ed, &keys("big "));
+    assert_eq!(text(&ed), "helo big world");
+    ed.handle_key(Key::Ctrl('a'));
+    feed(&mut ed, &keys(">"));
+    ed.handle_key(Key::Right);
+    ed.handle_key(Key::Ctrl('e'));
+    feed(&mut ed, &keys("!"));
+    assert_eq!(text(&ed), ">helo big world!");
+}
+
+#[test]
+fn up_and_down_walk_the_history_of_a_prompt_with_nothing_to_list() {
+    let mut ed = fresh("");
+    ed.open_prompt(PromptKind::Ex);
+    feed(&mut ed, &keys("first"));
+    ed.handle_key(Key::Enter);
+    ed.open_prompt(PromptKind::Ex);
+    ed.handle_key(Key::Up);
+    assert_eq!(ed.prompt.as_ref().unwrap().text, "first");
+    ed.handle_key(Key::Down);
+    assert_eq!(ed.prompt.as_ref().unwrap().text, "");
+}

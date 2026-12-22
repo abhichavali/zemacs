@@ -345,8 +345,10 @@ the agent only with the key after it (=C-c C-c= arrives whole).
 =scroll= grew a row (=scroll_row=): a search hit or the cursor deep in a line
 taller than the pane used to be unreachable, and =C-d= / =C-f= / =z z= / the wheel
 counted buffer lines. The row count moved from the renderer to
-=crates/core/src/rows.rs= so both sides spend rows identically. Open: a line made
-tall by an *image* still scrolls whole (=hidden_rows=).
+=crates/core/src/rows.rs= so both sides spend rows identically. Since then a
+line made tall by an image or a heading's scale scrolls row by row too, clipped
+at the top edge. Open: a figure on a *wrapped* line vanishes once its row is off
+(=hidden_rows=).
 
 ** DONE Rename is a move
 Dired's =R= takes the marks, moves into a directory when the answer names one,
@@ -996,6 +998,42 @@ widget outputs show their MIME types only. Both wait on the same upgrade,
 outputs as a scene below each cell. A kernel lives as long as the bridge, not
 the buffer. The ssh path (=SPC m k= with =ssh HOST=) has not been run against a
 real host: this machine has no sshd.
+
+*LSP in code cells* (Dec 21): =lsp-register-view= lets a mode be served by
+another mode's server, shown a line-preserving view of its text. A notebook is
+served by =LANGUAGE-mode='s server and shows it markdown and output lines as
+bare =#= (not blank: pycodestyle reports E303/W293 on those). Checked against
+real pylsp: completion in a cell, diagnostics only on code lines. Open: rename
+across a notebook (refused today; wants edits applied to the open buffer), and
+a notebook on =/ssh:= gets no server, like any remote file.
+
+*Org's keys in markdown cells* (Dec 21): the minor mode =notebook-prose= is on
+while point is in prose and holds a copy of org-mode's bindings from
+=(key-bindings)=, less =*notebook-cell-keys*=. Open: a binding org-mode drops
+stays in the copy until restart.
+
+** DONE org: no flicker while typing, and previews at the size of the text
+Dec 21. *Flicker* was frames drawn in the middle of a Lisp redraw (every
+primitive takes the lock on its own, so delete-then-remake overlays showed the
+bare markup for a frame). The draw loop now waits while Lisp is part-way through
+writing, capped at 32 ms (=zemacs_core::frame_held=). Also, typing on a
+=#+begin_src= line redrew the whole buffer every keystroke. It now redraws only
+when the block structure changed. *LaTeX size*: a preview is rasterised at the
+em the renderer last parked, which was the unscaled default before the first
+frame and stale after a zoom. The focused renderer now queues =em-changed-hook=
+on a change, and previews are re-typeset in place (=org-latex-refresh= by hand).
+Open: an org buffer in a second window is re-typeset only when it is visited.
+** DONE =load-new-build=: restart into a new binary with the session intact
+Dec 21. The old process writes =zemacs_core::session::snapshot= and spawns the
+binary on disk. The new one restores the snapshot behind hidden windows at the
+old geometry and shows them once its image has settled. The old one quits only
+when the ready file appears, so a build that crashes on start leaves you where
+you were. Under =--control= it =exec=s in place. Not carried: terminals, agents,
+notebook kernels, undo history, minor-mode state that a mode hook does not
+re-derive. A modified notebook is refused (=unsafe_to_restart=). A binary older
+than the command read its Lisp from the checkout and failed with "NEW-BUILD-P is
+undefined"; =*required-primitives*= now names that at boot. Open: carry
+undo, and live =*claude*= sessions (their SDK child would need a resume).
 ** TODO A git-based package manager
 ** TODO A server/daemon architecture (=emacsclient=)
 Config runs Emacs as a daemon, including two macOS workarounds: SIGUSR1

@@ -94,6 +94,30 @@ fn the_navigation_block_moves_scrolls_and_deletes() {
     );
 }
 
+/// `C-g` unwinds like `Esc` until a config binds it — the shipped one binds it
+/// to `search-project` — and then it is that binding's, except while there is
+/// something half-typed, where cancelling is still what it is pressed for.
+#[test]
+fn a_bound_c_g_runs_its_binding_and_still_cancels_a_pending_operator() {
+    let mut ed = fresh("abc\n");
+    ed.apply(EditorCommand::BindKey {
+        mode: "normal".into(),
+        keys: "C-g".into(),
+        command: "my-search".into(),
+    });
+    let ran = |out: &[EditorCommand]| {
+        out.iter().any(|c| matches!(c, EditorCommand::CallLisp(s) if s.contains("my-search")))
+    };
+    let out = ed.handle_key(Key::Ctrl('g'));
+    assert!(ran(&out), "a bound C-g is its binding: {out:?}");
+    ed.handle_key(Key::Char('d'));
+    let out = ed.handle_key(Key::Ctrl('g'));
+    assert!(!ran(&out), "mid-operator it cancels: {out:?}");
+    // ...and the operator is gone: `w` now moves instead of deleting a word.
+    ed.handle_key(Key::Char('w'));
+    assert_eq!(ed.buffer.text.to_string(), "abc\n");
+}
+
 /// A config that bound `c` whole, then a runtime that binds `c a`: the
 /// later binding has to win, or `c a` is a sequence nobody can type — the
 /// lookup resolves an exact match before it asks about prefixes. And the

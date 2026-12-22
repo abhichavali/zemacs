@@ -1,0 +1,425 @@
+#+title: zemacs — the user guide
+
+What the editor does and the keys that do it, one feature per top-level heading.
+=M-x help= (or =SPC h h=) shows any heading here, or in [[file:reference.org][reference.org]], as a page
+beside what you are reading: =SPC h h=, type a word, =RET=. Keys are the shipped
+defaults; a binding in your own =~/.zemacs.d/init.lisp= wins over them.
+
+* Start here
+
+zemacs is a vim-style editor whose configuration and most features are a live
+Common Lisp image. A buffer is in one of four *states*: Normal (the cursor is a
+block; keys are commands), Insert (a bar; keys type), Visual (a selection), and
+the prompt. =Esc= always goes back to Normal. Meta is Command (⌘); Option types
+characters.
+
+Most commands sit under the leader key, =SPC=, in Normal. Press it and wait: a
+panel lists what comes next (which-key), and every prefix below does the same.
+
+| Keys    | Is for                                      |
+|---------+---------------------------------------------|
+| =SPC f= | Files: find, save, rename, dired            |
+| =SPC b= | Buffers, the dashboard, the scratch buffer  |
+| =SPC w= | Windows                                     |
+| =SPC p= | Projects: find, grep, build, test           |
+| =SPC s= | Search a buffer or the project              |
+| =SPC j= | Jump to a buffer or a character on screen   |
+| =SPC g= | Git (magit)                                 |
+| =SPC l= | Language servers                            |
+| =SPC a= | Coding agents and Claude                    |
+| =SPC o= | Open a terminal or the Lisp REPL            |
+| =SPC n= | Notes, and handwriting from a phone         |
+| =SPC t= | Toggles: theme, folds, line wrap            |
+| =SPC m= | This buffer's mode (org, notebooks, PDFs…)  |
+| =SPC h= | Help                                        |
+| =SPC q q= | Quit                                        |
+
+| You want                        | Do                                                     |
+|---------------------------------+--------------------------------------------------------|
+| A page on some feature          | =SPC h h= (=M-x help=), its name, =RET=                    |
+| What a key prefix leads to      | Press it and wait                                      |
+| Any command by name             | =M-x= (or =SPC ;=): its key and docstring show beside it   |
+| A guided tour, with exercises   | =SPC h t=, the tutorial                                  |
+| What just went wrong            | =SPC h m=, the message log                               |
+| To change a key or setting      | =M-x help=, Configuring                                 |
+
+Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
+saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
+Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
+Writing Lisp · Coding agents and Claude · Themes, fonts and zoom · Configuring ·
+Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
+reference, for writing commands of your own.
+
+* Editing like vim
+
+Normal mode is vim's grammar, =[count] operator motion=: =d2w=, =3j=, =c$=, =dfx=,
+=ci(= all work, and =.= repeats the last change. The cursor is a block in Normal
+and a bar in Insert.
+
+| Keys (Normal)                          | Does                                              |
+|----------------------------------------+---------------------------------------------------|
+| =h j k l=, =w b e=, =W B E=, =g e=           | Move by character, word, WORD                     |
+| =0 ^ $=, =g g G=, =42G= or =:42=            | Line start, first non-blank, line end; buffer ends; a line |
+| ={ }=, =( )=, =[ [ ] ]=, =%=                | Paragraph, sentence, section, matching bracket    |
+| =H M L=, =g j g k=                         | Top, middle, bottom of the window; screen rows    |
+| =f F t T=, then =;= =,=                    | To a character on the line, and again             |
+| =i a I A o O=, =R=                         | Insert before, after, at line start, at end, on a new line; replace |
+| =d c y= + motion, =dd cc yy=               | Delete, change, yank                              |
+| => <=, =g u g U g ~=, =g q=                 | Indent, lower, upper, toggle case, reflow         |
+| =x X D C s S r J g J ~=                    | The single-key edits                              |
+| =p P=                                    | Put after, before (the register is the clipboard) |
+| =u=, =C-r=                                 | Undo, redo                                        |
+| =.=, =q a= … =q=, =@ a=, =@ @=                | Repeat; record a macro, play it, play it again    |
+| =m a=, =` a=, =C-o C-i=                      | Set a mark, go to it; back and forward through jumps |
+| ="a= before =y d p=                        | Use register =a=                                    |
+| =v V C-v=, =g v=                           | Visual by character, line, block; reselect         |
+| =C-d C-u C-f C-b=, =C-e C-y=, =z z z t z b=   | Scroll half, whole pages, a line; centre the cursor line |
+| =<tab>= or =z a=, =z M=, =z R=               | Fold under point, fold everything, open everything |
+| =g i=, =g h=                               | Insert where you last left Insert; the dashboard  |
+
+Text objects follow =i= (inside) or =a= (around): =w W= word, =p= paragraph, =( b=
+=[= ={ B= =<= brackets, ="= ='= =`= quotes, =t= a tag. In Visual, =I= and =A= type on
+every line of a block.
+
+| Ex command (=:=)                       | Does                                              |
+|--------------------------------------+---------------------------------------------------|
+| =:w=, =:q=, =:wq= or =:x=, =:q!=             | Save; close the window (quit at the last); save and close; quit |
+| =:e FILE=                              | Open a file                                       |
+| =:s/a/b/g=, =:%s/a/b/g=                  | Substitute on the line, in the buffer             |
+| =:g/re/d=, =:v/re/d=                     | Run a command on the lines that match, or don't   |
+| =:m 0=, =:t .=, =:d=, =:y=, =:normal A;=     | Move, copy, delete, yank lines; Normal keys on each |
+| =:sp=, =:vs=, =:close=                     | Split, split side by side, close                  |
+| =:b NAME=, =:bn=, =:bp=, =:bd=              | A buffer by name or number; next; previous; kill  |
+| =:noh=, =:lisp FORM=                     | Stop highlighting the search; evaluate Lisp       |
+
+Holding a key repeats it. The mouse wheel scrolls without moving the cursor
+further than it must. =C-a= is the agent menu and =C-x= a prefix
+(=C-x C-s=, =C-x k=), so vim's increment and decrement are not on keys.
+
+* Searching and jumping
+
+| Keys                         | Does                                                  |
+|------------------------------+-------------------------------------------------------|
+| =/= =?=, then =n N=              | Search forward, back (vim's regex dialect), again     |
+| =* #=                          | The word under the cursor, forward, back              |
+| =C-s=, =SPC s l=                 | Pick a line holding every word typed                  |
+| =C-g=, =SPC s p=                 | Ripgrep the project as you type, and jump to a hit    |
+| =SPC p g=                      | Ripgrep the project into a buffer you can walk        |
+| =SPC j c=                      | Jump to any character on screen: type it, then its label |
+| =SPC j j=, =C-M-j=               | Switch buffer                                         |
+| =C-o=, =C-i=                     | Back, forward through the places you jumped from      |
+
+=SPC p g= and =g r= (references) fill a listing: =RET= opens the line under point,
+=r= replaces a string across every file in it, =q= puts it away. =:noh= clears
+the search highlight.
+
+* Files and saving
+
+| Keys                   | Does                                                        |
+|------------------------+-------------------------------------------------------------|
+| =SPC f f=, =:e FILE=      | Open a file; a directory opens dired; a new name is a new file |
+| =SPC f s=, =:w=, =C-x C-s= | Save                                                        |
+| =SPC f R=                | Rename or move this file (a directory, or a trailing =/=, moves it there) |
+| =SPC f d=, =C-c d=         | Dired, the directory listing                                |
+| =SPC p f=, =C-M-p=         | A file from anywhere in the project                         |
+| =C-c y=                  | Copy this buffer's path                                     |
+
+In the file prompt =Tab= on a directory goes into it, so repeated =Tab= walks a
+tree. =/ssh:user@host:/path= opens, saves and lists remote files over ssh.
+
+Saving is careful: an unchanged buffer is not written, a write is atomic, and
+the version it replaces goes to =~/.zemacs.d/backup/=. Every 30 seconds unsaved
+edits are copied to =~/.zemacs.d/auto-save/=; opening a file whose copy is
+newer names the copy in the status line, and =:e= on that name gets it back. A file changed on disk is reloaded when the buffer
+has no unsaved edits, and you are warned when it has. A file dropped on the
+window opens; a PDF dropped on a dired pane moves into that directory.
+
+* Buffers, windows and frames
+
+A *buffer* is text; a *window* is a view of a buffer with its own cursor and
+scroll (the same buffer twice scrolls independently); a *frame* is an OS
+window holding a tree of windows. =*dashboard*= and =*scratch*= are ordinary
+buffers.
+
+| Keys                              | Does                                          |
+|-----------------------------------+-----------------------------------------------|
+| =SPC b b=, =SPC j j=, =C-M-j=         | Switch buffer                                 |
+| =C-x k=, =:bd=                        | Kill this buffer                              |
+| =SPC b d=, =g h=                      | The dashboard                                 |
+| =SPC b s=                           | The Lisp scratch buffer                       |
+| =C-<ret>=, =C-w v=                    | Split side by side                            |
+| =C-M-<ret>=, =C-w s=                  | Split stacked                                 |
+| =C-w C-w=, =C-w w=                    | The next window                               |
+| =M-o=, =SPC w w=                      | Pick a window by its label                    |
+| =C-q=, =C-w c=, =C-x w=, =:close=        | Close this window                             |
+| ~C-w +~, ~C-w -~, ~C-w =~                | Text larger, smaller, back, in this window only |
+| =M-x new-frame=, =M-x delete-frame=   | Another OS window, on the dashboard; close it |
+
+Each frame's title names the project it shows. =:q= closes a window first and
+quits only from the last one.
+
+* Completing prompts
+
+Every question the editor asks — files, buffers, commands, themes — is one
+prompt, matched fuzzily: =sb= finds =switch-buffer=, word starts rank first.
+
+| Keys                    | Does                                     |
+|-------------------------+------------------------------------------|
+| =C-j= =C-n= =↓=, =C-k= =C-p= =↑= | Next, previous candidate                 |
+| =Tab=                     | Take the highlighted one (cycle when several fit) |
+| =RET=                     | Accept                                   |
+| =Esc=, =C-g=                | Cancel                                   |
+| =C-y=, ⌘V                 | Paste                                    |
+| =←= =→=, =C-b= =C-f=, =⌥←= =⌥→= | Move within what you typed, by character or word |
+| =C-a=, =C-e=                | Start, end of what you typed             |
+| =M-p= =M-n= (=↑= =↓= with no list) | Earlier, later answers               |
+
+A long answer wraps, and the box grows a line at a time to hold it.
+
+=M-x= lists every command with its key and the first line of its docstring.
+=(set-completion-style "center")= floats the prompt in panels, telescope-style:
+a picker over files, buffers, lines or grep hits shows the highlighted one in a
+preview beside the list, coloured, with the hit's line marked. ="bottom"= and
+="minibuffer"= are the others.
+
+* Projects
+
+A project is the nearest directory above the file you are in holding =.git=,
+=.hg=, =.svn= or a =.project= file. =SPC p p= reopens one you used before.
+
+| Keys          | Does                                                     |
+|---------------+----------------------------------------------------------|
+| =SPC p p=       | Switch to a project visited before                       |
+| =SPC p o=       | Open any directory as a project                          |
+| =SPC p n=       | Clone a repository into =*project-directory*= and open it  |
+| =SPC p f=, =SPC p D= | A file, a directory, from anywhere in the project   |
+| =SPC p d=       | Dired at the root                                        |
+| =SPC p g=       | Ripgrep into a buffer you can walk                       |
+| =SPC p c=, =SPC p t=, =SPC p m= | Build, test, or run a Makefile target, in an output pane (=q= closes it) |
+| =SPC p !=, =SPC p s= | One shell line at the root; a shell there           |
+| =SPC p r=       | Where the root is, and what identified it                |
+| =SPC p F=       | Forget the cached file list (after big changes on disk)  |
+
+* Org
+
+=.org= files open in =org-mode=: headings, lists, tables, TODOs, links, LaTeX and
+figures, drawn with real bold and italics. =org-modern= draws bullets for stars
+and hides markup until the cursor is on it.
+
+| Keys                          | Does                                                |
+|-------------------------------+-----------------------------------------------------|
+| =<tab>=, =S-<tab>=                | Fold this heading through its states; the whole outline. In a table, next and previous cell |
+| =M-<ret>=, =SPC m <ret>=          | Another of whatever this line is: heading, item, row |
+| =M-S-<ret>=, =SPC m T=            | A new TODO heading                                  |
+| =M-<left>= =M-<right>=, =SPC m h= =SPC m l= | Promote, demote the heading                       |
+| =M-S-<left>= =M-S-<right>=, =SPC m H= =SPC m L= | The same for the whole subtree               |
+| =C-c C-t=, =SPC m t=              | TODO → DONE → none                                  |
+| =C-c C-c=                       | Align the table, tick the box, or recount =[2/3]= cookies |
+| =SPC m x=                       | Tick the checkbox on this line                      |
+| =SPC m s=, =SPC m d=              | Schedule; set a deadline                            |
+| =SPC m g=, =SPC m G=              | Every open TODO in the agenda files; items by tag    |
+| =C-c C-l=, =SPC m p=; =C-c l=, =SPC m y= | Insert a link; store one to here             |
+| =RET=, =SPC m o=                  | Follow the link under point                         |
+| =SPC m b=, =SPC m i=, =SPC m c=     | Bold, italic, code around the selection, or off again |
+| =C-c r=, =SPC m e=; =SPC m E=       | Typeset LaTeX fragments as images; take them off    |
+| =SPC m f=, =SPC m F=; =M-v=         | Draw figures inline, take them off; paste an image  |
+| =SPC m M=, =SPC m a=              | Toggle org-modern; show the markup under the cursor |
+| =SPC m z=                       | Read the file as a printed page, or back to editing |
+| =SPC m X=                       | Translate the buffer to LaTeX                       |
+| =SPC n n=                       | Open your notes file (=*todo-file*=)                  |
+
+On the printed page (=SPC m z=, and every help page) =j k C-d C-u C-f C-b g g G=
+scroll and =RET= follows links. =*org-agenda-files*= says which files the agenda
+reads. =SPC n m= transcribes a photographed page of handwriting into LaTeX (see
+"Markdown cells are org" under Notebooks). Equations follow the text size: after
+a zoom or a font change they are typeset again by themselves, and
+=M-x org-latex-refresh= does it by hand.
+
+* Git with magit
+
+=SPC g g= opens the status of the repository you are in. Keys act on the file,
+hunk or commit under the cursor. =?= lists them all.
+
+| Keys (status)        | Does                                                   |
+|----------------------+--------------------------------------------------------|
+| =s=, =u=, =S=, =U=         | Stage, unstage this; stage, unstage everything         |
+| =<tab>=, =RET=           | Show the diff; visit the file                          |
+| =x=                    | Discard the change (asks first)                        |
+| =c c=, =c a=, =c w=      | Commit (=C-c C-c= finishes it); amend; reword            |
+| =c f=, =c F=            | A fixup commit; an instant fixup into the commit under point |
+| =P p=, =P u=, =P f=      | Push; push and set upstream; force-push                |
+| =F p=, =f f=, =f a=      | Pull; fetch; fetch every remote                        |
+| =b b=, =b c=, =b n=   | Checkout; a new branch and switch to it; a new branch, staying |
+| =b m=, =b k=, =b K=    | Rename, delete, force-delete a branch                  |
+| =z z=, =z p=, =z a=, =z k= | Stash; pop, apply, drop the one under point           |
+| =l l=                  | Log                                                    |
+| =r i=, =r u=, =r c=, =r a= | Rebase interactively, onto upstream; continue; abort   |
+| =m m=, =A A=, =V V=      | Merge; cherry-pick; revert                             |
+| =X s=, =X m=, =X h=      | Reset soft, mixed, hard                                |
+| =t t=, =e o=, =e t=      | Tag; resolve a conflict as ours, theirs                |
+| =g r=, =q=              | Refresh; leave                                         |
+
+An interactive rebase opens its todo list: =p r e s f d= set the step,
+=M-k= =M-j= move it, =x= =b= add an exec or a break, =C-c C-c= runs it, =C-c C-k=
+cancels.
+
+* Dired
+
+A listing of a directory, opened by =SPC f d= or by opening a directory.
+
+| Keys           | Does                                                |
+|----------------+-----------------------------------------------------|
+| =RET=, =-= =^=     | Open the file or directory; go up                   |
+| =m=, =u=, =U=, =t= | Mark, unmark, unmark all, invert                    |
+| =d=, =x=         | Flag for deletion; delete the flagged ones          |
+| =D=              | Delete now (asks first)                             |
+| =R=, =C=         | Rename or move, copy — the marked files or this one |
+| =+=, =C-c n=     | A new directory, a new file                         |
+| =H=, =g r=       | Show hidden files; refresh                          |
+| =w=, =q=         | Copy the file name; leave                           |
+
+Moving between directories reuses the listing's buffer instead of opening
+another.
+
+* Terminals
+
+A terminal is a buffer running a shell or any program, as many as you like.
+Keys go to the program; =C-M-t= steps out into Normal to scroll and copy, and
+back.
+
+| Keys                  | Does                                           |
+|-----------------------+------------------------------------------------|
+| =SPC o t=, =C-c t=, =C-M-t= | Show the shell, starting it if there is none |
+| =SPC a t=              | Another shell                                  |
+| =C-M-n=, =C-M-b=         | Next, previous terminal                        |
+| =C-M-r=, =C-M-w=         | Restart the program; close it                  |
+| ⌘V                    | Paste; an image on the clipboard is pasted as a file path |
+
+Dragging a file onto a terminal pane types its path.
+
+* Code intelligence
+
+Language servers give definitions, references, renames, completion and
+diagnostics. =pylsp= and =clangd= are registered; add one in your init with
+=(lsp-register-server 'rust-mode "rust-analyzer")=. A server starts the first
+time a buffer in its mode is touched.
+
+| Keys                  | Does                                          |
+|-----------------------+-----------------------------------------------|
+| =g d=, =g D=, =g y=, =g i= | Definition, declaration, type, implementation |
+| =g r=, =SPC l R=        | Every reference, in a listing                 |
+| =K=                     | What the server knows about the thing here (=q= closes it) |
+| =SPC l n=               | Rename everywhere                             |
+| =SPC l o=, =SPC l w=      | A symbol in this file, in the project         |
+| =SPC l e=, =SPC l E=      | Diagnostics on this line, everywhere          |
+| =C-M-i=, =SPC l c=        | Complete now; =C-n C-p= choose, =C-y= take, =C-e= dismiss |
+| =SPC l l=, =SPC l s=      | Start a server; what is running               |
+| =SPC l r=, =SPC l q=      | Restart; stop                                 |
+
+Resting the mouse on a diagnostic shows it. Code is coloured by tree-sitter,
+which needs no server. A notebook's code cells get the server of the kernel's
+language (=pylsp= for Python); markdown and outputs are hidden from it. Rename
+does not edit notebooks.
+
+* Writing Lisp
+
+The configuration and most features are Common Lisp, and you can evaluate any
+of it in the running editor.
+
+| Keys                      | Does                                             |
+|---------------------------+--------------------------------------------------|
+| =C-c C-c=                   | Evaluate the selection, else the form under point, else the buffer (in a Lisp file, the top-level form) |
+| =:lisp FORM=                | Evaluate a form you type                         |
+| =SPC b s=, =SPC o r=          | The scratch buffer; the REPL                     |
+| =C-c C-e=, =C-c C-k=, =C-c C-r= | In a Lisp file: the form before point, the buffer, the region |
+| =%=, =( )=, =< >=, =C-M-k=     | Matching paren; by expression; barf, slurp; kill an expression |
+| =<tab>=, =C-M-q=, ~SPC m =~     | Indent the line, the form, the buffer            |
+| =SPC m p=, =M-[= =M-]=         | Fix the parentheses to match the indentation; shift a line |
+
+A value is echoed in the status line. =M-x help=, Evaluating and the topics
+after it are the reference for writing commands.
+
+* Coding agents and Claude
+
+Claude Code, Codex, Cursor and opencode run as terminal buffers. =SPC a c= is a
+different thing: Claude working on the editor itself.
+
+| Keys                   | Does                                                  |
+|------------------------+-------------------------------------------------------|
+| =C-a=, =SPC a a=          | Pick an agent, then a new conversation or a resumed one |
+| =SPC a s=                | Ask the agent one question from the prompt            |
+| =SPC a f=                | Open the path under the cursor, at its line           |
+| =SPC a n=, =SPC a p=       | Next, previous session                                |
+| =SPC a c=                | Ask Claude to edit this buffer or change the editor's settings |
+| =SPC a l=                | The exchange with Claude so far                       |
+
+=SPC a c= needs =M-x claude-setup= once and an API key (=M-x claude-set-key=, or
+=ANTHROPIC_API_KEY=). It shows edits before making them. Files an agent changes
+are reloaded in their buffers. =M-x help=, AI mode and Claude, for the rest.
+
+* Themes, fonts and zoom
+
+| Keys                 | Does                                          |
+|----------------------+-----------------------------------------------|
+| =SPC t t=              | Pick a theme, previewed as you move           |
+| =M-x choose-font=      | Pick a font, previewed                        |
+| =M-+= =M--= =M-0=        | Everything larger, smaller, back              |
+| ~C-w +~, ~C-w -~, ~C-w =~   | The same in this window only                  |
+| =SPC t w=              | Wrap long lines in this buffer, or not        |
+| =SPC t f=, =SPC t F=, =SPC t u= | Fold here, fold all, open all        |
+
+To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
+=(set-font "JetBrainsMono NFM")=, =(set-line-spacing 120)=,
+=(set-relative-line-numbers t)=. =(settings)= lists every such setting;
+[[file:config.org][config.org]] is the full list.
+
+* Configuring
+
+Your configuration is =~/.zemacs.d/init.lisp=, ordinary Lisp. It is copied from
+the shipped default on first run and never touched again.
+
+| Keys                 | Does                                     |
+|----------------------+------------------------------------------|
+| =C-c i=                | Open your init file                      |
+| =SPC h r=              | Reload it, without restarting            |
+| =SPC h m=              | The message log, where load errors go    |
+
+A change to the Lisp needs only =SPC h r=. A change to the Rust needs a new
+binary: =scripts/install.sh= for the app, or =cargo build= if you run
+=target/debug/zemacs= (it does not touch the app), then
+=M-x load-new-build=. The editor restarts into it with your buffers, unsaved
+edits, cursors, splits and window position as they were. The old window stays
+until the new one is ready in its place, and a build that fails to start leaves
+you where you were. Terminals, coding agents and notebook kernels do not come
+across; a notebook with unsaved cells has to be saved first.
+
+#+begin_src lisp
+(define-leader "SPC g b" "magit-log")                 ; a leader key
+(define-key-everywhere "C-c d" "dired")               ; a chord in every state
+(define-mode-key 'org-mode "SPC m b" "org-bold")      ; a key in one mode
+(set-mode-local 'org-mode 'text-width 80)             ; a setting in one mode
+#+end_src
+
+Keys for a mode go *below* =(load-runtime-modules)=, or the mode's own binding
+replaces them. =(where-is "magit-status")= finds a command's keys, and
+=(key-bindings)= lists all of them. [[file:config.org][config.org]] is every knob;
+[[file:recipes.org][recipes.org]] has worked examples.
+
+* Learning: the tutor and curricula
+
+=SPC h t= is the tutorial: a lesson on the left, your answer on the right,
+checked when you ask.
+
+| Keys (tutor)           | Does                                    |
+|------------------------+-----------------------------------------|
+| =C-c C-c=, =SPC m c=     | Check the answer                        |
+| =C-c C-h=, =SPC m h=     | A hint                                  |
+| =C-c C-n= =C-c C-p=      | Next, previous exercise                 |
+| =C-c C-u=, =SPC m u=     | Start the answer again                  |
+| =SPC m g=, =SPC m j=     | Contents; any lesson                    |
+| =SPC m s=, =q=          | Progress; save and leave                |
+
+An org file of maths problems in the curriculum format ([[file:curriculum.org][curriculum.org]],
+=examples/math/=) opens in =math-curriculum=: =SPC m n= =SPC m p= walk the
+problems, =SPC m t= marks one done, =SPC m s= shows progress, =SPC m e= opens its
+program and =SPC m x= runs it, =SPC m w= watches for photographed answers.

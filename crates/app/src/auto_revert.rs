@@ -143,9 +143,14 @@ impl Revert {
         // asks about — this message and that question are the two halves of the
         // same event, and the stamp deliberately left stale here is what the
         // question is asked from.
-        // A codec buffer's text never equals its file, so the content test
-        // below cannot recognise its own save; the stamp the save recorded can.
-        if buffer.codec.is_some() && buffer.visited == disk_stamp(path) {
+        // The file is the very version this buffer was read from or last
+        // saved as, so nothing changed underneath it. First sight lands here:
+        // without this, an edit made before the sweep's first look at a file
+        // just opened — `C-c C-c` on an org heading inside 250 ms — was told
+        // the untouched file had "changed on disk". It is also what lets a
+        // codec buffer, whose text never equals its file, recognise its own
+        // save.
+        if buffer.visited == Some(stamp) {
             return;
         }
         if buffer.modified {

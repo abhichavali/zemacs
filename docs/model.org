@@ -158,6 +158,11 @@ use it; see "A change notification carries no delta" in [[file:boundary.org][bou
 edit and point-moved hooks are not sent for generated buffers (terminals, dired,
 magit, the dashboard).
 
+=em-changed-hook= (list =*em-changed-functions*=) fires when the focused window's
+body em in device pixels changes — font size, zoom, display scale, and once at
+startup. It is queued by the renderer rather than core, which is the only layer
+that knows the display's scale; LaTeX previews re-typeset on it.
+
 That is the entire hook contract — there is no =add-hook= in core (the one
 =runtime/modes/modes.lisp= defines is Lisp), and no =before-save-hook=.
 

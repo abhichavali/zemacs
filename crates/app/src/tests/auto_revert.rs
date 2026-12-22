@@ -43,6 +43,23 @@ fn a_modified_buffer_is_not_reverted_out_from_under_you() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// An edit made before the sweep's first look at a file is not a change on
+/// disk: the file is still the version the buffer was read from.
+#[test]
+fn an_edit_before_the_first_sweep_is_not_called_a_change_on_disk() {
+    let path = scratch("quick.txt", "one\n");
+    let mut ed = Editor::new();
+    open_file(&mut ed, &path, &resolve_init_path(), &mut Remote::default());
+    ed.apply(EditorCommand::InsertText("edited ".into()));
+    ed.status.clear();
+
+    Revert::default().poll(&mut ed);
+
+    assert!(!ed.status.contains("changed on disk"), "{}", ed.status);
+    assert_eq!(ed.buffer.text.to_string(), "edited one\n", "and the edit stands");
+    let _ = std::fs::remove_file(&path);
+}
+
 /// The other half: an untouched buffer follows the file, and point stays on
 /// the line it was on rather than at the offset it was at.
 #[test]

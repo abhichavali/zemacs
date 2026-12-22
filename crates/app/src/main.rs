@@ -45,6 +45,8 @@
 //! - `prompt.rs` — what fills the prompt from outside core: file completion,
 //!   grep, and the completion doc's colours.
 //! - `clipboard.rs` — the system clipboard, and pasting its image.
+//! - `restart.rs` — `load-new-build`: handing the session to a new build of
+//!   this binary, the old process on screen until the new one is.
 //! - `control.rs`, `dired.rs`, `dock.rs`, `magit.rs`, `project.rs`, `term.rs`,
 //!   `watch.rs` — the halves of `--control`, dired, the dock menu, magit,
 //!   projects, terminals and the file watcher that need the OS.
@@ -84,6 +86,7 @@ mod project;
 mod prompt;
 mod readers;
 mod remote;
+mod restart;
 mod term;
 mod watch;
 #[cfg(test)]
@@ -272,8 +275,19 @@ fn args() -> Args {
             "--control" => args.control = true,
             "--show" => args.show = true,
             // The first non-flag is the file to open, exactly as it was when
-            // the whole of this was `args().nth(1)`.
-            _ if args.file.is_none() => args.file = Some(PathBuf::from(arg)),
+            // the whole of this was `args().nth(1)`. Made absolute here, while
+            // the directory the shell was in is still the one it is relative
+            // to: `zemacs .` and `zemacs notes.org` name a place, and a buffer
+            // holding a relative path saves wherever the process has since
+            // wandered. A remote name is not a path on this machine and is
+            // left as typed.
+            _ if args.file.is_none() => {
+                let path = PathBuf::from(&arg);
+                args.file = Some(match tramp::parse(&arg) {
+                    Some(_) => path,
+                    None => std::path::absolute(&path).unwrap_or(path),
+                });
+            }
             _ => {}
         }
     }
@@ -281,7 +295,11 @@ fn args() -> Args {
 }
 
 fn main() -> anyhow::Result<()> {
+    restart::note_environment();
     let args = args();
+    // Before anything else reads the environment: a restart's session, and
+    // where its windows were. See `restart.rs`.
+    let arriving = restart::arriving();
     // **The first statement, and it has to be.** SDL3 does not read `environ`
     // when it wants a hint; it reads a *copy* it takes the first time anything
     // asks for one — and `mac_window_hints` below is exactly such a call. A
@@ -311,7 +329,18 @@ fn main() -> anyhow::Result<()> {
     mac_window_hints();
     let sdl = sdl3::init().map_err(|e| anyhow::anyhow!("SDL init: {e}"))?;
     // One renderer per frame, in frame order. See the module docs.
-    let mut renderers = vec![Renderer::new(&sdl, "zemacs", WINDOW_W, WINDOW_H)?];
+    //
+    // Hidden when this is a restart: it is shown, where the old one was, once
+    // the session is back and drawn.
+    let (first_w, first_h) = arriving
+        .as_ref()
+        .and_then(|a| a.windows.first())
+        .map_or((WINDOW_W, WINDOW_H), |g| (g.w, g.h));
+    let hidden = arriving.as_ref().is_some_and(|a| a.ready.is_some());
+    let mut renderers = vec![Renderer::open(&sdl, "zemacs", first_w, first_h, hidden)?];
+    if let Some(g) = arriving.as_ref().and_then(|a| a.windows.first()) {
+        g.apply(renderers[0].window_mut());
+    }
     // After the first renderer, because that is what brings the video subsystem
     // up, and the delegate the dock menu attaches to does not exist before it.
     #[cfg(target_os = "macos")]
@@ -411,8 +440,16 @@ fn main() -> anyhow::Result<()> {
         let mut editor = shared.lock().expect("fresh mutex");
         seed_dashboard(&mut editor, &init_path, &renderers[0].backend());
         // Any file named on the command line opens instead of the dashboard.
-        if let Some(path) = &args.file {
-            open_file(&mut editor, path, &init_path, &mut remote);
+        // A directory is dired's, and dired lives in `App`, which does not
+        // exist yet — so `zemacs .` is queued as the `find-file` it is and
+        // listed on the loop's first turn, by the arm every other directory
+        // goes through.
+        match &args.file {
+            Some(path) if path.is_dir() => {
+                let _ = tx.send(EditorCommand::OpenFile(path.clone()));
+            }
+            Some(path) => open_file(&mut editor, path, &init_path, &mut remote),
+            None => {}
         }
     }
     let lisp = zemacs_lisp::spawn(tx, shared.clone(), init_path.clone());
@@ -432,6 +469,14 @@ fn main() -> anyhow::Result<()> {
     // it was wanted for out here and the one remaining caller — opening a window
     // for a frame core pushed — belongs to the app rather than to this function.
     let mut app = App::new(sdl, &video, renderers, lisp, init_path, remote);
+    if let Some(arriving) = arriving {
+        let mut editor = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let said = app.arrive(&mut editor, arriving);
+        editor.apply(EditorCommand::Message(said));
+    }
+    // Set by `load-new-build` under `--control`, where the way to the new build
+    // is `exec` on the way out rather than a handoff. See `restart.rs`.
+    let mut exec_new_build = false;
     let mut batch = Batch::default();
     let mut perf = Perf::new();
     // Whether the last iteration put anything on screen, which is the same
@@ -530,6 +575,24 @@ fn main() -> anyhow::Result<()> {
             break 'main;
         }
 
+        // A restart in flight: keys typed now would go into a session that is
+        // about to end, so none are taken until it has handed over or failed.
+        match app.poll_handoff() {
+            restart::HandoffNews::Waiting => {}
+            restart::HandoffNews::Arrived => {
+                app.handoff = None;
+                editor.should_quit = true;
+            }
+            restart::HandoffNews::Failed(why) => {
+                if let Some(name) = app.handoff.take().and_then(|h| h.server) {
+                    control.command(&mut editor, EditorCommand::Server(Some(name)));
+                }
+                editor.apply(EditorCommand::Message(format!("load-new-build: {why}; still running this build")));
+            }
+        }
+        if app.handoff.is_some() {
+            batch.keys.clear();
+        }
         for key in batch.keys.drain(..) {
             for cmd in editor.handle_key(key) {
                 app.dispatch(&mut editor, cmd);
@@ -542,6 +605,43 @@ fn main() -> anyhow::Result<()> {
                 // does not hold `control`.
                 cmd @ (EditorCommand::Server(_) | EditorCommand::ControlReply { .. }) => {
                     control.command(&mut editor, cmd)
+                }
+                // Here rather than in `App` for the server: the new build's init
+                // will want the socket, so it is released for it — and taken
+                // back if the new build never comes up.
+                EditorCommand::Restart if args.control => {
+                    // The same refusal as the windowed path: a snapshot cannot
+                    // carry a codec buffer's unsaved edits.
+                    let unsafe_ = zemacs_core::session::unsafe_to_restart(&editor);
+                    // Checked before anything is shut down: past this point a
+                    // failed `exec` leaves no editor at all.
+                    let binary = std::env::current_exe().ok().filter(|b| b.is_file());
+                    if binary.is_none() {
+                        editor.apply(EditorCommand::Message("load-new-build: this binary is not on disk".into()));
+                    } else if unsafe_.is_empty() {
+                        // `exec` skips the exit path that unlinks the socket, and
+                        // the new image's init will want it.
+                        control.release_server();
+                        exec_new_build = true;
+                        editor.should_quit = true;
+                    } else {
+                        editor.apply(EditorCommand::Message(format!(
+                            "load-new-build: save first: {}",
+                            unsafe_.join(", ")
+                        )));
+                    }
+                }
+                EditorCommand::Restart => {
+                    let server = control.release_server();
+                    if server.is_some() {
+                        editor.server_socket = None;
+                    }
+                    if let Err(e) = app.begin_restart(&mut editor, server.clone()) {
+                        if let Some(name) = server {
+                            control.command(&mut editor, EditorCommand::Server(Some(name)));
+                        }
+                        editor.apply(EditorCommand::Message(format!("load-new-build: {e}")));
+                    }
                 }
                 cmd => app.dispatch(&mut editor, cmd),
             }
@@ -556,10 +656,17 @@ fn main() -> anyhow::Result<()> {
         let codec_wait = editor.should_quit
             && editor.codec_saves > 0
             && quit_asked.get_or_insert_with(Instant::now).elapsed() < CODEC_SAVE_GRACE;
+        // Mid-handoff this process is the fallback if the new build dies, so a
+        // ⌘Q or closing the last window waits for the handoff, which quits it.
+        if editor.should_quit && app.handoff.is_some() {
+            editor.should_quit = false;
+            editor.apply(EditorCommand::Message("loading the new build — this one quits when it is up".into()));
+        }
         if (editor.should_quit && !codec_wait) || app.renderers.is_empty() {
             break 'main;
         }
 
+        app.glide(&mut editor);
         app.tell_readers(&mut editor, &highlighter);
         app.housekeep(&mut editor, &highlighter)?;
 
@@ -589,7 +696,12 @@ fn main() -> anyhow::Result<()> {
         // comes forward, because a focus event invalidates the renderer anyway.
         let due = app.focused && app.last_draw.elapsed() >= DRAW_AT_LEAST;
         let shooting = control.shooting();
-        let drew = editor.generation != app.drawn_generation || due || shooting;
+        // ...but not while Lisp is half-way through a redraw: see
+        // `zemacs_core::frame_held`. Finishing wakes the loop, so the frame is
+        // late by the length of the redraw and never lost. A screenshot is not
+        // held, since it reads back this frame and nothing else.
+        let held = !shooting && zemacs_core::frame_held(LISP_HOLD);
+        let drew = (editor.generation != app.drawn_generation || due || shooting) && !held;
 
         let drawing = Instant::now();
         let draws = match drew {
@@ -621,6 +733,7 @@ fn main() -> anyhow::Result<()> {
             }
         };
         perf.draw += drawing.elapsed();
+        app.poll_arrival(&mut editor);
 
         // Between the draw and the present, because that is the one moment the
         // frame being asked for exists in a buffer that can be read back — see
@@ -661,10 +774,23 @@ fn main() -> anyhow::Result<()> {
     // promise the synchronous sweep used to keep for free: quitting in the
     // moment between a sweep and its writes must not be how you lose them.
     autosave_flush();
+    // `load-new-build` under `--control`: become the new build. Everything
+    // above has been done, which is everything `_exit` would skip; the client
+    // is not told the editor exited, because it has not — it hears `ready`.
+    let mut code = 0;
+    if exec_new_build {
+        let mut editor = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let why = restart::exec_in_place(&mut editor);
+        // ponytail: nothing to fall back to once the loop has shut down; the
+        // binary was checked before it did, so this is a binary broken in the
+        // moments between. The snapshot, if written, stays in ~/.zemacs.d/restart.
+        eprintln!("zemacs: load-new-build: {why}");
+        code = 1;
+    }
     // Every way out of the loop, not just the `quit` op: a client waiting on
     // this also hears about the window being closed and about the editor
     // quitting itself.
-    control.exit(0);
+    control.exit(code);
     // Everything the protocol promised is on the wire before the process is
     // taken down without running a single `atexit` handler.
     {
@@ -695,7 +821,7 @@ fn main() -> anyhow::Result<()> {
     // from the kernel. Anything else that comes to own a process, or a thread
     // holding work nobody can redo, must be added there too; a `Drop` will not
     // run.
-    unsafe { libc::_exit(0) }
+    unsafe { libc::_exit(code) }
 }
 
 // --- the app ---------------------------------------------------------------
@@ -773,6 +899,15 @@ struct App {
     drawn_generation: u64,
     /// When that was, for the safety net beside it — see [`DRAW_AT_LEAST`].
     last_draw: Instant,
+    /// A restart in flight, from either end: this process waiting for the new
+    /// build to come up, or this process *being* the new build with its windows
+    /// still hidden. See `restart.rs`.
+    handoff: Option<restart::Handoff>,
+    arrival: Option<restart::Arrival>,
+    /// Wheel distance not yet scrolled, in pixels, and when it was last spent.
+    /// See [`App::glide`].
+    glide: f32,
+    glide_at: Instant,
     revert_watch: Revert,
     /// Whether any of this application's windows has the keyboard.
     ///
@@ -879,6 +1014,10 @@ impl App {
             last_input: Instant::now(),
             drawn_generation: u64::MAX,
             last_draw: Instant::now(),
+            handoff: None,
+            arrival: None,
+            glide: 0.0,
+            glide_at: Instant::now(),
             revert_watch: Revert {
                 watch: watch::Watch::new(),
                 ..Revert::default()
@@ -980,9 +1119,11 @@ impl App {
                 // from the prompt — for a remote project the only way to know
                 // it without asking the host again. An absolute hit (`xref`'s)
                 // ignores the root it is joined onto either way.
-                let root = (self.grep.root.take())
-                    .unwrap_or_else(|| self.project.search_root(editor));
-                open_at(editor, &root, &hit, &self.init_path, &mut self.remote);
+                let (root, pattern) = match self.grep.shown.take() {
+                    Some((root, pattern)) => (root, Some(pattern)),
+                    None => (self.project.search_root(editor), None),
+                };
+                open_at(editor, &root, &hit, pattern.as_deref(), &self.init_path, &mut self.remote);
             }
             EditorCommand::SaveFile(path) => {
                 save_file(editor, path, Save::Guarded, &mut self.remote)
@@ -1060,9 +1201,11 @@ struct Grep {
     /// `(pattern, root, hits)`, in the order they finished.
     hits: std::sync::mpsc::Receiver<(String, PathBuf, Vec<String>)>,
     /// The root the hits on screen are relative to, which is what `OpenAt`
-    /// joins the chosen one onto. Carried back rather than recomputed at
-    /// `Enter`, where a remote root would be a round trip on the frame.
-    root: Option<PathBuf>,
+    /// joins the chosen one onto, and the pattern that found them, which is
+    /// what puts the cursor on the match. The root is carried back rather than
+    /// recomputed at `Enter`, where a remote one would be a round trip on the
+    /// frame.
+    shown: Option<(PathBuf, String)>,
 }
 
 impl Default for Grep {
@@ -1089,7 +1232,7 @@ impl Default for Grep {
                 }
             })
             .expect("failed to spawn the grep thread");
-        Self { last: None, ask, hits, root: None }
+        Self { last: None, ask, hits, shown: None }
     }
 }
 

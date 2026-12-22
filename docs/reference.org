@@ -236,7 +236,7 @@ renderer knows none of those words.
 | =(overlay-end ov)=                | H | =(cdr (overlay-position ov))=                              |
 | =(overlays-in beg end)=           | R | =(ID START END)= per overlay *overlapping* the range, oldest first. |
 | =(overlays-at pos)=               | H | =(overlays-in pos (1+ pos))=                               |
-| =(delete-overlay ov)=             | H | Drops it and its properties.                             |
+| =(delete-overlay ov)=             | H | Drops it and its properties, whichever buffer holds it (as does =overlay-put=). |
 | =(remove-overlays &optional beg end)= | H | Drops *every* overlay overlapping the range. Whole buffer by default. |
 
 There are *no text properties*. Emacs has both because properties live in the
@@ -512,6 +512,16 @@ baseline instead of painting over the text below. A fragment spanning several
 source lines already owns a blank row for each of them and is charged only the
 shortfall, so =\begin{equation}= looks exactly as it did.
 
+** Org prose in a buffer that is not org
+
+=*org-hosts*= (in =org-latex.lisp=) is =(MODE . RANGES)= per mode whose buffers
+hold org in places; =RANGES= is a function answering =(BEG . END)= per stretch of
+it in the live buffer. In such a buffer LaTeX is previewed automatically, as in
+org, but only inside those ranges, and =org-modern-appear= reveals markup under
+the cursor. Drawing the glyphs is the host's own job: =highlight= with ="org"=,
+then =%org-modern-scan= over the text and =%org-modern-draw= per hit. =notebook-mode=
+is the one host, for its markdown cells.
+
 ** Previewing without being asked
 
 An org buffer typesets itself. Two triggers, both policy in =runtime/modes/org-latex.lisp=
@@ -530,6 +540,20 @@ inside. A pass that cannot render anything sets =*org-latex-auto*= to =NIL= and 
 so once — a machine with no TeX should not print the same error per equation —
 and =M-x org-latex-preview= turns it back on, since asking by hand is how you say
 you have installed it.
+
+** Previews at the size of the text
+
+A preview is rasterised at the body em the renderer last reported and drawn at
+its own pixel size, so a size change would leave it behind. The renderer queues
+=em-changed-hook= (list =*em-changed-functions*=) when the focused window's em
+changes: the font size, a zoom, a move to a display of another scale, and once at
+startup when the first frame learns the display's. =org-latex-em-changed= then
+re-typesets the live buffer's previews *in place*, each one staying up until its
+new image is ready; another org buffer catches up when it next comes on screen
+(=org-latex-catch-up=, on =*buffer-switch-functions*=). Each preview carries the
+=:em= it was made at, against =*org-latex-em*=.
+
+| =(org-latex-refresh)= | H | Re-typeset every preview in the buffer at the current size, in place. =M-x org-latex-refresh=. |
 
 * Figures
 
@@ -625,6 +649,75 @@ child it talks to.
 | =SPC m x=                  | Clear every output, in the buffer and the file        |
 | =] ]= / =[ [=                | Next / previous cell                                  |
 
+Code cells have the language server registered for the kernel's language
+(=LANGUAGE-mode=, so =pylsp= for Python): completion, diagnostics, definitions,
+hover. The server is shown the buffer with every markdown and output line made
+a bare =#=, so a line is the same line to both and nothing is translated
+(=lsp-register-view=, under Language servers). Rename's edits are not applied to
+a =.ipynb=: they would be written into its JSON.
+
+*Org's keys in markdown cells.* While point is in a markdown cell the minor mode
+=notebook-prose= is on, holding a copy of every =org-mode= binding (yours
+included), so =TAB=, =SPC m b= and the rest work there as in an org file. The
+cell's own keys win over org's: =*notebook-cell-keys*= lists them (=SPC m m=,
+=SPC m d=, =] ]=, …). =SPC m c= and =SPC m i= are not in it, so in prose they are
+org's code and italic, and in a code cell they run and interrupt.
+
+This section is also =M-x help=, notebook, =RET=.
+
+** Markdown cells are org
+
+Write a markdown cell in org and it is drawn as org, live as you type: headings
+with their bullets and sizes, =*bold*= =/italic/= =~code~= with the markers hidden
+(and shown again while the cursor is inside them), lists, checkboxes, links
+and =$x^2$= or =\[...\]= typeset once you leave the line — the
+same faces, glyphs and LaTeX as an org buffer. A =$= in a *code* cell is never
+typeset. The file keeps the org source as the cell's text, so Jupyter and GitHub
+show it as markdown: mostly readable, but =* Heading= is a list item there.
+
+Handwriting from a phone or iPad works here as in an org file. A photograph
+dropped in =~/Public/MathSync= is counted on the modeline (=MathSync 1=).
+=SPC n m= sends it to the vision model, and the LaTeX it writes back, as
+=\(...\)=, =\[...\]= or =\begin{align}=, goes in the register. Put the cursor
+in a markdown cell and press =p=: the maths is typeset once you leave the line.
+
+What an org buffer does by being one is not here: =TAB= folding, table
+alignment, =RET= on a link, inline figures. Write those in an =.org= file.
+
+** Getting started
+
+1. Have =jupyter= on =PATH= (=brew install jupyterlab=, or =pip install jupyter=
+   in the project's venv) and the kernel you want (=jupyter kernelspec list=).
+2. Open the =.ipynb= — from a shell (=zemacs foo.ipynb=), dired, or =SPC f f=.
+3. Put point in a code cell and press =S-<ret>=. The first run starts a local
+   server and the notebook's own kernel; =Out[n]:= appears under the cell.
+4. To pick a different kernel (another venv, a remote machine), =SPC m k= first.
+5. =:w= saves. The file stays exactly what Jupyter would have written.
+
+| You want                                   | Do                                                    |
+|--------------------------------------------+-------------------------------------------------------|
+| The project's packages                     | Put a =.venv= with =jupyter= in it in or above the notebook's directory: it wins |
+| A kernel from another env                  | =SPC m k=, =local=, new kernel, pick its kernelspec       |
+| A JupyterLab already open in a browser     | =SPC m k=, paste its URL with the =?token== part          |
+| A GPU box over ssh                         | =SPC m k=, =ssh HOST=; the server is left running there   |
+| To start clean                             | =SPC m 0= restarts the kernel, =SPC m x= clears outputs     |
+| A cell that hangs                          | =SPC m i= interrupts it                                 |
+
+** Settings
+
+Set these in =~/.zemacs.d/init.lisp= *below* =(load-runtime-modules)=. Their rows
+in =docs/config.org= are the same.
+
+| Variable                   | Default                            | Does                                                      |
+|----------------------------+------------------------------------+-----------------------------------------------------------|
+| =*jupyter-python*=           | ="python3"=                          | The Python that runs =jupyter_bridge.py=; 3.8+, standard library only |
+| =*jupyter-program*=          | =jupyter= on =PATH=                    | Starts the local server; a =.venv/bin/jupyter= above the notebook wins |
+| =*jupyter-remote-program*=   | =jupyter=                            | Run on =ssh HOST= through its login shell; give a full path if it is only on an interactive =PATH= |
+| =*jupyter-servers-file*=     | =~/.zemacs.d/jupyter-servers.lisp=   | Where =SPC m k= remembers servers it connected to           |
+| =*notebook-image-width*=     | =50=                                 | The widest a plot is drawn, in ems                        |
+| =*notebook-code-band*=       | ="popup"=                            | The face whose colour is the band behind code             |
+| =*notebook-header-band*=     | ="current-line"=                     | The face whose colour is the band behind a cell header    |
+
 ** Kernels
 
 Kernels are always on a *Jupyter server*, local or not, which is what makes a
@@ -689,7 +782,9 @@ cleared by leaving the mode, because the text is still a rendering then.
 
 Outputs are text in the buffer, so they can be typed over; the next run or
 reload puts them back, and the file always gets the outputs the kernel sent.
-HTML and widget outputs show their MIME types only. The upgrade for both is the
+HTML and widget outputs show their MIME types only. A markdown cell is
+redrawn as you type it at the cost of one =buffer-string= and a header scan
+per keystroke (about 6 ms on a 180-cell notebook). The upgrade for both is the
 same: outputs as a scene below each cell rather than as text in it. Output for a
 notebook you are not looking at is written into it by buffer id and drawn when
 it next comes on screen. An output line that would read as a header is shown
@@ -724,6 +819,10 @@ either way, from an org buffer or from a frozen one.
 | =(org-frozen-mode)=       | C | Freeze the live buffer. Derives from =org-mode=.           |
 | =(org-frozen-toggle)=     | C | ...and back again. =SPC m z=                               |
 | =(org-frozen-refresh)=    | C | Rebuild the page. =SPC m m=                                |
+
+A page has no cursor, so its keys move the page: =j= / =k= (and the arrows) a
+line or so, =C-d= / =C-u= half a window, =C-f= / =C-b= a window, =gg= / =G= the
+top and the end. The wheel scrolls too.
 
 It draws a [[file:gui.org][*scene*]] and not a grid of cells: a tree of boxes and paragraphs laid
 out in pixels, with its text measured and wrapped by the real font. The page is
@@ -1129,7 +1228,7 @@ Built-in verbs, resolved by the editor before the image is asked:
 | =find-file=                                   | Open the file prompt.                |
 | =execute-command= / =M-x=                       | Open the command prompt.             |
 | =switch-buffer=                               | Open the buffer prompt.              |
-| =search-line= / =consult-line= / =goto-line=      | Pick a line by fuzzy match.          |
+| =search-line= / =consult-line= / =goto-line=      | Pick a line holding every word typed, literally; lower case matches either case. |
 | =search-project= / =consult-ripgrep= / =grep=     | Ripgrep across the project.          |
 | =split-window-right= / =split-window-below=     | Split.                               |
 | =delete-window= / =other-window= / =ace-window=   | Windows.                             |
@@ -1158,9 +1257,13 @@ exactly matching global binding does not fire. =C-c= is bound everywhere to
 prefix in Lisp buffers and nowhere else. Without it the global binding would
 fire on the first key and the sequence could never be reached.
 
-While a sequence is pending the editor calls =(which-key KEYS)= in the image, if
-something has defined it — that is the whole hook =runtime/modes/which-key.lisp=
-hangs from, and a config that does not define =which-key= never notices.
+While a sequence is pending the editor calls =(which-key-pressed KEYS)= in the
+image, if something has defined it — that is the whole hook
+=runtime/modes/which-key.lisp= hangs from, and a config that does not define it
+never notices. The call is queued, so it can land after keys typed quickly have
+already finished the sequence (=g g=); =which-key-pressed= therefore calls
+=(which-key KEYS)= only while =(pending-keys)= — the sequence still waiting, as
+="SPC f"=, or =""= — is still =KEYS=.
 
 What it answers with can go two places. =(message ...)= is the status line;
 =(which-key-row "KEY LABEL")= appends one row to the *panel* the renderer draws
@@ -1169,8 +1272,8 @@ it. Rows go one at a time for the same reason completion candidates do — the
 write envelope carries a single string — and the renderer splits each at its
 first space, which a normalised key token never contains.
 
-Nothing has to retire the panel: the editor empties it itself the moment no key
-sequence is pending, so a binding that fired, an =Esc=, and a key that turned out
+Nothing has to retire the panel: the editor empties it, and the status line its
+summary was on, the moment no key sequence is pending, so a binding that fired, an =Esc=, and a key that turned out
 not to be a prefix all clear it without Lisp being called at all. And it is not a
 prompt, deliberately — a prompt would swallow the next keystroke, which is the
 one which-key exists to help you aim.
@@ -1258,10 +1361,13 @@ function takes an argument — which is the same split Emacs has.
 | =(read-string label callback)=               | H | Ask a question. =callback= gets the answer, later. |
 | =(completing-read label candidates callback)= | H | The same, with a candidate list.  |
 
-Every prompt is one line of text with the same editing keys: =⌘V= (=M-v=) or =C-y=
-pastes the clipboard, with newlines turned into spaces; =<bs>= deletes a
-character and =M-<bs>= a word, and either one at an empty prompt cancels it; =Esc=
-or =C-g= cancels; =M-p= / =M-n= walk the history.
+Every prompt is one line of text (drawn wrapped when it is long) with the same
+editing keys: =⌘V= (=M-v=) or =C-y= pastes the clipboard at the cursor, with
+newlines turned into spaces; =←= =→= (=C-b= =C-f=) move the cursor, =⌥←= =⌥→= by
+word, =C-a= =C-e= to either end; =<bs>= deletes the character before the cursor and
+=M-<bs>= the word, and either one at an empty prompt cancels it; =Esc= or =C-g=
+cancels; =M-p= / =M-n= walk the history, as =↑= / =↓= do in a prompt with no
+candidate list.
 
 ** The editor's own pickers
 
@@ -1269,6 +1375,17 @@ or =C-g= cancels; =M-p= / =M-n= walk the history.
 ="grep"= (ripgrep), ="project-file"=, ="ex"= (=:=) or ="search"= (=/=). Unknown names
 report. Aliases: =":"= for ex, ="/"= for search, ="m-x"= for command, ="project"= for
 project-file.
+
+The ="grep"= picker is =search-project= (=SPC s p=, =C-g=): ripgrep over the
+project, re-run as you type from the second character on. The pattern is a
+regex with smart case; one that will not compile (=fn run(=) or that matches
+nothing as a regex (=run(x)=, which is a regex for =runx=) is searched for as
+plain text instead, so code can be typed as it is written. Rows are
+=path:line:text= ordered by path and then line, with the line's indentation
+removed and the match highlighted; at most 50 hits a file and 2000 in all.
+=RET= opens the file with the cursor on the match. In Normal mode =C-g=
+cancels a half-typed command like =Esc= and otherwise runs whatever is bound
+to it; unbound, it only cancels.
 
 #+begin_src lisp
 (defun find-file-here ()
@@ -1446,7 +1563,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-text-width n)=                    | =(text-width)=                | Columns to hold the text column to, centred in the pane — =olivetti-mode=. =0= is off and means the pane's full width. Claimed by =org-mode= at 80. *Stamped on the buffer it is called for* as well as on the editor, so a split keeps its measure when another pane takes the keyboard; the reader answers the editor's. |
 | =(set-line-overflow mode)=              | =(line-overflow)=             | ="truncate"= or ="wrap"=; ="wrap"= at start. Stamped on the buffer as well as the editor, as =set-text-width= is. |
 | =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200, default =100=; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) are stretched over it instead, so a bordered TUI still joins. |
-| =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. |
+| =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. Where the family was found is remembered in =~/.zemacs.d/font-cache.lisp=, so later launches set it at once without the scan. |
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On*: default =t=. Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
 | =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =2=. |
@@ -1567,7 +1684,7 @@ truncate and ="wrapped"= / ="on"= / ="t"= for wrap; completion style takes ="ech
 
 | Form                        |    | Effect                                                |
 |-----------------------------+----+-------------------------------------------------------|
-| =(find-file path)=            | PA | Open a file. A directory opens dired.                 |
+| =(find-file path)=            | PA | Open a file. A directory opens dired. A name with nothing behind it, in a directory that exists, is a new file: an empty buffer, written on the first save. |
 | =(find-file-at hit)=          | HA | Open =path:line:text= — what ripgrep prints — and land on the line. |
 | =(save-file &optional path)=  | HA | Save in place, or to =path=.                            |
 
@@ -1869,7 +1986,7 @@ Do not ask it to act on the contents of a file you would not run.
 
 *Settings.* =$ANTHROPIC_API_KEY=, else the file =*claude-key-file*= names
 (=~/.zemacs.d/anthropic-key=). =$ZEMACS_CLAUDE_MODEL= picks the model
-(=claude-opus-5-5=). =$ANTHROPIC_BASE_URL= (the SDK's own) points the agent at
+(=claude-sonnet-5-6=); effort is =low=, fixed in the agent. =$ANTHROPIC_BASE_URL= (the SDK's own) points the agent at
 another endpoint, which is how =scripts/test_claude.py= tests it.
 
 *Ceilings.* One question at a time. The notice collapses runs of spaces, so an
@@ -1921,6 +2038,7 @@ would be aliases for the one that already is the clipboard.
 | =(messages &optional n)= | R | The last =n= messages, or all of them. Capped at 500.  |
 | =(status)=          | R | What the status line last said.                          |
 | =(which-key-row &optional row)= | H | Append one ="KEY LABEL"= row to the which-key panel; no argument empties it. |
+| =(pending-keys)=    | R | The key sequence waiting for more, as ="SPC f"=; =""= when none. |
 | =(completion-show &optional at index)= | H | Put the in-buffer completion popup at offset =at= with row =index= lit; no argument takes it down. |
 | =(completion-row &optional row)= | H | Append one candidate; no argument empties the list. |
 | =(completion-at)=   | R | Where the *live* popup is anchored, or NIL.              |
@@ -1941,6 +2059,17 @@ last one, so this is the only record that a message which was immediately
 replaced was ever produced at all. =runtime/library.lisp= puts it in a buffer with
 =messages-buffer=, bound to =SPC h m= and written in five lines over
 =create-buffer= — there is nothing in Rust behind it.
+
+=M-x help= (=SPC h h=) is [[file:guide.org][guide.org]] — the user guide, one feature per heading —
+and then this file, one top-level section at a time: it asks for a heading
+(completing on all of them, the guide's first, so =RET= alone is its "Start
+here"; a word picks the first heading containing it, so notebook is enough) and
+opens that section as an =org-frozen-mode= page in =*help: HEADING*=, in a split
+to the right — or in the help split already open, so asking again does not keep
+splitting. It reads both files beside the runtime each time, so what it shows
+is never a copy. A guide heading must not repeat one here, or it hides this
+file's. =(help "notebook")= from Lisp. =SPC m z= shows the
+text, for =/= and copying.
 
 =status-message= is for what is true for half a second — a stream's running
 count, "thinking…" — which as =message= would bury the log in progress lines.
@@ -1983,6 +2112,32 @@ These are what the editor calls; you rarely call them yourself. The config-level
 | =(%load-file-checked path)=    | =NIL= when every form ran, else a one-line string: the file, the line, what failed. |
 | =(%eval-file path)=            | =%load-file-checked=, with the outcome in the status line (=evaluated NAME= on success). |
 | =(reload-config)=              | =%eval-file= on =*config-file*=. =SPC h r=.                          |
+| =(load-new-build &optional anyway)= | Restart into the binary now on disk, keeping the session (below). Refuses when the binary is unchanged since startup, unless =ANYWAY=. Only =scripts/install.sh= replaces the app; =cargo build= does not. |
+| =(new-build-p)=                | Reader: =T= when the running binary's file has changed since this process started. |
+
+*Restarting into a new build.* =load-new-build= sends the =restart= verb.
+=zemacs_core::session::snapshot= writes the model to
+=~/.zemacs.d/restart/session-PID=: every file buffer, with its text when it is
+unsaved; buffers with no file (=*scratch*=, a =create-buffer=) with their text
+and major mode; dired by directory; and each frame's split tree, ratios,
+windows, cursors, scroll and zoom, plus prompt history. Terminals, magit, the
+dashboard and commit buffers are not carried. The old process spawns the
+binary with =ZEMACS_RESTORE=, =ZEMACS_RESTORE_READY= and =ZEMACS_RESTORE_WINDOWS=
+set and stops taking keys. The new one opens its windows hidden at the old
+geometry. It reopens each file through the same path as =find-file=, so modes,
+codecs and language servers come back, and replays each buffer's mode hook
+*in that buffer*. Once the image has settled (init loaded, nothing queued), it
+shows the windows and creates the ready file, and the old process quits. If the
+new binary exits first, the old one carries on and takes its server socket
+back. So does a new build whose restore fails: it exits before showing a
+window. While a handoff is in flight, ⌘Q and closing the last window wait for
+it. A modified file that cannot be opened again is remade from its carried
+text at its path, and keeps the disk stamp it was visited at, so =:w= still
+asks if the file changed underneath. A modified buffer with a codec (a notebook) is refused: its text is
+re-derived from the file by an asynchronous load. Under =--control= the process
+=exec=s in place instead, because stdin and stdout are the protocol.
+=crates/app/src/restart.rs= is the app half; =crates/core/src/session.rs= the
+format.
 
 =%load-file-checked= is what =reload-config=, =eval-file-dwim= and Claude's
 =load-config= (=%claude-load-config=, which answers ="ok"= or ="ERROR: "= and that
@@ -2163,6 +2318,7 @@ breaks.
 | =(lsp-diagnostics-at-point)=        | H | Echo the diagnostics on this line. =SPC l e=.               |
 | =(lsp-list-diagnostics)=            | H | All of them in a buffer, as =path:line:message=. =SPC l E=.  |
 | =(lsp-register-server mode program &rest args)= | H | Which server serves which major mode.         |
+| =(lsp-register-view mode server-mode-fn text-fn)= | H | Serve MODE with the server of the mode =(funcall server-mode-fn)= names (=NIL=: none yet), sending it =(funcall text-fn buffer-text)=. TEXT-FN must keep every line where it is: no position is translated. =notebook-mode= uses it. |
 | =*lsp-local-bin*=                   |   | Directories under a project root searched for the project's *own* copy of a server before =$PATH= — =.venv/bin=, =node_modules/.bin=. |
 | =*lsp-settings*=                    |   | MODE → a function of the root answering settings, keyed by the section a server asks for. Sent as =didChangeConfiguration= and used to answer =workspace/configuration=. |
 | =(lsp-project-root path)=           | H | Where a server is started: up to the first =.git=, =Cargo.toml=, =pyproject.toml= … |
@@ -2288,6 +2444,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 |--------------------------------------------+-------+------------+-----|
 | ="undo"= ="redo"=                              | —     | —          | —   |
 | ="switch-buffer"=                            | —     | index      | —   |
+| ="switch-buffer-id"=                         | —     | buffer id  | —   |
+| ="restart"=                                  | —     | —          | —   |
 | ="split-window-right"= ="split-window-below"=  | —     | —          | —   |
 | ="delete-window"= ="other-window"=             | —     | —          | —   |
 | ="select-window"=                            | —     | window id  | —   |

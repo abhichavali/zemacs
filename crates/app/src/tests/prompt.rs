@@ -16,11 +16,11 @@ fn a_grep_for_a_pattern_typed_past_is_dropped() {
     tx.send(("fo".to_string(), at("/a"), vec!["a.rs:1:fo".to_string()])).unwrap();
     tx.send(("foo".to_string(), at("/b"), vec!["b.rs:2:foo".to_string()])).unwrap();
     tx.send(("f".to_string(), at("/c"), vec!["c.rs:3:f".to_string()])).unwrap();
-    let mut root = None;
-    adopt_grep(&mut ed, &rx, &mut root);
+    let mut shown = None;
+    adopt_grep(&mut ed, &rx, &mut shown);
     assert_eq!(ed.prompt.as_ref().unwrap().items, ["b.rs:2:foo"]);
     // ...and the root that `Enter` joins onto is the one *those* hits had.
-    assert_eq!(root, Some(at("/b")));
+    assert_eq!(shown, Some((at("/b"), "foo".to_string())));
 }
 
 #[test]

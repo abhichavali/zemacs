@@ -638,8 +638,14 @@ line above the pane's top edge — so the view can start partway down a wrapped
 line, and search, =C-d=, =z z= and the wheel all count screen rows. The row
 count itself (=line_rows= and what it needs) lives in =crates/core/src/rows.rs=
 and the renderer asks it; the pane's pixel measurements reach core as
-=Window::pane=, parked each frame. Only wrapped *text* rows can be scrolled
-through: a line an image made tall is still shown whole or not at all.
+=Window::pane=, parked each frame. Every row can be scrolled through, a
+heading's and a figure's included: the renderer draws the top line that many
+rows higher and clips it at the pane's edge, and point counts as on screen while
+any row of its line is. Below a row, =Window::scroll_px= holds pixels: the
+wheel's distance is spent over a few frames (=App::glide=, =ScrollPixels=) and
+the renderer draws the pane up by the remainder, so the view slides rather than
+stepping. =C-e=, =C-d= and the rest still move by rows. The ceiling: on a *wrapped* line carrying an image, the
+bitmap goes once the visual row it sits on scrolls off (=hidden_rows=).
 
 =scroll-past-end= inherits exactly that and nothing more. Its limit is
 =Editor::max_scroll=, and it is =buffer.last_line()= — the last line on the *top*

@@ -9,6 +9,120 @@
 //! Candidates come from wherever the answer lives: commands from the Lisp
 //! image, buffers from the editor, files from the app layer (core does no IO).
 
+/// Where a project-search `pattern` matches in `text`, as half-open character
+/// ranges — for painting a hit's row, and for landing on the match rather than
+/// on the start of its line.
+///
+/// The pattern is read the way `zemacs_project::search` hands it to ripgrep:
+/// a regex, smart case, and plain text when that will not compile or finds
+/// nothing — here, nothing *in this line*, which is the same question asked of
+/// one row, since a row the regex reading missed can only be on screen because
+/// the literal reading found it. ripgrep's engine *is* this crate, so the two
+/// agree on everything but the corners of smart case (ripgrep does not count
+/// the `W` of `\W` as a capital).
+///
+/// The compiled patterns are kept between calls: this runs once per row drawn,
+/// per frame, and the pattern only changes when a key is typed.
+pub fn grep_spans(pattern: &str, text: &str) -> Vec<(usize, usize)> {
+    type Readings = [Option<regex::Regex>; 2];
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(String, Readings)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if last.as_ref().is_none_or(|(was, _)| was != pattern) {
+            let build = |src: &str| {
+                regex::RegexBuilder::new(src)
+                    .case_insensitive(!pattern.chars().any(char::is_uppercase))
+                    .build()
+                    .ok()
+            };
+            *last = Some((pattern.to_string(), [build(pattern), build(&regex::escape(pattern))]));
+        }
+        let (_, readings) = last.as_ref().expect("filled just above");
+        readings
+            .iter()
+            .flatten()
+            .map(|re| {
+                re.find_iter(text)
+                    .filter(|m| !m.is_empty())
+                    .map(|m| (text[..m.start()].chars().count(), text[..m.end()].chars().count()))
+                    .collect::<Vec<_>>()
+            })
+            .find(|spans| !spans.is_empty())
+            .unwrap_or_default()
+    })
+}
+
+/// Where every word of a `consult-line` query occurs in one line's text, as
+/// character ranges; `None` when some word does not occur at all.
+///
+/// Literal, not fuzzy. The fuzzy matcher keeps any line holding the query's
+/// letters in order, however far apart — `cat` kept "could have told you" and
+/// lit up its c, a and t — which in a buffer of prose is nearly every line, so
+/// the count barely moved as you typed and the paint was on letters nobody
+/// searched for. Names (`M-x`, files) want that forgiveness; a line search
+/// wants what you typed. Words still match in any order, and lower case
+/// matches either case until the query has a capital, as in `/`.
+pub fn line_spans(query: &str, text: &str) -> Option<Vec<(usize, usize)>> {
+    let cased = query.chars().any(char::is_uppercase);
+    let fold = |c: char| if cased { c } else { crate::fuzzy::lower(c) };
+    let hay: Vec<char> = text.chars().map(fold).collect();
+    let mut spans = Vec::new();
+    for word in query.split_whitespace() {
+        let w: Vec<char> = word.chars().map(fold).collect();
+        let before = spans.len();
+        spans.extend(
+            hay.windows(w.len())
+                .enumerate()
+                .filter(|(_, s)| *s == w.as_slice())
+                .map(|(i, _)| (i, i + w.len())),
+        );
+        if spans.len() == before {
+            return None;
+        }
+    }
+    spans.sort_unstable();
+    spans.dedup();
+    Some(spans)
+}
+
+/// What the picker's preview pane shows for the highlighted candidate: lines
+/// of a file or a buffer, read by the app (core does no IO) when the selection
+/// names something new.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preview {
+    /// What it was read for, as [`Prompt::preview_source`] spelled it: the app
+    /// reads again only when this changes.
+    pub key: String,
+    /// The pane's title: a file or buffer name.
+    pub title: String,
+    pub lines: Vec<String>,
+    /// The line number of `lines[0]`, counting from 0.
+    pub first: usize,
+    /// The line to mark and keep in view: a grep hit, a `consult-line` row.
+    pub focus: Option<usize>,
+    /// Colour runs per line, as character ranges, when the text came from a
+    /// buffer that has been highlighted; empty otherwise.
+    pub runs: Vec<Vec<(usize, usize, crate::HlKind)>>,
+}
+
+/// Where a preview comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreviewSource {
+    /// A path as the candidate spells it, and the line to show. A grep hit's
+    /// path is relative to the root it was found under, which only the app knows.
+    Path(String, Option<usize>),
+    Buffer(crate::BufferId),
+    /// A line of the live buffer.
+    Line(usize),
+}
+
+/// Whether a candidate is an absolute or home-relative path.
+fn is_path(item: &str) -> bool {
+    item.starts_with('/') || item.starts_with("~/")
+}
+
 /// What a prompt is asking for, which decides what Enter does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptKind {
@@ -178,6 +292,11 @@ pub struct Prompt {
     /// gives it back. Without it, glancing at the last command costs you the
     /// filter you had already narrowed to.
     pub stash: String,
+    /// Characters of `text` *after* the cursor. Counted from the end so that
+    /// everything which replaces the text whole — `M-p`, Tab, a seed from Lisp
+    /// — leaves the cursor somewhere real without knowing it exists; read it
+    /// through [`Prompt::cursor`], which clamps.
+    pub back: usize,
     /// Answers already given to prompts of this kind, newest first — what
     /// [`Editor::prompt_history`](crate::Editor::prompt_history) holds, handed
     /// over when the prompt opens.
@@ -221,6 +340,19 @@ impl PromptKind {
     /// opens, and both need Escape to go back to it — which is the whole of
     /// incremental search, and the reason it is a flag on the prompt rather
     /// than a mode of its own.
+    /// Whether a picker of this kind gets a preview pane: the kinds whose
+    /// candidates name a file, a buffer or a line.
+    pub fn has_preview_pane(self) -> bool {
+        matches!(
+            self,
+            PromptKind::File
+                | PromptKind::ProjectFile
+                | PromptKind::Grep
+                | PromptKind::Buffer
+                | PromptKind::Line
+        )
+    }
+
     pub fn previews(self) -> bool {
         // `Buffer` is here for the same reason `Line` is, one scale up: what you
         // are choosing between is *documents*, and their names are a poor
@@ -261,6 +393,7 @@ impl Prompt {
             prefix: 0,
             history: 0,
             stash: String::new(),
+            back: 0,
             recent: Vec::new(),
             bare: false,
         };
@@ -325,6 +458,17 @@ impl Prompt {
             self.selected = 0;
             return;
         }
+        // Document order, because the index is the line number and a line
+        // search lists lines the way the buffer does. See `line_spans`.
+        if self.kind == PromptKind::Line {
+            let text = &self.text;
+            let prefix = self.prefix;
+            self.matches = (0..self.items.len())
+                .filter(|&i| line_spans(text, self.items[i].get(prefix..).unwrap_or("")).is_some())
+                .collect();
+            self.selected = 0;
+            return;
+        }
         let mut ms = self.matchers();
         // Nothing typed means nothing to say: the list keeps the order it
         // arrived in — Lisp's own, or the switcher's most-recently-used — and
@@ -385,8 +529,26 @@ impl Prompt {
     /// every candidate would mean a vector per line of the buffer on every
     /// keystroke of a `consult-line`, to show forty of them.
     pub fn match_spans(&self, item: &str) -> Vec<(usize, usize)> {
+        // `path:line:text`, and only the text was searched: a pattern of `rs`
+        // lighting up every path would say nothing about why a row is here.
         if self.kind == PromptKind::Grep {
-            return Vec::new();
+            let mut colons = item.char_indices().filter(|&(_, c)| c == ':').map(|(i, _)| i);
+            let (Some(_), Some(b)) = (colons.next(), colons.next()) else {
+                return Vec::new();
+            };
+            let before = item[..=b].chars().count();
+            return grep_spans(&self.text, &item[b + 1..])
+                .into_iter()
+                .map(|(s, e)| (s + before, e + before))
+                .collect();
+        }
+        // Only the line's text was searched, not the number in front of it.
+        if self.kind == PromptKind::Line {
+            return line_spans(&self.text, item.get(self.prefix..).unwrap_or(""))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(s, e)| (s + self.prefix, e + self.prefix))
+                .collect();
         }
         let mut ms = self.matchers();
         let name = self.name_of(item);
@@ -444,6 +606,7 @@ impl Prompt {
     /// Put `entry` in the input as if it had been typed, for `M-p`/`M-n`.
     pub fn recall(&mut self, entry: String) {
         self.text = entry;
+        self.back = 0;
         self.refilter();
     }
 
@@ -509,6 +672,7 @@ impl Prompt {
         match self.current() {
             Some(c) if c != self.text => {
                 self.text = c.to_string();
+                self.back = 0;
                 self.refilter();
             }
             _ => self.next(),
@@ -541,6 +705,114 @@ impl Prompt {
     /// Text as typed, with the label — what a non-completing prompt shows.
     pub fn line(&self) -> String {
         format!("{}{}", self.label, self.text)
+    }
+
+    /// What the preview pane should show for the highlighted candidate.
+    pub fn preview_source(&self) -> Option<PreviewSource> {
+        let i = *self.matches.get(self.selected)?;
+        match self.kind {
+            PromptKind::File => Some(PreviewSource::Path(self.value(), None)),
+            PromptKind::ProjectFile => Some(PreviewSource::Path(self.items.get(i)?.clone(), None)),
+            // `path:line:text`, the same split `open_at` makes.
+            PromptKind::Grep => {
+                let mut parts = self.items.get(i)?.splitn(3, ':');
+                let (path, line) = (parts.next()?, parts.next()?.parse::<usize>().ok()?);
+                Some(PreviewSource::Path(path.to_string(), Some(line.saturating_sub(1))))
+            }
+            PromptKind::Buffer => self.ids.get(i).map(|&id| PreviewSource::Buffer(id)),
+            PromptKind::Line => Some(PreviewSource::Line(i)),
+            // A Lisp picker over paths — `project-find-file` is one.
+            PromptKind::Lisp { .. } => {
+                let item = self.items.get(i)?;
+                is_path(item).then(|| PreviewSource::Path(item.clone(), None))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether this picker gets a preview pane: its kind always names files,
+    /// buffers or lines, or it is a Lisp picker whose candidates are paths.
+    pub fn has_preview_pane(&self) -> bool {
+        self.kind.has_preview_pane()
+            || matches!(self.kind, PromptKind::Lisp { .. }) && self.items.first().is_some_and(|i| is_path(i))
+    }
+
+    /// Characters at the front of every candidate naming the directory they
+    /// all share, when they are paths: what a picker leaves off each row, so the
+    /// part you read is the part that differs. Matching still sees all of it.
+    ///
+    /// ponytail: a scan of every candidate per call, stopping early only as the
+    /// prefix shrinks — about a millisecond at fifty thousand project files, once
+    /// a drawn frame. Upgrade path: keep it up to date in `extend_items`.
+    pub fn shared_dir(&self) -> usize {
+        let Some(first) = self.items.first().filter(|f| is_path(f)) else {
+            return 0;
+        };
+        let mut n = first.len();
+        for item in &self.items[1..] {
+            n = first.bytes().zip(item.bytes()).take(n).take_while(|(a, b)| a == b).count();
+            if n == 0 {
+                return 0;
+            }
+        }
+        // Back to just after a `/`, which is ASCII and so a character boundary.
+        let cut = first.as_bytes()[..n].iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+        first[..cut].chars().count()
+    }
+
+    /// The cursor, as a character index into `text`.
+    pub fn cursor(&self) -> usize {
+        let n = self.text.chars().count();
+        n - self.back.min(n)
+    }
+
+    fn byte_at(&self, ch: usize) -> usize {
+        self.text.char_indices().nth(ch).map_or(self.text.len(), |(b, _)| b)
+    }
+
+    /// Put the cursor at character `ch`, clamped to the text.
+    pub fn move_to(&mut self, ch: usize) {
+        let n = self.text.chars().count();
+        self.back = n - ch.min(n);
+    }
+
+    /// Type `s` at the cursor.
+    pub fn insert(&mut self, s: &str) {
+        let at = self.byte_at(self.cursor());
+        self.text.insert_str(at, s);
+        self.refilter();
+    }
+
+    /// Delete from character `from` up to the cursor.
+    pub fn delete_to_cursor(&mut self, from: usize) {
+        let (a, b) = (self.byte_at(from), self.byte_at(self.cursor()));
+        self.text.replace_range(a..b, "");
+        self.refilter();
+    }
+
+    /// Where a word motion from the cursor lands: `-1` back to the start of the
+    /// word before it, `1` past the end of the word after it. Separators first,
+    /// then the word, so `~/src/doc` goes back to `~/src/` and then to `~/`.
+    pub fn word_from_cursor(&self, dir: isize) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut at = self.cursor();
+        if dir < 0 {
+            while at > 0 && !word(chars[at - 1]) {
+                at -= 1;
+            }
+            while at > 0 && word(chars[at - 1]) {
+                at -= 1;
+            }
+        } else {
+            while at < chars.len() && !word(chars[at]) {
+                at += 1;
+            }
+            while at < chars.len() && word(chars[at]) {
+                at += 1;
+            }
+        }
+        at
     }
 }
 
@@ -687,6 +959,36 @@ mod tests {
     }
 
     #[test]
+    fn a_line_search_keeps_only_lines_holding_the_words_typed_and_paints_only_them() {
+        let mut p = Prompt::new(
+            PromptKind::Line,
+            "Line: ",
+            ["1  the cat sat", "2  could have told you", "3  Concatenate", "4  a dog"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        );
+        p.prefix = 3;
+        p.text = "cat".into();
+        p.refilter();
+        // not line 2, whose c, a and t are words apart
+        assert_eq!(p.matches, vec![0, 2]);
+        assert_eq!(p.match_spans("1  the cat sat"), vec![(7, 10)]);
+        assert_eq!(p.match_spans("3  Concatenate"), vec![(6, 9)]);
+        // a capital asks for that case; the number in front is never searched
+        p.text = "Con".into();
+        p.refilter();
+        assert_eq!(p.matches, vec![2]);
+        p.text = "1".into();
+        p.refilter();
+        assert!(p.matches.is_empty());
+        // each word on its own, in any order
+        p.text = "sat the".into();
+        p.refilter();
+        assert_eq!(p.matches, vec![0]);
+    }
+
+    #[test]
     fn a_read_string_keeps_its_spaces_but_a_completing_read_splits_them() {
         // `read-string` hands the text back to Lisp verbatim, so a space in it
         // is part of the answer. Items can still arrive — `PromptItem` does not
@@ -817,6 +1119,23 @@ mod tests {
         assert_eq!(p.submitted(), "save-buffer");
     }
 
+    /// A search row lights up where the pattern matched its *text* — never its
+    /// path — and a pattern that is not a regex is the text it is, as it was
+    /// for ripgrep.
+    #[test]
+    fn a_search_row_is_painted_where_the_pattern_matched_its_text() {
+        let mut p = Prompt::new(PromptKind::Grep, "Search project: ", Vec::new());
+        p.text = "run".into();
+        assert_eq!(p.match_spans("src/run.rs:7:fn Run(x) { run() }"), [(16, 19), (25, 28)]);
+        p.text = "fn Run(".into();
+        assert_eq!(p.match_spans("src/run.rs:7:fn Run(x) { run() }"), [(13, 20)]);
+        // Compiles, and as a regex is `runx`: the row is here for the text.
+        p.text = "Run(x)".into();
+        assert_eq!(p.match_spans("src/run.rs:7:fn Run(x) { run() }"), [(16, 22)]);
+        p.text = "r.n".into();
+        assert_eq!(grep_spans(&p.text, "é ran"), [(2, 5)]);
+    }
+
     /// What the renderer paints. The spans have to be indices into the row as
     /// drawn, and they have to point at the match the ranking actually used.
     #[test]
@@ -845,4 +1164,24 @@ mod tests {
         );
         assert_eq!(CompletionStyle::from_name("nonsense"), None);
     }
+
+    #[test]
+    fn a_picker_over_paths_previews_them_and_hides_the_directory_they_share() {
+        let lisp = PromptKind::Lisp { id: 1, completing: true, previewing: false };
+        let files = vec!["/src/app/main.rs".to_string(), "/src/app/lib.rs".into(), "/src/apple.rs".into()];
+        let p = Prompt::new(lisp, "project: ", files);
+        assert!(p.has_preview_pane());
+        assert_eq!(p.shared_dir(), "/src/".len(), "cut at a slash, never inside a name");
+        assert_eq!(p.preview_source(), Some(PreviewSource::Path("/src/app/main.rs".into(), None)));
+
+        // Anything that is not a path keeps its whole row and gets no pane.
+        let p = Prompt::new(lisp, "theme: ", vec!["nord".into(), "night-owl".into()]);
+        assert!(!p.has_preview_pane());
+        assert_eq!(p.shared_dir(), 0);
+
+        // A grep hit previews its file at its line, counted from 0.
+        let p = Prompt::new(PromptKind::Grep, "", vec!["src/a.rs:12:let x".into()]);
+        assert_eq!(p.preview_source(), Some(PreviewSource::Path("src/a.rs".into(), Some(11))));
+    }
+
 }

@@ -16,9 +16,15 @@ impl Editor {
         // the editor the prompt does not own. `M-p`/`M-n` rather than the arrows
         // for the reason Emacs uses them: up and down already move the
         // selection, and a completing prompt needs both gestures at once.
+        //
+        // A prompt with no list to move through has nothing for up and down to
+        // do, so there they walk the history too, as a shell's do.
+        let listing = self.prompt.as_ref().is_some_and(|p| p.completes());
         match key {
             Key::Meta('p') => return self.walk_history(1),
             Key::Meta('n') => return self.walk_history(-1),
+            Key::Up if !listing => return self.walk_history(1),
+            Key::Down if !listing => return self.walk_history(-1),
             _ => {}
         }
         let Some(p) = self.prompt.as_mut() else {
@@ -27,10 +33,13 @@ impl Editor {
         match key {
             Key::Esc | Key::Ctrl('g') => return self.cancel_prompt(),
             Key::Backspace => {
-                if p.text.pop().is_none() {
+                if p.text.is_empty() {
                     return self.cancel_prompt();
                 }
-                p.refilter();
+                let at = p.cursor();
+                if at > 0 {
+                    p.delete_to_cursor(at - 1);
+                }
             }
             // `M-<bs>`, the one thing a path prompt needs that a plain backspace
             // cannot do: separators first, then the word itself, so `~/src/doc`
@@ -41,19 +50,18 @@ impl Editor {
                 if p.text.is_empty() {
                     return self.cancel_prompt();
                 }
-                let word = |c: char| c.is_alphanumeric() || c == '_';
-                while p.text.chars().next_back().is_some_and(|c| !word(c)) {
-                    p.text.pop();
-                }
-                while p.text.chars().next_back().is_some_and(word) {
-                    p.text.pop();
-                }
-                p.refilter();
+                p.delete_to_cursor(p.word_from_cursor(-1));
             }
-            Key::Char(c) => {
-                p.text.push(c);
-                p.refilter();
-            }
+            Key::Char(c) => p.insert(c.encode_utf8(&mut [0; 4])),
+            // Moving within what you typed: the arrows, Emacs' `C-b`/`C-f` and
+            // `C-a`/`C-e` (there are no Home and End keys to read), and `⌥←`/`⌥→`
+            // by word. The cursor moves; the candidates do not change.
+            Key::Left | Key::Ctrl('b') => p.move_to(p.cursor().saturating_sub(1)),
+            Key::Right | Key::Ctrl('f') => p.move_to(p.cursor() + 1),
+            Key::Ctrl('a') => p.move_to(0),
+            Key::Ctrl('e') => p.back = 0,
+            Key::MetaLeft => p.move_to(p.word_from_cursor(-1)),
+            Key::MetaRight => p.move_to(p.word_from_cursor(1)),
             // Paste. The unnamed register *is* the system clipboard here (see
             // `Editor::register`), so this is `C-v` as well without knowing it —
             // which is the point: a URL to clone, a path to open, a pattern to
@@ -69,10 +77,7 @@ impl Editor {
             // key every other Mac text field answers to did nothing here, which
             // reads as "you cannot paste into a prompt" — and the first thing
             // anyone needs to paste into one is an API key.
-            Key::Ctrl('y') | Key::Meta('v') => {
-                p.text.push_str(paste.unwrap_or_default().trim_end());
-                p.refilter();
-            }
+            Key::Ctrl('y') | Key::Meta('v') => p.insert(paste.unwrap_or_default().trim_end()),
             // `C-j`/`C-k` alongside `C-n`/`C-p`: both spellings are muscle
             // memory depending on which completion UI you came from.
             Key::Ctrl('n') | Key::Ctrl('j') | Key::Down | Key::ShiftDown => p.next(),
@@ -491,14 +496,14 @@ impl Editor {
                 prompt.ids.rotate_left(1);
             }
         }
-        prompt.refilter();
         // The width of the number and the two spaces after it, matching the
         // `format!` above. Told to the prompt rather than re-derived from a
         // row, so the one place that decides the layout is the one that wrote
-        // it — see `Prompt::prefix`.
+        // it — see `Prompt::prefix`. Before the filter, which skips it.
         if kind == PromptKind::Line {
             prompt.prefix = self.buffer.len_lines().to_string().len() + 2;
         }
+        prompt.refilter();
         self.prompt = Some(prompt);
     }
 }

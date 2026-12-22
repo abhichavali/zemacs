@@ -348,8 +348,8 @@ many are waiting; this is how you spend one."
 (define-minor-mode mathsync
   "Watch a folder for photographs of mathematics and transcribe them to org LaTeX.
 
-On in org buffers by default. `SPC n m' transcribes the oldest image waiting;
-the result goes in the register, so `p' pastes it. The modeline says how many
+On in org buffers and notebooks by default. `SPC n m' transcribes the oldest
+image waiting; the result goes in the register, so `p' pastes it. The modeline says how many
 are waiting, `⋯' while one is being read, and `✓' when one is in the register."
   (:on (setf *mathsync-last-scan* 0) (%mathsync-note))
   ;; The note is about a folder rather than about this buffer, but switching the
@@ -357,7 +357,8 @@ are waiting, `⋯' while one is being read, and `✓' when one is in the registe
   (:off (modeline-note nil)))
 
 (defun mathsync-enable ()
-  "Switch the mode on for an org buffer, once. On `*org-mode-functions*'."
+  "Switch the mode on for an org buffer or a notebook, once. On
+`*org-mode-functions*', and called by `notebook-mode'."
   (enable-minor-mode 'mathsync)
   nil)
 

@@ -84,6 +84,8 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         }
         "buffer-size" => n.to_string(),
         "buffer-name" => string(&buf.name()),
+        // The half-typed key sequence, space-separated as which-key is handed it.
+        "pending-keys" => string(&ed.pending.keys.join(" ")),
         "buffer-text-info" => {
             let target = if a == 0 {
                 Some(buf)

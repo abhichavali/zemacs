@@ -129,8 +129,9 @@ Features also shell out to `git`, `rg`, `mutool` (PDF), `latex` + `dvipng`
 | Run | `cargo run -p zemacs-app` (or `cargo run --bin zemacs`), `-- FILE` to open one |
 | Headless / scripted | `target/debug/zemacs --control` (add `--show` for a real window) |
 | Attach to a running editor | `(server-start)` in its init, then `scripts/zemacs-ctl --attach state` or `Zemacs.attach()` |
-| Install | `scripts/install.sh` → release build, `~/.local/bin/zemacs`, `~/Applications/zemacs.app` |
+| Install | `scripts/install.sh` → release build, `~/Applications/zemacs.app`, and `~/.local/bin/zemacs`, a launcher that execs the bundle's binary so a `zemacs` typed at a shell is the Dock's application (`zemacs .`, `zemacs FILE`) |
 | App bundle only | `scripts/bundle.sh [--release]` → `target/zemacs.app` |
+| Load a new build into a running editor | build or install, then `M-x load-new-build`: it restarts into the binary on disk with the session intact (`crates/app/src/restart.rs`) |
 
 The binary reads `runtime/` **from the checkout it was built from** (a path
 compiled in; `$ZEMACS_RUNTIME` overrides). So a Lisp change takes effect on
@@ -141,7 +142,9 @@ warns only for the names it lists; an unknown `%query` answers `NIL` silently,
 and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
-`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_SSH` (ssh
+`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_RESTORE`,
+`ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
+the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ANTHROPIC_BASE_URL` (the
 `SPC a c` agent; the last is the SDK's own and points it at a fake endpoint for
 testing), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
@@ -204,7 +207,9 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
   describe history; that function is gone.
 - **A Lisp function is not atomic** and app-bound commands land a frame later:
   `(find-file x)` then `(buffer-name)` still names the old buffer. Use one
-  `replace-region`, or `with-undo-group` for undo. `docs/threading.org`.
+  `replace-region`, or `with-undo-group` for undo. On *screen* a form's writes
+  are held together for up to 32 ms (`zemacs_core::frame_held`), so a redraw
+  that deletes and remakes overlays does not flicker. `docs/threading.org`.
 - **A mode keymap is last-writer-wins.** Config keys for a mode go *below*
   `(load-runtime-modules)`. `define-derived-mode` generates `X-hook`; a
   hand-written `(defun X-hook ...)` replaces it and detaches the machinery.
@@ -248,7 +253,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 |---|---|
 | New or changed primitive, reader, `%do` verb or Lisp helper | `docs/reference.org` (its feature's section; new verbs also in the `%do` table under "The escape hatch"); `docs/boundary.org` if it moves the Lisp/Rust line or opens or closes a ceiling |
 | New runtime module | its entry in the comment above `*runtime-modules*` in `runtime/library.lisp`, plus a `docs/reference.org` section |
-| User-facing command or key | its `docs/reference.org` section, the command's docstring, and `README.org` if it is in the key table there |
+| User-facing command or key | its `docs/guide.org` section (what `SPC h h` shows; a new feature gets a heading there, in the style of the others), its `docs/reference.org` section, the command's docstring, and `README.org` if it is in the key table there |
 | A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists (a table setting missing from its Appearance table fails a test) |
 | Scenes / pixel GUI | `docs/gui.org` |
 | Threads, locking, the Lisp thread's contract | `docs/threading.org`, and the thread table in `docs/architecture.org` |
@@ -269,6 +274,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/boundary.org` | deciding Lisp vs Rust, adding a reader/verb/primitive, or hitting a known ceiling |
 | `docs/threading.org` | writing any Lisp command longer than a line; changing the Lisp thread or locking |
 | `docs/model.org` | working with buffers, windows, frames, major/minor modes, modal states or hooks |
+| `docs/guide.org` | the user guide `M-x help` shows first: each feature's keys, one top-level heading each |
 | `docs/reference.org` | looking up or documenting a Lisp primitive, reader or helper |
 | `docs/config.org` | changing or adding a setting: every knob a config has, on one page |
 | `docs/recipes.org` | writing config-style Lisp: commands, hooks, minor modes, themes, prompts |

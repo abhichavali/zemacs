@@ -122,7 +122,16 @@ impl Renderer {
         // Highlight spans are whole-buffer char offsets and sorted, so one
         // monotonic cursor walks them alongside the lines — no rescan per line.
         let mut si = 0usize;
-        let rows = doc_lines(pane, status_h, line_h);
+        // Pixels the whole pane is drawn up by: the wheel's glide, between
+        // rows (`Editor::scroll_px`). One more row then peeks in at the bottom.
+        let px = sub_row_px(win.scroll, win.scroll_row, win.scroll_px).clamp(0, line_h - 1);
+        let rows = doc_lines(pane, status_h, line_h) + usize::from(px > 0);
+        // A view that starts partway into a line, by rows or by pixels, draws
+        // that line above the text area's top edge; keep it inside the band.
+        let cut = px > 0 || win.scroll_row > 0;
+        if cut {
+            self.set_clip(Area { x: pane.x, y: doc.y, w: pane.w, h: doc.h });
+        }
         // The cursor's *line* is all a relative number needs — `cur_line` above
         // — because the count is of buffer lines. Working out which display row
         // the cursor sits on used to be needed here and is not any more; see
@@ -277,11 +286,8 @@ impl Renderer {
             // teaching `doc_lines`, `line_rows`, `cursor_pane_row`, `scroll` and
             // `offset_at` about pixels.
             //
-            // ponytail: a line taller than the rows left in the pane is cut at
-            // the bottom edge, because `scroll` counts buffer lines and there is
-            // no row to scroll to. Ceiling: a paragraph-length line, a full-page
-            // equation, or a 2× heading, at the foot of a short pane. Upgrade
-            // path: a scroll position of (line, row).
+            // A line taller than the rows left in the pane is cut at the bottom
+            // edge; scrolling on shows the rest, cut at the top edge instead.
             //
             // `tall` is `image_tall`, which `line_rows` and `offset_at` now ask
             // too — so `need` here, the row count `scroll` clamps against and the
@@ -305,13 +311,17 @@ impl Renderer {
                 vec![0]
             };
             let text_rows = breaks.len();
-            // Visual rows of the top line above the pane's edge — the same
-            // arithmetic as `hidden_rows`, on the breaks already in hand.
-            let skip = match line == win.scroll && wrap {
-                true => (win.scroll_row / lb.tall).min(text_rows - 1),
+            // Rows of the top line above the pane's edge (`hidden_rows`): whole
+            // visual rows are skipped, and the rest of them lift the line that
+            // many rows higher, clipped at the top edge — half a heading, or the
+            // lower half of a figure.
+            let hidden = match line == win.scroll {
+                true => hidden_rows(metrics, buf, line, text_w, wrap, set.tab_width, win.scroll_row),
                 false => 0,
             };
-            let need = (text_rows * lb.tall).max(tall) - skip * lb.tall;
+            let skip = (hidden / lb.tall).min(text_rows - 1);
+            let lift = hidden - skip * lb.tall;
+            let need = (text_rows * lb.tall).max(tall) - skip * lb.tall - lift;
             let fits = need.min(rows - row);
             let shown_rows = drawn_rows(fits, lb.tall, text_rows - skip);
 
@@ -336,7 +346,7 @@ impl Renderer {
                 .take(shown_rows)
                 .enumerate()
             {
-                let y = doc.y + (row + r * lb.tall) as i32 * line_h;
+                let y = doc.y + ((row + r * lb.tall) as i32 - lift as i32) * line_h - px;
                 // Where this row's *type* goes. Body text sits at the top of its
                 // one row, as it always has, because `drop` is zero when nothing
                 // scaled the line.
@@ -572,6 +582,9 @@ impl Renderer {
             }
             row += fits;
             line += 1;
+        }
+        if cut {
+            self.set_clip(pane);
         }
     }
 

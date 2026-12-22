@@ -34,7 +34,8 @@
 //! the rows below. Core owns the scroll position, a buffer line plus the
 //! rows of it above the top edge (`Window::scroll_row`), and counts rows with
 //! the same `zemacs_core::rows` functions this crate draws by — so a wrapped
-//! line taller than the pane can be scrolled through row by row.
+//! line taller than the pane, a heading or a figure can be scrolled through row
+//! by row, the top line drawn higher and clipped at the pane's edge.
 //!
 //! There is one thing a pane can show that is not a grid: a **scene**, a tree
 //! laid out in pixels by `crates/gui` and painted by [`Renderer::draw_scene`].
@@ -91,7 +92,7 @@ use zemacs_core::display::{
 use zemacs_core::modeline;
 use zemacs_core::rows::{
     hidden_rows, image_rows, image_tall, line_box, line_cells, line_rows, line_style, scale_step,
-    scaled, visible_cols, Metrics, Pane, SCALE_STEPS,
+    scaled, sub_row_px, visible_cols, Metrics, Pane, SCALE_STEPS,
 };
 use zemacs_core::{
     dashboard::Row as Dash, fold_hiding, fold_starts_in, Buffer, BufferId, BufferKind,

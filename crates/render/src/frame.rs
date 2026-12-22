@@ -18,13 +18,27 @@ impl Renderer {
 
     /// `sdl` is created (and the event pump owned) by the app.
     pub fn new(sdl: &sdl3::Sdl, title: &str, width: u32, height: u32) -> anyhow::Result<Self> {
+        Self::open(sdl, title, width, height, false)
+    }
+
+    /// [`Renderer::new`], optionally with the window not yet on screen. A
+    /// restart into a new build opens its windows hidden and shows them once
+    /// the session is back and drawn, so what appears is the editor you left
+    /// rather than a dashboard that turns into it.
+    pub fn open(
+        sdl: &sdl3::Sdl,
+        title: &str,
+        width: u32,
+        height: u32,
+        hidden: bool,
+    ) -> anyhow::Result<Self> {
         let video = sdl.video().map_err(|e| anyhow::anyhow!("SDL video init: {e}"))?;
-        let window = video
-            .window(title, width, height)
-            .position_centered()
-            .resizable()
-            .high_pixel_density()
-            .build()?;
+        let mut builder = video.window(title, width, height);
+        builder.position_centered().resizable().high_pixel_density();
+        if hidden {
+            builder.hidden();
+        }
+        let window = builder.build()?;
         // `into_canvas` in SDL3 is infallible-by-panic; the fallible spelling is
         // what keeps the `?` this function is built on.
         let mut canvas = sdl3::render::create_renderer(window, None)?;
@@ -161,6 +175,11 @@ impl Renderer {
         self.canvas.window()
     }
 
+    /// The window to move, size or show — what a restart puts back.
+    pub fn window_mut(&mut self) -> &mut sdl3::video::Window {
+        self.canvas.window_mut()
+    }
+
     /// This window's SDL id, so the app can route events to the right frame.
     pub fn window_id(&self) -> u32 {
         self.canvas.window().id()
@@ -249,7 +268,20 @@ impl Renderer {
         // is once the display's scale factor is in. Parked here rather than
         // asked for, exactly as `viewport_lines` is, and read by the LaTeX
         // primitive so a preview is the size of the text it sits in.
-        editor.font_px = f32::from(self.point_size);
+        //
+        // The focused window's only: two windows on displays of different
+        // scale would otherwise trade the value every frame. And a *change* is
+        // said to Lisp, because a preview is rasterised at the em it was made
+        // at and stays that size — made before the first frame (at the unscaled
+        // default, half height on Retina), or before a zoom, it was wrong until
+        // the cursor walked into it. `org-latex.lisp' re-typesets on this.
+        if frame_index == editor.focus_frame {
+            let px = f32::from(self.point_size);
+            if px != editor.font_px {
+                editor.font_px = px;
+                editor.pending_hooks.push("em-changed-hook".into());
+            }
+        }
 
         let area = area_of(self.content_area());
         let status_h = modeline_h(self.line_h, &editor.settings);

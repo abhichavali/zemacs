@@ -31,6 +31,9 @@
 ;;;; there, starts one if there are none, and tunnels to it. Then one of the
 ;;;; server's sessions or kernels, or a new kernel from any of its specs.
 ;;;;
+;;;; *Markdown cells are org*: written in org and drawn as org — faces,
+;;;; org-modern's glyphs, LaTeX — see "Markdown cells are org" below.
+;;;;
 ;;;; ponytail: outputs are text in the buffer, so they can be typed over; the
 ;;;; next run or reload puts them back, and the file always gets the outputs the
 ;;;; kernel sent. HTML and widget outputs show their MIME types only. The
@@ -80,7 +83,9 @@ PATH in interactive shells (conda's `init' block in `.bashrc').")
   connecting         ; T while a kernel is being found
   queue              ; closures waiting for one
   running            ; ids of cells the kernel has not finished
-  overlays)
+  overlays
+  org                ; the markdown cells' overlays, kept across a redraw
+  shape)             ; the cells' kinds, outputs aside, when `org' was drawn
 
 (defstruct nbcell
   pairs              ; (KEY . JSON) for every key Lisp does not own
@@ -285,19 +290,36 @@ edit. T once applied (or not needed), NIL if the buffer is gone."
 (defun %nb-overlay (nb beg end &rest props)
   (let ((ov (and (< beg end) (make-overlay beg end))))
     (when ov
-      (push ov (notebook-overlays nb))
+      (if (getf props :nb-org)
+          (push ov (notebook-org nb))
+          (push ov (notebook-overlays nb)))
       (loop for (k v) on props by #'cddr do (overlay-put ov k v)))
     ov))
 
 ;;; ponytail: every overlay is rebuilt on every redraw, up to ten times a second
 ;;; while a cell streams. Fine at notebook sizes; the upgrade is redrawing only
 ;;; the cell whose output changed.
-(defun %nb-decorate (nb)
-  "Redraw every header, band and plot of the live buffer, which is NB's."
+(defun %nb-shape (secs)
+  "What the markdown cells' drawing depends on: every cell's kind, in order.
+Outputs are left out, so output arriving does not redraw any org."
+  (loop for s in secs unless (string= (first s) "out") collect (first s)))
+
+(defun %nb-decorate (nb &optional org)
+  "Redraw every header, band and plot of the live buffer, which is NB's — and
+the markdown cells as org too when ORG, or when cells came or went or changed
+kind. Otherwise their overlays stand: nothing but typing in a cell changes one,
+and `%nb-org-change' redraws that cell. Output streams in through here ten times
+a second, and a notebook of prose is most of the cost of a full redraw."
   (mapc #'delete-overlay (notebook-overlays nb))
   (setf (notebook-overlays nb) nil)
-  (let ((text (buffer-string)))
-    (dolist (sec (%nb-sections text))
+  (let* ((text (buffer-string)) (secs (%nb-sections text)) (at (point))
+         (org (or org (not (equal (%nb-shape secs) (notebook-shape nb))))))
+    (when org
+      (%nb-forget-revealed (notebook-org nb))
+      (mapc #'delete-overlay (notebook-org nb))
+      (setf (notebook-org nb) nil
+            (notebook-shape nb) (%nb-shape secs)))
+    (dolist (sec secs)
       (destructuring-bind (kind id start body end) sec
         (when (< start body)
           (%nb-overlay nb start (if (char= (char text (1- body)) #\Newline) (1- body) body)
@@ -307,7 +329,82 @@ edit. T once applied (or not needed), NIL if the buffer is gone."
           (let ((last (max (1+ body) (1- end))))
             (cond ((string= kind "code") (%nb-overlay nb body last 'line-background *notebook-code-band*))
                   ((string= kind "out") (%nb-decorate-out nb text id body end))
+                  ((string= kind "markdown") (when org (%nb-draw-org nb text body end at)))
                   (t (%nb-overlay nb body last 'face "default")))))))))
+
+;;; ---------------------------------------------------------------------------
+;;; Markdown cells are org
+;;;
+;;; A markdown cell is written in org and drawn as org: org's faces from
+;;; `highlight', which colours a string as a language whatever the buffer is,
+;;; then org-modern's glyphs over them — bullets, links, checkboxes, emphasis
+;;; with its markers hidden and revealed under the cursor — and LaTeX typeset by
+;;; `org-latex.lisp', which this mode hosts (`*org-hosts*'), so `$x^2$' in a cell
+;;; is an equation and a `$' in code is not. The file keeps the org source as
+;;; the cell's text: Jupyter shows it as markdown, which reads, mostly.
+;;;
+;;; Order is priority: of overlapping overlays the newest wins, so the default
+;;; face (hiding the kernel language's colours) goes down first and the glyphs
+;;; last. Every one is marked `:nb-org', so a cell can be redrawn by itself.
+;;;
+;;; ponytail: what an org *buffer* adds by being one is not here — TAB folding,
+;;; table alignment, `RET' on a link, inline figures. Each is a command over the
+;;; whole buffer; the upgrade is narrowing it to the cell, or `C-c '' editing a
+;;; cell in an org buffer of its own.
+
+(defun %nb-draw-org (nb text body end at)
+  "Draw the markdown cell BODY..END of TEXT as org. AT is point, so markup the
+cursor is in is born revealed."
+  (let ((src (subseq text body end)))
+    (%nb-overlay nb body (max (1+ body) (1- end)) 'face "default" :nb-org t)
+    (dolist (run (highlight "org" src))
+      (destructuring-bind (a b face) run
+        (%nb-overlay nb (+ body a) (+ body b) 'face face :nb-org t)))
+    (dolist (hit (%org-modern-scan src))
+      (destructuring-bind (a b kind str) hit
+        (let ((ov (%org-modern-draw (+ body a) (+ body b) kind str at)))
+          (when ov
+            (overlay-put ov :nb-org t)
+            (push ov (notebook-org nb))))))))
+
+(defun %nb-forget-revealed (doomed)
+  "Tell org-modern its open overlay is about to go, when it is among DOOMED. An
+overlay id can be handed out again, and org-modern holding a dead one would
+take the next overlay to get that id for one already open and never open it."
+  (when (member *org-modern-revealed* doomed)
+    (setf *org-modern-revealed* nil)))
+
+(defun %nb-prose ()
+  "(BEG . END) of every markdown cell in the live notebook: its org prose."
+  (loop for (kind nil nil body end) in (%nb-sections (buffer-string))
+        when (string= kind "markdown") collect (cons body end)))
+
+(pushnew (cons 'notebook-mode '%nb-prose) *org-hosts* :key #'car)
+
+(defun %nb-org-change ()
+  "Redraw the markdown cell being typed in, or every cell when an edit made,
+unmade or retyped a header. On the change hook.
+
+One `buffer-string' and a scan per keystroke in a notebook: cells are found by
+their headers and nothing cheaper knows where one ends. A notebook is small
+beside the files org-modern redraws a line at a time for."
+  (let ((nb (gethash (first (%query "buffer-text-info" 0 0)) *notebooks*)))
+    (when (and nb (notebook-rendered nb))
+      (let* ((text (buffer-string)) (secs (%nb-sections text)) (at (point)))
+        (if (not (equal (%nb-shape secs) (notebook-shape nb)))
+            (%nb-decorate nb t)
+            (let ((sec (find-if (lambda (s) (<= (third s) at)) secs :from-end t)))
+              (when (and sec (string= (first sec) "markdown"))
+                (destructuring-bind (kind id start body end) sec
+                  (declare (ignore kind id start))
+                  (let ((old (loop for (o) in (overlays-in body (max (1+ body) end))
+                                   when (overlay-get o :nb-org) collect o)))
+                    (%nb-forget-revealed old)
+                    (mapc #'delete-overlay old)
+                    (setf (notebook-org nb) (set-difference (notebook-org nb) old))
+                    (%nb-draw-org nb text body end at))))))))))
+
+(add-hook '*after-change-functions* '%nb-org-change)
 
 (defun %nb-decorate-out (nb text id body end)
   (let* ((cell (gethash id (notebook-cells nb)))
@@ -342,7 +439,9 @@ edit. T once applied (or not needed), NIL if the buffer is gone."
   (if (%nb-live-p nb)
       (progn (setf (notebook-stale nb) nil)
              (set-language (notebook-language nb))
-             (%nb-decorate nb))
+             (%nb-decorate nb t)
+             ;; The cells' equations, as an org file arrives typeset.
+             (org-latex-preview-new))
       (setf (notebook-stale nb) t)))
 
 (defun %nb-switched ()
@@ -896,6 +995,10 @@ server, or start a new kernel from one of its kernelspecs."
   (let ((id (first (%query "buffer-text-info" 0 0))))
     (when id
       (%do "set-codec" "ZEMACS::NOTEBOOK-CODEC" 0 0)
+      ;; Markdown cells are org, so photographs of handwriting belong here as
+      ;; much as in an org file: the modeline counts them and `SPC n m' reads
+      ;; one. `mathsync.lisp' loads after this file, hence the `fboundp'.
+      (when (fboundp 'mathsync-enable) (mathsync-enable))
       ;; Entered again — a buffer switch, a config reload — over text that is
       ;; already cells: redraw rather than re-read.
       (let ((nb (gethash id *notebooks*)))
@@ -904,6 +1007,37 @@ server, or start a new kernel from one of its kernelspecs."
             (%nb-load id (buffer-file-name)))))))
 
 (add-auto-mode ".ipynb" 'notebook-mode)
+
+;;; LSP: the kernel's language's server (`python-mode''s pylsp for most), shown
+;;; the code cells only. Every other cell's lines become a bare `#' rather than
+;;; going, so a line in the buffer is the same line to the server and nothing in
+;;; `lsp.lisp' translates a position. A comment and not an empty line or spaces,
+;;; which pycodestyle reports (E303, W293) on every markdown cell. Headers stay.
+(defun %nb-code-view (text)
+  (with-output-to-string (out)
+    (let ((at 0))
+      (dolist (sec (%nb-sections text))
+        (destructuring-bind (kind id start body end) sec
+          (declare (ignore id start))
+          (unless (string= kind "code")
+            (write-string text out :start at :end body)
+            (loop for i from body below end
+                  when (char= (char text i) #\Newline) do (format out "#~%"))
+            ;; A last line with no newline is still a line.
+            (when (and (< body end) (char/= (char text (1- end)) #\Newline))
+              (write-char #\# out))
+            (setf at end))))
+      (write-string text out :start at))))
+
+(when (fboundp 'lsp-register-view)     ; `lsp.lisp' failed to load, or was left out
+  (funcall 'lsp-register-view
+           'notebook-mode
+           (lambda ()
+             (let ((nb (gethash (first (%query "buffer-text-info" 0 0)) *notebooks*)))
+               ;; Not before the cells are drawn: until then the buffer is JSON.
+               (and nb (notebook-rendered nb) (notebook-language nb)
+                    (concatenate 'string (notebook-language nb) "-mode"))))
+           #'%nb-code-view))
 
 (loop for (keys command) on
       '("C-c C-c" "notebook-run-cell"        "S-<ret>" "notebook-run-cell-and-next"
@@ -916,3 +1050,73 @@ server, or start a new kernel from one of its kernelspecs."
         "] ]" "notebook-next-cell"           "[ [" "notebook-previous-cell")
       by #'cddr
       do (define-mode-key 'notebook-mode keys command))
+
+;;; ---------------------------------------------------------------------------
+;;; Org's keys in markdown cells
+;;;
+;;; A markdown cell is org (see "Markdown cells are org"), so its keys should be
+;;; org's: `TAB', `SPC m b', a link, a table. Keymaps are looked up by mode
+;;; *name*, minor modes before the major one, so a minor mode that is on while
+;;; point is in a markdown cell and holds org-mode's bindings is all it takes.
+;;; Not a minor mode *called* `org-mode', which would be one line shorter and
+;;; wrong: minor modes' setting claims apply too, and org's wrapping, prose font
+;;; and gutter would land on the whole notebook every time you entered prose.
+;;; (Not `notebook-org' either: that is the `org' slot's accessor.)
+;;;
+;;; The bindings are copied from `(key-bindings)' — every config's `define-key'
+;;; for org-mode included — each time point enters prose and org's set has
+;;; changed since the last copy. ponytail: a binding org-mode *drops* stays in
+;;; the copy until restart; nothing unbinds a key yet.
+
+(defparameter *notebook-cell-keys*
+  '("C-c C-c" "S-<ret>" "SPC m n" "SPC m a" "SPC m k" "SPC m 0" "SPC m o"
+    "SPC m O" "SPC m d" "SPC m m" "SPC m x" "] ]" "[ [")
+  "Keys that stay the notebook's inside a markdown cell, where org's otherwise
+win: the cell's own commands. `SPC m c' and `SPC m i' are not here, so in prose
+they are org's code and italic; in a code cell they still run and interrupt.")
+
+(define-minor-mode notebook-prose
+  "Org's keys, while point is in a notebook's markdown cell. Switched on and off
+by the notebook as point crosses cells; `*notebook-cell-keys*' stay the
+notebook's.")
+
+(defvar *nb-org-keys* nil "The org-mode bindings last copied to `notebook-prose'.")
+(defvar *nb-prose-cache* nil
+  "((BUFFER-ID CHANGES) . RANGES): `%nb-prose' as of one buffer's one revision,
+so moving point costs no scan of the text.")
+
+(defun %nb-copy-org-keys ()
+  (let ((rows (loop for (mode keys command) in (key-bindings)
+                    when (and (string= mode "org-mode")
+                              (not (member keys *notebook-cell-keys* :test #'string=)))
+                      collect (cons keys command))))
+    (unless (equal rows *nb-org-keys*)
+      (dolist (r rows) (define-key "notebook-prose" (car r) (cdr r)))
+      (setf *nb-org-keys* rows))))
+
+(defun %nb-in-prose-p ()
+  "True when point is in a markdown cell's text."
+  (let* ((info (%query "buffer-text-info" 0 0))
+         (key (and info (list (first info) (second info)))))
+    (unless (equal key (car *nb-prose-cache*))
+      (setf *nb-prose-cache* (cons key (%nb-prose))))
+    (let ((p (point)))
+      (some (lambda (r)
+              (or (< (car r) p (cdr r)) (= (car r) p)
+                  ;; The last cell's end is the buffer's, and point can sit there.
+                  (and (= p (cdr r)) (= p (point-max)))))
+            (cdr *nb-prose-cache*)))))
+
+(defun %nb-org-keys-follow ()
+  "Org's keys on in a markdown cell and off everywhere else. On `point-moved-hook'."
+  (when (equal *major-mode* "notebook-mode")
+    (let ((in (%nb-in-prose-p))
+          (on (minor-mode-p "notebook-prose")))
+      (cond ((and in (not on)) (%nb-copy-org-keys) (%set-minor-mode "notebook-prose" t))
+            ((and on (not in)) (%set-minor-mode "notebook-prose" nil)))))
+  nil)
+
+(add-hook '*point-moved-functions* '%nb-org-keys-follow)
+
+(when (boundp '*hidden-commands*)
+  (pushnew "notebook-prose" (symbol-value '*hidden-commands*) :test #'string=))

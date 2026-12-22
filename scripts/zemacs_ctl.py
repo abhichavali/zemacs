@@ -240,6 +240,13 @@ class Zemacs:
         """
         return self._send("mouse", x=x, y=y)
 
+    def wheel(self, y):
+        """Turn the wheel `y` notches over the focused frame (positive: down).
+
+        A document glides rather than jumps, so give it a few hundred ms.
+        """
+        return self._send("wheel", y=y)
+
     def screen(self):
         return self._send("screen")
 

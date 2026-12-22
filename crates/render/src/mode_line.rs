@@ -43,7 +43,7 @@ impl Renderer {
         // the top of the window while the popup grows from the bottom. Ceiling:
         // a split with the prompt open. Upgrade path: an echo area of its own,
         // reserved out of `content_area`.
-        let prompting = is_active && editor.prompt.is_some();
+        let prompting = is_active && editor.prompt.is_some() && !popup::popup_draws_input(editor);
         let color = rgb(if prompting {
             set.foreground
         } else {
@@ -51,9 +51,15 @@ impl Renderer {
         });
         // A prompt replaces the whole strip — what is being typed matters more
         // than where the cursor used to be.
-        if prompting {
-            let end = self.draw_str(&truncate(&editor.status_line(), cols), x, y, color);
-            self.fill(end, y, 2, self.line_h, rgb(set.foreground));
+        // One line, so it scrolls sideways to keep the caret in view.
+        if let (true, Some(p)) = (prompting, editor.prompt.as_ref()) {
+            let line: Vec<char> = p.line().chars().collect();
+            let caret = p.label.chars().count() + p.cursor();
+            let start = (caret + 1).saturating_sub(cols.max(1));
+            let shown: String = line[start.min(line.len())..].iter().take(cols).collect();
+            self.draw_str(&shown, x, y, color);
+            let cx = x + (caret - start) as i32 * self.cell_w;
+            self.fill(cx, y, 2, self.line_h, rgb(set.foreground));
             return;
         }
 

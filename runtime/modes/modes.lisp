@@ -625,6 +625,11 @@ binds in its buffers only, and minor modes are consulted before the major one."
 (defvar *buffer-switch-functions* nil
   "Functions called with no arguments after the buffer on screen changes.")
 
+(defvar *em-changed-functions* nil
+  "Functions called with no arguments after the body text's size in device
+pixels changes — the font size, a zoom, the window moving to a display of
+another scale, and once at startup when the first frame learns the display's.")
+
 ;;; IGNORE-ERRORS per function, in all three: one config's broken hook must cost
 ;;; you that hook rather than the next one in the list, and must not turn every
 ;;; keystroke into a backtrace.
@@ -636,6 +641,10 @@ binds in its buffers only, and minor modes are consulted before the major one."
 (unless (fboundp 'point-moved-hook)
   (defun point-moved-hook ()
     (dolist (f *point-moved-functions*) (ignore-errors (funcall f)))))
+
+(unless (fboundp 'em-changed-hook)
+  (defun em-changed-hook ()
+    (dolist (f *em-changed-functions*) (ignore-errors (funcall f)))))
 
 (unless (fboundp 'buffer-switch-hook)
   (defun buffer-switch-hook ()

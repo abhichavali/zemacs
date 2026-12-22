@@ -117,7 +117,7 @@ fn bonus(prev: Class, cur: Class) -> i32 {
 /// several — İ is the one everybody quotes. Taking the first keeps the lowered
 /// text index-for-index with the original, which is what lets a matched
 /// position be handed back to a renderer that is drawing the original.
-fn lower(c: char) -> char {
+pub(crate) fn lower(c: char) -> char {
     match c {
         'A'..='Z' => (c as u8 + 32) as char,
         c if c.is_ascii() => c,

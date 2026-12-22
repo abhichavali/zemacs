@@ -197,6 +197,31 @@ would `probe-file' its way to the root of the disk. A project that grows a
         (list :program (string program) :args args))
   (%lsp-mode-name mode))
 
+;;; A buffer whose text is not one language — a notebook is Python cells between
+;;; markdown and outputs — is served by another mode's server, shown a *view* of
+;;; the text. The view must keep every line where it is, and every column on the
+;;; lines the server cares about, because nothing after this point translates a
+;;; position: diagnostics, completion, definitions and hover all count in the
+;;; buffer's own lines. Blanking the lines that are not code is the whole trick.
+(defvar *lsp-views* (make-hash-table :test #'equal)
+  "Major mode name -> (SERVER-MODE-FN . TEXT-FN). SERVER-MODE-FN answers the
+mode whose server serves the live buffer (NIL for none yet); TEXT-FN maps the
+buffer's text to what that server is sent, line for line.")
+
+(defun lsp-register-view (mode server-mode-fn text-fn)
+  "Serve MODE's buffers with the server of the mode SERVER-MODE-FN names,
+showing it (TEXT-FN buffer-text) — which must keep every line where it is."
+  (setf (gethash (%lsp-mode-name mode) *lsp-views*) (cons server-mode-fn text-fn)))
+
+(defun %lsp-mode ()
+  "The mode whose server serves the live buffer: its own, or its view's."
+  (let ((view (gethash (major-mode) *lsp-views*)))
+    (if view (funcall (car view)) (major-mode))))
+
+(defun %lsp-text ()
+  (let ((view (gethash (major-mode) *lsp-views*)))
+    (if view (funcall (cdr view) (buffer-string)) (buffer-string))))
+
 ;;; Two arguments, asked one after the other — the case that made a collector
 ;;; worth writing rather than nesting the callbacks by hand. Spelled as a call to
 ;;; `%interactive' behind an `fboundp' guard rather than as the `interactive'
@@ -374,7 +399,7 @@ along with the rest of a session's state.")
 (defun lsp-session-for-buffer ()
   "The session KEY serving the live buffer, or NIL. Does not start one."
   (let ((path (buffer-file-name))
-        (mode (major-mode)))
+        (mode (%lsp-mode)))
     (when (and path (gethash mode *lsp-servers*))
       (let ((key (%lsp-key mode (%lsp-root-for path))))
         (when (gethash key *lsp-sessions*) key)))))
@@ -746,7 +771,7 @@ a scan can only stop between two of them, and the helper is gone."
 ;;; real emoji, and it is the test that fails if any of this is undone.
 
 (defun %lsp-did-open (key path)
-  (let ((text (buffer-string)))
+  (let ((text (%lsp-text)))
     (setf (gethash path *lsp-shadow*) text)
     (%lsp-send key "textDocument/didOpen"
                (jobj "textDocument"
@@ -763,7 +788,7 @@ document when it does not or when there is no shadow to measure against yet.
 Nothing goes out when the text is unchanged. `after-change-hook' fires when the
 *revision* moves, and a buffer switch, a mode change or a minor-mode toggle moves
 it without touching a character — those used to cost a whole document each."
-  (let ((new (buffer-string))
+  (let ((new (%lsp-text))
         (old (gethash path *lsp-shadow*)))
     (unless (equal old new)
       (setf (gethash path *lsp-shadow*) new)
@@ -804,7 +829,7 @@ Called from `after-change-hook', so this runs on every keystroke in a buffer
 with a server, and on nothing else: a buffer with no file, a generated buffer,
 and a mode with no server registered all fall out on the first test."
   (let ((path (buffer-file-name))
-        (mode (major-mode)))
+        (mode (%lsp-mode)))
     (when (and path (not (buffer-read-only-p)) (gethash mode *lsp-servers*)
                ;; Not a file on another machine. A server started *here* for
                ;; `/ssh:host:/src/main.rs' is a local rust-analyzer indexing a
@@ -1233,7 +1258,7 @@ has to be answered or the server waits forever."
 (defun lsp ()
   "Start a language server for the live buffer, or report why not."
   (let ((path (buffer-file-name))
-        (mode (major-mode)))
+        (mode (%lsp-mode)))
     (cond ((null path) (message "lsp: this buffer has no file"))
           ((null (gethash mode *lsp-servers*))
            (message (format nil "lsp: no server registered for ~a" mode)))
@@ -1868,8 +1893,15 @@ capability gets `changes', which is why it is tried first."
   (let ((files 0) (count 0))
     (flet ((apply-to (uri edits)
              (let* ((path (lsp-uri-path uri))
-                    (n (and path (%lsp-apply-edits path edits))))
-               (cond ((null n) (message (format nil "lsp: cannot write ~a" (or path uri))))
+                    ;; A notebook's positions are its *buffer's* lines, and the
+                    ;; file is JSON: an edit applied to the disk would land in
+                    ;; the middle of it. ponytail: skipped, not applied; the
+                    ;; upgrade is edits to an open buffer via `replace-region'.
+                    (nb (and path (> (length path) 6)
+                             (string= ".ipynb" path :start2 (- (length path) 6))))
+                    (n (and path (not nb) (%lsp-apply-edits path edits))))
+               (cond (nb (message (format nil "lsp: not editing notebook ~a" path)))
+                     ((null n) (message (format nil "lsp: cannot write ~a" (or path uri))))
                      ((plusp n) (incf files) (incf count n))))))
       (let ((changes (jget edit "changes")))
         (if changes
@@ -2613,7 +2645,7 @@ have. NIL means there is nothing to accept."
           lsp-goto-implementation lsp-hover lsp-help-quit lsp-rename
           lsp-document-symbols lsp-workspace-symbols
           lsp-diagnostics lsp-diagnostics-at-point lsp-list-diagnostics
-          lsp-register-server lsp-project-root lsp-path-uri lsp-uri-path
+          lsp-register-server lsp-register-view lsp-project-root lsp-path-uri lsp-uri-path
           lsp-severity-name *lsp-diagnostics-functions* *lsp-servers*
           *after-change-functions*
           lsp-complete lsp-complete-next lsp-complete-previous

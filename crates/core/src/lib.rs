@@ -576,7 +576,7 @@ pub enum HlKind {
     /// candidate in a completing prompt. While `/` is open it follows what is
     /// being *typed*, so a pattern lights the file up before you commit to it;
     /// after Enter it follows `last_search`, which is vim's `hlsearch`, and
-    /// `:noh` is the way out.
+    /// Esc or `:noh` is the way out.
     ///
     /// This entry used to say nothing drew it, and named the ceiling that
     /// stopped it: `overlays_for_line` is a linear scan per drawn line, so one
@@ -3082,6 +3082,9 @@ pub struct Editor {
     /// integer compare rather than by diffing the text once a frame.
     register_revision: u64,
     last_search: String,
+    /// The hits of `last_search` are not to be drawn: Esc or `:noh` put them
+    /// away, and the next search or `n` brings them back.
+    hits_hidden: bool,
     /// Which way `n` goes. Set by `/` and `?` and by `*` and `#`: a search
     /// started backwards has to *repeat* backwards, or `?` is not a backward
     /// search at all, only a one-shot jump.
@@ -3190,6 +3193,7 @@ impl Editor {
             register_linewise: false,
             register_revision: 0,
             last_search: String::new(),
+            hits_hidden: false,
             search_backward: false,
             vim: evil::Vim::default(), // vim-agent
             fan: None,

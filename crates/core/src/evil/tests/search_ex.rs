@@ -42,6 +42,33 @@ fn a_search_lights_up_every_hit_on_screen() {
     assert!(ed.search_hits(&ed.buffer, 0, 10).is_empty());
 }
 
+/// Esc puts the hits away once there is nothing else for it to unwind, and
+/// leaves the pattern: `n` goes on from there and lights them again.
+#[test]
+fn escape_puts_the_hits_away_and_n_brings_them_back() {
+    let mut ed = fresh("one two\none two\none two\n");
+    let lit = |ed: &Editor| !ed.search_hits(&ed.buffer, 0, 10).is_empty();
+    feed(&mut ed, &[Key::Char('/'), Key::Char('t'), Key::Char('w'), Key::Char('o'), Key::Enter]);
+    assert!(lit(&ed) && ed.buffer.cursor == 4);
+
+    feed(&mut ed, &[Key::Char('v'), Key::Esc]);
+    assert!(lit(&ed), "that one left Visual");
+    feed(&mut ed, &[Key::Char('d'), Key::Esc]);
+    assert!(lit(&ed), "that one took the `d` back");
+    feed(&mut ed, &[Key::Esc]);
+    assert!(!lit(&ed));
+
+    feed(&mut ed, &[Key::Char('n')]);
+    assert!(lit(&ed) && ed.buffer.cursor == 12, "still searching: {}", ed.buffer.cursor);
+
+    // A prompt that is given up does not bring back what was put away...
+    feed(&mut ed, &[Key::Esc, Key::Char('/'), Key::Char('o'), Key::Esc]);
+    assert!(!lit(&ed));
+    // ...and one that is not, or `*`, does.
+    feed(&mut ed, &[Key::Char('*')]);
+    assert!(lit(&ed));
+}
+
 /// While `/` is open the hits follow what is being *typed*, which is the
 /// half of incremental search that was missing: the cursor moved to the
 /// first match and nothing showed you how much the pattern caught.

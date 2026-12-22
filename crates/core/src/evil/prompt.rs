@@ -170,6 +170,7 @@ impl Editor {
                 if !p.text.is_empty() {
                     self.last_search = p.text;
                 }
+                self.hits_hidden = false;
                 // From the origin, not from the cursor — the incremental
                 // preview has already moved the cursor onto the match, and
                 // searching from *there* would land on the one after it.

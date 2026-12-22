@@ -58,6 +58,7 @@ impl Editor {
             return Some(vec![EditorCommand::Message(format!("bad pattern: {pat}"))]);
         };
         self.last_search = pat.clone();
+        self.hits_hidden = false;
         let rep = vim_replacement(parts.get(1).map_or("", |s| s.as_str()));
 
         let (first, last) = lines;
@@ -282,6 +283,7 @@ impl Editor {
             return vec![EditorCommand::Message(format!("bad pattern: {pat}"))];
         };
         self.last_search = pat.clone();
+        self.hits_hidden = false;
         // Everything after the pattern is the command, delimiters and all:
         // `:g/x/s/a/b/` has three more of them and they belong to the `:s`.
         let cmd = match parts[1..].join(&delim.to_string()) {
@@ -417,10 +419,9 @@ impl Editor {
             // destination is read as an address rather than as a line number.
             "m" | "move" | "t" | "co" | "copy" => self.ex_move(lines, arg, cmd.starts_with('m')),
             "normal" | "norm" => self.ex_normal(range, arg),
-            // vim's `:noh`: stop highlighting, which here is "forget the
-            // pattern", since the highlight is drawn from `last_search`.
+            // vim's `:noh`: stop highlighting, and keep the pattern for `n`.
             "noh" | "nohl" | "nohlsearch" => {
-                self.last_search.clear();
+                self.hits_hidden = true;
                 vec![EditorCommand::Message(String::new())]
             }
             // ponytail: no `:only`, and no `:new`/`:vnew`. The first wants

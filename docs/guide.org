@@ -90,7 +90,7 @@ every line of a block.
 | =:m 0=, =:t .=, =:d=, =:y=, =:normal A;=     | Move, copy, delete, yank lines; Normal keys on each |
 | =:sp=, =:vs=, =:close=                     | Split, split side by side, close                  |
 | =:b NAME=, =:bn=, =:bp=, =:bd=              | A buffer by name or number; next; previous; kill  |
-| =:noh=, =:lisp FORM=                     | Stop highlighting the search; evaluate Lisp       |
+| =:noh=, =:lisp FORM=                     | Stop highlighting the search, as =<esc>= does; evaluate Lisp |
 
 Holding a key repeats it. The mouse wheel scrolls without moving the cursor
 further than it must. =C-a= is the agent menu and =C-x= a prefix
@@ -147,8 +147,8 @@ from the popup is put in at every cursor that has typed the same word.
 | =C-o=, =C-i=                     | Back, forward through the places you jumped from      |
 
 =SPC p g= and =g r= (references) fill a listing: =RET= opens the line under point,
-=r= replaces a string across every file in it, =q= puts it away. =:noh= clears
-the search highlight.
+=r= replaces a string across every file in it, =q= puts it away. =<esc>= clears
+the search highlight, and =n= brings it back.
 
 * Files and saving
 

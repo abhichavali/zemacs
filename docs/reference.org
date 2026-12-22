@@ -117,7 +117,8 @@ The editor's own =/= is a different thing and takes a *regex* — vim's dialect,
 =vim_regex=. **Every hit on screen is painted** in the theme's =match= face: while
 the prompt is open they follow what you are typing, so you can see how much a
 pattern catches before committing to it, and after RET they follow the last
-pattern the way vim's =hlsearch= does. =:noh= puts them away. =*= searches for the
+pattern the way vim's =hlsearch= does. =<esc>= in Normal puts them away, as =:noh=
+does, and =n= goes on with the same pattern and brings them back. =*= searches for the
 word under point and lights that up too.
 
 * Writing text

@@ -43,11 +43,12 @@ impl Editor {
     /// lights up as you type and you can see how much a pattern catches before
     /// committing to it — which is the half of incremental search this editor
     /// had no way to show. Otherwise it is `last_search`, so the hits stay up
-    /// after Enter: vim's `hlsearch`, and `:noh` is the way out, which is what
-    /// its arm in `ex_command` has always said it was clearing.
+    /// after Enter: vim's `hlsearch`. Esc in Normal and `:noh` put them away and
+    /// leave the pattern, so `n` still repeats it, and lights it up again.
     fn highlight_pattern(&self) -> &str {
         match self.prompt.as_ref() {
             Some(p) if p.kind == PromptKind::Search => &p.text,
+            _ if self.hits_hidden => "",
             _ => &self.last_search,
         }
     }
@@ -118,6 +119,7 @@ impl Editor {
         if self.last_search.is_empty() {
             return vec![EditorCommand::Message("no previous search".into())];
         }
+        self.hits_hidden = false;
         let pat = self.last_search.clone();
         if self.vim.regex(&pat, false).is_none() {
             return vec![EditorCommand::Message(format!("bad pattern: {pat}"))];

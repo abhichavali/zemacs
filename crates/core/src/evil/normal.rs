@@ -115,6 +115,9 @@ impl Editor {
             if was_visual {
                 cmds.push(EditorCommand::SetMode(Mode::Normal));
             }
+            // The search's hits last of all: an Esc that had something else to
+            // unwind leaves them up.
+            self.hits_hidden |= idle;
             return cmds;
         }
 
@@ -272,6 +275,7 @@ impl Editor {
             if op.is_none() && JUMPS.contains(&seq) {
                 self.push_jump();
             }
+            self.hits_hidden &= !matches!(seq, "n" | "N");
             return Some(self.resolve(op, m));
         }
 

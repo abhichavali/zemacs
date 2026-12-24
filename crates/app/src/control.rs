@@ -1010,8 +1010,7 @@ fn screen(editor: &mut Editor) -> String {
             let gutter = zemacs_render::gutter_on(buf, &editor.settings);
             for i in top..bottom {
                 // A folded line costs no row on screen, so it costs none here.
-                let start = buf.line_start(i);
-                if zemacs_core::overlay::fold_hiding(buf.overlays(), start).is_some() {
+                if buf.fold_over(i).is_some() {
                     continue;
                 }
                 // The same layout the renderer lays out with, overlays and all —
@@ -1020,18 +1019,11 @@ fn screen(editor: &mut Editor) -> String {
                 // what it substitutes. Reading the rope raw was reporting the
                 // file rather than the screen, which is the one thing this
                 // function is for.
-                let end = start + buf.line_len(i);
-                let text = buf.slice_string(start, end);
-                let shown: String = zemacs_core::display::line_cells(
-                    &text,
-                    editor.settings.tab_width,
-                    buf.overlays(),
-                    start,
-                    end,
-                )
-                .iter()
-                .map(|&(c, _)| c)
-                .collect();
+                let shown: String =
+                    zemacs_core::rows::line_cells(buf, i, editor.settings.tab_width)
+                        .iter()
+                        .map(|&(c, _)| c)
+                        .collect();
                 let _ = match gutter {
                     true => writeln!(
                         out,

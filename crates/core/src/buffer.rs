@@ -380,7 +380,8 @@ impl Buffer {
     }
 
     /// Every overlay on this buffer, in creation order — which is also the
-    /// order the renderer resolves conflicts in, most recent winning.
+    /// order the renderer resolves conflicts in, most recent winning. For the
+    /// ones on a line, ask [`Buffer::overlays_on`].
     ///
     /// Public where the markers are not, because the renderer draws *inactive*
     /// panes too and reaches their buffers through

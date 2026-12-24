@@ -45,22 +45,7 @@ impl Editor {
     /// the fragment's source and the bitmap's width. Upgrade path: the renderer
     /// parks a cell width on the editor the way it already parks `wrap_cols`.
     fn line_cells(&self, line: usize) -> Vec<display::Cell> {
-        let start = self.buffer.line_start(line);
-        let end = start + self.buffer.line_len(line);
-        let text = self.buffer.slice_string(start, end);
-        // ponytail: a linear scan of the buffer's whole overlay list per call,
-        // which is exactly what the renderer already does per line per frame.
-        // Ceiling: `j` costs O(overlays) per row crossed — microseconds on the
-        // few thousand org-modern makes for a file. Upgrade path is an overlay
-        // list kept sorted by start, which is a change to `Overlays` and not to
-        // anything here.
-        display::line_cells(
-            &text,
-            self.settings.tab_width,
-            self.buffer.overlays(),
-            start,
-            end,
-        )
+        rows::line_cells(&self.buffer, line, self.settings.tab_width)
     }
 
     /// Cell column the cursor is drawn in, *within its display row* — the thing
@@ -134,8 +119,7 @@ impl Editor {
         // the fold's own first line, which is the one still drawn. This runs at
         // the end of every `apply`, so it is the backstop behind `step_line`
         // rather than a second copy of it.
-        let start = self.buffer.line_start(self.buffer.cursor_line_col().0);
-        if let Some(head) = fold_hiding(self.buffer.overlays(), start) {
+        if let Some(head) = self.buffer.fold_over(self.buffer.cursor_line_col().0) {
             self.buffer.cursor = head;
         }
         if self.mode == Mode::Insert {

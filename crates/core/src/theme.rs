@@ -103,10 +103,8 @@ pub enum HlKind {
     /// after Enter it follows `last_search`, which is vim's `hlsearch`, and
     /// Esc or `:noh` is the way out.
     ///
-    /// This entry used to say nothing drew it, and named the ceiling that
-    /// stopped it: `overlays_for_line` is a linear scan per drawn line, so one
-    /// overlay per hit was the wrong shape, and an *index* was the upgrade path
-    /// it asked for. What it got is neither. [`Editor::search_hits`] scans the
+    /// Not an overlay per hit: those are written once and kept, and a pattern
+    /// changes with every letter typed. [`Editor::search_hits`] scans the
     /// lines a pane is about to draw and answers char ranges — the same shape
     /// as the highlight spans beside it, recomputed rather than invalidated, and
     /// bounded by the window instead of by the file.

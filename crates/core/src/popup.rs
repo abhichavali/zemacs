@@ -298,13 +298,11 @@ impl Editor {
     pub fn help_echo_at(&self, at: usize) -> Option<&str> {
         let buf = &self.buffer;
         let line = buf.text.char_to_line(at.min(buf.len_chars()));
+        // The newline counts: `%lsp-diagnostic-overlay` falls back to it on an
+        // empty line, which is exactly where an unclosed bracket is reported.
         let start = buf.line_start(line);
-        // Inclusive of the newline: `%lsp-diagnostic-overlay` falls back to it on
-        // an empty line, which is exactly where an unclosed bracket is reported.
-        let end = start + buf.line_len(line) + 1;
-        buf.overlays()
-            .iter()
-            .filter(|o| o.end > start && o.start < end)
+        buf.overlays_on(start, start + buf.line_len(line))
+            .into_iter()
             .filter_map(|o| o.help_echo.as_deref())
             .next_back()
     }

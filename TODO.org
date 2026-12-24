@@ -1492,6 +1492,23 @@ Lisp side"), release, on an M-series Mac with 8 GB:
   order is id order), and the view is checked once per frame (=settle_view=).
 - =%org-latex-scale= looked for a line's start with =position :from-end=, which in
   ECL walks from the top of the text. =lsp.lisp= had already found that out.
+** DONE Less work per key and per wake-up
+Counted in the real editor under =--control=, 40 ms between keys, M-series Mac;
+"wasted" is a frame drawn whole and thrown away because nothing in it had
+changed. Main is the main thread's time per key, CPU the whole process's.
+
+| per key, before → after    | wasted frames | main, ms     | CPU, ms      |
+|----------------------------+---------------+--------------+--------------|
+| =j= in 280 lines of Python | 1.0 → 0       | 1.12 → 0.79  | 3.7 → 2.0    |
+| =j= in 240 lines of org    | 0.9 → 0       | 1.64 → 1.11  | 4.7 → 3.0    |
+| =j= in 10 000 lines of org | 1.0 → 0       | 9.1 → 6.6    | 11.3 → 7.7   |
+| a letter in plain text     | 1.0 → 0       | 0.77 → 0.54  | 2.5 → 1.8    |
+
+- *A question asked for a frame.* =with_editor= touched the generation and woke the
+  loop for every primitive, reads included, so the hooks a cursor move runs, which
+  ask fourteen questions and write nothing, drew the screen a second time. Reading
+  is =read_editor= now, which is handed =&Editor= and so cannot be a write that
+  forgot to say so.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

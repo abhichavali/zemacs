@@ -114,48 +114,57 @@ fn grouped() -> bool {
     UNDO_GROUP.load(Ordering::Relaxed) > 0
 }
 
-/// Run `f` with the editor locked.
+/// Run `f` with the editor locked, to *write* to it.
+///
+/// This is the one to reach for: it tells the draw loop three things, and they
+/// are the only signs it gets that the image changed anything, because the Lisp
+/// thread raises no window event. [`zemacs_core::lisp_wrote`] holds the frame
+/// until the form is done, [`Editor::touch`] makes the next one be drawn, and
+/// [`zemacs_core::wake`] brings the parked loop round to draw it. A primitive
+/// that only looks can use [`read_editor`] and say none of them. Which of the
+/// two a primitive is, the compiler checks: a reader is handed `&Editor`, so it
+/// cannot be a writer that forgot.
 ///
 /// A poisoned lock is stepped over rather than propagated: the main thread
 /// having panicked mid-edit is bad, but it is not a reason for every subsequent
 /// keystroke to panic too. `None` before [`spawn`] has installed the host.
 fn with_editor<T>(f: impl FnOnce(&mut Editor) -> T) -> Option<T> {
     let host = HOST.get()?;
-    let out = with_editor_locked(host, f);
-    // Outside the lock, and after it: this is the other half of the `touch`
-    // below. `touch` records *that* the editor changed; this tells the loop
-    // parked in `SDL_WaitEventTimeout` to come and look, which is what lets
-    // that park be measured in "until something happens" rather than in frames.
-    // Waking while still holding the guard would only have the main thread wake
-    // up and block on us.
+    zemacs_core::lisp_wrote();
+    let out = {
+        let mut guard = host.editor.lock().unwrap_or_else(|e| e.into_inner());
+        // Whether or not `f` turns out to change something: a frame too many is
+        // the cheap mistake. See [`Editor::generation`].
+        guard.touch();
+        f(&mut guard)
+    };
+    // Outside the lock: waking while still holding the guard would only have
+    // the main thread wake up and block on us.
     zemacs_core::wake();
     Some(out)
 }
 
-fn with_editor_locked<T>(host: &Host, f: impl FnOnce(&mut Editor) -> T) -> T {
-    let mut guard = host.editor.lock().unwrap_or_else(|e| e.into_inner());
-    // Every primitive, including the readers. This is the *only* signal the
-    // draw loop gets that the image touched the editor — the Lisp thread
-    // reaches it through this mutex and raises no window event, so a change
-    // made here would otherwise sit undrawn until something else happened.
-    //
-    // Bumping on a read too, which over-counts: `(point)` in a mode hook costs
-    // one frame that was going to be drawn anyway, and telling reads from
-    // writes here would mean two functions and a judgement call at every call
-    // site. See [`Editor::generation`] for why the error is taken in this
-    // direction.
-    guard.touch();
-    f(&mut guard)
+/// Run `f` with the editor locked, to look at it and nothing else.
+///
+/// It neither touches nor wakes, and that is worth a second function. A
+/// keystroke's hooks ask some forty questions and most of them write nothing
+/// afterwards; when every question asked for a frame too, moving through an org
+/// file drew most of its frames twice and threw the second one away, and an idle
+/// loop came round once for each.
+fn read_editor<T>(f: impl FnOnce(&Editor) -> T) -> Option<T> {
+    let host = HOST.get()?;
+    let guard = host.editor.lock().unwrap_or_else(|e| e.into_inner());
+    Some(f(&guard))
 }
 
 /// Pure commands are applied on the spot, so a read that follows one sees it.
 /// The rest need the app layer and land on the next turn of the main loop.
 fn emit(cmd: EditorCommand) {
-    // Every write a form makes goes through here: the draw loop holds its frame
-    // until the form, and the forms queued behind it, are done. See
-    // [`zemacs_core::frame_held`].
-    zemacs_core::lisp_wrote();
     if cmd.needs_app() {
+        // The rest of what `with_editor` does for a command applied here: the
+        // app performs this one on the loop's next turn, and the frame waits for
+        // the form that asked. See [`zemacs_core::frame_held`].
+        zemacs_core::lisp_wrote();
         if let Some(host) = HOST.get() {
             let _ = host.tx.send(cmd);
             // The app drains this channel from the main loop, which has to be
@@ -174,7 +183,7 @@ fn ask(name: &str, a: i64, b: i64) -> String {
     if let Some(answer) = ask_here(name) {
         return answer;
     }
-    with_editor(|ed| zemacs_core::query::query(ed, name, a, b)).unwrap_or_else(|| "nil".into())
+    read_editor(|ed| zemacs_core::query::query(ed, name, a, b)).unwrap_or_else(|| "nil".into())
 }
 
 /// The readers core cannot answer, because answering them needs a crate that
@@ -201,7 +210,7 @@ fn ask_here(name: &str) -> Option<String> {
             })
         }
         "latex-fragments" => {
-            let text = with_editor(|ed| ed.buffer.text.to_string())?;
+            let text = read_editor(|ed| ed.buffer.text.to_string())?;
             let rows: Vec<String> = zemacs_syntax::latex_fragments(&text)
                 .iter()
                 .map(|f| format!("({} {} {})", f.start, f.end, if f.display { "t" } else { "nil" }))
@@ -215,7 +224,7 @@ fn ask_here(name: &str) -> Option<String> {
         // is what a plain-text buffer honestly has to say about its structure.
         "fold-ranges" => {
             let (lang, text) =
-                with_editor(|ed| (ed.buffer.language.clone(), ed.buffer.text.to_string()))?;
+                read_editor(|ed| (ed.buffer.language.clone(), ed.buffer.text.to_string()))?;
             let rows: Vec<String> = match lang {
                 Some(lang) => zemacs_syntax::fold_ranges(&lang, &text)
                     .iter()
@@ -255,7 +264,7 @@ fn ask_here(name: &str) -> Option<String> {
         // subprocess spawned after, so a slow filesystem costs the Lisp thread
         // and not the keystroke behind it.
         "git-refs" | "git-branches" => {
-            let from = with_editor(|ed| ed.nearest_path())?
+            let from = read_editor(|ed| ed.nearest_path())?
                 .or_else(|| std::env::current_dir().ok())?;
             let names: Vec<String> = zemacs_git::repo_root(&from)
                 .and_then(|repo| match name {
@@ -498,7 +507,7 @@ pub extern "C" fn rs_query(name: *const c_char, a: c_long, b: c_long) -> *mut c_
 #[no_mangle]
 pub extern "C" fn rs_query_string(name: *const c_char, a: c_long, b: c_long) -> *mut c_char {
     let name = unsafe { str_or_empty(name) };
-    let text = with_editor(|ed| zemacs_core::query::query_string(ed, &name, a as i64, b as i64))
+    let text = read_editor(|ed| zemacs_core::query::query_string(ed, &name, a as i64, b as i64))
         .flatten();
     // A NUL in the buffer lands here as `None` and so as NIL, which is what the
     // escaped channel does with one as well — see [`rs_query`].
@@ -739,7 +748,7 @@ pub extern "C" fn rs_latex_preview(source: *const c_char, scale: c_long) -> c_lo
     // The em in device pixels, which the renderer parks on the editor, and the
     // colour body text is drawn in — a preview that does not match both reads as
     // a pasted screenshot rather than as part of the line.
-    let Some((px, color)) = with_editor(|ed| {
+    let Some((px, color)) = read_editor(|ed| {
         let rgb = ed.theme.color(HlKind::Default, ed.settings.foreground);
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         (ed.font_px, (byte(rgb[0]), byte(rgb[1]), byte(rgb[2])))
@@ -763,7 +772,7 @@ pub extern "C" fn rs_latex_preview(source: *const c_char, scale: c_long) -> c_lo
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (&source, dpi, color).hash(&mut hasher);
     let id = (hasher.finish() & 0xFFFF_FFFF_FFFF).max(1);
-    if with_editor(|ed| ed.has_image(id)) == Some(true) {
+    if read_editor(|ed| ed.has_image(id)) == Some(true) {
         return id as c_long;
     }
 
@@ -835,7 +844,7 @@ pub extern "C" fn rs_image_file(path: *const c_char, ems: c_long) -> c_long {
     // asked for — which *is* the display's scale factor, and is the only place
     // it can be recovered. A vector figure has to be rasterised at it or it
     // comes out at half size next to text that was not.
-    let Some((px, scale)) = with_editor(|ed| {
+    let Some((px, scale)) = read_editor(|ed| {
         let nominal = ed.settings.font_size.max(1.0);
         (ed.font_px, (ed.font_px / nominal).clamp(0.25, 8.0))
     }) else {
@@ -861,7 +870,7 @@ pub extern "C" fn rs_image_file(path: *const c_char, ems: c_long) -> c_long {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (&path, stamp, max_width, scale.to_bits()).hash(&mut hasher);
     let id = (hasher.finish() & 0xFFFF_FFFF_FFFF).max(1);
-    if with_editor(|ed| ed.has_image(id)) == Some(true) {
+    if read_editor(|ed| ed.has_image(id)) == Some(true) {
         return id as c_long;
     }
 

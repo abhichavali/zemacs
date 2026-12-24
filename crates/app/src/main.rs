@@ -377,10 +377,10 @@ fn main() -> anyhow::Result<()> {
     let wake_type = unsafe { _events.register_event() }
         .map_err(|e| anyhow::anyhow!("register the wakeup event: {e}"))?;
     // Whether an unanswered wakeup is already in the queue. Coalescing is not
-    // an optimisation here, it is the thing that makes waking per *primitive*
-    // affordable: a Lisp loop calling `(point)` ten thousand times would
-    // otherwise push ten thousand events into a queue that is finite and whose
-    // overflow drops the keystroke behind them.
+    // an optimisation here, it is the thing that makes waking per *write*
+    // affordable: a Lisp loop making ten thousand overlays would otherwise push
+    // ten thousand events into a queue that is finite and whose overflow drops
+    // the keystroke behind them.
     let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let woken = woken.clone();
@@ -682,7 +682,7 @@ fn main() -> anyhow::Result<()> {
         perf.input += frame_start.elapsed();
 
         // Whether to draw at all. `Editor::generation` moves on every keystroke,
-        // every command, every Lisp primitive and every writer in this layer
+        // every command, every Lisp primitive that writes and every writer in this layer
         // that reaches around them; if it has not moved, nothing on screen can
         // have changed and the frame is two milliseconds spent proving it.
         //

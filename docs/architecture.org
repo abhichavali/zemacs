@@ -76,7 +76,8 @@ Only the main thread and Lisp (including threads a config starts) touch the
 =Editor=, always through the mutex. The rules, in full in [[file:threading.org][threading.org]]:
 
 - A Lisp primitive holds the lock for *one primitive* (=with_editor= in
-  =crates/lisp/src/lib.rs=).
+  =crates/lisp/src/lib.rs= for one that writes, =read_editor= for one that only
+  looks).
 - The main loop holds it for one iteration's input handling and drawing and
   *releases it before* =present=, which blocks on the display.
 - The other threads hand results back over channels (or flags) that the main
@@ -86,9 +87,15 @@ Only the main thread and Lisp (including threads a config starts) touch the
   event, so the loop parked in =wait_event_timeout= comes round.
 
 The loop draws only when =Editor::generation= has moved (or a view is mid-slide,
-or a periodic safety net fires). =Editor::touch= moves it; =with_editor= touches on every primitive and
-=App::route_event= on every SDL event. Rust code that changes what is on screen
-from anywhere else must touch too, or the change sits undrawn.
+or a periodic safety net fires). =Editor::touch= moves it; =with_editor= touches on
+every primitive that writes and =App::route_event= on every SDL event. Rust code
+that changes what is on screen from anywhere else must touch too, or the change
+sits undrawn.
+
+A primitive that only looks asks for no frame and does not wake the loop:
+=read_editor= hands it =&Editor=, so the compiler refuses a reader that writes, and
+a new primitive written with =with_editor= is on the safe side whatever it does.
+=crates/lisp/tests/frames_asked_for.rs= checks both, over every primitive there is.
 
 * One keystroke, end to end
 
@@ -146,7 +153,8 @@ helper), which is the quickest way to see the path in code.
 
 =(point)= is =(%query "point" 0 0)=. =f_query= in =crates/lisp/src/shim.c= calls
 =rs_query= in =crates/lisp/src/lib.rs=, which tries =ask_here= and then
-=zemacs_core::query::query= under the lock. The answer is a *string of Lisp
+=zemacs_core::query::query= under the lock (=read_editor=: a question never asks
+for a frame). The answer is a *string of Lisp
 source* that the shim =READ=s (=read_utf8=), so one C signature returns numbers,
 strings, lists and =NIL=. Arguments are two integers, no strings. An unknown
 name answers =NIL=. The readers whose answer is buffer text (=buffer-string=,

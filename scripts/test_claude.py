@@ -174,7 +174,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check("no `ant'" in said and "claude-setup" in said and ask(z, "*claude-conn*") == "NIL",
               "a missing ant says so and names M-x claude-setup: %r" % said)
         z.eval('(let ((*claude-ant* "no-such-ant")) (claude-setup))')
-        check(until(z, '(and (string= (buffer-name) "*claude-setup*") (search "install.sh" (buffer-string)) t)', timeout=10),
+        check(until(z, '(and (string= (buffer-name) "*claude-setup*") (search "install/ant.sh" (buffer-string)) t)', timeout=10),
               "claude-setup without ant says how to install it")
         z.eval("(claude-setup)")
         check(until(z, '(and (search "ant version" (buffer-string)) (search "ANTHROPIC_API_KEY" (buffer-string)) t)', timeout=10),
@@ -275,6 +275,9 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         z.keys("M-<ret>")
         check(until(z, '(and (window-floating-p) (string= (buffer-name) *claude-buffer-name*))', timeout=10),
               "⌘⏎ opens the conversation in a floating window")
+        # Each foot there has been: a tool that takes a moment is not caught by looking.
+        z.eval("(progn (defvar *feet* nil) (let ((draw #'%claude-draw)) "
+               "(defun %claude-draw () (push (%claude-foot) *feet*) (funcall draw))))")
         z.keys("a n d SPC w h y")
         until(z, '(and (search "❯ and why" (buffer-string)) t)', timeout=10)
         z.keys("M-<ret>")
@@ -282,9 +285,9 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check(until(z, '(and (search "⋯ claude-opus-5-5 · thinking…" (buffer-string)) t)', timeout=10),
               "the window names the model and says it is thinking")
         z.keys("n e x t")
-        check(until(z, '(and (search "· searching for defun claude-new" (buffer-string)) t)', timeout=10),
-              "and which tool is running")
         shot(z, "working.png")
+        check(until(z, '(and (find-if (lambda (foot) (search "· searching for defun claude-new" foot)) *feet*) t)', timeout=20),
+              "and which tool is running")
         z.keys("SPC o n e")
         check(until(z, '(and (not *claude-busy*) (search "return 2" (buffer-string)) t)'),
               "a question sent from the window is answered in it")
@@ -310,12 +313,14 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check(until(z, '(and (search "⋯ claude-opus-5-6" (buffer-string)) t)', timeout=10),
               "the window names the model picked")
         z.eval('(progn (goto-char (point-max)) (set-evil-state "insert"))')
-        z.keys("g o SPC o n SPC f o r SPC e v e r <ret>")
-        check(until(z, '(and (search "On and on. On" (buffer-string)) t)', timeout=10), "RET sends too")
+        z.keys("g o SPC o n SPC f o r SPC e v e r <esc> <ret>")
+        check(until(z, '(and (search "On and on. On" (buffer-string)) t)', timeout=10), "RET in Normal sends too")
         check(requests[-1]["model"] == "claude-opus-5-6" and len(requests[-1]["messages"]) > 10,
               "the conversation goes on with it")
+        shot(z, "streaming-window.png")
         z.keys("<esc> SPC m s")
-        check(until(z, '(and (not *claude-busy*) (search "Stopped." (buffer-string)) t)', timeout=10), "SPC m s stops it")
+        check(until(z, '(and (not *claude-busy*) (search "Stopped." (cdr (first *claude-chat*))) '
+                       '(search (cdr (first *claude-chat*)) (buffer-string)) t)', timeout=10), "SPC m s stops it")
         shot(z, "window.png")
 
         # AI reformat: a call of its own, with no tools and none of the conversation.

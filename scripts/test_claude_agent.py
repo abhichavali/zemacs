@@ -8,7 +8,7 @@ load. `scripts/test_claude.py` is the same assistant from the editor's side.
 
     python3 scripts/test_claude_agent.py [substring of a test's name]
 
-Skips without `ant`. Takes about ten seconds: the tests run side by side.
+Skips without `ant`. Takes about five seconds: the tests run side by side.
 """
 
 import concurrent.futures
@@ -63,7 +63,10 @@ class Child:
         return self
 
     def __exit__(self, *_):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
         try:
             self.process.wait(5)
         except subprocess.TimeoutExpired:
@@ -242,6 +245,16 @@ def test_a_call_cut_off_by_the_limit_is_not_run():
         assert api.results("toolu_1")[0][0]
 
 
+def test_calls_cut_off_again_and_again_end_the_turn():
+    cut = stops("max_tokens", text("Writing."), tool(1, "eval_lisp", {"code": "(half)"}))
+    with FakeClaude({"long": [cut] * 9, "next": [[text("Yes.")]]}) as api, Child(api, eval="ran") as c:
+        among("Writing.\n\n(Cut off", c.ask("long"))
+        same(len(api.requests), 3)
+        same(c.asked, [])
+        same(c.ask("next"), "Yes.")
+        same(api.wrong, [])
+
+
 def test_an_answer_cut_off_by_the_limit_says_so():
     with FakeClaude({"long": [stops("max_tokens", text("So the"))], "go on": [[text("end.")]]}) as api, Child(api) as c:
         among("So the\n\n(Cut off", c.ask("long"))
@@ -323,13 +336,14 @@ def test_a_stop_while_it_thinks_or_writes_a_call():
 
 
 def test_a_stop_while_a_tool_runs():
-    turns = {"q": [[thinking(), tool(1, "eval_lisp", {"code": "(slow)"}), tool(2, "eval_lisp", {"code": "(never)"})]],
+    turns = {"q": [[thinking(), text("Looking."), tool(1, "eval_lisp", {"code": "(slow)"}), tool(2, "eval_lisp", {"code": "(never)"})]],
              "next": [[text("Yes.")]]}
     with FakeClaude(turns) as api, Child(api, eval=lambda p: None) as c:  # the editor never answers
         answer = c.ask("q", wait=False)
         c.until(lambda: c.asked, "the eval")
         c.send(method="interrupt")
-        same(answer.result(5)["result"]["text"], "Stopped.")
+        same(answer.result(5)["result"]["text"], "Looking.\n\nStopped.")
+        among("Looking.", c.said)
         same(len(c.asked), 1)
         same(c.ask("next"), "Yes.")
         assert api.results("toolu_1")[0][0] and api.results("toolu_2")[0][0]
@@ -351,6 +365,16 @@ def test_the_editor_going_away_takes_ant_with_it():
         pid, = ants(c)
         c.process.stdin.close()
         same(c.process.wait(5), 0)
+        c.until(lambda: not there(pid), "ant gone")
+
+
+def test_an_agent_killed_in_the_middle_leaves_no_ant():
+    # What `claude-new` does: `rpc-stop` gives the agent no time to tidy up.
+    with FakeClaude({"q": [[text("word " * 200, delay=0.1)]]}) as api, Child(api) as c:
+        c.ask("q", wait=False)
+        c.until(lambda: c.said, "text")
+        pid, = ants(c)
+        c.process.kill()
         c.until(lambda: not there(pid), "ant gone")
 
 
@@ -451,6 +475,15 @@ def test_an_edit_of_the_config():
             same(f.read(), two + '\n(message "hi")\n')
         with open(c.config + ".before-claude") as f:
             same(f.read(), one + '\n(message "hi")\n')
+
+
+def test_an_edit_that_cannot_be_written_leaves_the_config_as_it_was():
+    raw = '{"old": "(set-tab-width 8)", "new": "\\ud83d"}'  # half a character: no such text in UTF-8
+    with FakeClaude({"edit": [[tool(1, "edit_config", raw=raw)], [text("Ok.")]]}) as api, Child(api) as c:
+        same(c.ask("edit"), "Ok.")
+        assert api.results("toolu_1")[0][0]
+        with open(c.config) as f:
+            among("(set-tab-width 8)", f.read())
 
 
 def test_a_config_changed_while_you_were_asked_is_not_overwritten():

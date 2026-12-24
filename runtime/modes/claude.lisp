@@ -619,7 +619,7 @@ is the text's (`❯' in `crates/syntax/src/markdown.rs') and is there at once."
             while end
             when (and (< start end) (char= #\❯ (char text start)))
               do (let ((band (make-overlay start end)))
-                   (overlay-put band 'line-background "code")
+                   (overlay-put band 'line-background "popup")
                    (push band *claude-bands*))))))
 
 ;;; Minor, over `text-mode': what the text wants — wrapping, no gutter — is what

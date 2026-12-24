@@ -75,6 +75,7 @@ CONFIG = os.path.realpath(CONFIG) if CONFIG else None
 MAX_TOKENS = 64_000  # thinking counts, so this is room and not a length to aim at
 MAX_RESULT = 20_000  # characters of one tool result sent back to the model
 MAX_STEPS = 100      # requests in one turn: a loop nobody is watching ends
+MAX_CUTS = 3         # and of those, the ones cut off before they said anything whole
 
 BETAS = [
     "compact-2026-01-12",                  # `context_management`, below
@@ -267,38 +268,40 @@ class Turn:
 LONE = re.compile("[\ud800-\udfff]")  # half of a surrogate pair, which UTF-8 cannot say
 
 
-def literal(value, scratch):
+def literal(value, files):
     """VALUE with every string in it written so that `ant` sends that string.
 
     In a body on stdin `ant` replaces a string beginning with `@` by the file it
     names. A Python buffer beginning `@decorator` would fail, and a tool result
     beginning `@/some/file` would send that file. `\\@` is a literal `@`; a string
     that itself begins `\\@` has no spelling, so it goes by way of a file, whose
-    contents are not looked at again. Keys are left alone by `ant`."""
+    contents are not looked at again; FILES gets it, to be closed when `ant` is
+    done. Keys are left alone by `ant`."""
     if isinstance(value, str):
         value = LONE.sub("\ufffd", value)
         if value.startswith("\\@"):
-            fd, path = tempfile.mkstemp(dir=scratch)
-            with open(fd, "wb") as f:
-                f.write(value.encode())
-            return "@file://" + path
+            f = tempfile.NamedTemporaryFile(prefix="zemacs-claude-")  # gone when closed
+            files.append(f)
+            f.write(value.encode())
+            f.flush()
+            return "@file://" + f.name
         return "\\" + value if value.startswith("@") else value
     if isinstance(value, dict):
-        return {LONE.sub("\ufffd", k): literal(v, scratch) for k, v in value.items()}
+        return {LONE.sub("\ufffd", k): literal(v, files) for k, v in value.items()}
     if isinstance(value, list):
-        return [literal(v, scratch) for v in value]
+        return [literal(v, files) for v in value]
     return value
 
 
 def ant(turn, args, each, body=None):
     """Run one `ant` and hand EACH the JSON of every line it prints, as it does."""
-    with tempfile.TemporaryDirectory(prefix="zemacs-claude-") as scratch, \
-            tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as complaints:
+    files = []
+    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as complaints:
         # A file and not a pipe: `ant` looks at stdin once, for 10 ms at most,
         # and sends the request without a body that was not there yet. It has no
         # name, because it holds your buffer.
         if body is not None:
-            given.write(json.dumps(literal(body, scratch), ensure_ascii=False).encode())
+            given.write(json.dumps(literal(body, files), ensure_ascii=False).encode())
             given.seek(0)
         try:
             child = turn.spawn([ANT] + args, stdin=given, stdout=subprocess.PIPE, stderr=complaints)
@@ -315,6 +318,8 @@ def ant(turn, args, each, body=None):
                 child.kill()
                 child.wait()
             child.stdout.close()
+            for f in files:
+                f.close()
         if turn.stopped:
             raise Stopped()
         if code:
@@ -657,8 +662,9 @@ def edit_config(turn, old, new):
         return text, text.replace(old, new)
 
     def write(text):
-        with open(CONFIG, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
+        data = text.encode()  # first: what cannot be written must not empty the file
+        with open(CONFIG, "wb") as f:
+            f.write(data)
 
     if not CONFIG:
         raise Refused("No config file is loaded.")
@@ -747,7 +753,7 @@ class Conversation:
         answered = False  # has any request of this turn come back
         try:
             check_ant()
-            said = ""
+            said, cuts = "", 0
             for _ in range(MAX_STEPS):
                 status("thinking…")
                 reply = Reply()
@@ -768,9 +774,12 @@ class Conversation:
                 elif calls:  # cut off in the middle of asking: what there is may parse, and be half of it
                     self.hear(*[result(c, "Not run: the reply stopped (%s) before this call was whole. "
                                           "Make it again, in smaller pieces." % reply.stop, True) for c in calls])
-                    if reply.stop != "max_tokens":
+                    cuts += 1
+                    if reply.stop != "max_tokens" or cuts == MAX_CUTS:
                         break
-                elif reply.stop != "pause_turn":
+                elif reply.stop == "pause_turn" and cuts < MAX_CUTS:
+                    cuts += 1
+                else:
                     break
             else:
                 said += "\n\n(Stopped after %d steps. Say \"go on\" for more.)" % MAX_STEPS
@@ -780,7 +789,7 @@ class Conversation:
                 said += "\n\n(The conversation is full. M-x claude-new starts another.)"
             return said.strip() or "Done."
         except Stopped:
-            words = "" if reply.ended else reply.text()
+            words = reply.text()
             if not reply.ended and reply.cut():
                 self.messages.append({"role": "assistant", "content": reply.cut()})
             self.settle("[The user stopped you here.]")
@@ -852,6 +861,8 @@ class Shown:
             if time.monotonic() - self.said > 0.1:
                 self.said = time.monotonic()
                 say(self.reply.text())
+        elif kind == "content_block_stop" and block["type"] == "text":
+            say(self.reply.text())  # what follows may be a tool, and a long wait
         elif kind == "content_block_stop" and block["type"] == "thinking" and block["thinking"].strip():
             # Text in one is a note to the user about what comes next. Said and not
             # a status, which the tool it announces would take down at once.
@@ -887,7 +898,7 @@ def models(turn, params):
         if (kinds.get("adaptive") or {}).get("supported", True):
             found.append(model["id"])
 
-    ant(turn, ["models", "list", "--format", "jsonl"], each, {})
+    ant(turn, ["models", "list", "--format", "jsonl"], each)
     return {"models": found}
 
 

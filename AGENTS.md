@@ -37,17 +37,18 @@ below. It is kept true by the rule in
   a theme's dashboard animation is drawn with), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
-  `mathsync_transcribe.py`, `claude_sdk_agent.py` (the child behind `SPC a c`,
-  on the Claude Agent SDK in `~/.zemacs.d/claude-venv`, which `M-x
-  claude-setup` makes), `jupyter_bridge.py` (the child behind `notebook-mode`:
+  `mathsync_transcribe.py`, `claude_agent.py` (the child behind `SPC a c`: a
+  tool loop over Anthropic's `ant` command, which holds the sign-in; standard
+  library only), `jupyter_bridge.py` (the child behind `notebook-mode`:
   `.ipynb` in and out, and kernels on a Jupyter server; standard library only),
   `leetcode_bridge.py` (the child behind `leetcode-mode`: HTTP to the user's
   LeetCode server, and the only code that reads its token; standard library only).
 - `docs/` — see the [Documentation map](#documentation-map).
 - `scripts/` — `install.sh`, `bundle.sh` (the `.app`), `zemacs_ctl.py` and its
   CLI `zemacs-ctl` (control-mode client; `--attach` for a running editor),
-  `zemacs_mcp.py` (MCP server over the running editor's socket), `test_claude.py` (`SPC a c` end to end
-  against a fake API), `test_leetcode.py` (the LeetCode child against
+  `zemacs_mcp.py` (MCP server over the running editor's socket), `test_claude_agent.py` (that child
+  by itself) and `test_claude.py` (`SPC a c` end to end), both against
+  `fake_claude.py`, a stand-in API, `test_leetcode.py` (the LeetCode child against
   `fake_leetcode.py`, a stand-in server).
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
@@ -126,7 +127,8 @@ module (the user's init loads `library.lisp` and calls
 
 Prerequisites: `brew install ecl sdl3 sdl3_ttf pkgconf` and stable Rust.
 Features also shell out to `git`, `rg`, `mutool` (PDF), `latex` + `dvipng`
-(LaTeX previews) and `python3`.
+(LaTeX previews), `python3` and `ant` (`SPC a c`; `brew install
+anthropics/tap/ant`).
 
 | Task | Command |
 |---|---|
@@ -150,9 +152,8 @@ Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_RESTORE`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
-client, for tramp and notebooks' `ssh HOST`), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ANTHROPIC_BASE_URL` (the
-`SPC a c` agent; the last is the SDK's own and points it at a fake endpoint for
-testing), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
+client, for tramp and notebooks' `ssh HOST`), `ZEMACS_CLAUDE_MODEL` (what `SPC a c` asks), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CONFIG_DIR` (all
+three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 
@@ -162,8 +163,9 @@ testing), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS
   `cargo test -p zemacs-lisp --test pdf_mode`
 - One crate's unit tests: `cargo test -p zemacs-core --lib [-- name_filter]`
 - Protocol end to end: `cargo test -p zemacs-app --test control`
-- `SPC a c` end to end (agent, SDK, fake API, real editor):
-  `python3 scripts/test_claude.py` — skips without `~/.zemacs.d/claude-venv`
+- `SPC a c`: `python3 scripts/test_claude_agent.py` (the agent, `ant` and a fake
+  API; seconds, no build) and `python3 scripts/test_claude.py` (the same in the real
+  editor). Both skip without `ant`
 - The LeetCode child against a stand-in server: `python3 scripts/test_leetcode.py`
 - Where the time goes, without a window (start, opening, typing, hooks):
   `cargo run --release -p zemacs-lisp --example perf`

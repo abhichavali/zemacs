@@ -5,6 +5,25 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE Claude through Anthropic's =ant= command, with a sign-in and no key
+=SPC a c=, the chat window and AI reformat ask through =ant=, which signs in with the
+browser (=M-x claude-login=). The API key file, the venv and the Agent SDK's child are
+gone; =runtime/claude_agent.py= is the tool loop, on the Python a Mac has.
+
+- One =ant= a request. It starts in about 0.1 s, which is small beside an answer, and
+  there is nothing to keep alive or sign in again between questions.
+- The loop is written out, since two of its tools wait for a yes, and the
+  conversation only grows: the API checks that, and the cache is worth it.
+- =ant= replaces a string that begins with =@= in a request by the file it names. The
+  agent writes every string so that none is (=literal=).
+- The window says what Claude is doing, over the line you write on, and names the
+  model; =SPC m m= picks another.
+
+Open: only ever run against =scripts/fake_claude.py=; the first real question is the
+test. =~/.zemacs.d/anthropic-key=, =claude-venv/= and =claude-agent/= from before are not
+read any more and can be deleted by hand. The model is named in the window and not in
+its title bar, which shows a buffer's name and nothing else.
+
 * DONE Python and C++ as in an IDE, floating windows, a Claude you can keep
 - *Typing* (=crates/core/src/evil/code.rs=): =Enter= splits a line that is too long,
   carries comments and strings on, and indents; brackets and quotes close; =g c=.
@@ -99,7 +118,8 @@ Then moved onto the Claude Agent SDK (=claude_sdk_agent.py=, in
 =~/.zemacs.d/claude-venv=): streaming, interrupt, compaction and the SDK's own
 file tools replaced the hand-written loop's ceilings. The stdlib fallback agent
 was then deleted rather than kept in step — two system prompts and two fences
-for an install that =M-x claude-setup= now does in one command.
+for an install that =M-x claude-setup= now does in one command. (Since replaced
+in its turn: see the entry about =ant=.)
 
 The answer streams into the notice (=say=), progress goes to an unlogged status
 line (=status-message=), and an edit of the config is shown and asked about

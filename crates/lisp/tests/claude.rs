@@ -18,9 +18,12 @@
 //! writer generated from the settings table, and `settings_table.rs` pins the
 //! rest of that table.
 //!
+//! And where `ant` is looked for: the name on `$PATH`, a path as it stands, and a
+//! path in `~`, with NIL for one that is not there.
+//!
 //! The agent process itself is not started — that needs the application's
-//! drain and an HTTP server. `scripts/test_claude.py` runs it end to end in the
-//! real editor against a fake Messages API (`ANTHROPIC_BASE_URL`).
+//! drain and an HTTP server. `scripts/test_claude_agent.py` runs it by itself and
+//! `scripts/test_claude.py` in the real editor, against a fake Messages API.
 //!
 //! One `#[test]`: `cl_boot` initialises a process-wide image.
 
@@ -66,17 +69,22 @@ fn claude_gets_values_printed_output_and_errors_back_as_text() {
 (load {:?} :verbose nil :print nil)
 (load {:?} :verbose nil :print nil)
 (load {:?} :verbose nil :print nil)
+(load {:?} :verbose nil :print nil)
 (set-line-spacing 130)
 (set-line-spacing 999)
 (message (format nil "CLAUDE-EVAL ~s"
                  (list (%claude-eval "(princ \"hi\") (+ 1 2)")
                        (%claude-eval "(car 1")
                        (%claude-eval "(no-such-function)"))))
+(message (format nil "CLAUDE-ANT ~s"
+                 (mapcar (lambda (name) (let ((*claude-ant* name)) (%claude-ant)))
+                         '("sh" "/bin/sh" "/no/such/ant" "no-such-ant-anywhere"))))
 (message (format nil "CLAUDE-DIFF ~s" (%claude-diff (format nil "1~%2~%3~%4~%5~%6~%7") "new")))
 "#,
             runtime(""),
             runtime("library.lisp"),
             runtime("rpc.lisp"),
+            runtime("modes/modes.lisp"),
             runtime("modes/claude.lisp"),
         ),
     )
@@ -96,6 +104,12 @@ fn claude_gets_values_printed_output_and_errors_back_as_text() {
     });
     assert!(diff.contains("- 5") && !diff.contains("- 6"), "five removed lines at most: {diff}");
     assert!(diff.contains("and 2 more") && diff.ends_with("+ new\""), "the cut counted, then the new text: {diff}");
+
+    let ant = wait(&shared, "where ant is", |ed| {
+        ed.messages.iter().find(|m| m.starts_with("CLAUDE-ANT")).cloned()
+    });
+    assert_eq!(ant.matches("sh\"").count(), 2, "by name and by path: {ant}");
+    assert_eq!(ant.matches("NIL").count(), 2, "and neither of the ones that are not there: {ant}");
 
     // 999 is clamped, not refused: the last write wins and lands on the ceiling.
     wait(&shared, "line spacing clamped to 200", |ed| {

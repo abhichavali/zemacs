@@ -96,7 +96,9 @@ fn prose(line: &[char], base: usize, out: &mut Vec<Span>) {
     let mut i = indent;
     match body {
         ['>', ..] => return push(out, base, 0, line.len(), HlKind::Comment),
-        // What you asked, in a conversation: see `runtime/modes/claude.lisp`.
+        // What you asked, in a conversation, and what is happening to it: see
+        // `runtime/modes/claude.lisp`.
+        ['⋯', ..] => return push(out, base, 0, line.len(), HlKind::Comment),
         ['❯', ..] => return push(out, base, 0, line.len(), HlKind::Heading3),
         ['-' | '*' | '+', ' ', ..] => {
             push(out, base, i, i + 1, HlKind::Operator);
@@ -187,6 +189,9 @@ mod tests {
         // Still being written.
         assert_eq!(at("```cpp\nnamespace a {", "namespace"), Some(HlKind::Keyword));
         assert_eq!(at("```\nif x\n```", "if"), None);
+        // A conversation: `runtime/modes/claude.lisp`.
+        assert_eq!(at("❯ why `x`?\n", "why"), Some(HlKind::Heading3));
+        assert_eq!(at("⋯ a-model · thinking…\n", "thinking"), Some(HlKind::Comment));
     }
 
     #[test]

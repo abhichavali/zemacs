@@ -83,6 +83,17 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
             }
         }
         "buffer-size" => n.to_string(),
+        // What line `a` of a drawn page is about, or NIL: see [`crate::page`].
+        "row-key" => match buf.row_key(at(a)) {
+            0 => "nil".into(),
+            key => key.to_string(),
+        },
+        // ...and where the row about `a` starts, NIL when it is not on the page.
+        "row-position" => buf.row_of(a).map_or("nil".into(), |line| {
+            buf.row_start(line).to_string()
+        }),
+        "dired-state" => ed.listing.state_form(),
+        "dired-listing" => ed.listing.form(),
         // The URL of the link the character at `a` is in, by the finder that
         // underlines them.
         "link-at" => buf.link_at(a.max(0) as usize).map_or("nil".into(), |u| string(&u)),
@@ -270,6 +281,8 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
 
         "window-scroll" => ed.view.scroll.to_string(),
         "window-height" => ed.view.viewport_lines.to_string(),
+        // In characters, and 0 before anything has been drawn.
+        "window-width" => ed.viewport_cols.to_string(),
         // The page area of the focused pane in device pixels, `(W H)` — what a
         // scene is laid out in, so what a figure fitted to the window needs.
         "window-pixel-size" => format!("({} {})", ed.viewport_px.0, ed.viewport_px.1),
@@ -448,7 +461,7 @@ fn state_name(mode: Mode) -> &'static str {
 
 /// A Lisp string literal. Only `\` and `"` are special inside one — a newline
 /// stands for itself, so unlike C or Rust there is nothing else to escape.
-fn string(s: &str) -> String {
+pub(crate) fn string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
@@ -489,7 +502,7 @@ fn rgb(c: [f32; 3]) -> String {
     format!("({} {} {})", float(c[0]), float(c[1]), float(c[2]))
 }
 
-fn list(items: impl Iterator<Item = String>) -> String {
+pub(crate) fn list(items: impl Iterator<Item = String>) -> String {
     let body: Vec<String> = items.collect();
     format!("({})", body.join(" "))
 }

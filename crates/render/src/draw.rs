@@ -114,6 +114,26 @@ impl Renderer {
         self.draws += 1;
     }
 
+    /// The icon at `path`, `px` square, in `color`. Nothing at all when there is
+    /// no such file: the cells under it are blanks, and stay blank.
+    pub(crate) fn draw_icon(&mut self, path: &std::sync::Arc<str>, x: i32, y: i32, px: i32, color: Color) {
+        let Renderer { icons, textures, canvas, .. } = self;
+        let px = px.max(1) as u32;
+        let slot = icons.entry((path.clone(), px)).or_insert_with(|| {
+            let mut mask = zemacs_figure::icon(std::path::Path::new(&**path), px).ok()?;
+            let surface = Surface::from_data(&mut mask, px, px, px * 4, PixelFormat::ABGR8888).ok()?;
+            let mut tex = textures.create_texture_from_surface(&surface).ok()?;
+            tex.set_blend_mode(BlendMode::Blend);
+            Some(tex)
+        });
+        let Some(tex) = slot else { return };
+        tex.set_color_mod(color.r, color.g, color.b);
+        let _ = canvas.copy(tex, None, Rect::new(x, y, px, px));
+        let named = path.bytes().fold(FNV_SEED, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME));
+        self.mark([named, pack(x, y), u64::from(px), bits(color)]);
+        self.draws += 1;
+    }
+
     /// [`Renderer::fill`] with its corners taken off.
     ///
     /// Three rectangles and four blits. The rectangles are the box minus its

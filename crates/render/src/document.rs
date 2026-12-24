@@ -254,6 +254,14 @@ impl Renderer {
                 }
             }
 
+            // Shapes to draw over their own blanks, as (first char, how many
+            // cells they have, which). The text underneath is left alone, so
+            // the columns are what they would be without them.
+            let icons: Vec<(usize, i32, &std::sync::Arc<str>)> = ov_runs
+                .iter()
+                .filter_map(|&(s, e, o)| Some((s, (e - s) as i32, o.icon.as_ref()?)))
+                .collect();
+
             // Selection as display-cell ranges, resolved once per line so the
             // row loop only has to clip. `end + 1` is the newline, kept as one
             // trailing cell so a linewise selection visibly swallows the break.
@@ -383,7 +391,7 @@ impl Renderer {
                 // backgrounds, and the one a config asked for by name wins.
                 match style.background {
                     Some(k) => {
-                        let c = rgb(editor.theme.color(k, fg));
+                        let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
                         self.fill(pane.x, y, pane.w, row_h, c);
                     }
                     None if line == cur_line && selection.is_empty() => {
@@ -434,7 +442,7 @@ impl Renderer {
                 // hole in it where a line wrapped is not a quote bar.
                 if let Some((p, face)) = style.prefix {
                     let c = match face {
-                        Some(k) => rgb(editor.theme.color(k, fg)),
+                        Some(k) => rgb(crate::git_marks::face_color(&editor.theme, k, fg)),
                         None => rgb(fg),
                     };
                     self.draw_run(p, x0, ty, c, Cut::plain(draw_pct));
@@ -463,7 +471,7 @@ impl Renderer {
                     // chrome, but chrome you are meant to notice. A face on the
                     // overlay overrides, the way `line_prefix` takes its colour.
                     let c = match face {
-                        Some(k) => rgb(editor.theme.color(k, fg)),
+                        Some(k) => rgb(crate::git_marks::face_color(&editor.theme, k, fg)),
                         None => num_cur_c,
                     };
                     // Clamped to the one column there is. A longer mark would
@@ -533,7 +541,7 @@ impl Renderer {
                     let color = if block_cursor && on_cursor(col) {
                         rgb(bg) // knocked out of the cursor block
                     } else {
-                        rgb(ofg.unwrap_or_else(|| editor.theme.color(face, fg)))
+                        rgb(ofg.unwrap_or_else(|| crate::git_marks::face_color(&editor.theme, face, fg)))
                     };
                     // Weight and slant are per *cell*, unlike the size: they pick
                     // which face rasterises the glyph and change no metric, so
@@ -555,6 +563,12 @@ impl Renderer {
                     let cut = Cut { pct: draw_pct, bold, italic, family: Family::Mono };
                     if linked {
                         self.fill(x, y + row_h - 2, lb.cw, 1, color);
+                    }
+                    if let Some(&(_, n, path)) = icons.iter().find(|i| i.0 == src) {
+                        // As tall as the letters beside it look, and inside the
+                        // cells it was given: an icon must not reach the name.
+                        let px = (n * lb.cw).min(row_h) * 94 / 100;
+                        self.draw_icon(path, x + (n * lb.cw - px) / 2, y + (row_h - px) / 2, px, color);
                     }
                     if ligatures && ops.hold(&cells[rs..rs + shown], col, block_cursor, on_cursor) {
                         ops.gather(ch, x, (color, cut), |run, x, ink| {

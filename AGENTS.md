@@ -25,17 +25,18 @@ below. It is kept true by the rule in
 | `crates/term` | `zemacs-term` | `src/lib.rs` | Terminal emulator in a buffer (`alacritty_terminal`) |
 | `crates/rpc` | `zemacs-rpc` | `src/lib.rs` | JSON-RPC over a child's stdio; knows no protocol |
 | `crates/git` | `zemacs-git` | `src/lib.rs` | git via the `git` binary: status, hunks, rebase |
-| `crates/dired` | `zemacs-dired` | `src/lib.rs` | Directory listings and file operations |
+| `crates/dired` | `zemacs-dired` | `src/lib.rs` | Directory listings and file operations; what a listing looks like is `runtime/modes/dired.lisp` |
 | `crates/project` | `zemacs-project` | `src/lib.rs` | Project roots, file lists, recent projects, ripgrep search |
 | `crates/tramp` | `zemacs-tramp` | `src/lib.rs` | `/ssh:host:/path` names and remote IO |
 | `crates/latex` | `zemacs-latex` | `src/lib.rs` | One LaTeX fragment to a bitmap (`latex` + `dvipng`) |
-| `crates/figure` | `zemacs-figure` | `src/lib.rs` | One image file (PNG, JPEG, SVG) to a bitmap |
+| `crates/figure` | `zemacs-figure` | `src/lib.rs` | One image file (PNG, JPEG, SVG) to a bitmap, or an icon to a mask |
 
 - `runtime/` — the shipped Lisp, read from disk at run time, not compiled in.
   `init.lisp` (the *default* config only), `library.lisp` (what every config
   calls; holds `*runtime-modules*`), `theme-art.lisp` (the kit
   a theme's dashboard animation is drawn with), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
-  `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
+  `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
+  `~/.zemacs.d/icons/`), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
   `mathsync_transcribe.py`, `claude_agent.py` (the child behind `SPC a c`: a
   tool loop over Anthropic's `ant` command, which holds the sign-in; standard

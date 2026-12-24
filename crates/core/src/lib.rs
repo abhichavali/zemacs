@@ -35,6 +35,8 @@
 //!   takes and scrolling by them; characters to cells, and where a line wraps.
 //! - `handles.rs` — markers, overlays and bitmaps as Lisp holds them, by number.
 //! - `marker.rs`, `overlay.rs` — one buffer's table of each.
+//! - `page.rs` — a whole page drawn in one go, and what each of its lines is.
+//! - `listing.rs` — what dired has on screen, where Lisp can read it.
 //! - `keys.rs` — `Key` and its tokens, `Mode`, how a sequence is spelled.
 //! - `evil/` — what a key does. It has a map of its own.
 //! - `minibuffer.rs`, `fuzzy.rs` — the prompt and its candidates, and the matcher
@@ -62,10 +64,12 @@ pub mod frame;
 pub mod fuzzy;
 pub mod git_marks;
 pub mod links;
+pub mod listing;
 pub mod marker;
 pub mod minibuffer;
 pub mod modeline;
 pub mod overlay;
+pub mod page;
 pub mod query;
 pub mod rows;
 pub mod scene;
@@ -97,10 +101,12 @@ pub use dashboard::Dashboard;
 pub use evil::Cursors;
 pub use frame::{BufferId, Frame, Rect, Viewport, Window, WindowId};
 pub use git_marks::{hunk_at, GitHunk, GitMarks, HunkKind};
+pub use listing::{FileRow, Listing};
 pub use keys::{normalize_keys, Direction, Key, Mode};
 pub use marker::{Insertion, MarkerId};
 pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt, PromptKind};
 pub use overlay::{fold_hiding, fold_starts_in, Image, ImageId, Overlay, OverlayEdit, OverlayId};
+pub use page::{PageCell, PageCursor, PageLine, PageRow};
 pub use popup::{Completion, ContextMenu, Notice, Tooltip};
 pub use settings::{LineOverflow, Settings};
 pub use theme::{FaceStyle, HlKind, Span, Theme};
@@ -252,6 +258,8 @@ pub struct Editor {
     /// for the same reason: a PDF page fitted to the window has to be rendered
     /// at a size only the renderer knows.
     pub viewport_px: (i32, i32),
+    /// ...and its width in characters, for a page of text laid out to fit.
+    pub viewport_cols: usize,
     /// Command names published by the Lisp image, for `M-x` completion.
     pub commands: Vec<String>,
     /// What has been answered to prompts before, oldest first, so `M-p` in a
@@ -290,6 +298,8 @@ pub struct Editor {
     pub settings: Settings,
     pub theme: Theme,
     pub dashboard: Dashboard,
+    /// What dired has on screen, for the Lisp that draws it. See [`listing`].
+    pub listing: Listing,
 
     /// User keymap: (mode, "g d") -> Lisp function name. Consulted before the
     /// built-in Evil grammar, which is how Lisp config wins.
@@ -493,6 +503,7 @@ impl Editor {
             images: HashMap::new(),
             font_px: Settings::default().font_size,
             viewport_px: (0, 0),
+            viewport_cols: 0,
             commands: Vec::new(),
             prompt_history: Vec::new(),
             pending_hooks: Vec::new(),
@@ -503,6 +514,7 @@ impl Editor {
             settings: Settings::default(),
             theme: Theme::default(),
             dashboard: Dashboard::default(),
+            listing: Listing::default(),
             keymap: HashMap::new(),
             mode_keymap: HashMap::new(),
             no_gutter_modes: Vec::new(),

@@ -690,6 +690,117 @@ pub extern "C" fn rs_replace_buffer_range(
     .unwrap_or(false) as c_int
 }
 
+// --- a page ----------------------------------------------------------------
+// `draw-page` hands over a list of rows, and C walks it a cell at a time into
+// these. Built here first and drawn at the end, so the editor is locked once,
+// for the drawing, however long the list was.
+
+thread_local! {
+    static PAGE: std::cell::RefCell<Vec<zemacs_core::PageRow>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn rs_page_begin() {
+    PAGE.with_borrow_mut(Vec::clear);
+}
+
+#[no_mangle]
+pub extern "C" fn rs_page_row(key: c_long) {
+    PAGE.with_borrow_mut(|page| page.push(zemacs_core::PageRow { key: key as i64, cells: Vec::new() }));
+}
+
+#[no_mangle]
+pub extern "C" fn rs_page_cell(text: *const c_char) {
+    let text = unsafe { str_or_empty(text) };
+    PAGE.with_borrow_mut(|page| {
+        if let Some(row) = page.last_mut() {
+            row.cells.push(zemacs_core::PageCell { text, ..Default::default() });
+        }
+    });
+}
+
+/// One property of the cell just added: `text` when it was a string or a symbol,
+/// `n` when it was a number. The names are `overlay-put`'s and so is what each
+/// means, because they go through the same arms of [`command_for`]. One nobody
+/// knows is left out, as an overlay's own would be.
+#[no_mangle]
+pub extern "C" fn rs_page_prop(name: *const c_char, text: *const c_char, n: c_long) {
+    let name = unsafe { str_or_empty(name) }.to_ascii_lowercase();
+    let text = unsafe { str_or_empty(text) };
+    PAGE.with_borrow_mut(|page| {
+        let Some(cell) = page.last_mut().and_then(|row| row.cells.last_mut()) else {
+            return;
+        };
+        match name.as_str() {
+            "face" => cell.face = HlKind::from_name(&text),
+            "point" => cell.home = true,
+            _ => {
+                // An icon is drawn over the cells it is given, so one that was
+                // given none gets the two that make it square.
+                if name == "icon" && cell.text.is_empty() {
+                    cell.text = "  ".into();
+                }
+                if let Some(EditorCommand::Overlay(edit)) =
+                    command_for(&format!("overlay-{name}"), text, 0, n as i64)
+                {
+                    cell.looks.push(edit);
+                }
+            }
+        }
+    });
+}
+
+/// How many columns `text` takes on screen.
+#[no_mangle]
+pub extern "C" fn rs_string_width(text: *const c_char) -> c_long {
+    zemacs_core::display::str_cells(&unsafe { str_or_empty(text) }) as c_long
+}
+
+/// Draw what was built in buffer `id`. `cursor` is 0 to keep it on the row it is
+/// on, -1 for the first row, or a key. 0 when it could not be: see
+/// [`zemacs_core::Editor::draw_page`].
+#[no_mangle]
+pub extern "C" fn rs_page_draw(id: c_long, cursor: c_long) -> c_int {
+    let rows = PAGE.with_borrow_mut(std::mem::take);
+    let cursor = match cursor {
+        0 => zemacs_core::PageCursor::Keep,
+        key if key > 0 => zemacs_core::PageCursor::On(key as i64),
+        _ => zemacs_core::PageCursor::First,
+    };
+    with_editor(|ed| ed.draw_page(id.max(0) as usize, rows, cursor)).unwrap_or(false) as c_int
+}
+
+/// Where your init file is, and so your `icons/`.
+static INIT_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// The file an icon's name stands for: your own `icons/NAME.svg` beside your
+/// init file, else the shipped one. A name with a separator in it is a path.
+fn icon_file(name: &str) -> Option<std::sync::Arc<str>> {
+    if name.is_empty() {
+        return None;
+    }
+    if name.contains('/') {
+        return Some(name.into());
+    }
+    // Asked for on every row of every page, and answered from the disk once.
+    // Only what was *found* is kept, so an icon added while you are writing a
+    // config is there the next time a page is drawn.
+    thread_local! {
+        static FOUND: std::cell::RefCell<std::collections::HashMap<String, std::sync::Arc<str>>> =
+            std::cell::RefCell::default();
+    }
+    if let Some(path) = FOUND.with_borrow(|found| found.get(name).cloned()) {
+        return Some(path);
+    }
+    let file = format!("icons/{name}.svg");
+    let yours = INIT_DIR.get().cloned();
+    let shipped = std::env::var_os("ZEMACS_RUNTIME").map(PathBuf::from);
+    let path = yours.into_iter().chain(shipped).map(|dir| dir.join(&file)).find(|p| p.is_file())?;
+    let path: std::sync::Arc<str> = path.to_string_lossy().into();
+    FOUND.with_borrow_mut(|found| found.insert(name.to_string(), path.clone()));
+    Some(path)
+}
+
 // --- markers ---------------------------------------------------------------
 // A marker is not a document change, so these go straight at the editor rather
 // than through a command — and `make-marker` has to answer with the handle it
@@ -1078,6 +1189,8 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
             a.max(0) as u64,
             (!arg.is_empty()).then_some(arg),
         )),
+        // A shape in the text's own colour, by name: see [`icon_file`].
+        "overlay-icon" => EditorCommand::Overlay(OverlayEdit::Icon(a.max(0) as u64, icon_file(&arg))),
         // Code folding, and the only overlay property that is about *lines*:
         // the lines after the overlay's first stop occupying rows entirely.
         // `b` rather than `arg` because the value is a flag, so one overlay can
@@ -1585,6 +1698,9 @@ impl Lisp {
 /// continues — a typo in your config must not cost you your editor.
 pub fn spawn(tx: Sender<EditorCommand>, editor: Shared, init_path: PathBuf) -> Lisp {
     let (req_tx, req_rx) = crossbeam_channel::unbounded::<String>();
+    if let Some(dir) = init_path.parent() {
+        let _ = INIT_DIR.set(dir.to_path_buf());
+    }
     let _ = BOOT_EXE_STAMP
         .set(std::env::current_exe().ok().and_then(|p| p.metadata().ok()?.modified().ok()));
     let thread = thread::Builder::new()

@@ -509,6 +509,78 @@ stacking a second one, which is what makes "generate, then rewrite" the natural
 shape. Pass a language (=(create-buffer "*pad*" "lisp")=) to get it highlighted,
 and =(kill-buffer "*long-lines*")= to take it away.
 
+* Dired, your way
+
+Below =(load-runtime-modules)=, all of them. Each stands by itself.
+
+A column of your own. It is as wide as the widest thing in it, and =*dired-layouts*= says
+where it goes:
+
+#+begin_src lisp
+(define-dired-column :age (file) (:align :right :face :dim)
+  "How many days old it is."
+  (let ((time (dired-file-time file)))
+    (and time (format nil "~dd" (floor (- (get-universal-time) time) 86400)))))
+
+(push '(:mark :icon :name :age) *dired-layouts*)
+#+end_src
+
+Names that stand out for a reason of yours. The first function to answer wins, so this
+one goes before the shipped ones, and answers =NIL= for the files it has no view on:
+
+#+begin_src lisp
+(push (lambda (file)
+        (when (> (dired-file-size file) 50000000)
+          '(:face "warning" :weight :bold)))
+      *dired-name-functions*)
+#+end_src
+
+A line of your own at the top:
+
+#+begin_src lisp
+(defun my-dired-note ()
+  "Say so when nothing here has been committed."
+  (when (find "?" (dired-files) :key #'dired-file-git :test #'equal)
+    '(("" :icon "info" :face "warning") " " ("there are new files" :face "warning"))))
+
+(setf *dired-header* '(dired-breadcrumbs my-dired-note dired-summary))
+#+end_src
+
+Headings by the first letter, and a way to choose it from =SPC m g=:
+
+#+begin_src lisp
+(push (cons :letter (lambda (file) (string-upcase (subseq (dired-file-name file) 0 1))))
+      *dired-groups*)
+#+end_src
+
+A command about files. =(dired-marked)= is the marked ones or this one:
+
+#+begin_src lisp
+(defun dired-total ()
+  "Add up the size of the marked files."
+  (message (dired-format-size (reduce #'+ (dired-marked) :key #'dired-file-size)))
+  nil)
+(define-key "dired" "=" "dired-total")
+
+(defun dired-mark-old ()
+  "Mark what has not changed in a year."
+  (dired-mark-when (lambda (file)
+                     (let ((time (dired-file-time file)))
+                       (and time (> (- (get-universal-time) time) (* 365 86400)))))))
+#+end_src
+
+The whole page. Rows are =(KEY . CELLS)=, a file's key is its id, and everything else is
+yours — here, nothing but names:
+
+#+begin_src lisp
+(setf *dired-page-function*
+      (lambda (files)
+        (dired-arrange files)
+        (loop for file in (dired-files)
+              collect (list (dired-file-id file) "  "
+                            (list (dired-file-name file) :point t :face "string")))))
+#+end_src
+
 * Talking to git and dired
 
 #+begin_src lisp

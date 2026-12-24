@@ -362,21 +362,59 @@ marks where lines are gone. Unsaved edits count.
 
 * Dired
 
-A listing of a directory, opened by =SPC f d= or by opening a directory.
+The files in a directory. =SPC f d= opens the one your file is in, =SPC p d= the
+project's, and opening a directory from anywhere does the same.
 
-| Keys           | Does                                                |
-|----------------+-----------------------------------------------------|
-| =RET=, =-= =^=     | Open the file or directory; go up                   |
-| =m=, =u=, =U=, =t= | Mark, unmark, unmark all, invert                    |
-| =d=, =x=         | Flag for deletion; delete the flagged ones          |
-| =D=              | Delete now (asks first)                             |
-| =R=, =C=         | Rename or move, copy — the marked files or this one |
-| =+=, =C-c n=     | A new directory, a new file                         |
-| =H=, =g r=       | Show hidden files; refresh                          |
-| =w=, =q=         | Copy the file name; leave                           |
+The line at the top is where you are and the git branch it is on; the one under it is
+what is in it. Each file has an icon for its kind, what git says about it (=M= changed,
+=?= new, =A= added, =U= in conflict; a dot on a directory that has something changed in
+it), its size, and when it changed. What git ignores is dimmed. The list keeps up by
+itself when files come and go.
 
-Moving between directories reuses the listing's buffer instead of opening
-another.
+| Keys             | Does                                                        |
+|------------------+-------------------------------------------------------------|
+| =RET=, a double click | Open the file or directory                             |
+| =-=, =^=             | Go up, onto the directory you came from                     |
+| =TAB=              | Open a directory in place, its files below it; again to close |
+| =~=                | Go home                                                     |
+| =m=, =u=, =U=, =t=   | Mark, unmark, unmark all, invert                            |
+| =*=                | Mark every file whose name matches: =*.txt=, or part of a name |
+| =d=, =x=           | Flag for deletion; delete the flagged ones                  |
+| =D=                | Delete now (asks first)                                     |
+| =R=, =C=           | Rename or move, copy — the marked files or this one         |
+| =+=, =C-c n=       | A new directory, a new file                                 |
+| =f=                | Show only the files that match; nothing to show them all    |
+| =s=, =S=           | Choose what to sort by: name, date, size, kind; reverse it  |
+| =(=                | More detail, less, and back                                 |
+| =H=                | Hidden files on and off                                     |
+| =o=, =O=           | Open with the desktop; show in the Finder                   |
+| =w=, =Y=           | Copy the file's name; its whole path                        |
+| =g r=, =q=         | Read the directory again; leave                             |
+| =SPC m=            | All of these by name, with =SPC m g= to group the files by kind or age, and =SPC m i= to turn the icons off |
+| =SPC m ?=          | This page                                                   |
+
+- *Marks.* =R=, =C=, =D= and =o= act on the marked files, or on the one under the cursor
+  when none is marked. A file that =f= has hidden is left alone even if it is marked.
+- *Deleting.* =yes= deletes the files the question was about, whatever has moved, gone or been
+  marked since it was asked.
+- *Matching.* Words can be anywhere in a name and all must be there. =*= stands for
+  anything, so =*.rs= is every Rust file, and =!test= is every name without =test=.
+- *One buffer.* Moving between directories reuses the listing instead of opening another.
+- *Dropping a file* on the list moves it into that directory.
+
+All of the look is yours to change, in your config, below =(load-runtime-modules)=:
+
+#+begin_src lisp
+(setf *dired-sort* :date                 ; what is newest, first
+      *dired-date-format* :iso           ; 2026-12-24 17:35
+      *dired-group* :kind)               ; under headings
+(add-dired-type ".zig" :icon "code" :face "warning" :kind "Code")
+#+end_src
+
+Any icon can be your own: put =NAME.svg= in =~/.zemacs.d/icons/=. Columns, lines at the
+top and the whole page can be too. Ask Claude (=SPC a c=) for the look you want, or read
+=docs/config.org=, "Configuring dired", for every setting and =docs/recipes.org=, "Dired,
+your way", for examples to copy.
 
 * Terminals
 

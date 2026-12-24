@@ -77,6 +77,7 @@ impl Renderer {
             symbols: HashMap::new(),
             images: HashMap::new(),
             corners: HashMap::new(),
+            icons: HashMap::new(),
             scenes: None,
             font_path,
             prose_path,
@@ -167,6 +168,7 @@ impl Renderer {
         // whoever asked for them, so this only drops the uploads. The next
         // preview renders at the new size and the stale entries are unreachable.
         self.images.clear();
+        self.icons.clear();
         Ok(())
     }
 
@@ -369,6 +371,7 @@ impl Renderer {
                 // The box `scene_viewport` lays a scene out in, for the same pane.
                 let doc = doc_rect(pane, status_h, 0);
                 editor.viewport_px = (doc.w, doc.h);
+                editor.viewport_cols = visible_cols(doc.w, self.cell_w);
             }
         }
 

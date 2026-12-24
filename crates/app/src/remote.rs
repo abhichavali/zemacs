@@ -208,7 +208,7 @@ impl Remote {
             let job = Job::Dired(acted_on(&op));
             self.request(op, job);
         }
-        if let Some(dir) = dired.want_list.take() {
+        for dir in dired.want_list.drain(..) {
             self.list(dir);
         }
     }

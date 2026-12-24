@@ -8,6 +8,9 @@ license.workspace = true
 zemacs-core.workspace = true
 zemacs-term.workspace = true
 zemacs-gui.workspace = true
+# An overlay's `icon`: an SVG cut at the size of the type beside it, which only
+# the renderer knows.
+zemacs-figure.workspace = true
 anyhow.workspace = true
 unicode-width.workspace = true
 # Encoding only, for `Renderer::save_png`. Already the workspace's PNG codec —

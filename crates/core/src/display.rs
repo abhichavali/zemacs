@@ -94,16 +94,29 @@ pub fn expand_line(line: &str, tab_width: usize) -> Vec<Cell> {
                 }
             }
             '\n' | '\r' => {}
-            _ => {
-                let w = char_cells(c);
-                if w > 0 {
-                    out.push((c, i));
-                    out.extend(std::iter::repeat((' ', i)).take(w - 1));
-                }
-            }
+            _ => push_cells(&mut out, c, i),
         }
     }
     out
+}
+
+/// The cells `c` is drawn in, all of them source character `i`'s: the glyph, and
+/// a blank for the second column of a wide one.
+fn push_cells(out: &mut Vec<Cell>, c: char, i: usize) {
+    let w = char_cells(c);
+    if w > 0 {
+        out.push((c, i));
+        out.extend(std::iter::repeat((' ', i)).take(w - 1));
+    }
+}
+
+/// What a `display` string is drawn as, in place of what character `i` starts. In
+/// the cells the same text would have in the buffer, but for a tab, which has no
+/// column of its own to run to and is one blank.
+fn push_text(out: &mut Vec<Cell>, text: &str, i: usize) {
+    for c in text.chars() {
+        push_cells(out, if c == '\t' { ' ' } else { c }, i);
+    }
 }
 
 /// Replace the cells of each `(start, end, text)` — line-relative *source* char
@@ -139,10 +152,11 @@ pub fn substitute(cells: &[Cell], subs: &[(usize, usize, String)]) -> Vec<Cell> 
     // two claim one column — and on a blank line every sub claims that one
     // column, [`display_subs`] having rebased them all onto `(0, 0)`.
     if cells.is_empty() {
-        return match subs.first() {
-            Some((s, _, text)) => text.chars().map(|c| (c, *s)).collect(),
-            None => Vec::new(),
-        };
+        let mut out = Vec::new();
+        if let Some((s, _, text)) = subs.first() {
+            push_text(&mut out, text, *s);
+        }
+        return out;
     }
     let mut out = Vec::with_capacity(cells.len());
     let (mut i, mut si) = (0usize, 0usize);
@@ -153,7 +167,7 @@ pub fn substitute(cells: &[Cell], subs: &[(usize, usize, String)]) -> Vec<Cell> 
         }
         match subs.get(si) {
             Some((s, e, text)) if *s <= src => {
-                out.extend(text.chars().map(|c| (c, *s)));
+                push_text(&mut out, text, *s);
                 while i < cells.len() && cells[i].1 < *e {
                     i += 1;
                 }
@@ -377,6 +391,18 @@ mod tests {
         assert_eq!(char_cells('\u{0301}'), 0); // combining acute
         assert_eq!(str_cells("日本語"), 6);
         assert_eq!(str_cells("e\u{0301}"), 1); // e + acute is one column
+    }
+
+    /// Text drawn in place of other text is laid out as it would be anywhere else,
+    /// or its wide characters are drawn over one another.
+    #[test]
+    fn a_wide_character_in_a_display_string_takes_two_cells_as_well() {
+        let ovs = overlays(&[(1, 0, 4, "漢字.txt")]);
+        let cells = line_cells("xxxx|", 4, ovs.all(), 0, 5);
+        assert_eq!(text_of(&cells), "漢 字 .txt|");
+        assert_eq!(cells.len(), str_cells("漢字.txt|"));
+        motion_is_total(&cells, 5);
+        assert_eq!(text_of(&line_cells("", 4, overlays(&[(1, 0, 1, "漢")]).all(), 0, 0)), "漢 ");
     }
 
     /// The two must be the same measurement, because the renderer *advances* by

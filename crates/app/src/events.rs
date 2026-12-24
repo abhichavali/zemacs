@@ -827,6 +827,13 @@ impl App {
                                     self.dispatch(editor, cmd);
                                 }
                                 self.dispatch(editor, EditorCommand::MoveTo(at));
+                                // Twice on a file opens it.
+                                if clicks == 2 && editor.mode == zemacs_core::Mode::Dired && editor.buffer.row_key_at(at) != 0 {
+                                    for cmd in editor.run_action("dired-enter") {
+                                        self.dispatch(editor, cmd);
+                                    }
+                                    return ControlFlow::Continue(());
+                                }
                             }
                         }
                     }

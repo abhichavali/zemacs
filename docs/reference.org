@@ -261,6 +261,7 @@ range covers, and three are about the *lines* it touches, whole.
 | =image=            | =latex-preview= or =image-file= | Drawn instead of the covered text, as a bitmap. |
 | =weight=           | ='bold=, ='normal=              | Real weight, not a colour.                |
 | =slant=            | ='italic=, ='normal=            | Real slant.                               |
+| =icon=             | an icon's name, or a path to an =.svg= | A shape drawn over the range, in the colour the text would have: give it two blanks to cover. =NAME= is =icons/NAME.svg= beside your init file, or else the shipped one in =runtime/icons/=. Only its shape is used, not its colours. |
 | =scale=            | a number, =1.0= being body     | Type size — *for the whole line*. See below. |
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
@@ -441,6 +442,38 @@ another package are the same property.
 - Text typed at the *front* of an overlay lands inside it; text typed at the
   *back* lands outside. Those are Emacs' defaults and they are fixed — there is no
   =front-advance= / =rear-advance= pair.
+
+** A page in one call
+
+A mode that shows a list of things — files, results, tasks — draws the whole of it at
+once, each row with a key saying which thing it is:
+
+#+begin_src lisp
+(%draw-page (first (%query "buffer-text-info" 0 0))        ; the live buffer
+            '((0 ("Chores" :face "heading-1"))
+              ()
+              (1 ("" :icon "check" :face "accent") " " ("water the plants" :point t))
+              (2 "   " ("sweep" :point t :face "comment")))
+            t)
+#+end_src
+
+| Form                              |   | Effect / answer                                    |
+|-----------------------------------+---+----------------------------------------------------|
+| =(%draw-page buffer rows cursor)=   | P | Make =rows= the whole of =buffer=. =T=, or =NIL= for a buffer with a file behind it, which is never written over. |
+| =(%query "row-key" line 0)=         | R | The key of a line, from 1; of the cursor's when =line= is 0. 0 for a line without one. |
+| =(%query "row-position" key 0)=     | R | Where the row with =key= starts, or =NIL=.             |
+| =(string-width text)=               | P | The columns =text= takes: =漢= takes two and an accent none. |
+
+A row is =(KEY . CELLS)=, =KEY= a positive integer or 0 for a line that is no thing, and
+=()= is a blank line. A cell is a string, or =(STRING . PLIST)= with the properties above
+as keywords — =:face :background :weight :slant :scale :icon :display :help-echo
+:line-background= — and =:point t= on the one the cursor rests on. An empty string with an
+=:icon= takes two columns.
+
+=cursor= is =NIL= to keep the cursor on the row it is on, wherever that has moved to; =T=
+for the first row with a key; or a key. A line break inside a cell is shown as =�=, so
+rows and lines never part. Text that is the same is not replaced, so a page can be drawn
+as often as you like. =runtime/modes/dired.lisp= is the example.
 
 * LaTeX previews
 
@@ -1159,6 +1192,7 @@ reader is right there.
 | =(window-id)=                | R  | Id of the focused window.                            |
 | =(window-scroll)=            | R  | First visible line, 0-based.                         |
 | =(window-height)=            | R  | Lines that fit in the viewport.                      |
+| =(window-width)=             | R  | Columns that fit in it; 0 before the first frame.    |
 | =(split-window-right)=       | H  | Split side by side; the new window takes focus. Refused, with a message, when a pane would be too small to use. |
 | =(split-window-below)=       | H  | Split stacked; the same.                             |
 | =(delete-window)=            | H  | Close the focused one. The last one cannot be closed. |
@@ -1884,12 +1918,50 @@ app layer, which does the work and feeds the result back as buffer text.
 The same verbs are reachable as command strings (=magit-status=, =dired-enter=,
 =terminal-close=), which is what the shipped bindings use.
 
+*** What dired does and what it looks like
+
+The application keeps the files, the marks and the verbs; =runtime/modes/dired.lisp=
+draws the page, and is only ever told that there is something new to draw. A row is
+tied to its file by a number, the row's /key/, and a verb reads the key of the row the
+cursor is on — so whatever a page says, a key means the file whose row it is. A verb
+acts on marked files that are *on the page* and on no others.
+
 A listing is a buffer named after its directory. Moving from one — ="enter"= on
 a directory, ="up"=, or a directory named from inside it — renames that buffer
 and lists the new directory in it, rather than opening another: Emacs'
 =dired-kill-when-opening-new-dired-buffer=. Only when another buffer already
 lists that directory is it shown instead. Dired opened from anywhere that is not
-a listing is a buffer of its own, so each frame keeps its own.
+a listing is a buffer of its own, so each frame keeps its own. It is read again when
+the directory changes on disk, and git is asked on a thread of its own; neither
+happens over =/ssh:=.
+
+Every setting is in [[file:config.org][config.org]], "Configuring dired". The functions:
+
+| Form                            |   | Effect / answer                                          |
+|---------------------------------+---+----------------------------------------------------------|
+| =(dired-files)=                   | H | The files on the page, top to bottom.                    |
+| =(dired-file)=                    | H | The one the cursor is on, or =NIL=.                        |
+| =(dired-marked)=                  | H | The marked ones, or else the one the cursor is on: what a command about files acts on. |
+| =(dired-directory)= =(dired-branch)= | H | What is listed; its git branch or =NIL=.              |
+| =(dired-remote-p)=                | H | Whether it is on another machine.                        |
+| =(dired-file-name file)=          | H | and =-path= =-size= =-time= (a universal time) =-mode= =-extension= (=".rs"=) =-directory-p= =-hidden-p= =-link= (what a link points at) =-open-p= =-mark= (="*"= ="D"=) =-git= (its letter) =-id=. |
+| =(dired-type file)=               | H | =(ICON FACE KIND)=, as =add-dired-type= was told.          |
+| =(dired-match-p text file)=       | H | Whether a name matches, the way =f= and =*= match.         |
+| =(dired-mark-files files &optional mark)= | H | Mark some of =(dired-files)=: ="*"=, ="D"=, or =NIL= to unmark. |
+| =(dired-mark-when predicate &optional mark)= | H | Mark every file on the page that =predicate= is true of. |
+| =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
+| =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
+| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
+| =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Video and sound go to the desktop this way. |
+| =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=. A page function of your own starts with it. |
+| =(dired-rows files)=              | H | Files as rows in the current layout, lined up.           |
+| =(dired-dim text)=                | H | =text= as a cell in =*dired-dim*='s look.                   |
+| =(dired-format-size n)= =(dired-format-date time)= | H | As the settings say.                      |
+
+=(%query "dired-listing" 0 0)= is what all of it reads: =(STATE FILE ...)=, =STATE= being
+=(BUFFER VERSION DIRECTORY REMOTE HIDDEN CONCEALED CURSOR BRANCH)=. Verbs only Lisp has
+a use for: ="toggle-open"= (=TAB=), ="copy-path"=, ="redraw"=, ="mark-ids * 3 4"= (=-= to
+unmark), ="opener .mp4"= and ="lisp-draws"=, which is this module saying that it is here.
 
 Drop a PDF or other local file onto a Dired pane to move it into the directory
 shown in that pane and refresh the listing. A name collision leaves both files
@@ -2788,6 +2860,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-slant"=                            | ="italic"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-display"= ="overlay-line-prefix"= ="overlay-gutter"= ="overlay-help-echo"= | text, =NIL= clears | overlay | — |
+| ="overlay-icon"=                             | name or path; unknown clears | overlay | — |
 | ="overlay-image"=                            | —     | overlay    | image id, 0 clears |
 | ="overlay-scale"=                            | —     | overlay    | percent of body size, 0 clears |
 | ="overlay-fold"=                             | —     | overlay    | fold? |

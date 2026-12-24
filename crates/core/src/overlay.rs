@@ -213,6 +213,14 @@ pub struct Overlay {
     /// a hover message is transient and lives at the pointer, and an
     /// `after-string` is permanent and lives at the end of a line.
     pub help_echo: Option<String>,
+    /// The path of an SVG drawn over these cells in the text's own colour.
+    ///
+    /// Not [`Overlay::image`], which is a bitmap somebody rasterised at one size
+    /// in the colours it was drawn in, and which takes the rows it needs. An
+    /// icon is a *shape*: the renderer cuts it at the size of the type it is
+    /// beside and inks it in the face, so it follows a zoom and a theme the way
+    /// a letter does, and a line with one on it is as tall as one without.
+    pub icon: Option<std::sync::Arc<str>>,
     /// **Hide the lines after this overlay's first one.** The one payload here
     /// that is about *lines* rather than about cells, and the whole of code
     /// folding: everything else an overlay carries replaces some characters with
@@ -245,7 +253,32 @@ impl Overlay {
             gutter: None,
             gutter_face: None,
             help_echo: None,
+            icon: None,
             fold: false,
+        }
+    }
+
+    /// Set the one attribute `edit` names, whichever overlay it says it is for.
+    /// The two edits that take overlays away are the table's, not an overlay's.
+    pub(crate) fn put(&mut self, edit: OverlayEdit) {
+        match edit {
+            OverlayEdit::Face(_, k) => self.face = k,
+            OverlayEdit::Background(_, k) => self.background = k,
+            OverlayEdit::Display(_, s) => self.display = s,
+            OverlayEdit::Image(_, i) => self.image = i,
+            // 100% is the body size, which is what "no scale" already means —
+            // folded here so the renderer never has to ask the question twice.
+            OverlayEdit::Scale(_, s) => self.scale = s.filter(|&s| s != 100),
+            OverlayEdit::Bold(_, b) => self.bold = b,
+            OverlayEdit::Italic(_, i) => self.italic = i,
+            OverlayEdit::LineBackground(_, k) => self.line_background = k,
+            OverlayEdit::LinePrefix(_, s) => self.line_prefix = s,
+            OverlayEdit::Gutter(_, s) => self.gutter = s,
+            OverlayEdit::GutterFace(_, k) => self.gutter_face = k,
+            OverlayEdit::HelpEcho(_, s) => self.help_echo = s,
+            OverlayEdit::Icon(_, p) => self.icon = p,
+            OverlayEdit::Fold(_, f) => self.fold = f,
+            OverlayEdit::Delete(_) | OverlayEdit::RemoveIn(..) => {}
         }
     }
 }
@@ -328,6 +361,8 @@ pub enum OverlayEdit {
     /// What the pointer resting on this overlay says. See [`Overlay::help_echo`]
     /// — the one attribute here that changes no pixel until a mouse asks.
     HelpEcho(OverlayId, Option<String>),
+    /// An SVG's path, drawn over the cells. See [`Overlay::icon`].
+    Icon(OverlayId, Option<std::sync::Arc<str>>),
     /// Fold, or unfold, the lines after this overlay's first one.
     Fold(OverlayId, bool),
     Delete(OverlayId),
@@ -352,6 +387,7 @@ impl OverlayEdit {
             | OverlayEdit::Gutter(id, _)
             | OverlayEdit::GutterFace(id, _)
             | OverlayEdit::HelpEcho(id, _)
+            | OverlayEdit::Icon(id, _)
             | OverlayEdit::Fold(id, _)
             | OverlayEdit::Delete(id) => Some(id),
             OverlayEdit::RemoveIn(..) => None,
@@ -608,31 +644,9 @@ impl Overlays {
             return;
         };
         let o = &mut self.live[i];
-        // Set after the borrow of `o` ends, which is the only reason it is a
-        // local rather than a write straight to the field.
-        let mut freed = false;
-        match edit {
-            OverlayEdit::Face(_, k) => o.face = k,
-            OverlayEdit::Background(_, k) => o.background = k,
-            OverlayEdit::Display(_, s) => o.display = s,
-            OverlayEdit::Image(_, i) => {
-                // Had one, and is not being handed the same one back.
-                freed = o.image.is_some() && o.image != i;
-                o.image = i;
-            }
-            // 100% is the body size, which is what "no scale" already means —
-            // folded here so the renderer never has to ask the question twice.
-            OverlayEdit::Scale(_, s) => o.scale = s.filter(|&s| s != 100),
-            OverlayEdit::Bold(_, b) => o.bold = b,
-            OverlayEdit::Italic(_, i) => o.italic = i,
-            OverlayEdit::LineBackground(_, k) => o.line_background = k,
-            OverlayEdit::LinePrefix(_, s) => o.line_prefix = s,
-            OverlayEdit::Gutter(_, s) => o.gutter = s,
-            OverlayEdit::GutterFace(_, k) => o.gutter_face = k,
-            OverlayEdit::HelpEcho(_, s) => o.help_echo = s,
-            OverlayEdit::Fold(_, f) => o.fold = f,
-            OverlayEdit::Delete(_) | OverlayEdit::RemoveIn(..) => unreachable!("returned above"),
-        }
+        // Had one, and is not being handed the same one back.
+        let freed = matches!(edit, OverlayEdit::Image(_, i) if o.image.is_some() && o.image != i);
+        o.put(edit);
         self.dropped |= freed;
     }
 

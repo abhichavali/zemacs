@@ -116,6 +116,32 @@ pub fn load(path: &Path, max_width: u32, scale: f32) -> Result<Figure> {
     }
 }
 
+/// The *shape* of an SVG, as a `px` by `px` white square whose alpha is the
+/// drawing: what an icon is, before anything has said what colour.
+///
+/// Fitted and centred, whatever box it was drawn in. White because the renderer
+/// inks it afterwards, the way it inks a letter, so one mask serves every face
+/// and every theme and the colours in the file mean only "here" and "not here".
+///
+/// No fonts, which is the difference from [`load`] that matters: scanning the
+/// system's is the whole cost of a small SVG, and this runs on the thread that
+/// draws. An icon with a `<text>` in it draws without it; outline the letters.
+pub fn icon(path: &Path, px: u32) -> Result<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+
+    let px = px.clamp(1, 512);
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default())
+        .with_context(|| format!("cannot parse {}", path.display()))?;
+    let (w, h) = (tree.size().width(), tree.size().height());
+    let scale = px as f32 / w.max(h);
+    let place = tiny_skia::Transform::from_scale(scale, scale)
+        .post_translate((px as f32 - w * scale) / 2.0, (px as f32 - h * scale) / 2.0);
+    let mut pixmap = tiny_skia::Pixmap::new(px, px).context("no room for an icon")?;
+    resvg::render(&tree, place, &mut pixmap.as_mut());
+    Ok(pixmap.pixels().iter().flat_map(|p| [255, 255, 255, p.alpha()]).collect())
+}
+
 /// Whether to hand `bytes` to the SVG parser.
 ///
 /// The extension first, because that is what the author meant, and a sniff
@@ -455,6 +481,29 @@ mod tests {
         assert!(is_svg(std::path::Path::new("d.svg"), b"<svg/>"));
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&lying);
+    }
+
+    /// An icon is a shape: its colours go, its place in the box is kept, and a
+    /// drawing that is not square is centred rather than stretched.
+    #[test]
+    fn an_icon_is_a_white_mask_centred_in_its_square() {
+        let dir = std::env::temp_dir().join(format!("zemacs_icon_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bar.svg");
+        // Twice as wide as it is tall, and red.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8"><rect width="16" height="8" fill="#f00"/></svg>"##;
+        std::fs::write(&path, svg).unwrap();
+
+        let mask = icon(&path, 8).unwrap();
+        assert_eq!(mask.len(), 8 * 8 * 4);
+        let alpha = |x: usize, y: usize| mask[(y * 8 + x) * 4 + 3];
+        assert_eq!((alpha(0, 0), alpha(4, 1)), (0, 0), "clear above it");
+        assert_eq!((alpha(0, 2), alpha(7, 5)), (255, 255), "solid across the middle");
+        assert_eq!(alpha(4, 6), 0, "and clear below");
+        assert_eq!(&mask[(2 * 8) * 4..][..3], &[255, 255, 255], "white, not red");
+
+        assert!(icon(&dir.join("missing.svg"), 8).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A real 1×1 baseline JPEG, tables and all.

@@ -1520,6 +1520,12 @@ changed. Main is the main thread's time per key, CPU the whole process's.
   per marker per directory, with no picker open and under the editor lock. It is
   looked up when a candidate needs it. A turn's work outside drawing, per =j= in a
   short file eight directories deep: 0.6 → 0.2 ms.
+- *org-modern put back what was already there.* Every key took the line's overlays
+  out and made the same ones again. A line that is right is left alone now, and the
+  block a line is in is found by halving rather than by asking every block in the
+  file. =org-modern-refresh-line=: 0.08 → 0.03 ms at 5 000 lines, 0.65 → 0.1 ms at
+  50 000, and what is left there is =overlays-in=. Finding the blocks again, which
+  is what RET costs: 8 → 3.5 ms and 79 → 34 ms.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

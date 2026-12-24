@@ -1077,6 +1077,14 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
             Ok(scene) => EditorCommand::SetScene(Some(scene)),
             Err(e) => EditorCommand::Message(format!("scene-set: {e}")),
         },
+        // The same page for the buffer whose id is `a`, whichever is live. A verb
+        // of its own and not an argument of the one above: a build too old to
+        // know it says so, where an ignored argument would have put the page over
+        // the code being edited.
+        "scene-set-in" => match (!arg.is_empty()).then(|| scene::parse(&arg)).transpose() {
+            Ok(scene) => EditorCommand::SetSceneIn { buffer: n, scene, top: b != 0 },
+            Err(e) => EditorCommand::Message(format!("scene-set-in: {e}")),
+        },
         // `load-theme`: what the theme says about itself. See
         // `zemacs_core::dashboard::parse_character` for the envelope.
         "theme-character" => {

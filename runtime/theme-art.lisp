@@ -137,7 +137,9 @@ picture and nothing else, with the reason in the message log."
       (error (e)
         (message (format nil "theme-art: ~a" e))
         (setf *theme-art* nil)
-        (%do "theme-frames" "" 0 0)))))
+        (%do "theme-frames" "" 0 0))))
+  ;; What this answers, `eval-string' says in the status line.
+  nil)
 
 (defun art-inked (char ink)
   "CHAR as a canvas holds it in INK. For a theme that writes to one itself."

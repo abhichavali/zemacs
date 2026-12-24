@@ -330,7 +330,7 @@ impl Renderer {
         // the foreground colour, which is wrong and *loudly* wrong, which is the
         // point — a colour quietly substituted is a bug you find by squinting.
         let colour = |face: Option<FaceId>| match face.and_then(HlKind::from_face_id) {
-            Some(kind) => rgb(theme.color(kind, fg)),
+            Some(kind) => rgb(crate::git_marks::face_color(theme, kind, fg)),
             None => rgb(fg),
         };
         let image = |id: ImageId| editor.image(id);

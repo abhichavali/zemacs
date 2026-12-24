@@ -427,6 +427,17 @@ and the page already up is left alone."
   (setf *scene-tags-shown* t)
   (%scene-set page))
 
+(defun scene-set-in (buffer page &optional top)
+  "Show PAGE on the buffer whose id is BUFFER, live or not, without moving the
+focus: for a page whose content arrives while you are typing somewhere else. NIL
+for PAGE gives the text back. The reader keeps their place, unless TOP.
+
+`(first (%query \"buffer-text-info\" 0 0))' is the live buffer's id, asked before
+its page goes up — a buffer showing one is read-only and answers NIL."
+  (setf *scene-tags-shown* t)
+  (%do "scene-set-in" page buffer (if top 1 0))
+  nil)
+
 (defun scene-scroll (&optional y)
   "How far the live buffer's page is scrolled, in pixels — NIL when it shows
 text. With Y, scroll it there; past the end is fine, the draw clamps it."

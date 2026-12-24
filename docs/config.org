@@ -212,6 +212,11 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*claude-venv*=           | Python venv holding =claude-agent-sdk=, which =SPC a c= runs on; =M-x claude-setup= makes it. Same placement. |
 | =*claude-confirm-edits*=  | With =T= (default), =SPC a c= previews edits to your source buffer and init file and applies them on =yes=. =NIL= applies them without asking. Same placement. |
 | =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
+| =*leetcode-url*=          | The LeetCode server =SPC L= talks to, ="https://leetcode.abhichavali.com"=; must be =https=, or =http= on =localhost=. Set *below* =(load-runtime-modules)=, as are the rest of these. |
+| =*leetcode-directory*=    | Where solutions are kept; ="~/leetcode/"=. |
+| =*leetcode-listen*=       | =T= (default) lets "Open in editor" on the site open problems here from startup; =NIL= waits for =SPC L o=. |
+| =*leetcode-token-file*=   | Where the token is kept once you have signed in, mode 0600; ="~/.zemacs.d/leetcode-token"=. Never the token itself. |
+| =*leetcode-python*=       | The Python that runs =leetcode_bridge.py=; any 3.8+, standard library only. Default ="python3"=. |
 | =*jupyter-python*=        | The Python that runs =jupyter_bridge.py= for notebooks; any 3.8+, standard library only. Default ="python3"=. Set *below* =(load-runtime-modules)=, as are the rest of these. |
 | =*jupyter-program*=       | The =jupyter= that starts a local server. A =.venv/bin/jupyter= or =venv/bin/jupyter= in the notebook's directory or above wins over it. |
 | =*jupyter-remote-program*= | The =jupyter= run over =ssh HOST=, through the login shell; a full path when it is only on =PATH= in interactive shells. |
@@ -253,4 +258,5 @@ The rest of these, with reasons, are in [[file:threading.org][threading.org]] an
 =ZEMACS_INIT= (config path), =ZEMACS_RUNTIME= (the shipped Lisp), =ZEMACS_FONT=,
 =ZEMACS_PROSE_FONT=, =ANTHROPIC_API_KEY= (=SPC a c=; else =*claude-key-file*=),
 =ZEMACS_CLAUDE_MODEL= (default =claude-sonnet-5-6=, always at low effort), =ANTHROPIC_BASE_URL= (another
-endpoint for =SPC a c=; how its test reaches a fake).
+endpoint for =SPC a c=; how its test reaches a fake), =LC_TOKEN= (the LeetCode
+server's token, used only when =SPC L c= has not stored one).

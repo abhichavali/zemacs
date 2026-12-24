@@ -31,6 +31,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 | =SPC n= | Notes, and handwriting from a phone         |
 | =SPC t= | Toggles: theme, folds, line wrap            |
 | =SPC m= | This buffer's mode (org, notebooks, PDFs…)  |
+| =SPC L= | LeetCode problems                           |
 | =SPC h= | Help                                        |
 | =SPC q q= | Quit                                        |
 
@@ -46,8 +47,8 @@ panel lists what comes next (which-key), and every prefix below does the same.
 Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
 saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
-Writing Lisp · Coding agents and Claude · Themes, fonts and zoom · Configuring ·
-Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
+Writing Lisp · Coding agents and Claude · LeetCode problems · Themes, fonts and zoom ·
+Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
 * Editing like vim
@@ -409,6 +410,53 @@ different thing: Claude working on the editor itself.
 =SPC a c= needs =M-x claude-setup= once and an API key (=M-x claude-set-key=, or
 =ANTHROPIC_API_KEY=). It shows edits before making them. Files an agent changes
 are reloaded in their buffers. =M-x help=, AI mode and Claude, for the rest.
+
+* LeetCode problems
+
+Solve problems from your own LeetCode server without leaving the editor. Each
+one is an ordinary Python file, with its statement on a page to the right.
+
+*The first time*, press =SPC L L= (or any other LeetCode key). Your browser opens on a
+page of the site that shows a code, the same one as in the corner of the editor. Click
+*Connect* there and the editor carries on with what you asked for. You do this once. If
+the browser is not signed in to the site either, the site asks for that first.
+
+On a machine with no browser, open the address in the corner on any other device.
+
+| Keys, anywhere | Does                                                        |
+|----------------+-------------------------------------------------------------|
+| =SPC L L=        | Every problem: type words, a number, =easy= or a topic, =RET=   |
+| =SPC L r=        | A problem you have not solved, picked for you               |
+| =SPC L c=        | Connect: sign in again                                      |
+| =SPC L q=        | Stop waiting for that click                                 |
+| =SPC L o=        | Stop or start opening what you click on the site            |
+| =SPC L ?=        | This page                                                   |
+
+| Keys, in the code | On the page | Does                                             |
+|-------------------+-------------+--------------------------------------------------|
+| =C-c C-c=, =SPC m t=  | =t=           | Test: run the examples                           |
+| =C-c C-s=, =SPC m s=  | =s=           | Submit: run every case                           |
+| =SPC m i=           | =i=           | Test an input you type, starting from an example |
+| =SPC m p=, =SPC m r=  | =p=, =r=        | The page: the problem, the last result           |
+| =SPC m h=           | =h=           | Your earlier results; click one for its code     |
+| =SPC m a=           | =a=           | A working solution. It asks first                |
+| =SPC m o=, =SPC m y=  | =o=, =y=        | Open the problem on the site; copy its statement |
+| =SPC m ?=           | =?=           | This page                                        |
+
+On the page, =j k C-d C-u g g G= scroll, =q= closes it, and the words along its top
+are buttons.
+
+A test runs the file as it is on screen, saved or not. Go on typing while it
+runs. The page shows each case with your answer, the expected one and what you
+printed, and a red dot marks the line an error came from. *Different answer* means
+the problem accepts several answers and yours is not the stored one: compare them.
+
+*Open in editor*, on a problem's page on the site, opens it here while zemacs is
+running. A file that is already there is opened as you left it, never replaced.
+
+Files go in =~/leetcode/=. The first line, =# leetcode: two-sum=, is how the editor
+knows which problem a file answers, so rename or move files as you like and keep
+that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 
 * Themes, fonts and zoom
 

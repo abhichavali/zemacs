@@ -275,7 +275,10 @@ request has both, a notification has only a method."
 
 Everything is inside a HANDLER-CASE: a handler that signals must cost you that
 one message, not the connection and not the editor. The same argument as
-`eval-string', for the same reason."
+`eval-string', for the same reason.
+
+Answers NIL, so that `eval-string' does not say in the status line whatever the
+handler's last form happened to be worth."
   (handler-case
       (let ((plist (gethash conn *rpc-connections*)))
         (when plist
@@ -290,7 +293,8 @@ one message, not the connection and not the editor. The same argument as
                (if handler
                    (funcall handler conn form)
                    (message (format nil "~a ~a" (getf plist :name) form))))))))
-    (error (e) (message (format nil "rpc handler error: ~a" e)))))
+    (error (e) (message (format nil "rpc handler error: ~a" e))))
+  nil)
 
 ;;; None of these is a command: `jobj' and `jarr' take &rest and so *look*
 ;;; zero-argument to the introspection `refresh-commands' does, and running

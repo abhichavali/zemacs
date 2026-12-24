@@ -614,6 +614,56 @@ Three readers came with it, and they are general:
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
 
+* leetcode-mode
+
+=runtime/modes/leetcode.lisp=: problems from a LeetCode server of your own, as
+Python files with a page beside them. What the keys do is the guide's "LeetCode
+problems" (=SPC L ?=); this is how it is made.
+
+- *The file* stays in =python-mode=. =leetcode-mode= is a minor mode on top of it,
+  switched on from =*python-mode-functions*= when one of the first five lines says
+  =leetcode: NAME=. That line is the only record of which problem a file answers.
+- *The page* is one buffer, =*leetcode*=, in =leetcode-page-mode=: a scene
+  ([[file:gui.org][gui.org]]) redrawn whole and swapped in with =scene-set-in=, by buffer id, so a
+  result that arrives ten seconds later moves neither the focus nor the cursor. It
+  follows you from one solution to another while it is on screen.
+- *The child* is =runtime/leetcode_bridge.py=, JSON-RPC over =rpc.lisp=, standard
+  library only. It speaks version 1 of the editor protocol the server describes at
+  =/protocol=, runs each request on a thread, waits out a busy judge, and holds the
+  long poll behind "Open in editor", backing off to a minute when the network goes.
+
+| Command                | Does                                                       |
+|------------------------+------------------------------------------------------------|
+| =(leetcode)=             | Pick a problem and open it                                 |
+| =(leetcode-random)=      | Open one you have not solved                               |
+| =(leetcode-test)=, =(leetcode-submit)= | Run the solution on the examples, on every case |
+| =(leetcode-test-input)=  | Ask for an input and run on that                           |
+| =(leetcode-problem)=, =(leetcode-result)=, =(leetcode-history)=, =(leetcode-solution)= | Turn the page |
+| =(leetcode-browse)=, =(leetcode-copy)= | The problem on the site; its statement on the clipboard |
+| =(leetcode-connect)=     | Sign in again, by a click in the browser                   |
+| =(leetcode-cancel)=      | Stop waiting for that click                                |
+| =(leetcode-listen)=      | Switch "Open in editor" off or on for this session         |
+
+*Signing in.* A call with no token to send, or whose token the server refuses, drops
+that token, opens the page the server names for it, waits for Connect to be clicked
+there, and is then made again. The listener never does this, because it runs behind
+your back: it stops, and starts again after the next sign-in. =$LC_TOKEN= is used when
+no token is stored, for a script with no browser.
+
+*What you are trusting.* Nothing the server sends is evaluated: it reaches the
+image as strings, and the page is built with =run=, which makes them strings again.
+The child reads the token from =*leetcode-token-file*= for each request and sends it
+only to =*leetcode-url*=, only over HTTPS (or plain HTTP to =localhost=), and it does
+not follow redirects. The sign-in page is opened only if it is on that address. A
+click on the site can open or create one file, whose name is plain letters, digits,
+=.=, =_= and =-=, inside =*leetcode-directory*=, and it never writes over one that is
+there. Your code is sent to the server and runs there.
+
+*Ceilings.* Python only, as the server is. One page, for one problem at a time. A
+click on the site opens the problem but does not bring the window to the front.
+
+The variables are in [[file:config.org][config.org]]. =scripts/fake_leetcode.py= is a server to test against.
+
 * Notebooks
 
 A =.ipynb= opens in =notebook-mode= as text you edit like any other. Each cell is
@@ -2583,6 +2633,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="delete-overlay"=                           | —     | overlay    | —   |
 | ="remove-overlays"=                          | —     | beg        | end |
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
+| ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
 | ="theme-character"=                         | tagline and colours, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
 | ="theme-frames"=                            | frames, each after a form feed | the first one's number | how many there will be, 0 to give up |
@@ -2609,8 +2660,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 
 Nearly every verb has a named door, and that is the one to call — it validates
 the value, spells the arguments and survives the envelope changing. The ones
-whose names differ: the =overlay-*= verbs are =overlay-put=; =scene-set= and
-=scene-scroll= are the functions of those names in =runtime/gui.lisp=; =which-key=
+whose names differ: the =overlay-*= verbs are =overlay-put=; =scene-set=,
+=scene-set-in= and =scene-scroll= are the functions of those names in =runtime/gui.lisp=; =which-key=
 is =which-key-row=; =completion-*= are =completion-show=, =completion-row= and
 =completion-doc=; =font-path= is =set-font=; =indent-openers= is
 =set-indent-openers=; =set= is every =set-NAME= of =(settings)=; =clipboard-image= is reached

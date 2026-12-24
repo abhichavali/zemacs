@@ -37,23 +37,33 @@ pub(crate) fn marks_on(hunks: &[GitHunk], start: usize, end: usize) -> (Option<H
     (bar, above, below)
 }
 
+/// A face's colour, or `fallback` where the theme has none — except for the three
+/// git faces, which have hues of their own to fall back on.
+///
+/// Fixed because no syntax face is green in every theme, and in several `string`
+/// is the blue the other one would be. Mid-tones, so both read on a light ground
+/// and on a dark one. `error` is red everywhere. A page (`scene.rs`) asks here
+/// too, which is how "Accepted" is green in `leetcode-mode`.
+pub(crate) fn face_color(theme: &zemacs_core::Theme, kind: HlKind, fallback: [f32; 3]) -> [f32; 3] {
+    match kind {
+        HlKind::GitAdded => theme.color(kind, [0.18, 0.63, 0.26]),
+        HlKind::GitChanged => theme.color(kind, [0.0, 0.47, 0.83]),
+        HlKind::GitRemoved => theme.color(kind, theme.color(HlKind::Error, [0.97, 0.32, 0.29])),
+        _ => theme.color(kind, fallback),
+    }
+}
+
 impl Renderer {
     /// The marks beside one buffer line. `x` is the left edge of the pane's text
     /// rectangle; `y`, `bottom` and `floor` are where the line starts, where it
     /// ends, and where the pane's last row does, which can be sooner.
     pub(crate) fn draw_git_marks(&mut self, editor: &Editor, buf: &Buffer, span: (usize, usize), x: i32, (y, bottom, floor): (i32, i32, i32)) {
         let (bar, above, below) = marks_on(&buf.git.hunks, span.0, span.1);
-        // The two hues are fixed where a theme has none of its own: no syntax
-        // face is green in every theme, and in several `string` is the blue the
-        // other one would be. Mid-tones, so both read on a light ground and on a
-        // dark one. `error` is red everywhere.
         let theme = &editor.theme;
         let color = |kind| match kind {
-            HunkKind::Added => theme.color(HlKind::GitAdded, [0.18, 0.63, 0.26]),
-            HunkKind::Changed => theme.color(HlKind::GitChanged, [0.0, 0.47, 0.83]),
-            HunkKind::Deleted => {
-                theme.color(HlKind::GitRemoved, theme.color(HlKind::Error, [0.97, 0.32, 0.29]))
-            }
+            HunkKind::Added => face_color(theme, HlKind::GitAdded, [0.0; 3]),
+            HunkKind::Changed => face_color(theme, HlKind::GitChanged, [0.0; 3]),
+            HunkKind::Deleted => face_color(theme, HlKind::GitRemoved, [0.0; 3]),
         };
         let left = x - PAD + 1;
         if let Some(kind) = bar {

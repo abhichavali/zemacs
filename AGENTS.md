@@ -40,12 +40,15 @@ below. It is kept true by the rule in
   `mathsync_transcribe.py`, `claude_sdk_agent.py` (the child behind `SPC a c`,
   on the Claude Agent SDK in `~/.zemacs.d/claude-venv`, which `M-x
   claude-setup` makes), `jupyter_bridge.py` (the child behind `notebook-mode`:
-  `.ipynb` in and out, and kernels on a Jupyter server; standard library only).
+  `.ipynb` in and out, and kernels on a Jupyter server; standard library only),
+  `leetcode_bridge.py` (the child behind `leetcode-mode`: HTTP to the user's
+  LeetCode server, and the only code that reads its token; standard library only).
 - `docs/` — see the [Documentation map](#documentation-map).
 - `scripts/` — `install.sh`, `bundle.sh` (the `.app`), `zemacs_ctl.py` and its
   CLI `zemacs-ctl` (control-mode client; `--attach` for a running editor),
   `zemacs_mcp.py` (MCP server over the running editor's socket), `test_claude.py` (`SPC a c` end to end
-  against a fake API).
+  against a fake API), `test_leetcode.py` (the LeetCode child against
+  `fake_leetcode.py`, a stand-in server).
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
@@ -149,7 +152,7 @@ Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ANTHROPIC_API_KEY`, `ZEMACS_CLAUDE_MODEL`, `ANTHROPIC_BASE_URL` (the
 `SPC a c` agent; the last is the SDK's own and points it at a fake endpoint for
-testing), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
+testing), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 
@@ -161,6 +164,7 @@ testing), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMA
 - Protocol end to end: `cargo test -p zemacs-app --test control`
 - `SPC a c` end to end (agent, SDK, fake API, real editor):
   `python3 scripts/test_claude.py` — skips without `~/.zemacs.d/claude-venv`
+- The LeetCode child against a stand-in server: `python3 scripts/test_leetcode.py`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run
   what the change touches.
 
@@ -233,6 +237,13 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
   failure that motivated it — not what the next line does. Match that density.
 - Lisp docstrings are user-facing: `M-x` and which-key show them. Every new
   command gets one.
+- **Every new major or minor mode ships with help**, in the same change: a
+  top-level section in `docs/guide.org` named the way a user would ask for it
+  (what it is for, how to start, a table of its keys), which `SPC h h` then
+  offers; its name in that file's "Topics" line; and a `SPC m ?` binding in the
+  mode to a command that opens the section with `(help "HEADING")`.
+  `leetcode-help` in `runtime/modes/leetcode.lisp` is the example. A variant of a
+  mode that has a section (a page view of it, say) extends that section.
 - **`ponytail:`** marks a deliberate simplification, naming its ceiling and
   upgrade path at the site (e.g. above `spawn_worker` in
   `crates/tramp/src/lib.rs`). Ceilings a Lisp author can feel are also listed
@@ -255,6 +266,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 |---|---|
 | New or changed primitive, reader, `%do` verb or Lisp helper | `docs/reference.org` (its feature's section; new verbs also in the `%do` table under "The escape hatch"); `docs/boundary.org` if it moves the Lisp/Rust line or opens or closes a ceiling |
 | New runtime module | its entry in the comment above `*runtime-modules*` in `runtime/library.lisp`, plus a `docs/reference.org` section |
+| New major or minor mode | its help: a `docs/guide.org` section and `SPC m ?` to open it (see [Conventions](#conventions)) |
 | User-facing command or key | its `docs/guide.org` section (what `SPC h h` shows; a new feature gets a heading there, in the style of the others), its `docs/reference.org` section, the command's docstring, and `README.org` if it is in the key table there |
 | A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists (a table setting missing from its Appearance table fails a test) |
 | Scenes / pixel GUI | `docs/gui.org` |

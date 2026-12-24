@@ -377,7 +377,11 @@ package prefix is stripped for the same reason.
 Strings undo exactly what =zemacs_rpc::lisp::string= does, so the two halves of
 the bridge agree by construction rather than by coincidence.
 
-One verb into core, =scene-set=.
+One verb into core, =scene-set=, for the live buffer. Its twin =scene-set-in= names a
+buffer by id, for a page whose content arrives while you are typing somewhere
+else: =(scene-set-in BUFFER PAGE &optional TOP)=. Going through the live buffer
+would move the focus to the page and back, which ends Insert and can hand the page
+a keystroke. =leetcode-mode= is the user.
 
 * Ceilings, written down now
 

@@ -2146,6 +2146,12 @@ buffer."
 ;;;                   handwriting, dropped in `~/Public/MathSync' by a phone,
 ;;;                   transcribed into org with LaTeX by a vision model and
 ;;;                   written into the Response of the problem point is inside.
+;;;   leetcode.lisp   `SPC L' — problems from a LeetCode server of your own as
+;;;                   Python files, each with its statement on a page beside it;
+;;;                   `C-c C-c' tests, `C-c C-s' submits. `leetcode_bridge.py' is
+;;;                   the child that speaks HTTP and holds the token. After
+;;;                   `org-frozen.lisp', whose page measures and code listing it
+;;;                   uses, `rpc.lisp', and `math-code.lisp' for its hook.
 
 (defparameter *runtime-modules*
   '("plugins/project.lisp"
@@ -2173,7 +2179,9 @@ buffer."
     ;; declared and therefore where the hook this adds itself to has to exist.
     "modes/mathsync.lisp"
     "modes/math.lisp" "modes/ai.lisp" "modes/claude.lisp" "modes/tutor.lisp"
-    "modes/math-code.lisp" "modes/math-written.lisp")
+    "modes/math-code.lisp" "modes/math-written.lisp"
+    ;; After `math-code.lisp', whose `*python-mode-functions*' it joins.
+    "modes/leetcode.lisp")
   "The shipped runtime, in load order. `modes/modes.lisp' is not here: it comes
 up at the top of this file, because everything in it is needed before anything
 else can be declared.")

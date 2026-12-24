@@ -5,6 +5,17 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE LeetCode in the editor
+=SPC L=: problems from a server that speaks the editor protocol
+(=https://leetcode.abhichavali.com/protocol=), as Python files with the statement,
+results and history on a page beside them. =runtime/modes/leetcode.lisp= over
+=runtime/leetcode_bridge.py=; the one piece of Rust is =scene-set-in=, a page put on a
+buffer by id, so a late result does not end Insert.
+
+- Left out: bringing the window to the front on "Open in editor". The protocol says
+  an =open= event may open one file and "must do nothing else".
+- Every new mode now ships with a guide section and =SPC m ?= (AGENTS.md).
+
 * DONE Themes with character
 Forty-odd more themes, and every theme now has a tagline and an ASCII animation.
 

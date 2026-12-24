@@ -1154,6 +1154,18 @@ pub enum EditorCommand {
     /// therefore already read-only — could never be handed a new one or have
     /// this one taken away.
     SetScene(Option<zemacs_gui::Scene>),
+    /// The same for a buffer named by id, live or not — the exception to the
+    /// paragraph above, for a page whose content *arrives*: `leetcode-mode`'s
+    /// test results land seconds after the key that asked, while you type in the
+    /// code beside them. Going through the live buffer would move the focus to
+    /// the page and back, which drops you out of Insert and can send a keystroke
+    /// to the page. `top` starts the new page at its beginning, for a page that
+    /// is a different document rather than the same one again.
+    SetSceneIn {
+        buffer: BufferId,
+        scene: Option<zemacs_gui::Scene>,
+        top: bool,
+    },
     /// Scroll the live buffer's scene to this many pixels from the top. Written
     /// raw, as a swap writes it: the draw clamps it against the laid-out height
     /// before the frame is painted, because only the renderer can measure one.
@@ -4226,6 +4238,17 @@ impl Editor {
                 // figure of no size and has to decide what to do about it.
                 let scene = scene.map(|s| self.with_image_sizes(s));
                 self.buffer.set_scene(scene);
+            }
+            EditorCommand::SetSceneIn { buffer, scene, top } => {
+                let scene = scene.map(|s| self.with_image_sizes(s));
+                // A buffer killed while its page was on the way has nobody to
+                // tell.
+                if let Some(buffer) = self.buffer_by_id_mut(buffer) {
+                    buffer.set_scene(scene);
+                    if let Some(scene) = buffer.scene.as_mut().filter(|_| top) {
+                        scene.scroll = 0;
+                    }
+                }
             }
             EditorCommand::SceneScroll(y) => {
                 if let Some(scene) = self.buffer.scene.as_mut() {

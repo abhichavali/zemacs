@@ -1509,6 +1509,12 @@ changed. Main is the main thread's time per key, CPU the whole process's.
   ask fourteen questions and write nothing, drew the screen a second time. Reading
   is =read_editor= now, which is handed =&Editor= and so cannot be a write that
   forgot to say so.
+- *A language server that is not installed was started on every keystroke.*
+  =lsp-ensure= tried again each time: a failed =exec= per character in any Python
+  file without =pylsp=, 1.3 to 1.9 ms of CPU and 3 to 8.5 ms of the image's time,
+  and its complaint over the status line and through the message log. Remembered
+  per file now (=*lsp-failed*=): 0.15 to 0.4 ms of CPU, 0.27 ms of time, which is
+  what plain text costs. The same for a server that ends before the handshake.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

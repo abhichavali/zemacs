@@ -180,7 +180,7 @@ def test_a_request_says_what_it_should():
         among("compact-2026-01-12", sent["Anthropic-Beta"])
         among("server-side-fallback-2026-07-01", sent["Anthropic-Beta"])
         among("dummy", sent.get("Authorization", "") + sent.get("X-Api-Key", ""))
-        among("claude: thinking…", c.status)
+        among("thinking…", c.status)
 
 
 def test_the_model_is_the_editors_to_name():
@@ -209,7 +209,7 @@ def test_tools_run_and_their_results_go_back():
         same(api.results("toolu_3")[0], (False, "edited"))
         same(c.asked, [("eval", {"code": "(+ 1 2)"}), ("read-source", {"offset": 0}),
                        ("edit-source", {"old": "", "new": "@x"})])
-        among("claude: eval (+ 1 2)", c.status)
+        among("eval (+ 1 2)", c.status)
         among("Now I will change it.", c.said)
         same(c.ask("again"), "Still here.")
         same(api.wrong, [])  # the fake checks that the history only grew, thoughts and all
@@ -278,7 +278,7 @@ def test_a_model_that_takes_over_is_echoed_as_the_api_wants():
         same(c.ask("q"), "End.")
         same([b["type"] for b in api.requests[1]["messages"][1]["content"]], ["text", "fallback", "text", "tool_use"])
         same(c.asked, [("eval", {"code": "2"})])
-        among("claude: a passed this on to b", c.status)
+        among("a passed this on to b", c.status)
 
 
 def test_a_summary_goes_back_and_is_never_shown():

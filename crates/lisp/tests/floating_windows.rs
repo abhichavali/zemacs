@@ -5,9 +5,10 @@
 //! a drag does is `frame.rs`'s, and tested there.
 //!
 //! The Claude window is a buffer whose text is its only state. An answer is
-//! written into it a piece at a time while the next question is being typed
-//! under it, so what is pinned is that neither touches the other, wherever the
-//! conversation is and whether or not it is on screen. The agent is stood in for;
+//! written into it a piece at a time, over a line that says what Claude is doing,
+//! while the next question is being typed under both, so what is pinned is that
+//! neither touches the other, wherever the conversation is, whether or not it is on
+//! screen, and whatever of its marks you have deleted. The agent is stood in for;
 //! `scripts/test_claude.py` has the real one.
 //!
 //! One `#[test]`: `cl_boot` initialises a process-wide image.
@@ -84,34 +85,62 @@ fn an_answer_arrives_above_the_question_being_typed() {
     assert_eq!(v("(delete-window) (length (window-list))"), "1");
 
     // --- the window, over the file it is about ------------------------------
-    assert_eq!(v("(goto-char 12) (buffer-switch-hook) (claude-window) (list (window-floating-p) (buffer-name) (buffer-string) (point) (evil-state))"),
-        "(T \"*ask-claude*\" \"\u{276f} \" 2 \"insert\")");
+    // `❯` begins a question, and `⋯` the foot: the model, and what it is doing.
+    let text = || shared.lock().unwrap().buffer.text.to_string();
+    v("(setf *claude-model* \"m\")");
+    assert_eq!(v("(goto-char 12) (buffer-switch-hook) (claude-window) (list (window-floating-p) (buffer-name) (= (point) (point-max)) (evil-state))"),
+        "(T \"*ask-claude*\" T \"insert\")");
+    assert_eq!(text(), "⋯ m\n\n❯ ");
     // What `claude-send` does around the agent.
-    v("(defun %claude-sdk-python () \"python\") (defun %claude-start () t)
+    v("(defun %claude-ant () \"ant\") (defun %claude-start () t)
        (defvar *asked* nil) (defvar *reply* nil)
        (defun rpc-request (conn method params callback) (declare (ignore conn method)) (setf *asked* params *reply* callback) 1)");
     v("(insert \"why?\") (claude-window-send)");
-    assert_eq!(v("(buffer-string)"), "\"\u{276f} why?\n\n\n\n\u{276f} \"");
+    assert_eq!(text(), "❯ why?\n\n⋯ m · thinking…\n\n❯ ");
     let context = v("(jget *asked* \"context\")");
     assert!(context.contains("reply shown in: window") && context.contains("buffer: a.txt"), "{context}");
     assert!(context.contains("editable source: yes") && context.contains("line 2 of 3"), "{context}");
+    assert_eq!(v("(jget *asked* \"model\")"), "\"m\"");
+    assert_eq!(v("(mapcar #'overlay-position *claude-bands*)"), "((0 . 6))", "a band behind the question, and none behind the draft");
 
     // --- it streams in under a draft, which it leaves alone ------------------
-    v("(insert \"and th\") (%claude-answer \"Because\")");
+    v("(insert \"and th\") (%claude-notify nil \"status\" (jobj \"text\" \"eval (x)\"))");
+    assert_eq!(text(), "❯ why?\n\n⋯ m · eval (x)\n\n❯ and th");
+    v("(%claude-notify nil \"say\" (jobj \"text\" \"Because\"))");
     v("(insert \"en\") (%claude-answer (format nil \"Because it~%~%\u{276f} is\"))");
-    assert_eq!(v("(buffer-string)"), "\"\u{276f} why?\n\nBecause it\n\n\u{203a} is\n\n\u{276f} and then\"");
+    assert_eq!(text(), "❯ why?\n\nBecause it\n\n› is\n\n⋯ m · eval (x)\n\n❯ and then");
     assert_eq!(v("(= (point) (point-max))"), "T", "typing goes on where it was");
+    assert_eq!(v("(claude-window-send) *claude-busy*"), "T", "one at a time: what you wrote waits");
+    assert!(text().ends_with("❯ and then"));
 
     // --- closed, it is kept up to date, and nothing is lost --------------------
     v("(claude-window-close) (funcall *reply* (jobj \"text\" \"Because.\") nil)");
     assert_eq!(v("(list (buffer-name) *claude-busy*)"), "(\"a.txt\" NIL)");
-    assert_eq!(v("(claude-window) (buffer-string)"), "\"\u{276f} why?\n\nBecause.\n\n\u{276f} and then\"");
+    v("(claude-window)");
+    assert_eq!(text(), "❯ why?\n\nBecause.\n\n⋯ m\n\n❯ and then");
+    // Another model, from the list the agent answers with; the foot says which.
+    v("(claude-model) (funcall *reply* (jobj \"models\" (jarr \"n\" \"o\")) nil)");
+    v("(%prompt-reply *prompt-next-id* \"n\")");
+    assert_eq!(text(), "❯ why?\n\nBecause.\n\n⋯ n\n\n❯ and then");
     v("(claude-window-send) (%claude-answer \"No.\")");
-    assert_eq!(v("(buffer-string)"), "\"\u{276f} why?\n\nBecause.\n\n\u{276f} and then\n\nNo.\n\n\u{276f} \"");
-    // The mark deleted: the last paragraph is still the draft, and stays.
+    assert_eq!(v("(jget *asked* \"model\")"), "\"n\"");
+    assert_eq!(text(), "❯ why?\n\nBecause.\n\n❯ and then\n\nNo.\n\n⋯ n · thinking…\n\n❯ ");
+    // The mark deleted: what is under the foot is still the draft, and stays.
     v("(delete-region (- (point-max) 2) (point-max)) (insert \"mine\") (%claude-answer \"No, it is not.\")");
-    assert_eq!(v("(buffer-string)"), "\"\u{276f} why?\n\nBecause.\n\n\u{276f} and then\n\nNo, it is not.\n\nmine\"");
-    assert_eq!(v("(funcall *reply* (jobj \"text\" \"No.\") nil) (claude-new) (buffer-string)"), "\"mine\"");
+    assert_eq!(text(), "❯ why?\n\nBecause.\n\n❯ and then\n\nNo, it is not.\n\n⋯ n · thinking…\n\nmine");
+    // The foot too: the last paragraph is, and the foot comes back.
+    v("(let ((foot (search \"\u{22ef}\" (buffer-string)))) (delete-region foot (- (point-max) 4))) (%claude-answer \"No, not that.\")");
+    assert_eq!(text(), "❯ why?\n\nBecause.\n\n❯ and then\n\nNo, not that.\n\n⋯ n · thinking…\n\nmine");
+    // The agent gone in the middle of it.
+    v("(%claude-exit nil \"killed\")");
+    assert_eq!(text(), "❯ why?\n\nBecause.\n\n❯ and then\n\nclaude: the agent stopped — killed\n\n⋯ n\n\nmine");
+    v("(claude-new)");
+    assert_eq!(text(), "⋯ n\n\nmine");
+    assert_eq!(v("(claude-window-send) (first (first *claude-chat*))"), "\"mine\"");
+    assert_eq!(text(), "❯ mine\n\n⋯ n · thinking…\n\n❯ ");
+    // The buffer emptied, by a hand that wanted it so.
+    v("(delete-region 0 (point-max)) (insert \"next\") (%claude-answer \"Yes.\") (%claude-answer \"Yes, all of it.\")");
+    assert_eq!(text(), "Yes, all of it.\n\n⋯ n · thinking…\n\nnext");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

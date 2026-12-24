@@ -224,7 +224,7 @@ def editor(method, params, turn=None):
 
 
 def status(text):
-    send({"jsonrpc": "2.0", "method": "status", "params": {"text": "claude: " + " ".join(text.split())[:200]}})
+    send({"jsonrpc": "2.0", "method": "status", "params": {"text": " ".join(text.split())[:200]}})
 
 
 def say(text):

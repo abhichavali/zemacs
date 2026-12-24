@@ -2137,8 +2137,8 @@ buffer."
 ;;;                   so a fifth tool is one line and no Rust.
 ;;;   claude.lisp     `SPC a c' — edit source, the running editor or your
 ;;;                   config with Claude. The model is a child process
-;;;                   (`claude_sdk_agent.py', on the Claude Agent SDK in
-;;;                   `*claude-venv*') spoken to over `rpc.lisp'. This module
+;;;                   (`claude_agent.py', over Anthropic's `ant' command)
+;;;                   spoken to over `rpc.lisp'. This module
 ;;;                   handles source edits, live eval, config reload, approval
 ;;;                   and display, and `⌘⏎', the conversation as a floating
 ;;;                   window; and `ai-reformat'. After `ai.lisp', whose `SPC a'

@@ -29,22 +29,29 @@
 //!
 //! ponytail: `false`, `null`, `[]` and `{}` all arrive as `NIL`, so a reader
 //! cannot tell "absent" from "explicitly false". That is the mapping that makes
-//! `(when (jget d "deprecated") ...)` read the way a Lisp author expects, and
-//! for LSP nothing depends on the distinction. The upgrade, if something ever
-//! does, is `:false` / `:null` keywords — one arm of the match below and one
-//! line in the Lisp encoder.
+//! `(when (jget d "deprecated") ...)` read the way a Lisp author expects.
+//!
+//! Except inside a field called `data`. That is the protocols' name for something
+//! that is nobody's business but the sender's, to be handed back as it came (LSP's
+//! diagnostics carry the fix for them in it), and ruff refuses one whose empty list
+//! has turned into a null. There the three are the keywords the encoder has for
+//! them: `:false`, `:empty-array`, `:empty-object`.
 
 use serde_json::Value;
 
 /// A Lisp form for `v`, ready to be READ.
 pub fn to_lisp(v: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, v);
+    write(&mut out, v, false);
     out
 }
 
-fn write(out: &mut String, v: &Value) {
+/// `exact` is inside a `data` field: see the top of this file.
+fn write(out: &mut String, v: &Value, exact: bool) {
     match v {
+        Value::Bool(false) if exact => out.push_str(":false"),
+        Value::Array(items) if exact && items.is_empty() => out.push_str(":empty-array"),
+        Value::Object(map) if exact && map.is_empty() => out.push_str(":empty-object"),
         Value::Null => out.push_str("nil"),
         Value::Bool(true) => out.push('t'),
         Value::Bool(false) => out.push_str("nil"),
@@ -56,7 +63,7 @@ fn write(out: &mut String, v: &Value) {
                 if i > 0 {
                     out.push(' ');
                 }
-                write(out, item);
+                write(out, item, exact);
             }
             out.push(')');
         }
@@ -72,7 +79,7 @@ fn write(out: &mut String, v: &Value) {
                 out.push('(');
                 out.push_str(&string(k));
                 out.push_str(" . ");
-                write(out, val);
+                write(out, val, exact || k == "data");
                 out.push(')');
             }
             out.push(')');
@@ -178,6 +185,15 @@ mod tests {
     }
 
     /// A real `publishDiagnostics` payload, in the shape the Lisp handler walks.
+    #[test]
+    fn what_is_only_to_be_handed_back_says_which_nothing_it_was() {
+        let v = json!({"tags": [], "data": {"edits": [], "safe": false, "extra": {}, "none": null}});
+        assert_eq!(
+            lisp(v),
+            r#"(("data" . (("edits" . :empty-array) ("extra" . :empty-object) ("none" . nil) ("safe" . :false))) ("tags" . ()))"#
+        );
+    }
+
     #[test]
     fn a_diagnostics_notification_converts_whole() {
         let v = json!({

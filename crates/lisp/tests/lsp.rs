@@ -140,6 +140,8 @@ fn the_lsp_client_talks_to_a_server() {
              ;; Replaces the shipped pylsp entry — the point of the registry is\n\
              ;; that a server is a one-line change in Lisp and nothing else.\n\
              (lsp-register-server 'python-mode {:?} {LOG:?})\n\
+             ;; And no ruff beside it, on a machine that has one.\n\
+             (remhash \"python-mode\" *lsp-companions*)\n\
              (message \"lsp test init loaded\")\n",
             runtime("modes/modes.lisp"),
             runtime("rpc.lisp"),
@@ -203,7 +205,7 @@ fn the_lsp_client_talks_to_a_server() {
     // pyflakes.
     says(&shared, &lisp, "(length (lsp-diagnostics))", "1");
     says(&shared, &lisp, "(first (lsp-diagnostics))",
-         "(5 11 1 undefined name foo pyflakes)");
+         "(5 11 1 undefined name foo pyflakes 5 14 NIL NIL)");
     says(&shared, &lisp, r#"(lsp-severity-name (third (first (lsp-diagnostics))))"#, "error");
     // Visible today, before any overlay exists: a summary when they land, and a
     // command that reads out the one under the cursor.
@@ -229,7 +231,14 @@ fn the_lsp_client_talks_to_a_server() {
     let mark = format!("(overlay-get (first (first {one})) 'gutter)");
     says(&shared, &lisp, &format!("(length {one})"), "1");
     says(&shared, &lisp, &mark, "●");
-    says(&shared, &lisp, &format!("(= (second (first {one})) (line-start 5))"), "T");
+    // On the text it is about, with a line under that text and what is wrong with
+    // it after the end of the line. The text keeps its own colour.
+    says(&shared, &lisp, &format!("(= (second (first {one})) (+ (line-start 5) 11))"), "T");
+    let shown = |k: &str| format!("(overlay-get (first (first {one})) '{k})");
+    says(&shared, &lisp, &shown("underline"), "error");
+    says(&shared, &lisp, &shown("after"), "undefined name foo");
+    says(&shared, &lisp, &shown("face"), "NIL");
+    assert_eq!(shared.lock().unwrap().buffer.problems, (1, 0), "for the modeline");
 
     // The seam the overlay renderer attaches to. Nothing in `lsp.lisp` has to
     // change for flymake-style gutter marks to appear — this is the contract.
@@ -243,7 +252,8 @@ fn the_lsp_client_talks_to_a_server() {
         r#"(%lsp-publish-diagnostics
              (jobj "uri" "file:///tmp/zemacs_lsp_test.py"
                    "diagnostics" (jarr (jobj "range" (jobj "start" (jobj "line" 0 "character" 0))
-                                             "severity" 2 "message" "unused import"))))"#
+                                             "severity" 2 "message" "unused import")))
+             (lsp-session-for-buffer))"#
             .into(),
     );
     wait(&shared, &lisp, "the overlay seam", |m| {
@@ -257,6 +267,22 @@ fn the_lsp_client_talks_to_a_server() {
     says(&shared, &lisp, &format!("(length {one})"), "1");
     says(&shared, &lisp, &mark, "▲");
     says(&shared, &lisp, &format!("(= (second (first {one})) (line-start 1))"), "T");
+
+    // A second server says something about the same file, and both are shown: a
+    // type checker and a linter are two programs. What both say is said once, and
+    // the one that goes takes its own away and not the other's.
+    let said = |line: usize, severity: usize, text: &str| format!(
+        "(jobj \"range\" (jobj \"start\" (jobj \"line\" {line} \"character\" 0) \"end\" (jobj \"line\" {line} \"character\" 2)) \"severity\" {severity} \"message\" {text:?} \"tags\" (list 1))");
+    let other = |rows: &str| format!(
+        "(%lsp-publish-diagnostics (jobj \"uri\" \"file:///tmp/zemacs_lsp_test.py\" \"diagnostics\" (list {rows})) \"other\")");
+    lisp.eval(other(&format!("{} {}", said(0, 2, "also"), said(2, 4, "not used"))));
+    says(&shared, &lisp, "(mapcar #'fourth (lsp-diagnostics))", "(unused import also not used)");
+    says(&shared, &lisp, &format!("(count \"comment\" (mapcar (lambda (o) (overlay-get (first o) 'face)) {one}) :test #'equal)"), "2");
+    lisp.eval(other(&said(2, 4, "not used")));
+    says(&shared, &lisp, "(mapcar #'fourth (lsp-diagnostics))", "(unused import not used)");
+    lisp.eval("(%lsp-drop-diagnostics \"other\")".into());
+    says(&shared, &lisp, "(mapcar #'fourth (lsp-diagnostics))", "(unused import)");
+    says(&shared, &lisp, "(length (%lsp-said-once (list '((1 0 1 \"a\")) '((1 0 1 \"b\") (2 0 1 \"c\")))))", "2");
 
     // --- a change is synchronised -------------------------------------------
     //

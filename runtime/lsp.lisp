@@ -183,7 +183,19 @@ would `probe-file' its way to the root of the disk. A project that grows a
 ;;; this file was read; the two shipped entries below are re-registered anyway.
 
 (defvar *lsp-servers* (make-hash-table :test #'equal)
-  "Major mode name -> a plist of :PROGRAM and :ARGS.")
+  "Major mode name -> a plist of :PROGRAM and :ARGS. :OR is a list of the same,
+to use where that program is not installed, and :SETUP the command that installs
+one, for the message when none is.")
+
+(defvar *lsp-companions* (make-hash-table :test #'equal)
+  "Major mode name -> the servers that run beside its own: (SERVICE . SPEC) each,
+SPEC being what `*lsp-servers*' holds.
+
+One server per language is not how the languages are served. For Python the types,
+the completions and the jumps are one program's and the lint, its fixes and the
+formatter another's. Each gets a session of its own and the same text; a request
+goes to whichever says it can answer it (`lsp-session-with'), and what they say
+about a file is shown together.")
 
 ;;; A mode is a string to the editor and a symbol to whoever is writing the
 ;;; config. Spelled out here rather than borrowing `%mode-name' from
@@ -214,6 +226,34 @@ next keystroke as it always did.")
   (setf (gethash (%lsp-mode-name mode) *lsp-servers*)
         (list :program (string program) :args args))
   (%lsp-mode-name mode))
+
+(defun lsp-register-alternative (mode program &rest args)
+  "Use PROGRAM for MODE where the servers registered for it so far are not
+installed."
+  (clrhash *lsp-failed*)
+  (let ((spec (gethash (%lsp-mode-name mode) *lsp-servers*)))
+    (setf (getf spec :or)
+          (append (getf spec :or) (list (list :program (string program) :args args)))
+          (gethash (%lsp-mode-name mode) *lsp-servers*) spec))
+  (%lsp-mode-name mode))
+
+(defun lsp-register-companion (mode program &rest args)
+  "Run PROGRAM beside MODE's own server, on the same files. Registering the same
+program again replaces it."
+  (clrhash *lsp-failed*)
+  (let* ((mode (%lsp-mode-name mode))
+         (service (concatenate 'string mode "+" (string program))))
+    (setf (gethash mode *lsp-companions*)
+          (append (remove service (gethash mode *lsp-companions*)
+                          :key #'car :test #'string=)
+                  (list (cons service (list :program (string program) :args args)))))
+    service))
+
+(defun %lsp-services (mode)
+  "What serves MODE: its own server's name, which is the mode's, and its
+companions'."
+  (append (and (gethash mode *lsp-servers*) (list mode))
+          (mapcar #'car (gethash mode *lsp-companions*))))
 
 ;;; A buffer whose text is not one language — a notebook is Python cells between
 ;;; markdown and outputs — is served by another mode's server, shown a *view* of
@@ -391,7 +431,8 @@ the same and the answer is a line start either way."
 ;;; same project want one.
 
 (defvar *lsp-sessions* (make-hash-table :test #'equal)
-  "KEY -> a plist: :conn :mode :root :state :queue :opened :versions :sync.
+  "KEY -> a plist: :conn :service :mode :root :state :queue :opened :versions :sync.
+:service is the mode's name, or MODE+PROGRAM for a companion.
 :state is :STARTING until `initialized' has gone out, then :READY. :sync is what
 the server said about `didChange' and is NIL — meaning full text, the safe half
 — until it has said it.")
@@ -407,11 +448,11 @@ it true rather than hopeful: not a cache of the buffer, a record of what went
 down the pipe. It is what a `didChange' range is measured against and what an
 incoming diagnostic's column is measured against — see \"Document
 synchronisation\" for both. Keyed by path and not per session because
-`lsp-ensure' only ever synchronises the *live* buffer, so one path is one
-server's document at a time; it lives up here because `%lsp-forget' drops it
-along with the rest of a session's state.")
+`lsp-ensure' brings every server of the live buffer up to the same text at once;
+it lives up here because `%lsp-forget' drops it along with the rest of a
+session's state, after which the others are sent the whole text once.")
 
-(defun %lsp-key (mode root) (concatenate 'string mode " " root))
+(defun %lsp-key (service root) (concatenate 'string service " " root))
 (defun %lsp-get (key prop) (getf (gethash key *lsp-sessions*) prop))
 (defun %lsp-set (key prop value) (setf (getf (gethash key *lsp-sessions*) prop) value))
 
@@ -422,6 +463,23 @@ along with the rest of a session's state.")
     (when (and path (gethash mode *lsp-servers*))
       (let ((key (%lsp-key mode (%lsp-root-for path))))
         (when (gethash key *lsp-sessions*) key)))))
+
+(defun lsp-sessions-for-buffer ()
+  "The session KEYs serving the live buffer, its own server's first."
+  (let ((path (buffer-file-name)) (mode (%lsp-mode)))
+    (when path
+      (let ((root (%lsp-root-for path)))
+        (loop for service in (%lsp-services mode)
+              for key = (%lsp-key service root)
+              when (gethash key *lsp-sessions*) collect key)))))
+
+(defun lsp-session-with (provider &key companion)
+  "The first session of the live buffer whose server has PROVIDER among its
+capabilities, as `\"hoverProvider\"'. The companions are asked first with
+:COMPANION, for what a program made for it does better than the language's own."
+  (let ((keys (lsp-sessions-for-buffer)))
+    (find-if (lambda (key) (jget (%lsp-get key :capabilities) provider))
+             (if companion (append (rest keys) (list (first keys))) keys))))
 
 ;;; The client's half of the handshake. Deliberately small: everything declared
 ;;; here is something this editor can actually do, and a capability you claim
@@ -437,23 +495,11 @@ along with the rest of a session's state.")
         "textDocument"
         (jobj "synchronization" (jobj "didSave" t "willSave" :false)
               "definition" (jobj "linkSupport" t)
-              ;; Completion, and most of what is in here is a *refusal*, which
-              ;; is the useful half of this negotiation: a server told we do
-              ;; snippets sends `$1' placeholders we would insert literally, and
-              ;; one told we resolve lazily sends items with no `detail' until
-              ;; asked. Both are real features and neither is built, so both are
-              ;; declined and the server sends us plain text it has finished
-              ;; filling in.
-              ;;
-              ;; `resolveSupport' is declined by being **absent**, and that is
-              ;; not a style choice. It is the one field here that is an *object*
-              ;; in the protocol (`{"properties": [...]}'), so a `false' is not a
-              ;; refusal but a type error — and a strict server refuses the whole
-              ;; handshake over it rather than the one capability. rust-analyzer
-              ;; does exactly that: "invalid type: boolean `false`, expected
-              ;; struct CompletionItemCapabilityResolveSupport", and then exits,
-              ;; which is why registering it used to buy you a dead session and
-              ;; no completions at all. Absent already means unsupported.
+              ;; `resolveSupport' is an *object* in the protocol, and a strict
+              ;; server refuses the whole handshake over a `false' there rather
+              ;; than the one capability; rust-analyzer does. What it names is
+              ;; what may come late: the documentation of the candidate that is
+              ;; highlighted, and the import that goes with the one accepted.
               ;;
               ;; `documentationFormat' is the one claim that is now a *request*:
               ;; there is a panel beside the popup to put a docstring in, so ask
@@ -465,24 +511,35 @@ along with the rest of a session's state.")
               (jobj "completionItem"
                     (jobj "snippetSupport" :false
                           "insertReplaceSupport" :false
+                          "resolveSupport"
+                          (jobj "properties" (jarr "documentation" "detail"
+                                                   "additionalTextEdits"))
                           "documentationFormat" (jarr "plaintext" "markdown"))
                     "contextSupport" t)
               "signatureHelp" (jobj "signatureInformation"
                                     (jobj "activeParameterSupport" t))
               "formatting" (jobj "dynamicRegistration" :false)
+              "documentHighlight" (jobj "dynamicRegistration" :false)
+              "inlayHint" (jobj "dynamicRegistration" :false)
+              "callHierarchy" (jobj "dynamicRegistration" :false)
+              "documentSymbol" (jobj "hierarchicalDocumentSymbolSupport" t)
               ;; Literals, or a server sends commands only and every fix costs
               ;; a round trip through `workspace/applyEdit'.
               "codeAction"
               (jobj "codeActionLiteralSupport"
                     (jobj "codeActionKind"
-                          (jobj "valueSet" (jarr "quickfix" "refactor" "source"))))
+                          (jobj "valueSet" (jarr "quickfix" "refactor" "source")))
+                    "dataSupport" t
+                    "resolveSupport" (jobj "properties" (jarr "edit")))
               ;; `dataSupport': a diagnostic's `data' is the fix it carries, and
-              ;; `*lsp-raw-diagnostics*' hands it back.
+              ;; `lsp-raw-diagnostics' hands it back.
+              ;; `tagSupport' 1 is code that is not used, which is drawn faint.
               "publishDiagnostics" (jobj "relatedInformation" :false
+                                         "tagSupport" (jobj "valueSet" (jarr 1))
                                          "dataSupport" t))
         "workspace" (jobj "applyEdit" t
                           "workspaceFolders" :false
-                          "configuration" :false)))
+                          "configuration" t)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The project's own tools
@@ -542,15 +599,42 @@ the project and is right in all of them."
   "PROGRAM as it should be run for ROOT: the project's copy when there is one.
 
 An absolute path when it is found and the bare name otherwise, which is what
-leaves a machine with no virtualenv behaving exactly as it did."
-  (or (dolist (dir *lsp-local-bin*)
-        (let ((candidate (merge-pathnames (format nil "~a/~a" dir program)
-                                          (%lsp-directory root))))
-          (when (probe-file candidate) (return (namestring candidate)))))
-      program))
+leaves a machine with no virtualenv behaving exactly as it did.
+
+And after $PATH, `~/.local/bin': it is where `uv tool install' and pipx put a
+program, and is on the $PATH of a shell only once somebody has put it there."
+  (flet ((there (dir)
+           (let ((candidate (merge-pathnames (format nil "~a/~a" dir program)
+                                             (%lsp-directory root))))
+             (and (probe-file candidate) (namestring candidate)))))
+    (or (some #'there *lsp-local-bin*)
+        (and (fboundp 'executable-find) (not (executable-find program))
+             (there (format nil "~a.local/bin" (namestring (user-homedir-pathname)))))
+        program)))
+
+(defun %lsp-installed-p (program root)
+  "Whether PROGRAM can be run for ROOT, without running it."
+  (let ((found (%lsp-program-for program root)))
+    (or (find #\/ found) (not (fboundp 'executable-find)) (executable-find found))))
+
+(defun %lsp-spec (service root)
+  "The spec to start SERVICE at ROOT with: the first of its programs that is
+installed, or the first of them for its failure to be the one reported."
+  (let* ((plus (position #\+ service))
+         (spec (if plus
+                   (cdr (assoc service (gethash (subseq service 0 plus) *lsp-companions*)
+                               :test #'string=))
+                   (gethash service *lsp-servers*))))
+    (or (find-if (lambda (s) (%lsp-installed-p (getf s :program) root))
+                 (cons spec (getf spec :or)))
+        spec)))
+
+(defparameter *lsp-options* (make-hash-table :test #'equal)
+  "Program -> a function of ROOT and MODE answering its `initializationOptions',
+for the servers that read their settings there and nowhere else.")
 
 (defparameter *lsp-settings* (make-hash-table :test #'equal)
-  "MODE -> a function of ROOT answering this server's settings, as a JSON object
+  "SERVICE, a mode's name for its own server, -> a function of ROOT answering this server's settings, as a JSON object
 keyed by the *section* a server asks for: `(jobj \"pylsp\" (jobj ...))'.
 
 Sent as `workspace/didChangeConfiguration' once the handshake is done, and used
@@ -562,46 +646,61 @@ servers differ about which they read and neither costs anything.
 
 (defun %lsp-settings-for (key)
   "The settings object for a session, or NIL when its mode declares none."
-  (let ((f (gethash (%lsp-get key :mode) *lsp-settings*)))
+  (let ((f (gethash (%lsp-get key :service) *lsp-settings*)))
     (and f (ignore-errors (funcall f (%lsp-get key :root))))))
 
-(defun %lsp-start (mode root)
-  "Spawn the server for MODE at ROOT and begin the handshake. Answers the
+(defun %lsp-start (service root)
+  "Spawn the server SERVICE names at ROOT and begin the handshake. Answers the
 session KEY, or NIL if the program could not be started."
-  (let* ((spec (gethash mode *lsp-servers*))
-         (key (%lsp-key mode root))
+  (let* ((spec (%lsp-spec service root))
+         (key (%lsp-key service root))
+         (mode (subseq service 0 (position #\+ service)))
          ;; The project's own copy when there is one — see `%lsp-program-for'.
          ;; Resolved per *root* rather than once at registration, because the
          ;; whole point is that two projects want two different binaries.
          (program (and spec (%lsp-program-for (getf spec :program) root)))
-         (conn (and spec
-                    (rpc-start program
-                               :args (getf spec :args)
-                               :cwd root
-                               ;; The bare name in the report: an absolute path
-                               ;; to a `.venv' is forty characters of noise in a
-                               ;; status line that has to fit a message beside it.
-                               :name (getf spec :program)
-                               :on-notify #'%lsp-notification
-                               :on-request #'%lsp-request
-                               :on-exit #'%lsp-exit))))
+         (options (and spec (gethash (getf spec :program) *lsp-options*)))
+         (missing (and spec (or (getf spec :setup) (find #\+ service))
+                       (not (%lsp-installed-p (getf spec :program) root))))
+         (conn (cond (missing
+                      ;; What to do about it, in place of `rpc-start''s "no such
+                      ;; file". A companion is an extra, and is missed in silence.
+                      (when (getf spec :setup)
+                        (message (format nil "No language server for ~a here. M-x ~a installs one"
+                                         (lsp-language-id mode) (getf spec :setup))))
+                      nil)
+                     (spec
+                      (rpc-start program
+                                 :args (getf spec :args)
+                                 :cwd root
+                                 ;; The bare name in the report: an absolute path
+                                 ;; to a `.venv' is forty characters of noise in a
+                                 ;; status line that has to fit a message beside it.
+                                 :name (getf spec :program)
+                                 :on-notify #'%lsp-notification
+                                 :on-request #'%lsp-request
+                                 :on-exit #'%lsp-exit)))))
     (when conn
       (setf (gethash key *lsp-sessions*)
             ;; `:program' is the *resolved* one — `.venv/bin/pylsp' where the
             ;; project has its own copy — and is kept because it is the answer
             ;; `lsp-status' exists to give. The bare name in `:name' above goes
             ;; to the status line; this is the one that says which binary.
-            (list :conn conn :mode mode :root root :state :starting
-                  :program program
+            (list :conn conn :service service :mode mode :root root :state :starting
+                  :program program :name (getf spec :program)
                   :queue nil :opened nil :versions nil))
       (setf (gethash conn *lsp-conn-keys*) key)
       (rpc-request conn "initialize"
-                   (jobj "processId" nil
-                         "clientInfo" (jobj "name" "zemacs")
-                         "rootUri" (lsp-path-uri root)
-                         "rootPath" root
-                         "workspaceFolders" nil
-                         "capabilities" (%lsp-capabilities))
+                   (append
+                    (jobj "processId" nil
+                          "clientInfo" (jobj "name" "zemacs")
+                          "rootUri" (lsp-path-uri root)
+                          "rootPath" root
+                          "workspaceFolders" nil
+                          "capabilities" (%lsp-capabilities))
+                    (and options
+                         (jobj "initializationOptions"
+                               (ignore-errors (funcall options root mode)))))
                    (lambda (result error)
                      (%lsp-initialized key result error)))
       key)))
@@ -672,7 +771,7 @@ help) and must not go to a server without it."
        (dolist (thunk (reverse (%lsp-get key :queue))) (ignore-errors (funcall thunk)))
        (%lsp-set key :queue nil)
        (message (format nil "lsp: ~a ready in ~a"
-                        (%lsp-get key :mode) (%lsp-get key :root)))))))
+                        (%lsp-get key :service) (%lsp-get key :root)))))))
 
 (defun %lsp-send (key method params)
   "Send a notification, or park it until the handshake finishes.
@@ -716,8 +815,8 @@ then."
   (let ((conn (%lsp-get key :conn)))
     (when conn (remhash conn *lsp-conn-keys*))
     (dolist (path (%lsp-get key :opened))
-      (remhash path *lsp-shadow*)
-      (%lsp-drop-diagnostics path))
+      (remhash path *lsp-shadow*))
+    (%lsp-drop-diagnostics key)
     (remhash key *lsp-sessions*)))
 
 ;;; ---------------------------------------------------------------------------
@@ -810,36 +909,42 @@ a scan can only stop between two of them, and the helper is gone."
 ;;; `crates/lisp/tests/lsp_sync.rs' is where the wire bytes are pinned against a
 ;;; real emoji, and it is the test that fails if any of this is undone.
 
-(defun %lsp-did-open (key path)
-  (let ((text (%lsp-text)))
-    (setf (gethash path *lsp-shadow*) text)
-    (%lsp-send key "textDocument/didOpen"
-               (jobj "textDocument"
-                     (jobj "uri" (lsp-path-uri path)
-                           "languageId" (lsp-language-id (%lsp-get key :mode))
-                           "version" (%lsp-version key path)
-                           "text" text)))
-    (%lsp-set key :opened (cons path (%lsp-get key :opened)))))
+(defun %lsp-did-open (key path text)
+  (%lsp-send key "textDocument/didOpen"
+             (jobj "textDocument"
+                   (jobj "uri" (lsp-path-uri path)
+                         "languageId" (lsp-language-id (%lsp-get key :mode))
+                         "version" (%lsp-version key path)
+                         "text" text)))
+  (%lsp-set key :opened (cons path (%lsp-get key :opened))))
 
-(defun %lsp-did-change (key path)
-  "Send what changed in PATH — a range when the server accepts one, and the whole
-document when it does not or when there is no shadow to measure against yet.
+(defun %lsp-did-change (key path new change)
+  "Send that PATH reads NEW: CHANGE, a range, when the server accepts one, and the
+whole document when it does not or when there was nothing to measure one against."
+  (%lsp-send key "textDocument/didChange"
+             (jobj "textDocument" (jobj "uri" (lsp-path-uri path)
+                                        "version" (%lsp-version key path))
+                   "contentChanges"
+                   (jarr (or (and (eq (%lsp-get key :sync) :incremental) change)
+                             (jobj "text" new))))))
+
+(defun %lsp-sync (keys path)
+  "Give the servers KEYS name the live buffer's text, those that have not got it.
 
 Nothing goes out when the text is unchanged. `after-change-hook' fires when the
 *revision* moves, and a buffer switch, a mode change or a minor-mode toggle moves
-it without touching a character — those used to cost a whole document each."
-  (let ((new (%lsp-text))
-        (old (gethash path *lsp-shadow*)))
-    (unless (equal old new)
-      (setf (gethash path *lsp-shadow*) new)
-      (%lsp-send key "textDocument/didChange"
-                 (jobj "textDocument" (jobj "uri" (lsp-path-uri path)
-                                            "version" (%lsp-version key path))
-                       "contentChanges"
-                       (jarr (or (and old
-                                      (eq (%lsp-get key :sync) :incremental)
-                                      (%lsp-content-change old new))
-                                 (jobj "text" new))))))))
+it without touching a character — those used to cost a whole document each. The
+text is read once and compared once however many servers there are, since on a big
+file that is what a keystroke costs."
+  (let* ((new (%lsp-text))
+         (old (gethash path *lsp-shadow*))
+         (same (equal old new))
+         (change (and old (not same) (%lsp-content-change old new))))
+    (setf (gethash path *lsp-shadow*) new)
+    (dolist (key keys)
+      (cond ((not (member path (%lsp-get key :opened) :test #'string=))
+             (%lsp-did-open key path new))
+            ((not same) (%lsp-did-change key path new change))))))
 
 (defvar *lsp-stopped* (make-hash-table :test #'equal)
   "Session keys you stopped *on purpose*, which `lsp-ensure' will not start again.
@@ -862,15 +967,27 @@ name is how you say you have changed your mind.
 DEFVAR and not DEFPARAMETER: a config reload re-reads this file, and forgetting
 which servers you had stopped would start them all again on your next keystroke.")
 
+(defun %lsp-serve (service root path)
+  "The key of SERVICE's session at ROOT, started if it is not running; NIL if it
+was stopped by hand or would not start from PATH before."
+  (let ((key (%lsp-key service root)))
+    (cond ((gethash key *lsp-sessions*) key)
+          ;; Stopped by hand: leave it stopped. `lsp' and `lsp-restart' are the
+          ;; two ways back, and both of them say so out loud.
+          ;; Tried from this file and did not start: once is enough.
+          ((or (gethash key *lsp-stopped*) (equal path (gethash key *lsp-failed*))) nil)
+          ((%lsp-start service root) key)
+          (t (setf (gethash key *lsp-failed*) path) nil))))
+
 (defun lsp-ensure ()
-  "Make sure the live buffer's server is running and has the buffer's text.
+  "Make sure the live buffer's servers are running and have the buffer's text.
 
 Called from `after-change-hook', so this runs on every keystroke in a buffer
 with a server, and on nothing else: a buffer with no file, a generated buffer,
 and a mode with no server registered all fall out on the first test."
-  (let ((path (buffer-file-name))
-        (mode (%lsp-mode)))
-    (when (and path (not (buffer-read-only-p)) (gethash mode *lsp-servers*)
+  (let* ((path (buffer-file-name))
+         (services (and path (%lsp-services (%lsp-mode)))))
+    (when (and services (not (buffer-read-only-p))
                ;; Not a file on another machine. A server started *here* for
                ;; `/ssh:host:/src/main.rs' is a local rust-analyzer indexing a
                ;; directory that does not exist, sent URIs that name nothing.
@@ -880,21 +997,10 @@ and a mode with no server registered all fall out on the first test."
                ;; both ways, which is the larger half.
                (not (and (> (length path) 5) (string= "/ssh:" path :end2 5))))
       (let* ((root (%lsp-root-for path))
-             (key (%lsp-key mode root)))
-        (unless (gethash key *lsp-sessions*)
-          ;; Stopped by hand: leave it stopped. `lsp' and `lsp-restart' are the
-          ;; two ways back, and both of them say so out loud.
-          ;; Tried from this file and did not start: once is enough.
-          (when (or (gethash key *lsp-stopped*)
-                    (equal path (gethash key *lsp-failed*)))
-            (return-from lsp-ensure nil))
-          (unless (%lsp-start mode root)
-            (setf (gethash key *lsp-failed*) path)
-            (return-from lsp-ensure nil)))
-        (when key
-          (if (member path (%lsp-get key :opened) :test #'string=)
-              (%lsp-did-change key path)
-              (%lsp-did-open key path))))))
+             (keys (loop for service in services
+                         for key = (%lsp-serve service root path)
+                         when key collect key)))
+        (when keys (%lsp-sync keys path)))))
   ;; NIL on purpose, here and in every command below. `eval-string' echoes the
   ;; value of the last form into the status line, so a command that fell out of
   ;; a `rpc-notify' would flash a bare `T' — or, worse, a request id — every
@@ -904,42 +1010,26 @@ and a mode with no server registered all fall out on the first test."
 (add-hook '*after-change-functions* 'lsp-ensure)
 
 (defun lsp-did-save ()
-  "Tell the server the live buffer was saved."
-  (let ((key (lsp-session-for-buffer))
-        (path (buffer-file-name)))
-    (when (and key path)
+  "Tell the servers the live buffer was saved. On `*after-save-functions*', which
+the editor runs once the file is on disk, whichever way it was saved."
+  (let ((path (buffer-file-name)))
+    (dolist (key (and path (lsp-sessions-for-buffer)))
       (%lsp-send key "textDocument/didSave"
                  (jobj "textDocument" (jobj "uri" (lsp-path-uri path))))))
   nil)
 
-;;; Advice, which in Common Lisp is `fdefinition' and needs no framework — the
-;;; same mechanism `modes.lisp' uses to make a setting revert.
-;;;
-;;; ponytail: no text in the didSave, and the save itself lands a frame later
-;;; (see `docs/threading.org'), so a server that re-reads from disk on save sees
-;;; the file one turn stale. Harmless here because `didChange' has already given
-;;; it the current buffer — an argument that survived sync going incremental,
-;;; since what changed is the *shape* of that notification and not how current
-;;; it leaves the server.
-(defvar *lsp-save-advised* nil)
-(unless *lsp-save-advised*
-  (setf *lsp-save-advised* t)
-  (let ((inner (fdefinition 'save-file)))
-    (setf (fdefinition 'save-file)
-          (lambda (&optional path)
-            (funcall inner path)
-            (ignore-errors (lsp-did-save))))))
+(add-hook '*after-save-functions* 'lsp-did-save)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Diagnostics
 ;;;
-;;; Stored as data first and shown second, because the *showing* is about to
-;;; change: overlays are being built, and flymake-style gutter and inline
-;;; rendering attaches to `*lsp-diagnostics-functions*' below without this file
-;;; changing at all.
+;;; Stored as data first and shown second: what draws them attaches to
+;;; `*lsp-diagnostics-functions*' below, and so may anything else.
 
 (defvar *lsp-diagnostics* (make-hash-table :test #'equal)
-  "Absolute path -> a list of (LINE COLUMN SEVERITY MESSAGE SOURCE).
+  "Absolute path -> a list of (LINE COLUMN SEVERITY MESSAGE SOURCE END-LINE
+END-COLUMN UNUSED CODE), from every server that has said something, down the file.
+UNUSED is true of code nothing uses and CODE is the rule's name, or NIL.
 LINE is 1-based, agreeing with `line-number'; COLUMN is 0-based, agreeing with
 `column' — the server counts it in UTF-16 code units and it is converted on the
 way in, so this promise is now kept on a line with an emoji in it as well.
@@ -959,11 +1049,10 @@ SEVERITY is 1 error, 2 warning, 3 information, 4 hint.")
 ;;;               (make-overlay-on-line (first d) (face-for (third d))))))
 ;;;         *lsp-diagnostics-functions*)
 ;;;
-;;; It exists now — see "Diagnostics in the gutter" below, which is written
-;;; against this variable and nothing else. The rest of the presentation is
-;;; still here beside it: a summary in the echo area when the diagnostics for
-;;; the buffer you are looking at change, a command that reads out the one on
-;;; the current line, and a listing buffer.
+;;; "Diagnostics in the text" below is written against this variable and nothing
+;;; else. The rest of the presentation is still here beside it: a summary in the
+;;; echo area when the diagnostics for the buffer you are looking at change, a
+;;; command that reads out the one on the current line, and a listing buffer.
 (defvar *lsp-diagnostics-functions* nil
   "Called with a path when its diagnostics change. Where flymake attaches.")
 
@@ -998,55 +1087,125 @@ new wrong one; zeroing it would be worse than both."
       (%lsp-char-column (if (< line (length lines)) (aref lines line) "") character)
       character))
 
-(defvar *lsp-raw-diagnostics* (make-hash-table :test #'equal)
-  "Path -> its diagnostics as the server sent them, which is how it wants them
-back when it is asked for a fix.")
+(defvar *lsp-said* (make-hash-table :test #'equal)
+  "Path -> ((KEY ROWS . RAW) ...): what each server last said about it, as rows of
+`*lsp-diagnostics*' and as it was sent. A server is asked for a fix with its own
+words for what is wrong, and is confused by another's.")
 
-(defun %lsp-publish-diagnostics (params)
+(defun lsp-raw-diagnostics (key &optional (path (buffer-file-name)))
+  "What the server of session KEY said about PATH, as it said it."
+  (cddr (assoc key (gethash path *lsp-said*) :test #'equal)))
+
+(defun %lsp-diagnostic-row (d lines)
+  (let* ((line (or (jget d "range" "start" "line") 0))
+         (last (or (jget d "range" "end" "line") line)))
+    (flet ((column (line side)
+             (%lsp-diagnostic-column lines line (or (jget d "range" side "character") 0))))
+      (list (1+ line)
+            (column line "start")
+            (or (jget d "severity") 1)
+            (or (jget d "message") "")
+            (or (jget d "source") "")
+            (1+ last)
+            (if (jget d "range" "end") (column last "end") (column line "start"))
+            (and (member 1 (jget d "tags")) t)
+            (let ((code (jget d "code")))
+              (cond ((null code) nil)
+                    ((consp code) (jget code "value"))
+                    (t (princ-to-string code))))))))
+
+(defun %lsp-publish-diagnostics (params &optional key)
+  "Session KEY's server says what is wrong with a file. It says so at every pause
+in the typing, mostly the same again, and then nothing is drawn."
   (let* ((path (lsp-uri-path (jget params "uri")))
-         (lines (%lsp-shadow-lines path))
-         (rows (loop for d in (jget params "diagnostics")
-                     for line = (or (jget d "range" "start" "line") 0)
-                     collect (list (1+ line)
-                                   (%lsp-diagnostic-column
-                                    lines line
-                                    (or (jget d "range" "start" "character") 0))
-                                   (or (jget d "severity") 1)
-                                   (or (jget d "message") "")
-                                   (or (jget d "source") "")))))
+         (raw (jget params "diagnostics"))
+         ;; Before the first `subseq': no problems is the common answer, and the
+         ;; lines are only a ruler for the columns of the ones there are.
+         (lines (and raw (%lsp-shadow-lines path)))
+         (rows (mapcar (lambda (d) (%lsp-diagnostic-row d lines)) raw)))
     (when path
-      (if rows
-          (setf (gethash path *lsp-diagnostics*) rows
-                (gethash path *lsp-raw-diagnostics*) (jget params "diagnostics"))
-          (progn (remhash path *lsp-diagnostics*)
-                 (remhash path *lsp-raw-diagnostics*)))
-      (when (equal path (buffer-file-name)) (%lsp-echo-summary rows))
-      (dolist (f *lsp-diagnostics-functions*) (ignore-errors (funcall f path))))))
+      (let ((said (assoc key (gethash path *lsp-said*) :test #'equal)))
+        (if said
+            (setf (cdr said) (cons rows raw))
+            (push (cons key (cons rows raw)) (gethash path *lsp-said*))))
+      (%lsp-merge-diagnostics path))))
 
-(defun %lsp-drop-diagnostics (path)
-  "Forget everything said about PATH and tell the gutter so.
+(defun %lsp-said-once (all)
+  "The rows of the lists in ALL without what two servers both say: a name nobody
+defined is an error to the type checker and to the linter, in the same place."
+  (let ((out (first all)))
+    (dolist (rows (rest all) out)
+      (flet ((said (r)
+               (and (eql (third r) 1)
+                    (find-if (lambda (o) (and (eql (third o) 1)
+                                              (eql (first o) (first r))
+                                              (eql (second o) (second r))))
+                             out))))
+        (setf out (append out (remove-if #'said rows)))))))
+
+(defun %lsp-merge-diagnostics (path)
+  "Make `*lsp-diagnostics*' what all the servers say about PATH, and tell whoever
+shows them if that is news."
+  (let ((was (gethash path *lsp-diagnostics*))
+        ;; A copy: a sort is destructive, and these are the lists as each said them.
+        (rows (stable-sort (copy-list
+                            (%lsp-said-once
+                             (loop for (nil said) in (reverse (gethash path *lsp-said*))
+                                   collect said)))
+                           (lambda (a b) (or (< (first a) (first b))
+                                             (and (= (first a) (first b))
+                                                  (< (second a) (second b))))))))
+    (if rows
+        (setf (gethash path *lsp-diagnostics*) rows)
+        (remhash path *lsp-diagnostics*))
+    (when (equal path (buffer-file-name)) (%lsp-echo-summary path rows))
+    (when (or (not (equal rows was)) (%lsp-marks-lost-p path))
+      (dolist (f *lsp-diagnostics-functions*) (ignore-errors (funcall f path))))
+    nil))
+
+(defun %lsp-drop-diagnostics (key)
+  "Forget everything session KEY's server said and tell the gutter so.
 
 The other end of `%lsp-publish-diagnostics', and announced the same way — the
 marks come off through the code that put them on, rather than through a second
 route that would have to be kept in step with it. Called when a session goes,
-which is `%lsp-forget' and is where the reason is written down.
-
-`ignore-errors' per handler, as the publish does: a config's own function
-signalling must cost it the repaint and not the rest of the shutdown."
-  (remhash path *lsp-diagnostics*)
-  (dolist (f *lsp-diagnostics-functions*) (ignore-errors (funcall f path)))
+which is `%lsp-forget' and is where the reason is written down."
+  (let (paths)
+    (maphash (lambda (path said)
+               (when (assoc key said :test #'equal) (push path paths)))
+             *lsp-said*)
+    (dolist (path paths)
+      (let ((left (remove key (gethash path *lsp-said*) :key #'car :test #'equal)))
+        (if left (setf (gethash path *lsp-said*) left) (remhash path *lsp-said*)))
+      (%lsp-merge-diagnostics path)))
   nil)
 
 (defvar *lsp-signature-shown* nil
   "True while the signature of a call being typed is on the status line
 (`ide.lisp'), which half a call's worth of errors must not cover.")
 
-(defun %lsp-echo-summary (rows)
-  (let ((errors (count 1 rows :key #'third))
-        (warnings (count 2 rows :key #'third)))
-    (unless (and *lsp-signature-shown* (string= (evil-state) "insert"))
-      (message (cond ((null rows) "lsp: no diagnostics")
-                     (t (format nil "lsp: ~d error~:p, ~d warning~:p" errors warnings)))))))
+(defvar *lsp-summary* nil
+  "(PATH WORST . TEXT), as last echoed: WORST is `:errors', `:some' or `:none'.")
+
+(defun %lsp-echo-summary (path rows)
+  "Count the errors and warnings: always in the modeline, and in words when a file
+is first looked at and when its last error goes or its first one comes, and so for
+problems of any kind. More often would be a line in the log for each pause in the
+typing. A count still on the status line is kept right."
+  (let* ((errors (count 1 rows :key #'third)) (warnings (count 2 rows :key #'third))
+         (text (if (null rows)
+                   "lsp: no diagnostics"
+                   (format nil "lsp: ~d error~:p, ~d warning~:p" errors warnings)))
+         (now (list* path (cond ((plusp errors) :errors) (rows :some) (t :none)) text)))
+    (%do "set-problems" nil errors warnings)
+    (unless (or (equal now *lsp-summary*)
+                (and *lsp-signature-shown* (string= (evil-state) "insert")))
+      (cond ((not (and (equal path (first *lsp-summary*))
+                       (eq (second now) (second *lsp-summary*))))
+             (message text))
+            ((equal (%query "status" 0 0) (cddr *lsp-summary*)) (status-message text))
+            (t (setf (cddr now) (cddr *lsp-summary*))))
+      (setf *lsp-summary* now))))
 
 (defun %lsp-diagnostic-text (d)
   "One diagnostic as a line of prose: severity, message, and the server that said
@@ -1054,10 +1213,9 @@ so. The one spelling of a diagnostic there is — the echo area reads it out of
 `lsp-diagnostics-at-point' and the pointer reads it off the overlay's
 `help-echo', and a keyboard and a mouse asking the same question have to get the
 same answer back."
-  (format nil "~a: ~a~@[ [~a]~]"
-          (lsp-severity-name (third d))
-          (fourth d)
-          (and (plusp (length (fifth d))) (fifth d))))
+  (let ((said (remove-if (lambda (s) (or (null s) (equal s "")))
+                         (list (fifth d) (ninth d)))))
+    (format nil "~a: ~a~@[ [~{~a~^ ~}]~]" (lsp-severity-name (third d)) (fourth d) said)))
 
 (defun lsp-diagnostics-at-point ()
   "Echo the diagnostics on the cursor's line."
@@ -1068,67 +1226,28 @@ same answer back."
         (message "no diagnostic on this line"))))
 
 ;;; ---------------------------------------------------------------------------
-;;; Diagnostics in the gutter
+;;; Diagnostics in the text
 ;;;
-;;; The first thing hung off the seam above, and it hangs off it exactly the way
-;;; the sketch there says: the seam fires with a path, this repaints if that
-;;; path is the one on screen, and not a line above this point knows it exists.
+;;; The first thing hung off the seam above. An error is one overlay, which
+;;; carries all four of the places it is shown:
 ;;;
-;;; A *mark in the margin* rather than a colour on the offending text, and that
-;;; half has not changed: a mark moves nothing and covers nothing, and its shape
-;;; reads the same in a light theme as in a dark one.
+;;;   - a wavy line under the text it is about, which keeps its own colour: that
+;;;     is still a string or a type, and has to be read to be mended;
+;;;   - a mark in the gutter, whose *shape* says how bad it is as well as its
+;;;     colour, for a theme that names neither face;
+;;;   - its message after the end of the line, which the renderer shows on the
+;;;     line the cursor is on, on all of them or on none (`inline-diagnostics')
+;;;     and never on a line being typed, where every half a word is an error;
+;;;   - `help-echo', for the pointer resting on the mark. The pointer is in Rust
+;;;     and no motion event ever reaches the image, so the message has to be on
+;;;     the overlay already.
 ;;;
-;;; What has changed is that the mark now has a colour of its own. This note used
-;;; to say it could not: an overlay's colours are named from `face-list', there
-;;; was no `error' face in that list and no room to add one from Lisp, so
-;;; colouring a diagnostic meant spending `keyword' or `string' on it and
-;;; changing what every keyword in every buffer looked like. `error' and
-;;; `warning' are in the list now — added for this, and for dired's deletion
-;;; flag, which was stuck on the same rock.
+;;; An overlay slides with the text and dies with it, so none of the four comes to
+;;; describe the wrong line while the server is thinking.
 ;;;
-;;; Shape *and* colour, not colour instead of shape. The two say different
-;;; things: the glyph survives a theme that leaves both faces unset (they are
-;;; optional, and fall back to a shade of the body colour), and the colour is
-;;; what makes an error findable in a file with forty hints in it. Information
-;;; and hint stay uncoloured on purpose — a gutter where every row is painted is
-;;; a gutter with nothing in it that stands out.
-;;;
-;;; `gutter' is the property, and it used to be `line-prefix' — which was a bug
-;;; and a visible one. A prefix *pushes its line right by its own width*, which
-;;; is what a quote bar over a whole passage wants and is exactly wrong for a
-;;; mark on one line in fifty: that line then sat a column out from the code
-;;; around it, so the indentation you were reading was a lie and every diagnostic
-;;; looked like a formatting error of its own. `gutter' draws in the spare column
-;;; the line numbers already reserve and moves nothing.
-;;;
-;;; It is still an overlay, which is the other half of the point: the mark slides
-;;; down when you type a line above it and dies with the text it marked — without
-;;; waiting for the server to answer again, which on a slow server is most of a
-;;; second of the marks pointing at the wrong lines.
-;;;
-;;; The *message* is on the same overlay, as `help-echo', and the pointer resting
-;;; on the mark is what asks for it. That is deliberately not the `after-string'
-;;; this note used to predict, and the correction is worth keeping: an
-;;; `after-string' pins text to the end of a line and stays until something takes
-;;; it off, which is right for an *inline* message — the feature that note was
-;;; actually describing, still unbuilt — and wrong for a hover, which belongs at
-;;; the pointer and is gone the moment you look away. See `Tooltip' in
-;;; `crates/core/src/popup.rs' for the whole of that argument.
-;;;
-;;; Nothing about the hover is in this file beyond the string: the pointer is in
-;;; Rust, the hit test is against the same gutter the mark was drawn in, and no
-;;; motion event ever reaches the image. Which is also why the message travels on
-;;; the overlay rather than being looked up in `*lsp-diagnostics*' when asked —
-;;; the overlay slides with the text and dies with it, so it cannot come to
-;;; describe the wrong line, and asking Lisp per pixel is not a thing that could
-;;; be afforded.
-;;;
-;;; ponytail: the *inline* message is still `SPC l e' and still wants virtual
-;;; text — a string drawn after a line's end without covering anything — which
-;;; `display' is emphatically not: it replaces the cells it covers, so an inline
-;;; message would eat the code it is about. The upgrade path is still an
-;;; `after-string' overlay property, which is a payload in `overlay.rs' and a
-;;; branch in the renderer's line loop.
+;;; Information and hints get a mark and no line, because a page where everything
+;;; is underlined has nothing in it that stands out. What nothing uses is drawn
+;;; faint and has no mark at all.
 
 (defparameter *lsp-diagnostic-marks*
   '((1 . "●") (2 . "▲") (3 . "›") (4 . "·"))
@@ -1141,11 +1260,9 @@ the strings, or set it to NIL to stop drawing marks at all.")
 
 (defparameter *lsp-diagnostic-faces*
   '((1 . "error") (2 . "warning"))
-  "Severity -> the face its gutter mark is drawn in.
-Severities absent from this list take the gutter's own colour, which is what
-information and hint want: a margin where every row is painted has nothing in it
-that stands out. Both faces are optional in a theme and fall back to a shade of
-the body colour, so a theme that names neither loses the hue and keeps the mark.")
+  "Severity -> the face it is shown in.
+The line under the text is in it too. Severities absent from this list take the
+gutter's own colour and get no line, which is what information and hint want.")
 
 (defvar *lsp-diagnostic-overlays* (make-hash-table :test #'equal)
   "Path -> the overlay handles drawn in that path's buffer.
@@ -1156,34 +1273,50 @@ list would strand a mark in every file you looked at and never take it off.")
 (defvar *lsp-drawn-in* nil
   "The path `%lsp-draw-diagnostics' last painted. See `%lsp-redraw-on-switch'.")
 
-(defun %lsp-diagnostic-overlay (d)
-  "Mark D's line with its severity glyph, carrying its message. NIL if there is
-nothing there to mark."
+(defun %lsp-diagnostic-range (d)
+  "(BEG . END) of the text D is about, on its first line and one character long at
+least. NIL when there is no such place, which is an empty last line.
+
+One line, because a complaint about a whole function is about its name. The one
+character is what `expected \";\"' needs: it is reported past the end of the line,
+where there is nothing to draw under."
   (let* ((line (first d))
-         (severity (third d))
-         (beg (line-start line))
-         ;; The line's own text, so the overlay is *about* what the server
-         ;; complained on and dies with it. An empty line has none and
-         ;; `make-overlay' answers NIL for an empty range, so fall back to the
-         ;; newline itself — the one character an empty line does have, and the
-         ;; case that matters, since an unclosed bracket is reported exactly
-         ;; there. Only the last line of a buffer that ends without a newline
-         ;; has neither, and goes unmarked.
-         (end (max (line-end line) (min (1+ beg) (point-max))))
-         (ov (and (> end beg) (make-overlay beg end))))
+         (bol (line-start line)) (eol (line-end line))
+         (beg (min eol (+ bol (second d))))
+         (end (if (eql line (sixth d)) (min eol (+ bol (seventh d))) eol)))
+    (cond ((> end beg) (cons beg end))
+          ((< beg eol) (cons beg (1+ beg)))
+          ((> beg bol) (cons (1- beg) beg))
+          ((< bol (point-max)) (cons bol (1+ bol))))))
+
+(defun %lsp-diagnostic-overlay (d)
+  "Show D in the live buffer. NIL if there is nothing there to show it on."
+  (let* ((severity (third d)) (unused (eighth d))
+         (face (cdr (assoc severity *lsp-diagnostic-faces*)))
+         (range (%lsp-diagnostic-range d))
+         (ov (and range (make-overlay (car range) (cdr range)))))
     (when ov
-      (overlay-put ov 'gutter
-                   (or (cdr (assoc severity *lsp-diagnostic-marks*)) "?"))
-      (let ((face (cdr (assoc severity *lsp-diagnostic-faces*))))
-        (when face (overlay-put ov 'face face)))
+      (cond (unused (overlay-put ov 'face "comment"))
+            (face (overlay-put ov 'underline face)))
+      (unless (and unused (not face))
+        (overlay-put ov 'gutter
+                     (or (cdr (assoc severity *lsp-diagnostic-marks*)) "?")))
+      (when (and face (not unused))
+        (let ((text (fourth d)))
+          (overlay-put ov 'after (subseq text 0 (position #\Newline text)))))
       ;; What the pointer resting on that mark says. The same string `SPC l e'
-      ;; echoes, from the same function, because the shape of the mark tells you
-      ;; only *that* something is wrong and both of these tell you what.
+      ;; echoes, from the same function.
       (overlay-put ov 'help-echo (%lsp-diagnostic-text d))
       ;; Not read by the renderer — it is how these are told from anyone else's
       ;; overlays, the way `folds-in' tells folds from org's bullets.
       (overlay-put ov 'lsp-diagnostic severity))
     ov))
+
+(defun %lsp-marks-lost-p (path)
+  "True when an edit has swallowed one of PATH's marks: deleted and pasted back,
+the text is what it was and the servers say what they said, without the mark."
+  (and (equal path (buffer-file-name))
+       (notevery #'overlay-position (gethash path *lsp-diagnostic-overlays*))))
 
 (defun %lsp-draw-diagnostics (&optional (path (buffer-file-name)))
   "Repaint PATH's marks. Silent unless PATH is the buffer on screen.
@@ -1196,7 +1329,9 @@ look at it — which is `%lsp-redraw-on-switch', below."
       (ignore-errors (delete-overlay ov)))
     (setf (gethash path *lsp-diagnostic-overlays*)
           (when *lsp-diagnostic-marks*
-            (loop for d in (lsp-diagnostics path)
+            ;; The worst last: of two on a line the later one's mark and message
+            ;; are the ones shown.
+            (loop for d in (stable-sort (copy-list (lsp-diagnostics path)) #'> :key #'third)
                   for ov = (%lsp-diagnostic-overlay d)
                   when ov collect ov)))
     (setf *lsp-drawn-in* path)
@@ -1216,57 +1351,42 @@ look at it — which is `%lsp-redraw-on-switch', below."
   (let ((path (buffer-file-name)))
     (unless (equal path *lsp-drawn-in*)
       (setf *lsp-drawn-in* path)
-      (when (and path (lsp-diagnostics path))
-        (%lsp-draw-diagnostics path)))))
+      (when (and path (or (lsp-diagnostics path)
+                          (gethash path *lsp-diagnostic-overlays*)))
+        (%lsp-draw-diagnostics path))
+      (let ((rows (lsp-diagnostics path)))
+        (%do "set-problems" nil (count 1 rows :key #'third) (count 2 rows :key #'third))))))
 
 (add-hook '*after-change-functions* '%lsp-redraw-on-switch)
 
-(defparameter *lsp-diagnostics-file*
-  (zemacs-file "diagnostics.txt")
-  "Where `lsp-list-diagnostics' writes its listing. A real file for the same
-reason the scratch buffer is one: `find-file' is the only way to put the editor
-in a different buffer.")
-
 (defun lsp-list-diagnostics ()
-  "Every diagnostic from every server, in a buffer, as `path:line:message' —
-the same shape ripgrep prints, so `SPC' on a line opens it there.
-
-ponytail: a plain file, and the editor switches to an already-open buffer rather
-than re-reading it, so running this twice in a session shows the first listing.
-The fix is a `revert-buffer' or a real generated buffer kind, neither of which
-exists yet."
-  (handler-case
-      (let ((rows nil))
-        (maphash (lambda (path ds)
-                   (dolist (d ds)
-                     (push (format nil "~a:~a:~a: ~a" path (first d)
-                                   (lsp-severity-name (third d)) (fourth d))
-                           rows)))
-                 *lsp-diagnostics*)
-        (setf rows (sort rows #'string<))
-        (ensure-directories-exist *lsp-diagnostics-file*)
-        (with-open-file (out *lsp-diagnostics-file*
-                             :direction :output :if-exists :supersede
-                             :if-does-not-exist :create
-                             ;; Characters, like everything else in the image, so
-                             ;; the encoder that spells them is the one the file
-                             ;; is read back with. This was `:latin-1' for as
-                             ;; long as these strings were already-encoded bytes
-                             ;; and utf-8 would have encoded them a second time.
-                             :external-format :utf-8)
-          (if rows
-              (dolist (r rows) (write-line r out))
-              (write-line "no diagnostics" out)))
-        (find-file (namestring *lsp-diagnostics-file*)))
-    (error (e) (message (format nil "lsp-list-diagnostics: ~a" e)))))
+  "Everything the servers say is wrong, in every file they have looked at, the
+errors first. `RET' goes to one and `q' puts the list away."
+  (let (rows)
+    (maphash (lambda (path ds) (dolist (d ds) (push (cons path d) rows)))
+             *lsp-diagnostics*)
+    ;; What is only faint in the text is not a problem to go through.
+    (setf rows (remove-if (lambda (r) (and (ninth r) (> (fourth r) 2))) rows)
+          rows (sort rows (lambda (a b)
+                            (cond ((/= (fourth a) (fourth b)) (< (fourth a) (fourth b)))
+                                  ((string/= (first a) (first b)) (string< (first a) (first b)))
+                                  (t (< (second a) (second b)))))))
+    (if (null rows)
+        (message "no problems")
+        (xref-show (format nil "~a problem~:p in ~a file~:p" (length rows)
+                           (length (remove-duplicates (mapcar #'first rows) :test #'string=)))
+                   (loop for (path . d) in rows
+                         collect (format nil "~a:~a:~a" path (first d)
+                                         (substitute #\Space #\Newline
+                                                     (%lsp-diagnostic-text d)))))))
+  nil)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Incoming
 
 (defun %lsp-notification (conn method params)
-  (declare (ignore conn))
   (cond ((string= method "textDocument/publishDiagnostics")
-         (%lsp-publish-diagnostics params))
+         (%lsp-publish-diagnostics params (gethash conn *lsp-conn-keys*)))
         ;; The two every server sends and nobody has to act on. Silence rather
         ;; than a message: `pylsp' logs its whole startup this way.
         ((or (string= method "window/logMessage")
@@ -1299,29 +1419,33 @@ has to be answered or the server waits forever."
            (rpc-respond conn id
                         (mapcar (lambda (item)
                                   (let ((section (jget item "section")))
-                                    (and settings section (jget settings section))))
+                                    ;; `python.analysis' is a field of `python'.
+                                    (and settings section
+                                         (apply #'jget settings (split-string section #\.)))))
                                 (jget params "items")))))
+        ((and (> (length method) 8)
+              (string= "/refresh" method :start2 (- (length method) 8)))
+         (rpc-respond conn id nil))
         (t (rpc-respond conn id nil
                         (jobj "code" -32601
                               "message" (format nil "~a is not implemented" method))))))
 
 (defun %lsp-exit (conn report)
   (let ((key (gethash conn *lsp-conn-keys*)))
-    (remhash conn *lsp-conn-keys*)
     (when key
       (%lsp-note-failure key)
-      (remhash key *lsp-sessions*)
+      (%lsp-forget key)
       (message (format nil "lsp: ~a ~a" key report)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Commands
 
 (defun lsp ()
-  "Start a language server for the live buffer, or report why not."
+  "Start the language servers for the live buffer, or report why not."
   (let ((path (buffer-file-name))
         (mode (%lsp-mode)))
     (cond ((null path) (message "lsp: this buffer has no file"))
-          ((null (gethash mode *lsp-servers*))
+          ((null (%lsp-services mode))
            (message (format nil "lsp: no server registered for ~a" mode)))
           ((lsp-session-for-buffer) (message "lsp: already running"))
           (t
@@ -1329,27 +1453,33 @@ has to be answered or the server waits forever."
            ;; see `*lsp-stopped*'. Cleared *before* the start, or `lsp-ensure'
            ;; would decline the very thing it was just told to do.
            ;; One that would not start is asked again for the same reason.
-           (let ((key (%lsp-key mode (%lsp-root-for path))))
-             (remhash key *lsp-stopped*)
-             (remhash key *lsp-failed*))
+           (dolist (service (%lsp-services mode))
+             (let ((key (%lsp-key service (%lsp-root-for path))))
+               (remhash key *lsp-stopped*)
+               (remhash key *lsp-failed*)))
            (lsp-ensure))))
   nil)
 
+(defun %lsp-hang-up (key)
+  "Shut session KEY's server down, politely and then not."
+  (let ((conn (%lsp-get key :conn)))
+    ;; The protocol's own sequence. `rpc-stop' writes what is queued
+    ;; before it closes the pipe, so both of these reach the server.
+    (dolist (path (%lsp-get key :opened))
+      (rpc-notify conn "textDocument/didClose"
+                  (jobj "textDocument" (jobj "uri" (lsp-path-uri path)))))
+    (rpc-request conn "shutdown" nil (lambda (r e) (declare (ignore r e))))
+    (rpc-notify conn "exit")
+    (rpc-stop conn)
+    (%lsp-forget key)))
+
 (defun lsp-stop ()
-  "Shut the live buffer's server down, politely and then not."
-  (let ((key (lsp-session-for-buffer)))
-    (if (null key)
+  "Shut the live buffer's servers down."
+  (let ((keys (lsp-sessions-for-buffer)))
+    (if (null keys)
         (message "lsp: nothing running here")
-        (let ((conn (%lsp-get key :conn)))
-          ;; The protocol's own sequence. `rpc-stop' writes what is queued
-          ;; before it closes the pipe, so both of these reach the server.
-          (dolist (path (%lsp-get key :opened))
-            (rpc-notify conn "textDocument/didClose"
-                        (jobj "textDocument" (jobj "uri" (lsp-path-uri path)))))
-          (rpc-request conn "shutdown" nil (lambda (r e) (declare (ignore r e))))
-          (rpc-notify conn "exit")
-          (rpc-stop conn)
-          (%lsp-forget key)
+        (dolist (key keys)
+          (%lsp-hang-up key)
           ;; And remember that you meant it. `lsp-ensure' is on
           ;; `after-change-hook' and starts a server for any buffer without one,
           ;; so without this line stopping lasted until the next keystroke — you
@@ -1366,6 +1496,17 @@ has to be answered or the server waits forever."
   ;; recorded is taken back. Restarting is the one gesture that says both
   ;; things at once.
   (lsp)
+  nil)
+
+(defun lsp-start-again (mode)
+  "Start every server of MODE afresh, in every project: what installs one calls
+when it is done, so that the files already open are served."
+  (let (keys)
+    (maphash (lambda (key plist) (when (equal (getf plist :mode) mode) (push key keys)))
+             *lsp-sessions*)
+    (mapc #'%lsp-hang-up keys)
+    (clrhash *lsp-failed*)
+    (lsp-ensure))
   nil)
 
 (defparameter *lsp-status-buffer* "*lsp*"
@@ -1403,7 +1544,7 @@ client on its own, so it is called the way `%interactive' is."
                      (dolist (path opened n)
                        (incf n (length (gethash path *lsp-diagnostics*)))))))
     (list
-     (format nil "~a — ~a" (%lsp-get key :mode)
+     (format nil "~a — ~a" (%lsp-get key :service)
              (string-downcase (%lsp-get key :state)))
      (format nil "  ~10a ~a" "root" root)
      (format nil "  ~10a ~a" "program" where)
@@ -1457,13 +1598,16 @@ not yet worth the escape hatch."
     ;; stopped by hand, and both read differently from one that simply has no
     ;; file open yet.
     (let (rows)
-      (maphash (lambda (mode spec)
-                 (push (format nil "  ~16a ~a~{ ~a~}" mode
-                               (getf spec :program) (getf spec :args))
-                       rows))
-               *lsp-servers*)
-      (setf lines (append lines (list "Registered for" "")
-                          (sort rows #'string<))))
+      (maphash (lambda (mode spec) (push (cons mode spec) rows)) *lsp-servers*)
+      (setf rows (loop for (mode . spec) in (sort rows #'string< :key #'car)
+                       append (loop for s in (cons spec
+                                                   (append (getf spec :or)
+                                                           (mapcar #'cdr (gethash mode *lsp-companions*))))
+                                    for label = mode then ""
+                                    collect (format nil "  ~16a ~a~{ ~a~}" label
+                                                    (getf s :program) (getf s :args)))))
+      ;; Under each mode its alternatives and companions, in the order asked.
+      (setf lines (append lines (list "Registered for" "") rows)))
     (loop for (table title) in (list (list *lsp-stopped* "Stopped by hand — `M-x lsp' takes it back")
                                      (list *lsp-failed* "Did not start — `M-x lsp' tries again"))
           do (let (rows)
@@ -1962,16 +2106,10 @@ bullets. On anything else, the same mark after the same letter if it is there."
             place))))
 
 (defun %lsp-edit-buffer (new)
-  "Make the live buffer read NEW, as one undo, with point on the text it was on."
-  (let* ((old (buffer-string)) (at (point)) (head (string/= old new)))
-    (when head
-      (let* ((lo (length old)) (ln (length new))
-             (tail (min (- (min lo ln) head)
-                        (- lo (or (mismatch old new :from-end t) 0))))
-             (info (%query "buffer-text-info" 0 0)))
-        (when (and info (%replace-buffer-range (first info) (second info) head (- lo tail)
-                                               (subseq new head (- ln tail))))
-          (goto-char (%lsp-same-place old at new)))))))
+  "Make the live buffer read NEW, as one undo. Only what differs is touched, so
+point, the marks and the view stay on the text they were on."
+  (let ((info (%query "buffer-text-info" 0 0)))
+    (when info (%do "rewrite-buffer" new (first info) (second info)))))
 
 (defun %lsp-apply-edits (path edits)
   "Apply a list of `TextEdit' to PATH. Answers how many, or NIL if unreadable.
@@ -2710,48 +2848,101 @@ have. NIL means there is nothing to accept."
 ;;; ---------------------------------------------------------------------------
 ;;; What ships
 ;;;
-;;; Two servers, because these are the two the client was proved against. A
-;;; third is one line, and belongs in your config rather than here.
+;;; Python and the C family. Another language is one line, and belongs in your
+;;; config rather than here.
+;;;
+;;; Python has two programs, both `M-x python-setup''s to install. basedpyright is
+;;; pyright, the checker VS Code's Python is built on, with the parts Microsoft
+;;; keeps to its own editor put back: it checks types and completes, and importing
+;;; what you complete, renaming and call hierarchies are its as well. It has no
+;;; formatter and no opinion about style, which are ruff's.
+;;; `pylsp' does a little of everything and no types, and is used where it is all
+;;; there is; plain pyright likewise.
 
-(lsp-register-server 'python-mode "pylsp")
+(lsp-register-server 'python-mode "basedpyright-langserver" "--stdio")
+(lsp-register-alternative 'python-mode "pyright-langserver" "--stdio")
+(lsp-register-alternative 'python-mode "pylsp")
+(lsp-register-companion 'python-mode "ruff" "server")
+(setf (getf (gethash "python-mode" *lsp-servers*) :setup) "python-setup")
+
+(defun %lsp-python-checker-p (root)
+  "Whether something here checks Python's types, and so its syntax."
+  (or (%lsp-installed-p "basedpyright-langserver" root)
+      (%lsp-installed-p "pyright-langserver" root)))
 
 ;;; Python's server has to be told which interpreter the project uses, and it is
 ;;; the one language where getting this wrong is *loud*: every import in a `uv'
 ;;; or `poetry' project is reported as missing, because a globally-installed
-;;; `pylsp' resolves them against the interpreter it was installed under.
+;;; server resolves them against the interpreter it was installed under.
+;;; pyright's word for it is `python.pythonPath' and pylsp's `jedi.environment'.
 ;;;
-;;; `.venv/bin/pylsp' is preferred over this — see `%lsp-program-for' — and needs
-;;; no settings at all, since a server inside the venv is already looking at the
-;;; right site-packages. This is the other case, and the common one: `uv' puts no
-;;; server in the project, so what you have is a global `pylsp' and a local
-;;; `.venv'. `jedi.environment' is the field that joins them.
-;;;
-;;; `ruff' is `python-lsp-ruff', which `M-x python-setup' installs: PEP 8 and its
-;;; fixes, unused and unsorted imports, naming, and the formatter. A server
-;;; without the plugin ignores the section, and a project with ruff settings of
-;;; its own has those used instead of these.
+;;; "standard" is pyright's own default. basedpyright's, "recommended", reports
+;;; every value whose type it cannot work out, which in a script is every line.
+;;; A project that says otherwise in its own configuration is obeyed over this.
 (setf (gethash "python-mode" *lsp-settings*)
       (lambda (root)
-        (let ((venv (%lsp-venv root)))
-          (jobj "pylsp"
+        (let* ((venv (%lsp-venv root))
+               (analysis (jobj "typeCheckingMode" "standard"
+                               "autoImportCompletions" t
+                               "autoSearchPaths" t
+                               "useLibraryCodeForTypes" t
+                               "diagnosticMode" "openFilesOnly"
+                               "inlayHints" (jobj "variableTypes" t
+                                                  "functionReturnTypes" t
+                                                  "callArgumentNames" :false
+                                                  "genericTypes" :false))))
+          (jobj "python" (append (and venv
+                                      (jobj "pythonPath"
+                                            (format nil "~abin/python" (%lsp-directory venv))))
+                                 (jobj "analysis" analysis))
+                "basedpyright" (jobj "disableOrganizeImports" t "analysis" analysis)
+                "pyright" (jobj "disableOrganizeImports" t)
+                ;; `ruff' in here is `python-lsp-ruff', off where ruff itself
+                ;; runs, or it would say everything twice.
+                "pylsp"
                 (jobj "plugins"
                       (jobj "jedi" (if venv (jobj "environment" venv) :empty-object)
-                            "ruff" (jobj "enabled" t "formatEnabled" t
+                            "ruff" (jobj "enabled" (if (%lsp-installed-p "ruff" root) :false t)
+                                         "formatEnabled" t
                                          "lineLength" (%query "fill-column" 0 0)
                                          "select" (jarr "E" "W" "F" "I" "N" "UP" "B"))
                             ;; The same path again under `pylint', which reads
                             ;; its own key and is off by default — harmless
                             ;; when it is, and right when a config turns it on.
                             "pylint" (jobj "enabled" nil)))))))
-(lsp-register-server 'c-mode "clangd" "--background-index")
-(lsp-register-server 'cpp-mode "clangd" "--background-index")
+
+;;; PEP 8 and its fixes, unused and unsorted imports, naming, old spellings and
+;;; likely bugs. A project with ruff settings of its own has those used and none of
+;;; these, which is what "filesystemFirst" says.
+(setf (gethash "ruff" *lsp-options*)
+      (lambda (root mode)
+        (declare (ignore mode))
+        (jobj "settings"
+              (jobj "configurationPreference" "filesystemFirst"
+                    "lineLength" (%query "fill-column" 0 0)
+                    "showSyntaxErrors" (if (%lsp-python-checker-p root) :false t)
+                    "lint" (jobj "select" (jarr "E" "W" "F" "I" "N" "UP" "B"))))))
+
+;;; `--clang-tidy' checks what a `.clang-tidy' asks for, and a careful few where
+;;; there is none. `fallbackFlags' are for a file no `compile_commands.json'
+;;; mentions: without them it is read as whatever C++ this clangd takes for its
+;;; default, with every warning off.
+(dolist (mode '(c-mode cpp-mode))
+  (lsp-register-server mode "clangd" "--background-index" "--clang-tidy"
+                       "--completion-style=detailed" "--header-insertion=iwyu"))
+(setf (gethash "clangd" *lsp-options*)
+      (lambda (root mode)
+        (declare (ignore root))
+        (jobj "fallbackFlags"
+              (jarr (if (string= mode "c-mode") "-std=c17" "-std=c++20")
+                    "-Wall" "-Wextra"))))
 
 ;;; Readers and internals are not commands: running `lsp-diagnostics' by hand
 ;;; builds a list nobody sees. `*hidden-commands*' is the init file's lever, and
 ;;; is only bound when this file is loaded from one.
 (when (boundp '*hidden-commands*)
   (dolist (n '("lsp-diagnostics" "lsp-ensure" "lsp-did-save" "after-change-hook"
-               "lsp-session-for-buffer"
+               "lsp-session-for-buffer" "lsp-sessions-for-buffer"
                ;; The completion keys. `M-x lsp-complete-next' with no popup up
                ;; does nothing at all, which is not a command — it is half of a
                ;; key binding, and the other half is the popup.
@@ -2767,7 +2958,9 @@ have. NIL means there is nothing to accept."
           lsp-goto-implementation lsp-hover lsp-help-quit lsp-rename
           lsp-document-symbols lsp-workspace-symbols
           lsp-diagnostics lsp-diagnostics-at-point lsp-list-diagnostics
-          lsp-register-server lsp-register-view lsp-project-root lsp-path-uri lsp-uri-path
+          lsp-register-server lsp-register-alternative lsp-register-companion
+          lsp-register-view lsp-sessions-for-buffer lsp-session-with lsp-start-again
+          *lsp-companions* *lsp-options* lsp-project-root lsp-path-uri lsp-uri-path
           lsp-severity-name *lsp-diagnostics-functions* *lsp-servers*
           *after-change-functions*
           lsp-complete lsp-complete-next lsp-complete-previous

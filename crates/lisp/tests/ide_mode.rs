@@ -110,23 +110,24 @@ fn a_projects_style_and_its_formatters_edits_reach_the_buffer() {
     open("bare/b.cpp", "int x;\n", "cpp");
     assert_eq!(v(&format!("(cpp-mode-hook) {style}")), "(4 79)");
 
-    // --- the pylsp that runs, past one whose Python is gone ----------------------
-    for (env, python) in [("stale", "/nowhere/python3"), ("good", "/bin/sh")] {
-        let bin = dir.join(env);
-        std::fs::create_dir_all(&bin).unwrap();
-        for name in ["pylsp", "ruff"] {
-            std::fs::write(bin.join(name), "").unwrap();
-        }
-        std::os::unix::fs::symlink(python, bin.join("python3")).unwrap();
+    // --- whose formatter the project says it uses --------------------------------
+    std::fs::create_dir_all(dir.join("black")).unwrap();
+    std::fs::write(dir.join("black/pyproject.toml"), "[tool.black]\n[tool.ruff.lint]\n").unwrap();
+    for (path, formats) in [("styled/src/m.py", "T"), ("bare/m.py", "NIL"), ("black/m.py", "NIL")] {
+        open(path, "x = 1\n", "python");
+        assert_eq!(v("(python-mode-hook) (and (%ide-project-formats-p (buffer-file-name)) t)"), formats, "{path}");
     }
-    let path = format!("{0}/stale:{0}/good", dir.display());
-    let found = v(&format!(
-        "(let ((old (ext:getenv \"PATH\")))
-           (unwind-protect (progn (ext:setenv \"PATH\" \"{path}\")
-                                  (list (namestring (%ide-pylsp)) (%ide-ruff-p)))
-             (ext:setenv \"PATH\" old)))"
-    ));
-    assert!(found.contains("/good/pylsp\"") && found.ends_with(" T)"), "{found}");
+
+    // --- a program uv installed, on nobody's $PATH ------------------------------
+    // Rust's `HOME` is the real one, so the image is told of another.
+    let bin = dir.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("only-here"), "").unwrap();
+    assert_eq!(
+        v(&format!("(progn (ext:setenv \"HOME\" \"{}/\") (%lsp-program-for \"only-here\" \"/\"))", dir.display())),
+        format!("\"{}/only-here\"", bin.display())
+    );
+    assert_eq!(v("(%lsp-program-for \"sh\" \"/\")"), "\"sh\"");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

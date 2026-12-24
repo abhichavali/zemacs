@@ -600,21 +600,17 @@ That is now a line of Lisp rather than a hole in the boundary.
   resting on the overlay says, and the only reason it crosses into Rust at all is
   that the pointer is over there. It is read **through the gutter and nowhere
   else** — hovering the *text* a =help-echo= overlay covers answers nothing today.
-  That is not an oversight about the mouse; it is honest about the overlays we
-  actually make. A diagnostic's overlay deliberately spans its whole *line*, so
-  that it slides with edits and can carry the gutter mark, which means a text hit
-  test would fire on every column of every marked line as the pointer crossed the
-  buffer. The upgrade path is a *second* overlay on the error's own range —
-  =lsp.lisp='s to make, not core's — at which point the hit test is
-  =click_target= plus the same =help_echo_at=, about four lines.
+  A diagnostic's overlay used to span its whole *line*, and a text hit test would
+  have fired on every column of it. It is on the error's own range now, so the hit
+  test is worth having: =click_target= plus the same =help_echo_at=.
 - The hit strip is the gutter's columns plus one =PAD=, so a buffer with a
   =text-width= does not answer for a pointer out in its centring margin. And
   =Renderer::gutter_row= asks the same =gutter_w= the draw loop asks before
   painting a mark, so "a mark is drawn here" and "something is hoverable here" are
   one question — including where the gutter is on for a reason nobody expected.
 - One message per line, last overlay wins, exactly as the gutter *glyph* already
-  resolves. Four diagnostics on one line — which is what =pylsp= sends for one bad
-  import, from =mypy= and =ruff= at once — show the newest. Joining them is
+  resolves. Four diagnostics on one line show the newest, and =lsp.lisp= makes the
+  worst of them last. Joining them is
   =lsp-diagnostics-at-point='s trick and belongs on the Lisp side, since "these two
   overlays are about the same complaint" is not a fact core has.
 - The hover box itself is =Editor::tooltip=, in *pixels*, which core otherwise

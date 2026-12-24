@@ -250,7 +250,7 @@ off. One mechanism, and this is it.
 ** The properties the renderer draws
 
 Two groups, and the split is worth knowing: most of them are about the *cells* a
-range covers, and three are about the *lines* it touches, whole.
+range covers, and four are about the *lines* it touches, whole.
 
 | Property         | Value                        | Effect                                    |
 |------------------+------------------------------+-------------------------------------------|
@@ -264,6 +264,8 @@ range covers, and three are about the *lines* it touches, whole.
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
 | =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. |
+| =underline=        | a name from =(face-list)=      | A wavy line under the covered text, which keeps its own colour. |
+| =after=            | a string                     | Said after the end of the line the overlay starts on, faint in its =underline= or =face= colour. No text moves, and what does not fit is cut. One in the =error= or =warning= face is subject to =set-inline-diagnostics=. |
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
 
 =line-prefix= and =gutter= look alike and are opposites, which is worth stating
@@ -1697,6 +1699,10 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. Where the family was found is remembered in =~/.zemacs.d/font-cache.lisp=, so later launches set it at once without the scan. |
 | =(set-fill-column n)=                   | =(fill-column)=               | Clamped 20–400; default =79=. Where =Enter= splits a line of code that is too long, and where =g q= wraps. =ide.lisp= claims it for a mode from the project's formatter settings. |
 | =(set-smart-keys on)=                   | =(smart-keys-p)=              | On or off; default =t=. What =Enter=, =Tab=, =Backspace=, brackets, quotes and =:= do in Python, C and C++; off, they type themselves. See [[*The Python and C++ modes][The Python and C++ modes]]. |
+| =(set-fill-column-ruler on)=            | =(fill-column-ruler-p)=       | A faint line down the pane at =fill-column=, in Python, C and C++; default =t=. |
+| =(set-inline-diagnostics which)=        | =(inline-diagnostics)=        | ="line"=, ="all"= or ="off"=; default ="line"=. Which lines draw an overlay's =after= note when it is in the =error= or =warning= face. Not the line being typed on. |
+| =(set-format-on-save when)=             | =(format-on-save)=            | ="project"=, ="always"= or ="never"=; default ="project"=. Read by =ide-format-on-save=, see [[*The Python and C++ modes][The Python and C++ modes]]. |
+| =(set-inlay-hints on)=                  | =(inlay-hints-p)=             | The types a server infers, after the end of their line; default =nil=. |
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On*: default =t=. Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
 | =(set-theme-animation on)=              | =(theme-animation-p)=         | Whether the dashboard plays the loaded theme's ASCII picture in place of the logo; default =t=. It moves only while a focused window shows the dashboard, and holds still after five minutes without input. |
 | =(set-scroll-animation ms)=             | =(scroll-animation)=          | Milliseconds the view slides for when anything but the wheel moves it: =C-d=, =z z=, =n=, =j= at the edge, =scroll-lines=. Clamped 0–2000; default =100=, and =0= jumps. Drawing only: =(window-scroll)=, point and clicks are where the view is going from the first frame. A move of more than a screenful, or to another buffer, does not slide. |
@@ -1744,6 +1750,8 @@ The codes:
 | =%r=   | =◈= when it is read-only *and* unmodified.                |
 | =%s=   | The last message. Focused pane only.                    |
 | =%k=   | The half-typed key sequence. Focused pane only.         |
+| =%w=   | The class and function the cursor is in: =Shape.area=.    |
+| =%E=   | =●2=, how many errors a language server sees; empty for none. =%W= is =▲2=, warnings. |
 | =%P=   | Unix permissions, when there is a file behind it.       |
 | =%M=   | The major mode, as a word: =Rust=.                        |
 | =%n=   | The minor modes, =+each= in turn.                         |
@@ -1916,12 +1924,18 @@ live, and the rest keep running. See the buffer-kind table in [[file:model.org][
 | ="new"=                   | A *second* shell, however many are already up.                 |
 | ="run:NAME:COMMAND"=      | Run =COMMAND= in a buffer called =*NAME*=. What AI mode is built on. |
 | ="rerun:NAME:COMMAND"=    | The same, but *replacing* a session already called =*NAME*= instead of opening a second. For a program you run over and over; =run:= is for a harness you start. |
+| ="output:NAME:COMMAND"=   | =rerun:= in a pane below, with the editor keeping the keyboard: a build, which you read. |
+| ="aside:NAME:COMMAND"=    | =output:= without going to the pane.                             |
 | ="close"=                 | Hang up on the live session and kill its buffer.               |
 | ="restart"=               | Run the same command again in the *same* buffer.               |
 | ="next"= / ="prev"=         | Walk the sessions, wrapping.                                   |
 | ="normal"= / ="insert"=     | Out to the scrollback and back in. =C-M-t= both ways.            |
 
-=run:NAME:COMMAND= is the one verb carrying an argument. =COMMAND= is split on
+When a command is over its text stays, whole and with its long lines in one piece,
+and =*terminal-exit-functions*= are called with the buffer's name and the exit code
+(=NIL= for a signal). That is how =python-setup= knows to start the servers.
+
+=run:NAME:COMMAND= and its relations are the verbs carrying an argument. =COMMAND= is split on
 whitespace, so an argument containing a space cannot be expressed — that is a
 named ceiling, not an oversight, and the upgrade is the verb carrying a list.
 The command must be on =$PATH=: an absent one is reported by name and no buffer
@@ -2473,8 +2487,9 @@ Encoding is Lisp's, because building a request *is* protocol:
 #+end_src
 
 *Three things arrive as =NIL=* — =false=, =null= and an empty array or object — so a
-reader cannot tell "absent" from "explicitly false". Nothing in LSP depends on
-the difference; the upgrade is =:false= / =:null= keywords in the decoder.
+reader cannot tell "absent" from "explicitly false". Inside a field called =data=,
+which a protocol means to be handed back as it came, they are =:false=,
+=:empty-array= and =:empty-object= instead.
 
 *Whether a list encodes as an object or an array is inferred*: a list whose first
 element is a cons with an atom in its car is an alist. =jobj= and =jarr= make that
@@ -2493,9 +2508,9 @@ The eglot equivalent, written entirely in Lisp on top of the above, in
 (lsp-register-server 'go-mode "gopls")
 #+end_src
 
-=pylsp= and =clangd= ship registered. A server that is not installed, or that ends
-before it has answered the handshake, reports in the status line once per file you
-open, and nothing else breaks. It is not tried again on the next keystroke:
+Python and C++ ship registered (see [[*The Python and C++ modes][The Python and C++ modes]]). A server that is not
+installed, or that ends before it has answered the handshake, reports in the status
+line once per file you open, and nothing else breaks. It is not tried again on the next keystroke:
 opening another file in the project, =M-x lsp=, =SPC l r= or registering a server
 tries it again, and =SPC l s= lists it under "Did not start".
 
@@ -2513,13 +2528,18 @@ tries it again, and =SPC l s= lists it under "Did not start".
 | =(lsp-rename)=                      | H | Rename the symbol everywhere it is used. =SPC l n=.         |
 | =(lsp-document-symbols)=            | H | Pick a symbol in this file. =SPC l o=.                      |
 | =(lsp-workspace-symbols)=           | H | Pick one anywhere in the project. =SPC l w=.                |
-| =(lsp-diagnostics &optional path)=  | H | =((LINE COLUMN SEVERITY MESSAGE SOURCE) ...)=. =LINE= is 1-based, =COLUMN= 0-based, =SEVERITY= 1 error … 4 hint. |
+| =(lsp-diagnostics &optional path)=  | H | =((LINE COLUMN SEVERITY MESSAGE SOURCE END-LINE END-COLUMN UNUSED CODE) ...)=, from every server, down the file. =LINE= is 1-based, =COLUMN= 0-based, =SEVERITY= 1 error … 4 hint; =UNUSED= is true of code nothing uses. |
 | =(lsp-diagnostics-at-point)=        | H | Echo the diagnostics on this line. =SPC l e=.               |
-| =(lsp-list-diagnostics)=            | H | All of them in a buffer, as =path:line:message=. =SPC l E=.  |
+| =(lsp-list-diagnostics)=            | H | All of them, every file's, errors first, in the =*xref*= listing. =SPC l E=.  |
 | =(lsp-register-server mode program &rest args)= | H | Which server serves which major mode.         |
+| =(lsp-register-alternative mode program &rest args)= | H | One to use where the ones registered so far are not installed. |
+| =(lsp-register-companion mode program &rest args)= | H | One to run *beside* the mode's own, on the same files: a linter next to a type checker. What they report is shown together, what two of them both call an error in one place is shown once, and a request goes to whichever has the capability. |
+| =(lsp-sessions-for-buffer)= =(lsp-session-with provider &key companion)= | H | The sessions serving this buffer, its own server's first; the first that has a capability, asking companions first with =:companion t=. |
+| =(lsp-start-again mode)=            | H | Restart every server of a mode, in every project. For what has just installed one. |
+| =*lsp-options*=                     |   | PROGRAM → a function of the root and mode answering its =initializationOptions=, for servers that read their settings there. |
 | =(lsp-register-view mode server-mode-fn text-fn)= | H | Serve MODE with the server of the mode =(funcall server-mode-fn)= names (=NIL=: none yet), sending it =(funcall text-fn buffer-text)=. TEXT-FN must keep every line where it is: no position is translated. =notebook-mode= uses it. |
-| =*lsp-local-bin*=                   |   | Directories under a project root searched for the project's *own* copy of a server before =$PATH= — =.venv/bin=, =node_modules/.bin=. |
-| =*lsp-settings*=                    |   | MODE → a function of the root answering settings, keyed by the section a server asks for. Sent as =didChangeConfiguration= and used to answer =workspace/configuration=. |
+| =*lsp-local-bin*=                   |   | Directories under a project root searched for the project's *own* copy of a server before =$PATH= — =.venv/bin=, =node_modules/.bin=. After =$PATH=, =~/.local/bin=, where =uv= and =pipx= install. |
+| =*lsp-settings*=                    |   | MODE, or =MODE+PROGRAM= for a companion → a function of the root answering settings, keyed by the section a server asks for. Sent as =didChangeConfiguration= and used to answer =workspace/configuration=. |
 | =(lsp-project-root path)=           | H | Where a server is started: up to the first =.git=, =Cargo.toml=, =pyproject.toml= … |
 | =(lsp-path-uri path)= =(lsp-uri-path uri)= | H | =file:= URIs, percent-encoded. =NIL= for a URI this editor cannot open. |
 | =*lsp-diagnostics-functions*=       |   | Called with a path when its diagnostics change. **Where flymake attaches.** |
@@ -2593,6 +2613,23 @@ config can both hang something off it.
 It carries no *delta*, which is why =textDocument/didChange= sends the whole
 buffer. See the ceiling in [[file:boundary.org][boundary.org]].
 
+** =after-save-hook=
+
+Called with no arguments once the live buffer is on disk, whichever way it was
+saved (=:w=, =SPC f s=, ⌘S, =save-file=), and not when the save failed.
+=*after-save-functions*= is the list it runs: what tells the language servers and
+what reformats on save are on it.
+
+** =definitions-hook=
+
+Called when a parse finds that what the live buffer defines has changed.
+=*definitions-functions*= is its list and =(definitions)= the answer: =(NAME KIND LINE
+LAST-LINE DEPTH NAME-LINE)= for each function, class and namespace, outermost first
+and down the file, with =KIND= one of =:function=, =:class=, =:namespace=. It comes from
+the parse that colours the text (=crates/syntax/src/outline.rs=), so it needs no
+server and costs no parse; Python, C, C++, Rust and JavaScript have one.
+=(definitions-at-point)= is the names of the ones point is in.
+
 ** =point-moved-hook=
 
 The other event, and its twin: the *cursor* moved. Called with no arguments
@@ -2637,21 +2674,40 @@ commented-out code with a comment on it, and what a tool reads (=# noqa=, =# typ
 by typing in it; =g q= does that. It costs 3–5 ms once per long line at 400 KB down a
 file, and microseconds at every other letter.
 
-*Language features* are the [[*Language servers][language server]]'s: =pylsp= for =python-mode=, =clangd= for
-=c-mode= and =cpp-mode=. =.h= files are C++. =pylsp= is sent =ruff= settings (rules
-=E W F I N UP B=, the fill column), which =python-lsp-ruff= reads; a project's own ruff
-configuration replaces them.
+*Language features* are the [[*Language servers][language server]]'s, and Python has two of them:
+
+| Mode         | Program             | What it is asked for                                    |
+|--------------+---------------------+---------------------------------------------------------|
+| =python-mode=  | =basedpyright=        | Types, completion, imports, jumps, rename, call hierarchy |
+|              | =ruff server= beside it | Lint (=E W F I N UP B=), its fixes, layout, import order  |
+| =c-mode=, =cpp-mode= | =clangd=        | All of it, =clang-tidy='s checks included. =.h= files are C++. |
+
+=pyright= or =pylsp= is used where =basedpyright= is not installed, and =ruff= is simply
+absent where it is not. Neither ships with macOS: with no server at all, opening a
+Python file says to run =M-x python-setup=. Types are checked at pyright's =standard=
+level, because =basedpyright='s own reports every value whose type it cannot infer;
+a =[tool.pyright]=, =[tool.basedpyright]= or ruff configuration in the project is
+obeyed over all of this. A C++ file that no =compile_commands.json= mentions is read
+as C++20 with =-Wall -Wextra=.
 
 *The rest* is =runtime/modes/ide.lisp=:
 
 | Command             | Key       | Effect                                                      |
 |---------------------+-----------+-------------------------------------------------------------|
-| =ide-format=          | =SPC m f=   | =textDocument/formatting= into the buffer as one undo, point kept on its text. C++ without a =.clang-format= is offered one first. |
-| =ide-actions=         | =SPC m a=   | =textDocument/codeAction= for the line or selection; =workspace/applyEdit= is answered. |
+| =ide-format=          | =SPC m f=   | =textDocument/formatting= into the buffer as one undo; for Python the imports are sorted first, as part of the same one. Only what differs is edited (=rewrite-buffer=), so point, folds and marks stay on their text. C++ without a =.clang-format= is offered one first. |
+| =ide-actions=         | =SPC m a=   | =textDocument/codeAction= at point, or for what is wrong on the line, or the selection, from every server; =workspace/applyEdit= is answered. |
 | =ide-run=             | =SPC m r=   | Save, then run in an output pane: the project's =.venv= Python, or =c++ -std=c++20= / =cc= and the program. |
 | =ide-test=            | =SPC m t=   | Python: =pytest= at the project root.                         |
 | =ide-other-file=      | =SPC m s=   | C++: header or source, by =clangd=.                           |
-| =python-setup=        | —         | Install =python-lsp-ruff= beside =pylsp=, or both with =uv=.     |
+| =python-setup=        | —         | =uv tool install= =basedpyright= and =ruff=, and start them.       |
+| =cpp-setup=           | —         | Offers what the project lacks: =compile_commands.json= by running CMake into =build/=, a =.clang-tidy= with =*ide-tidy-checks*=, a =.clang-format=. Opening a file of a CMake project that has no compile commands says so once. |
+
+*On save*, =set-format-on-save= decides. ="project"=, the default, reformats where the
+project has a =ruff.toml=, =.ruff.toml= or =[tool.ruff]= (and no =[tool.black]=), or a
+=.clang-format=. The file is written first and the server asked afterwards; its answer
+is dropped if the text has changed, you are not in Normal state or it took over three
+seconds, and is otherwise put in and written too. So a slow or dead server costs the
+reformat and never the save. After =:wq= there is no buffer left to reformat.
 
 After =(= or =,= in a call the signature goes to the status line, the argument you
 are on in «». =ide-project-style= runs when a buffer comes on screen and claims
@@ -2710,6 +2766,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scroll"=                                   | —     | screen rows, signed | — |
 | ="yank"= / ="yank-lines"=                      | —     | beg        | end |
 | ="set-cursors"=                              | offsets, space-separated, point's first; =""= leaves one | — | — |
+| ="rewrite-buffer"= | the whole new text | buffer id | its change count, from =(%query "buffer-text-info" 0 0)=; refused if it has moved on. Edited piece by piece, so point, marks, folds and the view stay on their text |
 | ="replace-before"=                           | what goes in place of the text before point, and before every other cursor that has the same text there | characters | — |
 | ="set-register"=                             | text  | linewise?  | —   |
 | ="paste"=                                    | —     | after?     | —   |
@@ -2750,6 +2807,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="grab-key"=                                 | function to call with the next key, =NIL= stops | — | — |
 | ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | — |
 | ="status-message"=                           | status-line text, not logged | — | — |
+| ="set-problems"= | — | errors in the live buffer | warnings: what =%E= and =%W= in the modeline say |
+| ="overlay-underline"=, ="overlay-after"= | a face; a string | handle | — |
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
 | ="modeline-clear"=                           | —     | —          | —   |
 | ="modeline-segment"=                         | template | side\vert bold\vert filled | face |

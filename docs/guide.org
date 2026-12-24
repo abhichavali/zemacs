@@ -365,7 +365,7 @@ Dragging a file onto a terminal pane types its path.
 * Code intelligence
 
 Language servers give definitions, references, renames, completion and
-diagnostics. =pylsp= and =clangd= are registered; add one in your init with
+diagnostics. Python and C++ have theirs (see Python and C++); add one in your init with
 =(lsp-register-server 'rust-mode "rust-analyzer")=. A server starts the first
 time a buffer in its mode is touched.
 
@@ -376,14 +376,16 @@ time a buffer in its mode is touched.
 | =K=                     | What the server knows about the thing here (=q= closes it) |
 | =SPC l n=               | Rename everywhere                             |
 | =SPC l o=, =SPC l w=      | A symbol in this file, in the project         |
-| =SPC l e=, =SPC l E=      | Diagnostics on this line, everywhere          |
+| =SPC l e=, =SPC l E=      | Problems on this line; in every file, errors first |
 | =C-M-i=, =SPC l c=        | Complete now; =C-n C-p= choose, =C-y= take, =C-e= dismiss |
 | =SPC l l=, =SPC l s=      | Start a server; what is running               |
 | =SPC l r=, =SPC l q=      | Restart; stop                                 |
 
-Resting the mouse on a diagnostic shows it. Code is coloured by tree-sitter,
+A problem is underlined, marked in the gutter and counted in the modeline, and the
+cursor's line says what is wrong with it; =(set-inline-diagnostics "all")= has every
+line say it, ="off"= none. Resting the mouse on the mark shows it whole. Code is coloured by tree-sitter,
 which needs no server. A notebook's code cells get the server of the kernel's
-language (=pylsp= for Python); markdown and outputs are hidden from it. Rename
+language (Python's, for one); markdown and outputs are hidden from it. Rename
 does not edit notebooks.
 
 * Python and C++
@@ -404,8 +406,8 @@ Python, C and C++ files are edited as in an IDE. Most of it is just typing:
 
 | Keys (Normal)       | Does                                                 |
 |---------------------+------------------------------------------------------|
-| =SPC m f=             | Reformat the file (ruff, clang-format); =u= undoes it  |
-| =SPC m a=             | Fixes and refactorings here: remove an unused import, sort them, add a missing =;= |
+| =SPC m f=             | Reformat the file and sort its imports (ruff, clang-format); =u= undoes it  |
+| =SPC m a=             | Fixes and refactorings here: remove an unused import, add a missing =;=, extract a function |
 | =SPC m r=             | Save and run this file; =q= closes the output          |
 | =SPC m t=             | Python: run the project's tests with pytest          |
 | =SPC m s=             | C++: the header, or the source                       |
@@ -416,11 +418,23 @@ Definitions, references, rename, documentation, completion and errors in the
 gutter are in Code intelligence. Typing =(= or =,= in a call shows what it takes in
 the status line.
 
-*The first time*, =M-x python-setup= installs the PEP 8 checker and formatter
-(ruff) beside =pylsp=, then =SPC l r= restarts the server. C++ needs =clangd=, which
-comes with Xcode's tools. The line length is 79 unless your project says otherwise
-in =pyproject.toml=, =ruff.toml= or =.clang-format=; =(set-fill-column 100)= in your
-init changes it, and =(set-smart-keys nil)= turns the typing half off.
+*The first time* you write Python, run =M-x python-setup=. It installs =basedpyright=
+(types, completion, jumps) and =ruff= (PEP 8, fixes, layout) with =uv=, once for the
+machine; if =uv= is missing it says so (=brew install uv=). A project's =.venv= is found
+by itself. C++ needs =clangd=, which comes with Xcode's tools, and to be told how the
+project is built: =M-x cpp-setup= runs CMake for that, and offers a =.clang-tidy= with
+more checks and a =.clang-format=. Without CMake, =bear -- make= writes the same
+=compile_commands.json=; without either, files are read as C++20.
+
+*On save* a file is reformatted and its imports sorted where the project says which
+formatter it uses, with a =ruff.toml=, a =[tool.ruff]= in =pyproject.toml= or a
+=.clang-format=. =(set-format-on-save "always")= in your init does it everywhere,
+="never"= nowhere. The save never waits for it.
+
+The line length is 79 unless the project says otherwise in one of those files;
+=(set-fill-column 100)= changes it. The faint line down the page is that column;
+=(set-fill-column-ruler nil)= takes it away, and =(set-smart-keys nil)= turns the
+typing half off.
 
 * Writing Lisp
 

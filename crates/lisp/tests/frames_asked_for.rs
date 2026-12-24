@@ -74,6 +74,7 @@ const LOOKS: &[(&str, &str)] = &[
     ("%QUERY-STRING", "(list (buffer-string) (line-string) (buffer-substring 0 2))"),
     ("%UNDO-GROUP-END", "(%undo-group-end)"),
     ("%JSON-QUOTE", "(%json-quote \"a\")"),
+    ("STRING-WIDTH", "(string-width \"漢字\")"),
     ("HIGHLIGHT", "(highlight \"python\" \"x = 1\")"),
 ];
 

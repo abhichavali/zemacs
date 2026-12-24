@@ -70,6 +70,11 @@ impl Buffer {
         (key != 0).then(|| self.page.iter().position(|l| l.key == key)).flatten()
     }
 
+    /// The key of the line the character at `at` is on.
+    pub fn row_key_at(&self, at: usize) -> i64 {
+        self.row_key(self.text.char_to_line(at.min(self.len_chars())))
+    }
+
     /// Every line's key, top to bottom.
     pub fn row_keys(&self) -> impl Iterator<Item = i64> + '_ {
         self.page.iter().map(|l| l.key)
@@ -121,6 +126,7 @@ impl Editor {
             return false;
         }
 
+        let generated = buf.kind.is_generated();
         let mut text = String::new();
         let mut page = Vec::with_capacity(rows.len());
         let mut spans: Vec<Span> = Vec::new();
@@ -147,8 +153,11 @@ impl Editor {
                 if cell_at == at {
                     continue;
                 }
-                if let Some(kind) = cell.face {
-                    spans.push(Span { start: cell_at, end: at, kind });
+                match cell.face {
+                    Some(kind) if generated => spans.push(Span { start: cell_at, end: at, kind }),
+                    // In a buffer that is highlighted, the highlighter's spans
+                    // replace any put there; an overlay stays.
+                    face => cell.looks.extend(face.map(|kind| OverlayEdit::Face(0, Some(kind)))),
                 }
                 if !cell.looks.is_empty() {
                     cell.text = String::new();

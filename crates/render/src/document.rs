@@ -391,7 +391,7 @@ impl Renderer {
                 // backgrounds, and the one a config asked for by name wins.
                 match style.background {
                     Some(k) => {
-                        let c = rgb(editor.theme.color(k, fg));
+                        let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
                         self.fill(pane.x, y, pane.w, row_h, c);
                     }
                     None if line == cur_line && selection.is_empty() => {
@@ -442,7 +442,7 @@ impl Renderer {
                 // hole in it where a line wrapped is not a quote bar.
                 if let Some((p, face)) = style.prefix {
                     let c = match face {
-                        Some(k) => rgb(editor.theme.color(k, fg)),
+                        Some(k) => rgb(crate::git_marks::face_color(&editor.theme, k, fg)),
                         None => rgb(fg),
                     };
                     self.draw_run(p, x0, ty, c, Cut::plain(draw_pct));
@@ -471,7 +471,7 @@ impl Renderer {
                     // chrome, but chrome you are meant to notice. A face on the
                     // overlay overrides, the way `line_prefix` takes its colour.
                     let c = match face {
-                        Some(k) => rgb(editor.theme.color(k, fg)),
+                        Some(k) => rgb(crate::git_marks::face_color(&editor.theme, k, fg)),
                         None => num_cur_c,
                     };
                     // Clamped to the one column there is. A longer mark would
@@ -541,7 +541,7 @@ impl Renderer {
                     let color = if block_cursor && on_cursor(col) {
                         rgb(bg) // knocked out of the cursor block
                     } else {
-                        rgb(ofg.unwrap_or_else(|| editor.theme.color(face, fg)))
+                        rgb(ofg.unwrap_or_else(|| crate::git_marks::face_color(&editor.theme, face, fg)))
                     };
                     // Weight and slant are per *cell*, unlike the size: they pick
                     // which face rasterises the glyph and change no metric, so

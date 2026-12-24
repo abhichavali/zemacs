@@ -2234,7 +2234,7 @@ buffer."
     ;; matters is that both are loaded before a key is pressed.
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
-    "modes/magit.lisp" "modes/git-gutter.lisp" "modes/pdf.lisp"
+    "modes/magit.lisp" "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-fold.lisp"
     ;; ...and `org-table.lisp' after both of them, because its three keys are

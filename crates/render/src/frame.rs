@@ -371,6 +371,7 @@ impl Renderer {
                 // The box `scene_viewport` lays a scene out in, for the same pane.
                 let doc = doc_rect(pane, status_h, 0);
                 editor.viewport_px = (doc.w, doc.h);
+                editor.viewport_cols = visible_cols(doc.w, self.cell_w);
             }
         }
 

@@ -258,6 +258,8 @@ pub struct Editor {
     /// for the same reason: a PDF page fitted to the window has to be rendered
     /// at a size only the renderer knows.
     pub viewport_px: (i32, i32),
+    /// ...and its width in characters, for a page of text laid out to fit.
+    pub viewport_cols: usize,
     /// Command names published by the Lisp image, for `M-x` completion.
     pub commands: Vec<String>,
     /// What has been answered to prompts before, oldest first, so `M-p` in a
@@ -501,6 +503,7 @@ impl Editor {
             images: HashMap::new(),
             font_px: Settings::default().font_size,
             viewport_px: (0, 0),
+            viewport_cols: 0,
             commands: Vec::new(),
             prompt_history: Vec::new(),
             pending_hooks: Vec::new(),

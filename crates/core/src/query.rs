@@ -93,7 +93,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
             buf.row_start(line).to_string()
         }),
         "dired-state" => ed.listing.state_form(),
-        "dired-files" => ed.listing.files_form(),
+        "dired-listing" => ed.listing.form(),
         // The URL of the link the character at `a` is in, by the finder that
         // underlines them.
         "link-at" => buf.link_at(a.max(0) as usize).map_or("nil".into(), |u| string(&u)),
@@ -281,6 +281,8 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
 
         "window-scroll" => ed.view.scroll.to_string(),
         "window-height" => ed.view.viewport_lines.to_string(),
+        // In characters, and 0 before anything has been drawn.
+        "window-width" => ed.viewport_cols.to_string(),
         // The page area of the focused pane in device pixels, `(W H)` — what a
         // scene is laid out in, so what a figure fitted to the window needs.
         "window-pixel-size" => format!("({} {})", ed.viewport_px.0, ed.viewport_px.1),

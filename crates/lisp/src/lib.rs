@@ -750,6 +750,12 @@ pub extern "C" fn rs_page_prop(name: *const c_char, text: *const c_char, n: c_lo
     });
 }
 
+/// How many columns `text` takes on screen.
+#[no_mangle]
+pub extern "C" fn rs_string_width(text: *const c_char) -> c_long {
+    zemacs_core::display::str_cells(&unsafe { str_or_empty(text) }) as c_long
+}
+
 /// Draw what was built in buffer `id`. `cursor` is 0 to keep it on the row it is
 /// on, -1 for the first row, or a key. 0 when it could not be: see
 /// [`zemacs_core::Editor::draw_page`].

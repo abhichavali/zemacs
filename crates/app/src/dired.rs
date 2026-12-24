@@ -83,6 +83,8 @@ pub struct Dired {
     pub open_with: Option<PathBuf>,
     /// Each directory read from this disk, and when it said it last changed.
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    /// How wide the page was drawn, in characters.
+    width: usize,
     /// The listing had the keyboard last frame.
     attended: bool,
     git: Git,
@@ -302,7 +304,10 @@ impl Dired {
                 Err(e) => editor.apply(EditorCommand::Message(format!("dired: {e:#}"))),
             }
         }
-        if self.git.poll() {
+        // Lisp lays its page out to the window, so a window resized is a page to
+        // lay out again.
+        let resized = live && self.lisp && editor.viewport_cols != self.width;
+        if self.git.poll() || resized {
             self.draw(editor);
         }
     }
@@ -1173,6 +1178,9 @@ impl Dired {
         self.buffer = editor.buffer.id;
         self.attended = true;
         editor.buffer.path = Some(dir);
+        // A row is a file: no numbers beside it, and never two rows for one.
+        editor.buffer.line_numbers = Some(false);
+        editor.buffer.line_overflow = Some(zemacs_core::LineOverflow::Truncate);
         if editor.buffer.major_mode != MAJOR_MODE {
             editor.buffer.major_mode = MAJOR_MODE.into();
             editor.pending_hooks.push(format!("{MAJOR_MODE}-hook"));
@@ -1182,6 +1190,7 @@ impl Dired {
     /// Park the files where Lisp reads them. See [`zemacs_core::listing`].
     fn publish(&mut self, editor: &mut Editor) {
         self.version += 1;
+        self.width = editor.viewport_cols;
         // Where the last page was asked to put the cursor, if it was never drawn.
         let owed = match editor.listing.buffer == self.buffer {
             true => editor.listing.cursor,

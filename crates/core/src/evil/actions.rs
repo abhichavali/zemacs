@@ -47,6 +47,8 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     "dired-delete",
     "dired-unmark-all",
     "dired-copy-filename",
+    "dired-copy-path",
+    "dired-toggle-open",
     "dired-rename",
     "dired-copy",
     "dired-mkdir",
@@ -211,7 +213,9 @@ impl Editor {
             other if other.starts_with("magit-") => {
                 vec![EditorCommand::Git(other["magit-".len()..].to_string())]
             }
-            other if other.starts_with("dired-") => {
+            // Only its own, for the reason given at `project-` below: how a
+            // listing is drawn is Lisp, and so are the commands about that.
+            other if other.starts_with("dired-") && BUILTIN_COMMANDS.contains(&other) => {
                 vec![EditorCommand::Dired(other["dired-".len()..].to_string())]
             }
             "dired" => vec![EditorCommand::Dired("open".into())],

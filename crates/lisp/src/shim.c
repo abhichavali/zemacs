@@ -190,7 +190,8 @@ static cl_object read_utf8(const char *src) {
 static char *dup_utf8(cl_object x) {
   if (x == ECL_NIL)
     return NULL;
-  cl_object s = cl_princ_to_string(x);
+  /* A string is its own PRINC form, and printing one opens a stream to do it. */
+  cl_object s = ECL_STRINGP(x) ? x : cl_princ_to_string(x);
 
   if (ECL_BASE_STRING_P(s)) {
     cl_index n = s->base_string.fillp;
@@ -584,6 +585,7 @@ extern void rs_page_row(long key);
 extern void rs_page_cell(const char *text);
 extern void rs_page_prop(const char *name, const char *text, long n);
 extern int rs_page_draw(long buffer, long cursor);
+extern long rs_string_width(const char *text);
 
 static void page_cell(cl_object cell) {
   cl_object text = ECL_CONSP(cell) ? ECL_CONS_CAR(cell) : cell;
@@ -618,6 +620,23 @@ static void page_cell(cl_object cell) {
     free(v);
     free(n);
   }
+}
+
+/* The columns TEXT takes: the one question about it whose answer is the
+ * renderer's. Asked of every cell of a page being lined up, so a string of
+ * ordinary letters is answered from here. */
+static cl_object f_string_width(cl_object text) {
+  if (ECL_STRINGP(text)) {
+    cl_index n = (cl_index)ecl_length(text), i = 0;
+    while (i < n && ecl_char(text, i) >= 0x20 && ecl_char(text, i) < 0x7F)
+      i++;
+    if (i == n)
+      return ecl_make_fixnum((cl_fixnum)n);
+  }
+  char *s = dup_utf8_or_empty(text);
+  long n = rs_string_width(s);
+  free(s);
+  return ecl_make_fixnum(n);
 }
 
 /* CURSOR is NIL to keep it on the row it is on, T for the first row that has a
@@ -929,7 +948,7 @@ static const char *QUERIES_FORM =
     "              \"major-mode\""
     "              \"minor-modes\" \"evil-state\" \"evil-keymaps\""
     "              \"region\" \"region-ranges\" \"cursors\" \"window-floating-p\""
-    "              \"window-scroll\" \"window-height\" \"frame-count\""
+    "              \"window-scroll\" \"window-height\" \"window-width\" \"frame-count\""
     "              \"window-list\" \"window-id\" \"frame-index\""
     "              \"key-bindings\" \"command-list\" \"status\" \"face-list\""
     "              \"text-width\" \"line-numbers-p\" \"line-overflow\""
@@ -1914,6 +1933,7 @@ void zemacs_boot(void) {
   defprim("REPLACE-REGION", (cl_objectfn_fixed)f_replace_region, 3);
   defprim("%REPLACE-BUFFER-RANGE", (cl_objectfn_fixed)f_replace_buffer_range, 5);
   defprim("%DRAW-PAGE", (cl_objectfn_fixed)f_draw_page, 3);
+  defprim("STRING-WIDTH", (cl_objectfn_fixed)f_string_width, 1);
   defprim("%MAKE-MARKER", (cl_objectfn_fixed)f_make_marker, 2);
   defprim("SET-MARKER", (cl_objectfn_fixed)f_set_marker, 2);
   defprim("DELETE-MARKER", (cl_objectfn_fixed)f_delete_marker, 1);

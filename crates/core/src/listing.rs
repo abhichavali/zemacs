@@ -3,7 +3,7 @@
 //! The app reads the disk (or the far end of an ssh connection), holds the marks
 //! and runs the operations; `runtime/modes/dired.lisp` decides what a line looks
 //! like. This is the one thing they share. It goes one way: the app fills it in
-//! and asks for a drawing, Lisp reads it with `(%query "dired-files")` and draws
+//! and asks for a drawing, Lisp reads it with `(%query "dired-listing")` and draws
 //! a page whose rows are keyed by [`FileRow::id`], and the app reads the keys
 //! back to know what the cursor is on. So a config may draw a listing in any
 //! shape it likes, and `D` still cannot delete a file it is not pointing at.
@@ -88,32 +88,36 @@ impl Listing {
         )
     }
 
-    /// One list per file, in the order `runtime/modes/dired.lisp` names the
+    /// `(STATE FILE…)`. In one answer, so that a page is never one listing's
+    /// header over another's files.
+    pub(crate) fn form(&self) -> String {
+        list(std::iter::once(self.state_form()).chain(self.files.iter().map(Self::file_form)))
+    }
+
+    /// One file, in the order `runtime/modes/dired.lisp` names the
     /// places of: `(ID PARENT NAME PATH DIR LINK SIZE TIME MODE MARK GIT OPEN)`.
-    pub(crate) fn files_form(&self) -> String {
-        list(self.files.iter().map(|f| {
-            let flag = |b: bool| if b { "t" } else { "nil" };
-            let letter = |c: Option<char>| c.map_or("nil".into(), |c| string(&c.to_string()));
-            // `t` for a link whose target nobody could read: it is still one.
-            let link = match (&f.target, f.is_symlink) {
-                (Some(target), _) => string(target),
-                (None, linked) => flag(linked).into(),
-            };
-            format!(
-                "({} {} {} {} {} {link} {} {} {} {} {} {})",
-                f.id,
-                f.parent,
-                string(&f.name),
-                string(&f.path),
-                flag(f.is_dir),
-                f.len,
-                f.modified.map_or("nil".into(), |t| (t + LISP_EPOCH).to_string()),
-                f.mode,
-                letter(f.mark),
-                letter(f.git),
-                flag(f.open),
-            )
-        }))
+    fn file_form(f: &FileRow) -> String {
+        let flag = |b: bool| if b { "t" } else { "nil" };
+        let letter = |c: Option<char>| c.map_or("nil".into(), |c| string(&c.to_string()));
+        // `t` for a link whose target nobody could read: it is still one.
+        let link = match (&f.target, f.is_symlink) {
+            (Some(target), _) => string(target),
+            (None, linked) => flag(linked).into(),
+        };
+        format!(
+            "({} {} {} {} {} {link} {} {} {} {} {} {})",
+            f.id,
+            f.parent,
+            string(&f.name),
+            string(&f.path),
+            flag(f.is_dir),
+            f.len,
+            f.modified.map_or("nil".into(), |t| (t + LISP_EPOCH).to_string()),
+            f.mode,
+            letter(f.mark),
+            letter(f.git),
+            flag(f.open),
+        )
     }
 }
 
@@ -156,10 +160,11 @@ mod tests {
         };
         assert_eq!(listing.state_form(), r#"(3 9 "/tmp/a \"b\"" nil nil 2 nil "main")"#);
         assert_eq!(
-            listing.files_form(),
-            "((1 0 \"src\" \"/tmp/src\" t nil 0 2208988800 493 nil nil t) \
+            listing.form(),
+            "((3 9 \"/tmp/a \\\"b\\\"\" nil nil 2 nil \"main\") \
+             (1 0 \"src\" \"/tmp/src\" t nil 0 2208988800 493 nil nil t) \
              (2 1 \"now\" \"/tmp/src/now\" nil t 11 nil 0 \"*\" \"M\" nil))"
         );
-        assert_eq!(Listing::default().state_form(), "nil");
+        assert_eq!(Listing::default().form(), "(nil)");
     }
 }

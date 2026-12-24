@@ -639,7 +639,16 @@ impl App {
                     // so and the waker brings the loop round to see it — only
                     // "stop doing the things whose whole purpose was that
                     // somebody might be looking". See [`App::focused`].
-                    WindowEvent::FocusLost => self.focused = false,
+                    WindowEvent::FocusLost => {
+                        self.focused = false;
+                        // A window in hand goes back where it was. The button may
+                        // come up over another application and never be heard of
+                        // here, and until it is, every key but Escape is the
+                        // drag's: see `key_while_dragging`.
+                        if frame.is_some() && self.mouse.dragging() == frame {
+                            self.mouse.call_off(&mut editor.frames);
+                        }
+                    }
                     _ => {}
                 }
             }

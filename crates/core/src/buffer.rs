@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::change::Changes;
+use crate::edit::Snapshot;
 
 /// The major mode of a buffer nothing more specific applies to, as in Emacs.
 pub const FUNDAMENTAL: &str = "fundamental-mode";

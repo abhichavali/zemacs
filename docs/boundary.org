@@ -73,8 +73,8 @@ a new entry point.
 * What is genuinely unreachable from Lisp
 
 These are not oversights and not shortcuts: each needs a new =EditorCommand=
-variant or a new accessor in =crates/core/src/lib.rs=, which is the one file the
-Lisp side cannot work around.
+variant (=crates/core/src/command.rs=) or a new accessor in =crates/core=, which
+is the one crate the Lisp side cannot work around.
 
 | Missing                              | What is in the way                                                      |
 |--------------------------------------+-------------------------------------------------------------------------|
@@ -536,7 +536,7 @@ That is now a line of Lisp rather than a hole in the boundary.
 
 ** Markers
 
-- =crates/core/src/lib.rs=, =step_history=: *closed.* Undo used to restore a whole
+- =crates/core/src/edit.rs=, =step_history=: *closed.* Undo used to restore a whole
   snapshot and then clamp the markers into it, so one beyond the restored end
   landed on the end and one merely *pushed along* by the undone edit stayed
   pushed. It now diffs the two ropes — common prefix, common suffix, one
@@ -587,7 +587,9 @@ That is now a line of Lisp rather than a hole in the boundary.
   quadratic either.
 - What is still linear in the overlays of a buffer: an edit to the text, which
   moves every position (0.03 ms at 7500); deleting one, which closes the gap in the
-  list; and =overlays-in= over the whole buffer, which has them all to answer.
+  list; =overlays-in= over the whole buffer, which has them all to answer; and, in
+  a pane that truncates, one look per frame for any overlay that changes a line's
+  height (=visible_lines=, 0.02 ms at 7500 that do not).
 - =fold= is the one property that is about *lines*: it makes the lines after the
   overlay's first stop occupying rows. Two-state only — a fold is closed or open,
   and opening one opens every fold inside it, which is org's =SUBTREE= and never
@@ -659,7 +661,7 @@ clamp could already do one screenful earlier.
 
 ** Scrolling past the end of the document
 
-=crates/core/src/lib.rs=, =Editor::max_scroll=. On by default, because both
+=crates/core/src/view.rs=, =Editor::max_scroll=. On by default, because both
 editors this one is measured against do it and neither offers a way not to: vim
 draws =~= past the end and Emacs lets the last line reach the top of the window.
 =(set-scroll-past-end nil)= is the way out, and =*mode-settings*= carries it so a
@@ -752,7 +754,7 @@ exit. Bounded by the distinct fragments a session previews, which is small.
 
 ** Key sequences
 
-=crates/core/src/lib.rs=, =normalize_keys=. ="gg"= means the sequence =g g=, so an
+=crates/core/src/keys.rs=, =normalize_keys=. ="gg"= means the sequence =g g=, so an
 unseparated mix like ="g<tab>"= is not supported — write ="g <tab>"=.
 
 Also =Key=: *fifteen* named keys now carry modifiers — the six that were here
@@ -830,7 +832,7 @@ own session's grid or draws none.
 
 ** A parked buffer is reverted but not re-highlighted — *closed*
 
-Was: =crates/core/src/lib.rs=, =revert_buffer= *cleared* a parked buffer's
+Was: =crates/core/src/edit.rs=, =revert_buffer= *cleared* a parked buffer's
 highlight spans rather than getting them recomputed, because the app only ever
 asked the syntax thread about the live buffer — so a file an agent rewrote was
 correct and colourless until you looked at it. The upgrade written here was "a
@@ -982,22 +984,22 @@ that show up as behaviour rather than as API.
 | ● | =lisp/shim.c= (markers)        | =make-marker= is always positioned; insertion type is fixed at creation. |
 | ● | =lisp/shim.c= (=with-current-buffer=) | Buffers matched by name; duplicates collide.                   |
 | ● | =lisp/lib.rs= (=command_for=)    | One primitive for every command fitting "verb + string + two integers". |
-| ● | =core/lib.rs= (=normalize_keys=) | ="gg"= is =g g=; an unseparated mix like ="g<tab>"= is unsupported.       |
+| ● | =core/keys.rs= (=normalize_keys=) | ="gg"= is =g g=; an unseparated mix like ="g<tab>"= is unsupported.       |
 | ● | =core/rows.rs= (=line_box=)      | =scale= sizes the whole line, not a run, and is snapped to one of four steps. |
-| ● | =core/lib.rs= (=step_history=)   | *Closed* — undo splices the range that differs, so markers and overlays run backwards through the edit. |
-|   | =core/lib.rs= (=max_scroll=)     | Scrolling past the end stops at the last *buffer line*, so a fold covering the end of the file is scrolled into and draws an empty pane. |
-| ● | =core/lib.rs= (=Key=)            | Three named keys carry modifiers; a bitset at four.                  |
+| ● | =core/edit.rs= (=step_history=)  | *Closed* — undo splices the range that differs, so markers and overlays run backwards through the edit. |
+|   | =core/view.rs= (=max_scroll=)    | Scrolling past the end stops at the last *buffer line*, so a fold covering the end of the file is scrolled into and draws an empty pane. |
+| ● | =core/keys.rs= (=Key=)           | Fifteen named keys carry modifiers, one variant each; a bitset is due. |
 | ● | =core/marker.rs=               | Markers are a linearly scanned =Vec=.                                  |
 | ● | =core/overlay.rs=              | Colours are face names, not RGB; insertion types fixed at Emacs' defaults; an overlay whose text goes, goes. Deleting one at a time is quadratic. A fold is two-state and hides whole lines only. |
 | ● | =lisp/shim.c= (overlays)       | The property list is Lisp-side, so an overlay the *editor* deleted leaves its plist behind. |
 | ● | =lisp/shim.c= (=PROMPT_FORM=)    | A Lisp prompt replaced by another prompt never answers its continuation. |
-| ● | =core/lib.rs= (=create_buffer=)  | A buffer Lisp made is writable *by default*; the flag now exists, and a command that regenerates one has to claim it. |
+| ● | =core/switch.rs= (=create_buffer=) | A buffer Lisp made is writable *by default*; the flag now exists, and a command that regenerates one has to claim it. |
 | ● | =runtime/rpc.lisp=             | =false=, =null=, =[]= and ={}= all decode to =NIL=; object-versus-array is inferred on encode; =json-string= encodes non-ASCII a second time. |
 | ● | =runtime/lsp.lisp=             | The buffer is still *read* whole per keystroke — the delta hook names no buffer; a completion's `textEdit` contributes its *start* and not its end, which is stale by whatever you typed while the reply was in flight; the diagnostics listing is a plain file that does not re-read. |
 | ● | =runtime/modes/modes.lisp=     | The settings baseline starts at the factory default.                 |
 | ● | =core/evil/cursors.rs=         | Several cursors run the one-cursor grammar N times, so a key costs N²: capped at 1000. A Lisp command runs once, at point; =(cursors)= is how one acts at all of them. |
 |   | =core/evil/motion.rs=          | No sticky desired column through a short line for some motions; with an operator pending =j=/=k= are buffer lines, not visual ones. |
-|   | =core/lib.rs= (=line_cells=)     | A =display= substitution is laid out by both sides now; an *image*'s *cells* are not, because they are pixels over a cell width core has not got. Its *rows* are — in the renderer, where all four counts of them live. |
+|   | =core/view.rs= (=line_cells=)    | A =display= substitution is laid out by both sides now; an *image*'s *cells* are not, because they are pixels over a cell width core has not got. Its *rows* are — in the renderer, where all four counts of them live. |
 |   | =app/events.rs= (=MouseWheel=)   | Frame focus is a bare assignment in *this one arm*, so scrolling an unfocused pane moves the live buffer without adopting the window. Every other path — =FocusGained=, both mouse buttons — goes through =EditorCommand::FocusFrame=. |
 |   | =app/readers.rs=, =syntax/lib.rs= | Four documents keep a tree and the fifth costs a full parse; one pending parse per open buffer, newest parsed first, so parked buffers can be starved by continuous typing. A file whose top level is *one* item re-queries whole, and an error left elsewhere in the file costs a full query. |
 |   | =syntax/org.rs=                | Single-line emphasis; only the two built-in todo keywords; rescan per keystroke for LaTeX. |
@@ -1023,7 +1025,7 @@ that show up as behaviour rather than as API.
 | A command verb              | =command_for= in =crates/lisp/src/lib.rs= + a =DEFUN= in =shim.c= or a runtime file (=scene-scroll= in =runtime/gui.lisp=); a new =EditorCommand= needs its arm in =Editor::apply= too. |
 | A primitive with an odd shape | =shim.c= (=f_*= + =defprim= + =PACKAGE_FORM=) and =lib.rs= (=rs_*=). |
 | A built-in verb             | =run_action= and =BUILTIN_COMMANDS= in =crates/core/src/evil/actions.rs=. |
-| A new =EditorCommand=         | =crates/core/src/lib.rs= — and then =needs_app= if the app has to carry it out. |
+| A new =EditorCommand=         | The variant in =crates/core/src/command.rs= and its arm in =Editor::apply= (=crates/core/src/apply.rs=) — and then =needs_app=, beside the variant, if the app has to carry it out. |
 | A question to ask the user  | Nothing. =read-string= / =completing-read= in your config, and the rest of the command inside the callback. |
 | *One keystroke*, against the document rather than a prompt | Nothing. =(grab-key 'your-function)=, and the next key arrives as =(your-function "a")= spelled the way =key-bindings= spells one — including the keys that are not yours, which is what makes cancelling total. =runtime/modes/avy.lisp= is the worked example. |
 | An overlay property Lisp alone reads | Nothing. =overlay-put= already stores any object; only the renderer's four cross into Rust. |

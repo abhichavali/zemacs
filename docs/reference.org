@@ -2771,10 +2771,10 @@ should write it by hand: =(modeline-segment SIDE TEMPLATE :face … :bold …
 :filled …)= in =library.lisp= is the door, and the section on the modeline above
 is what to read.
 
-Adding a verb is an =EditorCommand= variant with its arm in =Editor::apply=
-(=crates/core/src/lib.rs=), one arm of the =match= in =zemacs_lisp::command_for=,
-and a one-line =DEFUN= over =%do= — in =shim.c= or in a runtime file — plus a row
-in this table. Nothing in C. Adding a reader is one arm of the =match= in
+Adding a verb is an =EditorCommand= variant (=crates/core/src/command.rs=) with
+its arm in =Editor::apply= (=crates/core/src/apply.rs=), one arm of the =match= in
+=zemacs_lisp::command_for=, and a one-line =DEFUN= over =%do= — in =shim.c= or in a
+runtime file — plus a row in this table. Nothing in C. Adding a reader is one arm of the =match= in
 =zemacs_core::query= plus a Lisp name: the list in =QUERIES_FORM= for a
 zero-argument reader, or a =DEFUN= over =%query= in a runtime file.
 

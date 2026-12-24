@@ -1123,7 +1123,8 @@ mod tests {
                 o.image = (dice.below(6) == 0).then_some(1);
             });
             let at = dice.below(buf.len_chars());
-            buf.splice(at, dice.below(4), ["", "x", "\n", "a\nb"][dice.below(4)]);
+            buf.delete_range(at, (at + dice.below(4)).min(buf.len_chars()));
+            buf.insert_at(at, ["", "x", "\n", "a\nb"][dice.below(4)]);
             let l = dice.below(buf.len_lines());
             let start = buf.line_start(l);
             let end = start + buf.line_len(l);

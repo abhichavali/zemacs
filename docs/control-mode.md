@@ -215,7 +215,7 @@ without a window ever appearing, and all scriptable from an agent loop.
   that can't read pixels back from the dummy video driver answers with an error.
   Treat that as expected, not a crash — fall back to `screen`, which always
   works.
-- **How `keys` splits a string** (`normalize_keys` in `crates/core/src/lib.rs`):
+- **How `keys` splits a string** (`normalize_keys` in `crates/core/src/keys.rs`):
   with spaces, every word must be exactly one token — `"i h i <esc>"` works,
   while `"i hi <esc>"` is refused as an unknown token and nothing is fed. With
   no spaces, the string is split into single characters unless it is bracketed,

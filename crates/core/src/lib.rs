@@ -579,10 +579,8 @@ pub enum HlKind {
     /// after Enter it follows `last_search`, which is vim's `hlsearch`, and
     /// Esc or `:noh` is the way out.
     ///
-    /// This entry used to say nothing drew it, and named the ceiling that
-    /// stopped it: `overlays_for_line` is a linear scan per drawn line, so one
-    /// overlay per hit was the wrong shape, and an *index* was the upgrade path
-    /// it asked for. What it got is neither. [`Editor::search_hits`] scans the
+    /// Not an overlay per hit: those are written once and kept, and a pattern
+    /// changes with every letter typed. [`Editor::search_hits`] scans the
     /// lines a pane is about to draw and answers char ranges — the same shape
     /// as the highlight spans beside it, recomputed rather than invalidated, and
     /// bounded by the window instead of by the file.
@@ -2236,7 +2234,8 @@ impl Buffer {
     }
 
     /// Every overlay on this buffer, in creation order — which is also the
-    /// order the renderer resolves conflicts in, most recent winning.
+    /// order the renderer resolves conflicts in, most recent winning. For the
+    /// ones on a line, ask [`Buffer::overlays_on`].
     ///
     /// Public where the markers are not, because the renderer draws *inactive*
     /// panes too and reaches their buffers through
@@ -4809,13 +4808,11 @@ impl Editor {
     pub fn help_echo_at(&self, at: usize) -> Option<&str> {
         let buf = &self.buffer;
         let line = buf.text.char_to_line(at.min(buf.len_chars()));
+        // The newline counts: `%lsp-diagnostic-overlay` falls back to it on an
+        // empty line, which is exactly where an unclosed bracket is reported.
         let start = buf.line_start(line);
-        // Inclusive of the newline: `%lsp-diagnostic-overlay` falls back to it on
-        // an empty line, which is exactly where an unclosed bracket is reported.
-        let end = start + buf.line_len(line) + 1;
-        buf.overlays()
-            .iter()
-            .filter(|o| o.end > start && o.start < end)
+        buf.overlays_on(start, start + buf.line_len(line))
+            .into_iter()
             .filter_map(|o| o.help_echo.as_deref())
             .next_back()
     }
@@ -5183,22 +5180,7 @@ impl Editor {
     /// the fragment's source and the bitmap's width. Upgrade path: the renderer
     /// parks a cell width on the editor the way it already parks `wrap_cols`.
     fn line_cells(&self, line: usize) -> Vec<display::Cell> {
-        let start = self.buffer.line_start(line);
-        let end = start + self.buffer.line_len(line);
-        let text = self.buffer.slice_string(start, end);
-        // ponytail: a linear scan of the buffer's whole overlay list per call,
-        // which is exactly what the renderer already does per line per frame.
-        // Ceiling: `j` costs O(overlays) per row crossed — microseconds on the
-        // few thousand org-modern makes for a file. Upgrade path is an overlay
-        // list kept sorted by start, which is a change to `Overlays` and not to
-        // anything here.
-        display::line_cells(
-            &text,
-            self.settings.tab_width,
-            self.buffer.overlays(),
-            start,
-            end,
-        )
+        rows::line_cells(&self.buffer, line, self.settings.tab_width)
     }
 
     /// Cell column the cursor is drawn in, *within its display row* — the thing
@@ -5272,8 +5254,7 @@ impl Editor {
         // the fold's own first line, which is the one still drawn. This runs at
         // the end of every `apply`, so it is the backstop behind `step_line`
         // rather than a second copy of it.
-        let start = self.buffer.line_start(self.buffer.cursor_line_col().0);
-        if let Some(head) = fold_hiding(self.buffer.overlays(), start) {
+        if let Some(head) = self.buffer.fold_over(self.buffer.cursor_line_col().0) {
             self.buffer.cursor = head;
         }
         if self.mode == Mode::Insert {

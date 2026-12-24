@@ -72,11 +72,8 @@ impl Renderer {
         // anything but the live buffer is what used to make a split lose its
         // colours the moment focus moved.
         let spans: &[Span] = &buf.highlights;
-        // ...and its own overlays, for the same reason. Empty on nearly every
-        // buffer, and everything below early-outs on that, so a config that
-        // never makes one pays a slice length per line.
-        //
-        // Priority, since two things now claim the same cell:
+        // ...and its own overlays, for the same reason, asked for line by line
+        // below. Priority, since two things now claim the same cell:
         //   1. an overlay's `face` / `background` beats the syntax highlight;
         //   2. among overlapping overlays the *most recently made* wins, and per
         //      attribute — one that sets only a background does not wipe an
@@ -84,7 +81,6 @@ impl Renderer {
         //   3. the selection and the cursor beat both, because they are claims
         //      about the editor rather than about the text and must never be
         //      paintable over.
-        let overlays: &[Overlay] = buf.overlays();
         let block_cursor = editor.mode != Mode::Insert;
         let ligatures = set.ligatures && self.body.ligates();
 
@@ -153,6 +149,10 @@ impl Renderer {
             let len = buf.line_len(line);
             let end = start + len;
 
+            // Everything on the line, once, for the four questions below.
+            let on = buf.overlays_on(start, end);
+            let on = || on.iter().copied();
+
             // A folded line occupies no row at all — the one thing an overlay
             // could not do before, since every other payload replaces cells and
             // this makes them stop existing. `row` is deliberately not advanced:
@@ -162,7 +162,7 @@ impl Renderer {
             // not be: `spans_for_line` only retires a span that ends before the
             // line it is asked about, so skipping here leaves the walk exactly
             // where the next drawn line needs it.
-            if fold_hiding(overlays, start).is_some() {
+            if fold_hiding(on(), start).is_some() {
                 line += 1;
                 continue;
             }
@@ -170,14 +170,14 @@ impl Renderer {
             let (next, runs) = spans_for_line(spans, si, start, end);
             si = next;
 
-            let ov_runs = overlays_for_line(overlays, start, end);
+            let ov_runs = overlays_for_line(on(), start, end);
             let links = buf.links_on(line);
             // What the overlays say about the *line*, resolved before its cells
             // because the cell width it decides is the unit everything below is
             // measured in. `pct` is the type size; 100 is the body, and on a
             // buffer with no typesetting overlays every derived quantity here
             // collapses to what it was before any of this existed.
-            let style = line_style(overlays, start, end);
+            let style = line_style(on(), start, end);
             let pct = style.scale.max(100);
             // What the glyphs are rasterised at: this line's own scale on top of
             // the window's, snapped back onto the closed step set both were
@@ -352,7 +352,7 @@ impl Renderer {
                 .then(|| truncation_marker(cells.len(), lb.cols))
                 .flatten();
             // This line is the visible head of a fold, so it says so.
-            let folds_here = fold_starts_in(overlays, start, end);
+            let folds_here = fold_starts_in(on(), start, end);
 
             let mut ri = 0usize;
             for (r, (rs, re)) in wrap_rows(&breaks, cells.len())

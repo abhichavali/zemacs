@@ -51,6 +51,8 @@
 //! first; the upgrade path is a primitive taking three floats, the shape
 //! `set-background` already has.
 
+use std::cell::RefCell;
+
 use crate::marker::{adjust_pos, Insertion};
 use crate::HlKind;
 
@@ -254,9 +256,14 @@ impl Overlay {
 /// the line the fold begins on, which is what keeps a headline visible with its
 /// body hidden underneath. And `< o.end` because the range is half-open, so the
 /// line beginning exactly where a fold ends is outside it.
-pub fn fold_hiding(overlays: &[Overlay], line_start: usize) -> Option<usize> {
+///
+/// Of a buffer this is [`Buffer::fold_over`](crate::Buffer::fold_over).
+pub fn fold_hiding<'a>(
+    overlays: impl IntoIterator<Item = &'a Overlay>,
+    line_start: usize,
+) -> Option<usize> {
     overlays
-        .iter()
+        .into_iter()
         .find(|o| o.fold && o.start < line_start && line_start < o.end)
         .map(|o| o.start)
 }
@@ -272,9 +279,13 @@ pub fn fold_hiding(overlays: &[Overlay], line_start: usize) -> Option<usize> {
 /// The picture already says so, and better. Without this every line holding a
 /// LaTeX preview grew an `…` on the end of it, inline `$x^2$` included — which
 /// folds nothing at all and merely used the flag to claim its own rows.
-pub fn fold_starts_in(overlays: &[Overlay], start: usize, end: usize) -> bool {
+pub fn fold_starts_in<'a>(
+    overlays: impl IntoIterator<Item = &'a Overlay>,
+    start: usize,
+    end: usize,
+) -> bool {
     overlays
-        .iter()
+        .into_iter()
         .any(|o| o.fold && o.image.is_none() && (start..=end).contains(&o.start))
 }
 
@@ -340,13 +351,103 @@ impl OverlayEdit {
     }
 }
 
+/// How far behind the list [`Places`] may fall, as a multiple of the list: what
+/// building it costs per overlay, over what looking at one overlay costs.
+const BEHIND: usize = 8;
+
+/// Where the overlays are, so that a question about one line is not a walk over
+/// every overlay in the document.
+///
+/// A balanced tree laid over an array sorted by `start`: the middle entry is the
+/// root and the halves either side of it are its subtrees. Sorting alone would
+/// not do, because of the overlays that reach a long way. A fold over three
+/// thousand lines starts far from most of the lines it hides, and "everything
+/// that starts before this line" is half the file. So each entry also says how
+/// far the furthest-reaching overlay under it goes, and a subtree that ends
+/// before the question is never entered.
+///
+/// **It is allowed to be behind the list**, and that is what keeps a write as
+/// cheap as it was. An overlay made since the tree was built is not in it: ids
+/// only go up and the list is in the order they were made, so those are simply
+/// the end of the list, and a question looks at them one by one. A deleted one is
+/// still in it, under an id that finds nothing. Writing an attribute does not
+/// concern it at all. Each question adds what it looked at for nothing to
+/// `wasted`, and once that comes to the cost of building the tree the next
+/// question builds it. So a pass making thousands of overlays with questions in
+/// between builds it a few times rather than thousands, and a buffer that is only
+/// being drawn soon has nothing left to waste.
+#[derive(Default)]
+struct Places {
+    tree: Vec<Place>,
+    /// The newest overlay in `tree`.
+    newest: OverlayId,
+    wasted: usize,
+}
+
+struct Place {
+    start: usize,
+    end: usize,
+    /// The largest `end` in the subtree this entry is the root of.
+    reach: usize,
+    id: OverlayId,
+}
+
+impl Places {
+    fn of(live: &[Overlay]) -> Self {
+        /// Fills in `reach` below the middle of `tree`, and answers it.
+        fn reach(tree: &mut [Place]) -> usize {
+            let mid = tree.len() / 2;
+            let (left, rest) = tree.split_at_mut(mid);
+            let Some((root, right)) = rest.split_first_mut() else {
+                return 0;
+            };
+            root.reach = root.end.max(reach(left)).max(reach(right));
+            root.reach
+        }
+        let place = |o: &Overlay| Place { start: o.start, end: o.end, reach: 0, id: o.id };
+        let mut tree: Vec<Place> = live.iter().map(place).collect();
+        tree.sort_by_key(|p| p.start);
+        reach(&mut tree);
+        Self { tree, newest: live.last().map_or(0, |o| o.id), wasted: 0 }
+    }
+
+    /// The text moved, and `to` says where each position went. Every rule that
+    /// moves positions keeps their order, so the tree stays sorted and the
+    /// largest `end` of a subtree goes where that end does. What `to` cannot say
+    /// is that an overlay is *gone*; those are deleted ones like any other.
+    fn moved(&mut self, to: impl Fn(usize) -> usize) {
+        for p in &mut self.tree {
+            (p.start, p.end, p.reach) = (to(p.start), to(p.end), to(p.reach));
+        }
+    }
+
+    /// The overlays in the tree touching `[start, end]`, oldest first, deleted
+    /// ones and all.
+    fn touching(&self, start: usize, end: usize) -> Vec<OverlayId> {
+        fn walk(tree: &[Place], start: usize, end: usize, ids: &mut Vec<OverlayId>) {
+            let mid = tree.len() / 2;
+            let Some(root) = tree.get(mid).filter(|p| p.reach > start) else {
+                return;
+            };
+            walk(&tree[..mid], start, end, ids);
+            if root.start <= end {
+                if root.end > start {
+                    ids.push(root.id);
+                }
+                walk(&tree[mid + 1..], start, end, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        walk(&self.tree, start, end, &mut ids);
+        ids.sort_unstable();
+        ids
+    }
+}
+
 /// The overlays of one buffer, in char offsets, in the order they were made.
 ///
-/// ponytail: a `Vec` scanned linearly, for the same reason [`crate::marker`] is
-/// one — a handful per buffer, placed by a command. That stops being true the
-/// day something puts one on every hit of a search (avy will), and the answer
-/// then is the same: an interval tree, or at least keeping the list sorted by
-/// `start` so the renderer can binary-search a line.
+/// Asked about a place, it answers out of [`Places`], a sorted copy of the
+/// positions that it keeps for itself: nobody outside has to know there is one.
 ///
 /// ponytail: *deleting* them one at a time is quadratic, and this is the floor
 /// rather than a slow implementation. The three modes that clear their own
@@ -366,6 +467,9 @@ impl OverlayEdit {
 #[derive(Default)]
 pub struct Overlays {
     live: Vec<Overlay>,
+    /// In a cell because it is brought up to date by the *questions*, which have
+    /// only `&self`. The whole editor is behind one lock, so nobody else is here.
+    places: RefCell<Places>,
     /// Whether an edit has let go of an [`ImageId`] since anyone last asked —
     /// by collapsing an overlay out of existence, by deleting one that named a
     /// bitmap, or by handing one a second bitmap over its first. The three are
@@ -390,11 +494,10 @@ impl Overlays {
 
     /// [`Overlays::add`] with the payload filled in before it lands.
     ///
-    /// The bulk path, and it exists for a cost rather than for taste: [`edit`]
-    /// finds its overlay by scanning the list, which is nothing for the handful
-    /// a config places by hand and quadratic for the thousands a frozen terminal
-    /// places at once — one per coloured run of its scrollback, four attributes
-    /// each. Same overlay, same list, no scan.
+    /// For whoever has the whole payload at hand: a frozen terminal places
+    /// thousands at once, one per coloured run of its scrollback, and says
+    /// everything about each in one call rather than in one [`edit`] per
+    /// attribute.
     ///
     /// [`edit`]: Overlays::edit
     pub fn add_with(
@@ -420,11 +523,31 @@ impl Overlays {
         self.find(id).map(|i| (self.live[i].start, self.live[i].end))
     }
 
+    /// Everything touching `[start, end]`, in creation order.
+    ///
+    /// `end` itself counts, which makes this the superset every question about a
+    /// line can be answered from: given a line's text it includes what is anchored
+    /// at the newline after it (a fold), and on an empty line, where `end` is
+    /// `start`, what is on the line at all. Each question then has a rule of its
+    /// own, [`on_line`](crate::display::on_line) or [`fold_hiding`], for the ends.
+    pub fn touching(&self, start: usize, end: usize) -> Vec<&Overlay> {
+        let mut places = self.places.borrow_mut();
+        if places.wasted > BEHIND * self.live.len() {
+            *places = Places::of(&self.live);
+        }
+        let ids = places.touching(start, end);
+        let mut found: Vec<&Overlay> =
+            ids.iter().filter_map(|&id| self.find(id)).map(|i| &self.live[i]).collect();
+        let newer = self.live.iter().rev().take_while(|o| o.id > places.newest).count();
+        places.wasted += newer + ids.len() - found.len();
+        let newer = self.live[self.live.len() - newer..].iter();
+        found.extend(newer.filter(|o| o.end > start && o.start <= end));
+        found
+    }
+
     /// Everything overlapping `[start, end)`, in creation order.
     pub fn in_range(&self, start: usize, end: usize) -> impl Iterator<Item = &Overlay> {
-        self.live
-            .iter()
-            .filter(move |o| o.end > start && o.start < end)
+        self.touching(start, end).into_iter().filter(move |o| o.start < end)
     }
 
     /// Editing one this buffer does not have is silently nothing — the handle
@@ -531,6 +654,7 @@ impl Overlays {
     pub fn clear(&mut self) {
         self.dropped |= self.live.iter().any(|o| o.image.is_some());
         self.live.clear();
+        *self.places.get_mut() = Places::default();
     }
 
     /// Every [`ImageId`] still referenced. The buffer prunes its bitmaps against
@@ -553,6 +677,8 @@ impl Overlays {
     /// "could this edit have orphaned a bitmap" and this is the only place that
     /// knows.
     pub fn adjust(&mut self, start: usize, removed: usize, inserted: usize) -> bool {
+        let to = |at| adjust_pos(at, Insertion::Stay, start, removed, inserted);
+        self.places.get_mut().moved(to);
         for o in &mut self.live {
             // Swallowed by a deletion that began in front of it and ended at its
             // end. The marker rule alone collapses the start onto the edit but
@@ -565,8 +691,7 @@ impl Overlays {
                 (o.start, o.end) = (start, start);
                 continue;
             }
-            o.start = adjust_pos(o.start, Insertion::Stay, start, removed, inserted);
-            o.end = adjust_pos(o.end, Insertion::Stay, start, removed, inserted);
+            (o.start, o.end) = (to(o.start), to(o.end));
         }
         self.drop_collapsed()
     }
@@ -575,6 +700,7 @@ impl Overlays {
     /// undo restores a whole snapshot, so positions are all that survive. Same
     /// answer as [`Overlays::adjust`], for the same reason.
     pub fn clamp(&mut self, len: usize) -> bool {
+        self.places.get_mut().moved(|at| at.min(len));
         for o in &mut self.live {
             o.start = o.start.min(len);
             o.end = o.end.min(len);
@@ -616,6 +742,31 @@ impl Overlays {
     /// runs — which is what makes leaving the flag on a parked buffer safe.
     pub fn take_dropped(&mut self) -> bool {
         std::mem::take(&mut self.dropped)
+    }
+}
+
+impl crate::Buffer {
+    /// The overlays on the line whose text is `[start, end)`, and on the newline
+    /// that ends it, in creation order. **The way to ask about a line**:
+    /// [`Buffer::overlays`] is every overlay there is, and a frame asks about each
+    /// line it draws, so walking that list made drawing a long org file slower
+    /// with every heading in it.
+    ///
+    /// What comes back is what [`fold_hiding`], [`fold_starts_in`],
+    /// [`line_style`](crate::rows::line_style) and
+    /// [`display_subs`](crate::display::display_subs) want to be given. Offsets
+    /// rather than a line number because every one of those wants the same two, and
+    /// finding them in the rope is what a line without overlays costs.
+    ///
+    /// [`Buffer::overlays`]: crate::Buffer::overlays
+    pub fn overlays_on(&self, start: usize, end: usize) -> Vec<&Overlay> {
+        self.overlays.touching(start, end)
+    }
+
+    /// The start of the fold hiding buffer line `line`; `None` when it is drawn.
+    pub fn fold_over(&self, line: usize) -> Option<usize> {
+        let start = self.line_start(line);
+        fold_hiding(self.overlays_on(start, start), start)
     }
 }
 
@@ -877,5 +1028,144 @@ mod tests {
         o.add(3, 10, 15);
         o.edit(OverlayEdit::RemoveIn(4, 6));
         assert_eq!(o.all().iter().map(|o| o.id).collect::<Vec<_>>(), vec![3]);
+    }
+
+    // --- asking about a place ----------------------------------------------
+
+    /// Numbers that are the same on every run (xorshift), so a failure can be
+    /// run again.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n.max(1) as u64) as usize
+        }
+    }
+
+    /// The tree is a second copy of what the list says, so the list is the test:
+    /// whatever was made, deleted or typed, and however far behind the tree is,
+    /// a question answers what looking at every overlay would have.
+    #[test]
+    fn asking_about_a_place_answers_what_a_walk_of_the_whole_list_would() {
+        let mut dice = Dice(0x5EED);
+        let (mut built, mut answers) = (0, 0);
+        for round in 0..60 {
+            let (mut o, mut len, mut id) = (Overlays::default(), 2_000usize, 0);
+            for _ in 0..400 {
+                let at = dice.below(len + 1);
+                match dice.below(20) {
+                    // Most cover a word; one in ten reaches across the document.
+                    0..=9 => {
+                        let long = if dice.below(10) == 0 { len } else { 12 };
+                        let end = (at + 1 + dice.below(long)).min(len);
+                        if at < end {
+                            id += 1;
+                            o.add(id, at, end);
+                            o.edit(OverlayEdit::Fold(id, dice.below(3) == 0));
+                        }
+                    }
+                    10 | 11 => o.edit(OverlayEdit::Delete(dice.below(id as usize + 1) as u64)),
+                    12 => o.edit(OverlayEdit::RemoveIn(at, at + dice.below(30))),
+                    13 if dice.below(40) == 0 => {
+                        len = len / 2 + 1;
+                        o.clamp(len);
+                    }
+                    14 if dice.below(80) == 0 => o.clear(),
+                    // Text typed, deleted, or replaced.
+                    _ => {
+                        let removed = dice.below(3) * dice.below(20).min(len - at);
+                        let removed = removed.min(len - at);
+                        let inserted = dice.below(3) * dice.below(10);
+                        o.adjust(at, removed, inserted);
+                        len = len - removed + inserted;
+                    }
+                }
+                // Rounds differ in how often they ask, which is what decides
+                // whether the tree is fresh, stale or not there yet.
+                for _ in 0..dice.below(round % 12 + 1) {
+                    let (a, n) = (dice.below(len + 2), dice.below(60));
+                    let b = a + if dice.below(3) == 0 { 0 } else { n };
+                    let slow: Vec<&Overlay> =
+                        o.all().iter().filter(|o| o.end > a && o.start <= b).collect();
+                    assert_eq!(o.touching(a, b), slow, "round {round}, [{a}, {b}]");
+                    let slow: Vec<&Overlay> =
+                        o.all().iter().filter(|o| o.end > a && o.start < b).collect();
+                    assert_eq!(o.in_range(a, b).collect::<Vec<_>>(), slow, "[{a}, {b})");
+                    assert_eq!(fold_hiding(o.touching(a, a), a), fold_hiding(o.all(), a));
+                    answers += slow.len();
+                }
+                built += usize::from(!o.places.borrow().tree.is_empty());
+            }
+        }
+        assert!(answers > 10_000 && built > 1_000, "nothing was tested: {answers}, {built}");
+    }
+
+    /// The same promise a line at a time, for everything a line is asked: what
+    /// [`crate::Buffer::overlays_on`] leaves out must not have mattered.
+    #[test]
+    fn a_line_asked_for_its_own_overlays_reads_as_it_did_from_all_of_them() {
+        use crate::display::{display_subs, on_line};
+        use crate::rows::line_style;
+        let mut dice = Dice(0xB0B);
+        let mut buf = crate::Buffer::from_str(&"* head\n\nsome text\n  - item\n".repeat(40));
+        for id in 1..600 {
+            let at = dice.below(buf.len_chars());
+            let long = [1, 3, 15, 200][dice.below(4)];
+            buf.overlays.add_with(id, at, (at + long).min(buf.len_chars()), |o| {
+                o.fold = dice.below(8) == 0;
+                o.scale = (dice.below(4) == 0).then_some(150);
+                o.line_prefix = (dice.below(4) == 0).then(|| format!("{id}"));
+                o.gutter = (dice.below(4) == 0).then(|| format!("{id}"));
+                o.display = (dice.below(4) == 0).then(|| format!("{id}"));
+                o.image = (dice.below(6) == 0).then_some(1);
+            });
+            let at = dice.below(buf.len_chars());
+            buf.splice(at, dice.below(4), ["", "x", "\n", "a\nb"][dice.below(4)]);
+            let l = dice.below(buf.len_lines());
+            let start = buf.line_start(l);
+            let end = start + buf.line_len(l);
+            let (on, all) = (buf.overlays_on(start, end), buf.overlays());
+            let on = || on.iter().copied();
+            assert_eq!(buf.fold_over(l), fold_hiding(all, start), "line {l}");
+            assert_eq!(fold_starts_in(on(), start, end), fold_starts_in(all, start, end));
+            assert_eq!(line_style(on(), start, end), line_style(all, start, end));
+            assert_eq!(display_subs(on(), start, end), display_subs(all, start, end));
+            let rule = |o: &&Overlay| on_line(o, start, end);
+            assert!(on().filter(rule).eq(all.iter().filter(rule)), "line {l}");
+        }
+    }
+
+    /// What the tree costs to keep, in the two uses it is for: an org file being
+    /// marked up with questions in between, and a page that is only being drawn.
+    #[test]
+    fn the_tree_is_built_seldom_and_then_nothing_is_looked_at_twice() {
+        let mut o = Overlays::default();
+        let (mut builds, mut newest) = (0, 0);
+        for id in 1..=5_000 {
+            o.add(id, id as usize * 10, id as usize * 10 + 5);
+            o.touching(id as usize * 10, id as usize * 10 + 9);
+            let now = o.places.borrow().newest;
+            builds += usize::from(now != newest);
+            newest = now;
+        }
+        assert!(builds < 60, "built {builds} times over 5000 overlays");
+
+        // Drawing alone brings it up to date, and from then on every overlay
+        // looked at is one that is on the line.
+        let frame = || {
+            for at in 1..200 {
+                assert_eq!(o.touching(at * 100, at * 100 + 1).len(), 1);
+            }
+            o.places.borrow().wasted
+        };
+        assert!((0..50).any(|_| frame() == 0));
+        assert_eq!(frame(), 0);
+        // Typing moves it rather than losing it.
+        o.adjust(0, 0, 1);
+        assert_eq!(o.touching(101, 102).len(), 1);
+        assert_eq!(o.places.borrow().wasted, 0);
     }
 }

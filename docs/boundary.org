@@ -574,22 +574,20 @@ That is now a line of Lisp rather than a hole in the boundary.
   =delete-overlay= and =remove-overlays= prune what they remove, but an overlay the
   *editor* deleted — because an edit swallowed its text — leaves a few conses
   behind. The comment above =OVERLAY_FORM= has the one-line sweep.
-- =crates/core/src/overlay.rs=: writing to an overlay is cheap — its id is found by
+- =crates/core/src/overlay.rs=: neither writing to an overlay nor asking what is on
+  a line depends on how many there are. An overlay is found by its id with a
   binary search, and the view is brought back to point once per frame rather than
-  per write. *Reading by position* is not: the live set is a =Vec= scanned
-  linearly, and the renderer walks the whole of it *per drawn line* — five times, for the display
-  substitutions, the line style, the runs and the two fold questions. **Measured**
-  at 45 drawn lines: one scan costs =0.03 ms= per frame at 24 overlays, =0.09 ms= at
-  1024, =0.33 ms= at 4096 and =1.19 ms= at 16384 — flat noise until about a
-  thousand and then linear at ≈7×10⁻⁵ ms per overlay per frame per scan. So the
-  whole of a frame's overlay work is under a hundredth of a millisecond for the
-  two dozen avy puts up, and the =Vec= becomes a real cost somewhere past ten
-  thousand. This was the ceiling avy was expected to hit and it does not: it is
-  capped at =(length *avy-keys*)= labels over the *visible* region, because an
-  unlabelled candidate is not a candidate. Something that puts an overlay on
-  every hit in a whole *buffer* would still hit it, and the answer is what it
-  always was — keep the list sorted by =start= so a line can be binary-searched,
-  or an interval tree.
+  per write. A line is asked about with =Buffer::overlays_on=, which answers from a
+  tree sorted by place (=Places=), and that is the only way to ask: =Buffer::overlays=
+  is the whole list, for a question about the whole buffer. *Measured* at 45 lines
+  asked three questions each: 0.03 ms at 150 overlays and at 15 000, where walking
+  the list took 0.03 and 1.9. The tree may be behind the list (new
+  overlays are looked at one by one until there have been enough questions to pay
+  for building it again), so making thousands with =overlays-in= in between is not
+  quadratic either.
+- What is still linear in the overlays of a buffer: an edit to the text, which
+  moves every position (0.03 ms at 7500); deleting one, which closes the gap in the
+  list; and =overlays-in= over the whole buffer, which has them all to answer.
 - =fold= is the one property that is about *lines*: it makes the lines after the
   overlay's first stop occupying rows. Two-state only — a fold is closed or open,
   and opening one opens every fold inside it, which is org's =SUBTREE= and never
@@ -985,13 +983,12 @@ that show up as behaviour rather than as API.
 | ● | =lisp/shim.c= (=with-current-buffer=) | Buffers matched by name; duplicates collide.                   |
 | ● | =lisp/lib.rs= (=command_for=)    | One primitive for every command fitting "verb + string + two integers". |
 | ● | =core/lib.rs= (=normalize_keys=) | ="gg"= is =g g=; an unseparated mix like ="g<tab>"= is unsupported.       |
-| ● | =render/lib.rs= (=line_box=)     | =scale= sizes the whole line, not a run, and is snapped to one of four steps. |
+| ● | =core/rows.rs= (=line_box=)      | =scale= sizes the whole line, not a run, and is snapped to one of four steps. |
 | ● | =core/lib.rs= (=step_history=)   | *Closed* — undo splices the range that differs, so markers and overlays run backwards through the edit. |
 |   | =core/lib.rs= (=max_scroll=)     | Scrolling past the end stops at the last *buffer line*, so a fold covering the end of the file is scrolled into and draws an empty pane. |
 | ● | =core/lib.rs= (=Key=)            | Three named keys carry modifiers; a bitset at four.                  |
-|   | =render/lib.rs= (=image_tall=)   | A fourth linear scan of a line's overlays per drawn line, guarded by =Editor::has_images= so only a session that has typeset something pays it. |
 | ● | =core/marker.rs=               | Markers are a linearly scanned =Vec=.                                  |
-| ● | =core/overlay.rs=              | Colours are face names, not RGB; insertion types fixed at Emacs' defaults; an overlay whose text goes, goes. Linearly scanned =Vec=, walked whole per drawn line — measured above, and flat until about a thousand of them. A fold is two-state and hides whole lines only. |
+| ● | =core/overlay.rs=              | Colours are face names, not RGB; insertion types fixed at Emacs' defaults; an overlay whose text goes, goes. Deleting one at a time is quadratic. A fold is two-state and hides whole lines only. |
 | ● | =lisp/shim.c= (overlays)       | The property list is Lisp-side, so an overlay the *editor* deleted leaves its plist behind. |
 | ● | =lisp/shim.c= (=PROMPT_FORM=)    | A Lisp prompt replaced by another prompt never answers its continuation. |
 | ● | =core/lib.rs= (=create_buffer=)  | A buffer Lisp made is writable *by default*; the flag now exists, and a command that regenerates one has to claim it. |

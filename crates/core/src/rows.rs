@@ -118,7 +118,7 @@ pub fn line_cells(buf: &Buffer, l: usize, tab_width: usize) -> Vec<(char, usize)
     let start = buf.line_start(l);
     let end = start + buf.line_len(l);
     let text = buf.slice_string(start, end);
-    crate::display::line_cells(&text, tab_width, buf.overlays(), start, end)
+    crate::display::line_cells(&text, tab_width, buf.overlays_on(start, end), start, end)
 }
 
 /// The type sizes the renderer will ever open a face at, as percentages of the
@@ -161,9 +161,13 @@ pub fn scaled(v: i32, pct: u16) -> i32 {
 /// overlay's type: the row height has to hold every run on the line, and a
 /// last-wins rule would let a later 1× overlay clip a 2× one's glyphs into the
 /// line below.
-pub fn line_style<'a>(overlays: &'a [Overlay], start: usize, end: usize) -> LineStyle<'a> {
+pub fn line_style<'a>(
+    overlays: impl IntoIterator<Item = &'a Overlay>,
+    start: usize,
+    end: usize,
+) -> LineStyle<'a> {
     let mut style = LineStyle::default();
-    for o in overlays.iter().filter(|o| on_line(o, start, end)) {
+    for o in overlays.into_iter().filter(|o| on_line(o, start, end)) {
         if let Some(s) = o.scale {
             style.scale = style.scale.max(scale_step(s));
         }
@@ -232,15 +236,9 @@ pub fn image_rows(height: u32, depth: u32, line_h: i32, ascent: i32) -> usize {
 /// because those later lines are blank rows it owns — which is why
 /// `\begin{equation}` is unchanged and a one-line `$$…$$` is not.
 ///
-/// ponytail: a linear scan of the buffer's overlays per line, on top of the
-/// three [`line_rows`] already makes (`fold_hiding`, `line_style`,
-/// `line_cells`). Measured in `docs/boundary.org`: ≈7×10⁻⁵ ms per overlay per
-/// frame per scan, so a fourth is 0.03 ms a frame at the two dozen overlays a
-/// config makes by hand and 0.2 ms at the few thousand org-modern makes for a
-/// long file. The `has_images` guard is what keeps that off every session that
-/// has never rasterised anything, which is nearly all of them; the real upgrade
-/// path is the one that crate names — an overlay list sorted by `start`, so a
-/// line is binary-searched instead of scanned.
+/// Asks for the line's overlays a second time, after [`line_rows`]. The
+/// `has_images` guard keeps that off every session that has never rasterised
+/// anything, which is nearly all of them.
 pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
     if !m.editor.has_images() {
         return 1;
@@ -248,7 +246,7 @@ pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
     let start = buf.line_start(l);
     let end = start + buf.line_len(l);
     let mut tall = 1usize;
-    for o in buf.overlays().iter().filter(|o| on_line(o, start, end)) {
+    for o in buf.overlays_on(start, end).into_iter().filter(|o| on_line(o, start, end)) {
         // A continuation row: the bitmap is the earlier line's, and this row is
         // one of the blank ones the substitution left behind.
         if o.start < start {
@@ -263,9 +261,7 @@ pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
         // away, and a hidden row buys no height: counting it here is what let
         // the equation's lower half paint over the heading beneath it.
         let last = buf.text.char_to_line(o.end.saturating_sub(1));
-        let blanked = (l + 1..=last)
-            .filter(|&k| fold_hiding(buf.overlays(), buf.line_start(k)).is_none())
-            .count();
+        let blanked = (l + 1..=last).filter(|&k| buf.fold_over(k).is_none()).count();
         let want = image_rows(img.height, img.depth, m.line_h, m.ascent);
         tall = tall.max(want.saturating_sub(blanked).max(1));
     }
@@ -294,16 +290,19 @@ pub fn line_rows(
     tab_width: usize,
 ) -> usize {
     let start = buf.line_start(l);
-    if fold_hiding(buf.overlays(), start).is_some() {
+    let end = start + buf.line_len(l);
+    let on = buf.overlays_on(start, end);
+    let on = || on.iter().copied();
+    if fold_hiding(on(), start).is_some() {
         return 0;
     }
-    let b = line_box(
-        &line_style(buf.overlays(), start, start + buf.line_len(l)),
-        text_w,
-        m.cell_w,
-    );
+    let b = line_box(&line_style(on(), start, end), text_w, m.cell_w);
     let visual = match wrap {
-        true => wrap_breaks(&line_cells(buf, l, tab_width), b.cols).len(),
+        true => {
+            let text = buf.slice_string(start, end);
+            let cells = crate::display::line_cells(&text, tab_width, on(), start, end);
+            wrap_breaks(&cells, b.cols).len()
+        }
         false => 1,
     };
     (visual * b.tall).max(image_tall(m, buf, l))
@@ -475,8 +474,9 @@ impl Editor {
     fn wrapped(&self, line: usize) -> (Vec<usize>, Vec<crate::display::Cell>, usize) {
         let buf = &self.buffer;
         let start = buf.line_start(line);
+        let end = start + buf.line_len(line);
         let b = line_box(
-            &line_style(buf.overlays(), start, start + buf.line_len(line)),
+            &line_style(buf.overlays_on(start, end), start, end),
             self.pane.text_w,
             self.pane.cell_w,
         );

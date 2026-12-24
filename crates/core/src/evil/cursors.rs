@@ -623,7 +623,7 @@ impl Editor {
             let lines = buf.line_of(start)..=buf.line_of(end.saturating_sub(1).max(start));
             at.extend(
                 lines
-                    .filter(|&l| crate::fold_hiding(buf.overlays(), buf.line_start(l)).is_none())
+                    .filter(|&l| buf.fold_over(l).is_none())
                     .map(|l| buf.first_non_blank(l)),
             );
         }

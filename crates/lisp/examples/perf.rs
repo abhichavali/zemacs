@@ -91,9 +91,9 @@ fn opening(shared: &Shared, lisp: &zemacs_lisp::Lisp) {
             for _ in 0..20 {
                 for l in top..top + 45 {
                     let (a, b) = (ed.buffer.line_start(l), ed.buffer.line_end(l));
-                    std::hint::black_box(zemacs_core::fold_hiding(ed.buffer.overlays(), a));
-                    std::hint::black_box(zemacs_core::rows::line_style(ed.buffer.overlays(), a, b));
-                    std::hint::black_box(zemacs_core::display::line_cells("", 4, ed.buffer.overlays(), a, b));
+                    std::hint::black_box(ed.buffer.fold_over(l));
+                    std::hint::black_box(zemacs_core::rows::line_style(ed.buffer.overlays_on(a, b), a, b));
+                    std::hint::black_box(zemacs_core::display::line_cells("", 4, ed.buffer.overlays_on(a, b), a, b));
                 }
             }
             println!("{lang:>8} {lines:>6} lines   {spent:12.1}   {:8}   {:8.2}",

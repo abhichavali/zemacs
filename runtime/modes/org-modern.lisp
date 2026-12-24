@@ -563,13 +563,15 @@ something on screen is revealed, or the next `org-modern-appear' would leave it
 revealed forever.")
 
 (defvar *org-modern-blocks* nil
-  "Where the `#+begin_'..`#+end_' bodies are, as (BUFFER LINE-COUNT . RANGES).
+  "Where the `#+begin_'..`#+end_' bodies are, as (BUFFER LINE-COUNT RANGES).
 
 `org-modern-refresh-line' redraws one line per keystroke and therefore cannot
 see the `#+begin_src' six lines above it — inside one, a `- ' is a diff line and
 a `*' is a glob, and drawing either as markup is wrong. This is how it knows.
 
-RANGES are (FIRST . LAST) **line numbers**, not character offsets, and that is
+RANGES is a vector of (FIRST . LAST) in order, so that the one a line is in is
+found by halving: walking them was most of a keystroke's hook in a long file.
+They are **line numbers**, not character offsets, and that is
 the whole reason the cache works: offsets are invalidated by every keystroke
 anywhere above them, while a line number is invalidated only by adding or
 removing a line — which LINE-COUNT detects for one integer's worth of work. So
@@ -712,22 +714,34 @@ An unterminated block runs to the end of the buffer, which is the same answer
 `%org-modern-scan' gives it — one rule, applied by both, and it beats guessing
 where the author meant to close it.
 
-`%org-lines' and not `buffer-lines', and that is the whole of what pressing RET
-in a long org file used to cost. `buffer-lines' is a `line-string' *per line* —
-one `%query' round trip each — and this runs whenever `%org-modern-in-block-p'
-misses, which is on every edit that changes how many lines there are. So RET in
-a three-thousand-line curriculum was three thousand round trips before the next
-character could be typed. `%org-lines' is one `buffer-string' and a walk, which
-is the rule the section it lives in states outright; the forward reference is
-because that section is below this one and moving it would be a bigger diff than
-the fix."
-  (let ((lines (mapcar #'first (%org-lines))) (n 0) (open nil) (out nil))
-    (dolist (line lines)
-      (incf n)
-      (cond ((%org-directive-p line "#+begin_") (setf open (1+ n)))
-            ((%org-directive-p line "#+end_")
-             (when (and open (<= open (1- n))) (push (cons open (1- n)) out))
-             (setf open nil))))
+One `buffer-string', and a walk from one `#' to the next rather than from one
+line to the next. This runs whenever `%org-modern-in-block-p' misses, which is on
+every edit that changes how many lines there are, so its cost is what RET costs in
+a long org file. A `line-string' per line was a round trip each; cutting the text
+into lines was one round trip and 11 ms at five thousand of them, most of it
+asking lines with no `#' in them what they start with."
+  (let ((text (buffer-string)) (n 1) (counted 0) (from 0) (open nil) (out nil))
+    (flet ((starts-line-p (at word)
+             (let ((end (+ at (length word))))
+               (and (<= end (length text))
+                    (string-equal word text :start2 at :end2 end)
+                    ;; Indentation and nothing else before it on its line.
+                    (loop for i downfrom (1- at) to 0
+                          for c = (char text i)
+                          until (char= c #\Newline)
+                          always (%org-blank-p c)))))
+           (count-to (end)
+             (incf n (count #\Newline text :start counted :end end))
+             (setf counted end)))
+      (loop for at = (position #\# text :start from)
+            while at
+            do (cond ((starts-line-p at "#+begin_") (count-to at) (setf open (1+ n)))
+                     ((starts-line-p at "#+end_")
+                      (count-to at)
+                      (when (and open (<= open (1- n))) (push (cons open (1- n)) out))
+                      (setf open nil)))
+               (setf from (1+ at)))
+      (count-to (length text)))
     (when (and open (<= open n)) (push (cons open n) out))
     (nreverse out)))
 
@@ -750,9 +764,13 @@ what a block is without changing either."
   (unless (and (equal name (first *org-modern-blocks*))
                (eql count (second *org-modern-blocks*)))
     (setf *org-modern-blocks*
-          (list* name count (%org-modern-block-lines))))
-  (some (lambda (r) (and (<= (car r) line) (<= line (cdr r))))
-        (cddr *org-modern-blocks*)))
+          (list name count (coerce (%org-modern-block-lines) 'simple-vector))))
+  ;; The last range starting at or before LINE is the only one it can be in.
+  (let* ((ranges (third *org-modern-blocks*)) (low 0) (high (length ranges)))
+    (loop while (< low high)
+          do (let ((mid (floor (+ low high) 2)))
+               (if (<= (car (svref ranges mid)) line) (setf low (1+ mid)) (setf high mid))))
+    (and (plusp low) (<= line (cdr (svref ranges (1- low)))))))
 
 (defun %org-modern-edited-lines (name count)
   "How many lines the change now being reported added or removed, and remember
@@ -770,6 +788,19 @@ keystroke redrawing only its own line is exactly right."
     (setf *org-modern-lines* (cons name count))
     (if was (abs (- count was)) 0)))
 
+(defun %org-modern-drawn-p (ov beg end kind look at)
+  "True when OV, the row `(ID START END)', is what `%org-modern-draw' would make
+of BEG..END as a KIND drawn as LOOK: there, that kind, with those properties, and
+open or not as AT says."
+  (destructuring-bind (id start stop) ov
+    (let ((open (and (member kind *org-modern-appear-kinds*) (<= beg at) (<= at end) t)))
+      (and (= start beg) (= stop end)
+           (eq kind (overlay-get id :org-modern))
+           (eq open (eql id *org-modern-revealed*))
+           (loop for (prop value) on look by #'cddr
+                 always (equal (overlay-get id prop)
+                               (if (and open (eq prop 'display)) nil value)))))))
+
 (defun %org-modern-draw-line (n at name count)
   "Redraw line number N's substitutions. T when N *is* a block delimiter, which
 is the one thing a line cannot decide for itself and which the caller escalates
@@ -778,7 +809,14 @@ on; NIL otherwise.
 AT, NAME and COUNT — point, the buffer's name, its line count — are passed
 rather than read, for the reason `%org-modern-draw' gives about the first of
 them: each is a `%query', none of the three can change while the pass is
-running, and the pass is now a *window* of lines rather than one."
+running, and the pass is now a *window* of lines rather than one.
+
+*A line that is already right is left alone*, and nearly every keystroke leaves
+one: a letter typed in a sentence moves the `*bold*' beside it, and its overlay
+moves with the text. Taking the overlays out and making the same ones again asked
+for a second frame on every key, which was then thrown away because it was the
+first one again. All of the line or none of it, because the order overlays are
+made in is the order they are resolved in."
   (let ((line (line-string n))
         (beg (line-start n))
         (end (line-end n)))
@@ -789,12 +827,22 @@ running, and the pass is now a *window* of lines rather than one."
        ;; Its own overlays on this line, and only this line: `overlays-in'
        ;; does not count touching at a boundary as overlapping, so BEG..END is
        ;; exactly the line and neither neighbour is disturbed.
-       (dolist (o (%org-modern-overlays beg end))
-         (when (eql o *org-modern-revealed*) (setf *org-modern-revealed* nil))
-         (delete-overlay o))
-       (dolist (s (%org-modern-line line))
-         (destructuring-bind (a b kind) s
-           (%org-modern-draw (+ beg a) (+ beg b) kind (subseq line a b) at)))
+       (let ((have (remove-if-not (lambda (o) (overlay-get (first o) :org-modern))
+                                  (overlays-in beg end)))
+             (want (loop for (a b kind) in (%org-modern-line line)
+                         for text = (subseq line a b)
+                         for look = (%org-modern-render kind text)
+                         when look collect (list (+ beg a) (+ beg b) kind text look))))
+         (unless (and (= (length have) (length want))
+                      (every (lambda (o w)
+                               (destructuring-bind (a b kind text look) w
+                                 (declare (ignore text))
+                                 (%org-modern-drawn-p o a b kind look at)))
+                             have want))
+           (dolist (o have)
+             (when (eql (first o) *org-modern-revealed*) (setf *org-modern-revealed* nil))
+             (delete-overlay (first o)))
+           (loop for (a b kind text) in want do (%org-modern-draw a b kind text at))))
        nil))))
 
 (defun org-modern-refresh-line ()
@@ -865,10 +913,11 @@ records, that the record names no *buffer*, and closing that is one argument in
                  ;; cheaper than an overlay per substitution in the file.
                  (let ((known (and (equal name (first *org-modern-blocks*))
                                    (eql count (second *org-modern-blocks*))))
-                       (was (cddr *org-modern-blocks*)))
+                       (was (third *org-modern-blocks*)))
                    (setf *org-modern-blocks* nil)
                    (%org-modern-in-block-p n name count)
-                   (unless (and known (equal was (cddr *org-modern-blocks*)))
+                   ;; EQUALP, because EQUAL on two vectors asks if they are one.
+                   (unless (and known (equalp was (third *org-modern-blocks*)))
                      ;; The full pass supersedes the rest of the window, so stop.
                      (%org-modern-redraw)
                      (return)))))))

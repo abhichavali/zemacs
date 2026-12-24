@@ -126,7 +126,9 @@ impl Default for Gutter {
                     if answer.send(desk.answer(ask)).is_err() {
                         return; // the app is gone
                     }
-                    zemacs_core::wake();
+                    // `adopt` and `poll_blame` ask for the frame, when what the
+                    // answer says is not what is drawn.
+                    zemacs_core::wake_quietly();
                 }
             })
             .expect("failed to spawn the git gutter thread");
@@ -363,7 +365,7 @@ impl Gutter {
                     .or_else(|| git::locate(&path))
                     .and_then(|at| git::blame_line(&at, &text.to_string(), about.1, now));
                 let _ = tell.send((about, said));
-                zemacs_core::wake();
+                zemacs_core::wake_quietly();
             })
             .is_ok();
     }

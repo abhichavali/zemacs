@@ -377,10 +377,10 @@ fn main() -> anyhow::Result<()> {
     let wake_type = unsafe { _events.register_event() }
         .map_err(|e| anyhow::anyhow!("register the wakeup event: {e}"))?;
     // Whether an unanswered wakeup is already in the queue. Coalescing is not
-    // an optimisation here, it is the thing that makes waking per *primitive*
-    // affordable: a Lisp loop calling `(point)` ten thousand times would
-    // otherwise push ten thousand events into a queue that is finite and whose
-    // overflow drops the keystroke behind them.
+    // an optimisation here, it is the thing that makes waking per *write*
+    // affordable: a Lisp loop making ten thousand overlays would otherwise push
+    // ten thousand events into a queue that is finite and whose overflow drops
+    // the keystroke behind them.
     let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let woken = woken.clone();
@@ -402,12 +402,15 @@ fn main() -> anyhow::Result<()> {
     // editor exists, so it gets the same waker by hand. What it buys is the
     // whole of a terminal's idle cost: the loop used to come round at the
     // display's rate for as long as any session existed, to see whether the
-    // child had printed. Now the child printing is what wakes it.
+    // child had printed. Now the child printing is what wakes it. Not the quiet
+    // wake: new colours, a cursor that moved and a screen in some other pane are
+    // all drawn from the grid, and nothing on the editor changes with them.
     zemacs_term::set_waker(zemacs_core::wake);
     // ...and the two other producers in crates that know no editor: a language
     // server's reply and a remote file arriving. Without these they waited for
-    // the revert tick to drain them.
-    zemacs_rpc::set_waker(zemacs_core::wake);
+    // the revert tick to drain them. A server's message is handed to Lisp and
+    // nothing else, so what it changes is drawn because Lisp wrote it.
+    zemacs_rpc::set_waker(zemacs_core::wake_quietly);
     tramp::set_waker(zemacs_core::wake);
     // Only the perf report reads the clock, but it has to be SDL's own: an
     // event's timestamp is in it, and the interesting part of a keystroke's life
@@ -538,6 +541,11 @@ fn main() -> anyhow::Result<()> {
         // The event the wait above returned is the first of the batch — dropping
         // it would lose exactly the keystroke that woke us.
         for event in waited.into_iter().chain(std::iter::from_fn(|| next_event(None))) {
+            // Our own wakeup, whose whole job was to end the wait. What it was
+            // for is in the channels below and in `take_news`.
+            if matches!(event, InputEvent::Sdl(Event::User { type_, .. }) if type_ == wake_type) {
+                continue;
+            }
             if app.route_event(&mut editor, event, &mut batch).is_break() {
                 break 'main;
             }
@@ -555,7 +563,14 @@ fn main() -> anyhow::Result<()> {
         // made the flag true has just been eaten while the flag is still set,
         // and the change behind the *next* wakeup then sits undrawn until a
         // timer happens to notice it.
-        woken.store(false, std::sync::atomic::Ordering::Release);
+        //
+        // A swap and not a store, so that it *reads* the flag a producer found
+        // set: that is what makes everything the producer did before it, the
+        // result it sent and the news it left, visible from here down.
+        woken.swap(false, std::sync::atomic::Ordering::AcqRel);
+        if zemacs_core::take_news() {
+            editor.touch();
+        }
 
         if let Some(i) = batch.closing {
             app.mouse.release(); // whatever was being dragged may be going away
@@ -682,7 +697,7 @@ fn main() -> anyhow::Result<()> {
         perf.input += frame_start.elapsed();
 
         // Whether to draw at all. `Editor::generation` moves on every keystroke,
-        // every command, every Lisp primitive and every writer in this layer
+        // every command, every Lisp primitive that writes and every writer in this layer
         // that reaches around them; if it has not moved, nothing on screen can
         // have changed and the frame is two milliseconds spent proving it.
         //

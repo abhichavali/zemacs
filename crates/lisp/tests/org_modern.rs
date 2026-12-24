@@ -345,6 +345,80 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     lisp.eval("(after-change-hook)".into());
     says(&shared, &lisp, "(length (%org-modern-overlays))", "7");
 
+    // --- a line that is already right is left alone ---------------------------
+    //
+    // The hook used to take the line's overlays out and make the same ones
+    // again on every keystroke. Nobody saw it, and it asked for a second frame
+    // per letter typed. So: a hook over a line that needs nothing writes nothing.
+    let settle = || {
+        let deadline = Instant::now() + PATIENCE;
+        while !lisp.settled() {
+            assert!(Instant::now() < deadline, "the image never went idle");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let ids = || -> Vec<u64> { shared.lock().unwrap().buffer.overlays().iter().map(|o| o.id).collect() };
+    let hook = |lisp: &zemacs_lisp::Lisp| {
+        settle();
+        let was = shared.lock().unwrap().generation;
+        lisp.eval("(after-change-hook)".into());
+        settle();
+        shared.lock().unwrap().generation - was
+    };
+    load(&shared, "- a *bold* and [[u][link]] end\n", 10);
+    lisp.eval("(progn (goto-char (point-max)) (org-mode-hook))".into());
+    lisp.eval("(progn (goto-char (search-forward \"end\" 0)) (org-modern-appear) (after-change-hook))".into());
+    settle();
+    let drawn = ids();
+    assert_eq!(drawn.len(), 3, "a bullet, a word and a link");
+    assert_eq!(hook(&lisp), 0, "nothing changed, so nothing is written and no frame is asked for");
+    // Edits, with point put back at the end of the line, out of every run: an
+    // edit leaves point behind it, and a run point is in is open.
+    let edit = |cmds: Vec<EditorCommand>| {
+        let mut ed = shared.lock().unwrap();
+        cmds.into_iter().for_each(|c| ed.apply(c));
+        let end = ed.buffer.text.to_string().find("end").unwrap();
+        ed.apply(EditorCommand::MoveTo(end + 1));
+    };
+    // A letter typed in front of them moves them, and they are still right.
+    edit(vec![EditorCommand::InsertAt(2, "x".into())]);
+    assert_eq!(hook(&lisp), 0, "the overlays moved with the text");
+    assert_eq!(ids(), drawn);
+    // One typed *inside* the word leaves its overlay saying the old one.
+    let word = shared.lock().unwrap().buffer.text.to_string().find("*bold*").unwrap();
+    edit(vec![EditorCommand::InsertAt(word + 3, "0".into())]);
+    assert!(hook(&lisp) > 0, "the word on screen is not the word in the text");
+    assert_eq!(display_at(&shared.lock().unwrap(), word).as_deref(), Some("bo0ld"));
+    assert_eq!(ids().len(), 3);
+    // Markup broken, then finished as another kind, over the same characters.
+    edit(vec![EditorCommand::DeleteRange(word, word + 1)]);
+    assert!(hook(&lisp) > 0);
+    assert_eq!(ids().len(), 2, "no opener, no emphasis");
+    edit(vec![
+        EditorCommand::InsertAt(word, "/".into()),
+        EditorCommand::DeleteRange(word + 6, word + 7),
+        EditorCommand::InsertAt(word + 6, "/".into()),
+    ]);
+    assert!(hook(&lisp) > 0);
+    assert_eq!(display_at(&shared.lock().unwrap(), word).as_deref(), Some("bo0ld"));
+    assert!(!bold_at(&shared.lock().unwrap(), word), "italic now, over the same cells");
+    // ...and changed from one kind to the other between two hooks, which keeps
+    // the range and the word on screen and moves only the face.
+    edit(vec![
+        EditorCommand::DeleteRange(word, word + 1),
+        EditorCommand::InsertAt(word, "*".into()),
+        EditorCommand::DeleteRange(word + 6, word + 7),
+        EditorCommand::InsertAt(word + 6, "*".into()),
+    ]);
+    assert!(hook(&lisp) > 0);
+    assert!(bold_at(&shared.lock().unwrap(), word), "bold again");
+    // The run under point is open when the hook has run, whichever hook ran
+    // last: the cursor can be put in it without the cursor hook hearing of it.
+    shared.lock().unwrap().apply(EditorCommand::MoveTo(word + 2));
+    assert!(hook(&lisp) > 0);
+    assert_eq!(display_at(&shared.lock().unwrap(), word), None, "open under the cursor");
+    assert_eq!(hook(&lisp), 0, "and open is right too");
+
     // --- the scanner, without the editor -------------------------------------
     //
     // Cheap to ask directly, and it pins the three exclusions to a reason
@@ -404,6 +478,37 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     says(&shared, &lisp, "(if (%org-modern-in-block-p 3) t nil)", "T");
     says(&shared, &lisp, "(if (%org-modern-in-block-p 2) t nil)", "NIL");
     says(&shared, &lisp, "(if (%org-modern-in-block-p 6) t nil)", "NIL");
+
+    // The walk goes from one `#` to the next and the lookup halves the ranges,
+    // so both are held to the slow way of asking: every line, one at a time.
+    // Indented, upper-case and empty blocks; a delimiter that is not first on
+    // its line; an end with no begin; a begin inside a block; one never closed.
+    let awkward = "#+begin_src a\n1\n#+end_src\nx #+begin_src no\n  #+BEGIN_QUOTE\n2\n\t#+End_quote\n\
+                   #+end_src\n#+begin_x\n#+end_x\n# note\n#+begin_a\n3\n#+begin_b\n4\n#+end_b\n\
+                   ##+begin_src\n#+begin\n#+begin_example\n5\n\n6";
+    load(&shared, awkward, 11);
+    let slowly = "(let ((n 0) (open nil) (out nil)) \
+                    (dolist (l (append (mapcar #'first (%org-lines)) '(:end)) (nreverse out)) \
+                      (incf n) \
+                      (cond ((eq l :end) (when (and open (< open n)) (push (cons open (1- n)) out))) \
+                            ((%org-directive-p l \"#+begin_\") (setf open (1+ n))) \
+                            ((%org-directive-p l \"#+end_\") \
+                             (when (and open (< open n)) (push (cons open (1- n)) out)) \
+                             (setf open nil)))))";
+    says(&shared, &lisp, slowly, "((2 . 2) (6 . 6) (15 . 15) (20 . 22))");
+    says(&shared, &lisp, &format!("(equal {slowly} (%org-modern-block-lines))"), "T");
+    says(
+        &shared,
+        &lisp,
+        &format!(
+            "(let ((slow {slowly})) (loop for l from 1 to (line-count) always \
+               (eq (and (%org-modern-in-block-p l) t) \
+                   (and (some (lambda (r) (<= (car r) l (cdr r))) slow) t))))"
+        ),
+        "T",
+    );
+    load(&shared, "no blocks here\n", 12);
+    says(&shared, &lisp, "(list (%org-modern-block-lines) (%org-modern-in-block-p 1))", "(NIL NIL)");
 
     // --- links that used to open nothing, or signal --------------------------
     //

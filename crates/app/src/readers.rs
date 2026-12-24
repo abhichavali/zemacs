@@ -332,19 +332,27 @@ pub(crate) fn request_pending_parses(editor: &mut Editor, highlighter: &zemacs_s
 /// parse is already in flight for exactly that buffer.
 pub(crate) fn adopt_highlights(editor: &mut Editor, highlighter: &zemacs_syntax::Worker) {
     while let Some(done) = highlighter.poll() {
-        let mut adopted = false;
-        if let Some(buffer) = editor.buffer_by_id_mut(done.buffer) {
-            if buffer.change_count() == done.seen && buffer.language.as_deref() == Some(&done.lang) {
-                buffer.highlights = done.spans;
-                adopted = true;
-            }
-        }
-        // A parse landing is the classic thing that happens between keystrokes:
-        // the file arrives grey and turns colour a frame or two later, off a
-        // worker thread that raises no event of its own. Nothing else would
-        // tell the draw loop about it.
-        if adopted {
-            editor.touch();
-        }
+        adopt_parse(editor, done);
     }
+}
+
+/// One of them; see [`adopt_highlights`].
+pub(crate) fn adopt_parse(editor: &mut Editor, done: zemacs_syntax::Done) {
+    let Some(buffer) = editor.buffer_by_id_mut(done.buffer) else {
+        return;
+    };
+    if buffer.change_count() != done.seen || buffer.language.as_deref() != Some(&done.lang) {
+        return;
+    }
+    // An edit moves the colours with the text, so what the parse says is nearly
+    // always on the screen already, and then there is no frame to ask for.
+    if buffer.highlights == done.spans {
+        return;
+    }
+    buffer.highlights = done.spans;
+    // A parse landing is the classic thing that happens between keystrokes: the
+    // file arrives grey and turns colour a frame or two later, off a worker
+    // thread that raises no event of its own. Nothing else would tell the draw
+    // loop about it.
+    editor.touch();
 }

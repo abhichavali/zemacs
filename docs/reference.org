@@ -2493,14 +2493,16 @@ The eglot equivalent, written entirely in Lisp on top of the above, in
 (lsp-register-server 'go-mode "gopls")
 #+end_src
 
-=pylsp= and =clangd= ship registered. A server that is not installed reports in the
-status line the first time a buffer in its mode is touched, and nothing else
-breaks.
+=pylsp= and =clangd= ship registered. A server that is not installed, or that ends
+before it has answered the handshake, reports in the status line once per file you
+open, and nothing else breaks. It is not tried again on the next keystroke:
+opening another file in the project, =M-x lsp=, =SPC l r= or registering a server
+tries it again, and =SPC l s= lists it under "Did not start".
 
 | Form                              |   | Effect                                                    |
 |-----------------------------------+---+-----------------------------------------------------------|
 | =(lsp)=                             | H | Start a server for the live buffer, or say why not.       |
-| =(lsp-stop)= =(lsp-restart)=          | H | =didClose=, =shutdown=, =exit=, then hang up. A stop *sticks*: its diagnostics go with it and editing does not bring it back. =M-x lsp= or =lsp-restart= is the way back. A server that *dies* is a different thing and still repairs itself on the next keystroke. |
+| =(lsp-stop)= =(lsp-restart)=          | H | =didClose=, =shutdown=, =exit=, then hang up. A stop *sticks*: its diagnostics go with it and editing does not bring it back. =M-x lsp= or =lsp-restart= is the way back. A server that *dies* after it was running is a different thing and still repairs itself on the next keystroke. |
 | =(lsp-status)=                      | H | Every running server in a =*lsp*= buffer: which binary it actually is, the project's virtualenv and whether the server runs from it or was merely told about it, what it reported as its own name and version, the sync mode it negotiated, and what is registered but not running. =SPC l s=. |
 | =(lsp-goto-definition)=             | H | Jump to the definition under the cursor. =g d=.             |
 | =(lsp-find-references)=             | H | Every use of it, in a listing you can walk. =g r=.          |

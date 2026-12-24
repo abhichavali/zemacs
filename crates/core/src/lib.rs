@@ -134,13 +134,38 @@ pub fn set_waker(f: impl Fn() + Send + Sync + 'static) {
     let _ = WAKE.set(Box::new(f));
 }
 
-/// Ask the main loop to come round. Cheap enough to call per primitive: the
-/// installed waker coalesces, so a Lisp loop calling `(point)` ten thousand
-/// times raises one event, not ten thousand.
+/// Ask the main loop to come round. Cheap enough to call per write: the
+/// installed waker coalesces, so a Lisp loop making ten thousand overlays
+/// raises one event, not ten thousand.
+///
+/// It also asks for a frame, which is what makes it the one to reach for: a
+/// producer whose result changes the picture without saying so still gets it
+/// drawn. See [`wake_quietly`] for the other kind.
 pub fn wake() {
+    NEWS.store(true, std::sync::atomic::Ordering::Release);
+    wake_quietly();
+}
+
+/// Ask the main loop to come round, and leave it to what it finds whether there
+/// is anything to draw.
+///
+/// Only for a producer whose result calls [`Editor::touch`] wherever it changes
+/// something, or whose result is a call into Lisp, whose writes do. A parse is
+/// the case it is for: one lands after every typed letter and nearly always says
+/// what is on the screen already, and a frame for each was every other frame
+/// drawn while typing.
+pub fn wake_quietly() {
     if let Some(f) = WAKE.get() {
         f();
     }
+}
+
+/// Whether a [`wake`] has asked for a frame since the last call to this.
+static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Take the answer to that. For the loop, once per turn.
+pub fn take_news() -> bool {
+    NEWS.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
 /// When the Lisp work now running first wrote to the editor, as milliseconds
@@ -174,7 +199,8 @@ pub fn lisp_wrote() {
 /// The Lisp thread has nothing left queued: what it wrote is whole.
 pub fn lisp_idle() {
     if HELD_SINCE.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 {
-        wake();
+        // Quietly: each write asked for its frame when it was made.
+        wake_quietly();
     }
 }
 
@@ -570,6 +596,18 @@ mod tests {
         lisp_wrote();
         lisp_idle();
         assert!(!frame_held(cap), "finished: draw");
+    }
+
+    /// The plain one is for a producer that has not said it knows better.
+    #[test]
+    fn a_wake_asks_for_a_frame_unless_it_is_the_quiet_one() {
+        take_news();
+        wake_quietly();
+        assert!(!take_news(), "quiet, and a frame was asked for");
+        wake();
+        wake_quietly();
+        assert!(take_news(), "a quiet wake after it is no reason to forget the first");
+        assert!(!take_news(), "asked once, drawn once");
     }
 
     /// Feed keys, applying every produced command — the real app loop.

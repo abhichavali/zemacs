@@ -31,6 +31,16 @@ pub(crate) fn next_event(wait_ms: Option<u32>) -> Option<InputEvent> {
     }
 }
 
+/// Whether an event may change the picture, which every kind may until it is
+/// listed here.
+///
+/// The one listed is a key coming back up. Nothing answers it and nothing drawn
+/// depends on it, and it follows every key by a tenth of a second: a whole frame
+/// drawn, compared and thrown away for each letter typed.
+pub(crate) fn asks_for_a_frame(event: &InputEvent) -> bool {
+    !matches!(event, InputEvent::Sdl(Event::KeyUp { .. }))
+}
+
 /// The active union member must match the event type and its payload must be live.
 unsafe fn decode_event(raw: sdl3::sys::events::SDL_Event) -> InputEvent {
     if raw.r#type != sdl3::sys::events::SDL_EVENT_DROP_FILE.0 {
@@ -416,13 +426,16 @@ impl App {
         event: InputEvent,
         batch: &mut Batch,
     ) -> ControlFlow<()> {
-        // Every event, before the match decides which one it was. Most arms end
+        // Every event but one, before the match decides which it was. Most arms end
         // in a command and would say so anyway; the ones that do not are the
         // ones that matter here — a resize writes each pane's width straight
         // onto the editor from inside the *draw*, so a window the loop had
         // stopped drawing would keep its old geometry for as long as it took the
         // safety net to notice. See [`Editor::generation`].
-        editor.touch();
+        //
+        if asks_for_a_frame(&event) {
+            editor.touch();
+        }
         // Everything but a thread's wakeup is somebody at the machine — a key,
         // the mouse, the window manager. See [`App::revert_every`].
         if !matches!(event, InputEvent::Sdl(Event::User { .. })) {

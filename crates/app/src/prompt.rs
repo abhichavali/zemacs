@@ -263,7 +263,11 @@ const PREVIEW_LINES: usize = 200;
 /// the focus and by skipping anything that looks binary. Ceiling: a grep hit
 /// deep in a very long file reads every line before it. Upgrade path: read on
 /// the IO thread `remote` already has, and draw the pane when it lands.
-pub(crate) fn refresh_preview(editor: &mut Editor, grep_root: &Path) {
+///
+/// `grep_root` is asked only when a relative path needs it. Finding a project
+/// climbs to `/` with a `stat` per marker per directory, and this runs on every
+/// turn of the loop, almost always with no picker open.
+pub(crate) fn refresh_preview(editor: &mut Editor, grep_root: impl FnOnce(&Editor) -> PathBuf) {
     let Some(source) = editor.prompt.as_ref().and_then(|p| p.preview_source()) else {
         editor.preview = None;
         return;
@@ -279,7 +283,7 @@ pub(crate) fn refresh_preview(editor: &mut Editor, grep_root: &Path) {
         },
         zemacs_core::PreviewSource::Line(l) => (Some(from_buffer(&editor.buffer, Some(l))), editor.buffer.path.clone()),
         zemacs_core::PreviewSource::Path(path, focus) => {
-            let file = grep_root.join(expand_tilde(&path));
+            let file = grep_root(editor).join(expand_tilde(&path));
             match editor.buffers().find(|b| b.path.as_deref() == Some(file.as_path())) {
                 Some(b) => (Some(from_buffer(b, focus)), Some(file)),
                 None => (from_disk(&file, focus), Some(file)),

@@ -191,8 +191,26 @@ would `probe-file' its way to the root of the disk. A project that grows a
 ;;; loadable on its own is worth two lines.
 (defun %lsp-mode-name (mode) (string-downcase (string mode)))
 
+(defvar *lsp-failed* (make-hash-table :test #'equal)
+  "Session key -> the file it would not start for: no such program, or one that
+ended before the handshake did.
+
+`lsp-ensure' is asked on every keystroke, and without this it answered by trying
+again on every keystroke. A Python file on a machine with no `pylsp' cost a failed
+`exec' per character typed, up to eight milliseconds of the image's time each, and
+wrote the same complaint over the status line and into the message log.
+
+The file and not just the key, so that the next one you open in the project asks
+again: that is once per visit, and is how a server you have just installed is
+found without being told. `lsp', `lsp-restart' and registering a server ask at
+once.
+
+A server that shook hands and died *later* is not recorded, and comes back on the
+next keystroke as it always did.")
+
 (defun lsp-register-server (mode program &rest args)
   "Use PROGRAM as the language server for MODE."
+  (clrhash *lsp-failed*) ; a new answer to "which program" deserves a new try
   (setf (gethash (%lsp-mode-name mode) *lsp-servers*)
         (list :program (string program) :args args))
   (%lsp-mode-name mode))
@@ -603,6 +621,7 @@ help) and must not go to a server without it."
        ;; The child is still running — a server that refuses the handshake does
        ;; not exit on its own, and leaving it would leak a process per attempt.
        (rpc-stop conn)
+       (%lsp-note-failure key)
        (%lsp-forget key))
       (t
        (rpc-notify conn "initialized" :empty-object)
@@ -647,6 +666,7 @@ help) and must not go to a server without it."
                      (format nil "~a~@[ ~a~]"
                              (jget info "name") (jget info "version")))))
        (%lsp-set key :state :ready)
+       (remhash key *lsp-failed*)
        ;; In order: the didOpen that started all this has to precede the
        ;; didChanges that piled up behind it.
        (dolist (thunk (reverse (%lsp-get key :queue))) (ignore-errors (funcall thunk)))
@@ -666,6 +686,11 @@ buffer had become."
         (%lsp-set key :queue
                   (cons (lambda () (rpc-notify conn method params))
                         (%lsp-get key :queue))))))
+
+(defun %lsp-note-failure (key)
+  "Remember that KEY's server never finished the handshake; see `*lsp-failed*'."
+  (unless (eq (%lsp-get key :state) :ready)
+    (setf (gethash key *lsp-failed*) (first (%lsp-get key :opened)))))
 
 (defun %lsp-forget (key)
   "Drop the session without talking to the child — for a server that has already
@@ -859,9 +884,13 @@ and a mode with no server registered all fall out on the first test."
         (unless (gethash key *lsp-sessions*)
           ;; Stopped by hand: leave it stopped. `lsp' and `lsp-restart' are the
           ;; two ways back, and both of them say so out loud.
-          (when (gethash key *lsp-stopped*)
+          ;; Tried from this file and did not start: once is enough.
+          (when (or (gethash key *lsp-stopped*)
+                    (equal path (gethash key *lsp-failed*)))
             (return-from lsp-ensure nil))
-          (setf key (%lsp-start mode root)))
+          (unless (%lsp-start mode root)
+            (setf (gethash key *lsp-failed*) path)
+            (return-from lsp-ensure nil)))
         (when key
           (if (member path (%lsp-get key :opened) :test #'string=)
               (%lsp-did-change key path)
@@ -1280,6 +1309,7 @@ has to be answered or the server waits forever."
   (let ((key (gethash conn *lsp-conn-keys*)))
     (remhash conn *lsp-conn-keys*)
     (when key
+      (%lsp-note-failure key)
       (remhash key *lsp-sessions*)
       (message (format nil "lsp: ~a ~a" key report)))))
 
@@ -1298,7 +1328,10 @@ has to be answered or the server waits forever."
            ;; Asking for one by name is how you take a deliberate stop back —
            ;; see `*lsp-stopped*'. Cleared *before* the start, or `lsp-ensure'
            ;; would decline the very thing it was just told to do.
-           (remhash (%lsp-key mode (%lsp-root-for path)) *lsp-stopped*)
+           ;; One that would not start is asked again for the same reason.
+           (let ((key (%lsp-key mode (%lsp-root-for path))))
+             (remhash key *lsp-stopped*)
+             (remhash key *lsp-failed*))
            (lsp-ensure))))
   nil)
 
@@ -1431,15 +1464,15 @@ not yet worth the escape hatch."
                *lsp-servers*)
       (setf lines (append lines (list "Registered for" "")
                           (sort rows #'string<))))
-    (let (rows)
-      (maphash (lambda (key value)
-                 (declare (ignore value))
-                 (push (format nil "  ~a" key) rows))
-               *lsp-stopped*)
-      (when rows
-        (setf lines (append lines
-                            (list "" "Stopped by hand — `M-x lsp' takes it back" "")
-                            (sort rows #'string<)))))
+    (loop for (table title) in (list (list *lsp-stopped* "Stopped by hand — `M-x lsp' takes it back")
+                                     (list *lsp-failed* "Did not start — `M-x lsp' tries again"))
+          do (let (rows)
+               (maphash (lambda (key value)
+                          (declare (ignore value))
+                          (push (format nil "  ~a" key) rows))
+                        table)
+               (when rows
+                 (setf lines (append lines (list "" title "") (sort rows #'string<))))))
     (create-buffer *lsp-status-buffer*)
     (set-buffer-read-only nil)
     (delete-region (point-min) (point-max))

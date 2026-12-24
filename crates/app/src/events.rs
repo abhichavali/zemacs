@@ -181,7 +181,10 @@ impl Mouse {
                 frame.drag_divider(divider, at.0, at.1);
                 true
             }
-            Held::Window(hold) => frame.carry(hold, area, at, panes),
+            Held::Window(hold) => {
+                frame.hover = None;
+                frame.carry(hold, area, at, panes)
+            }
             Held::Button(window, button) => {
                 let on = frame.grip_at(area, at.0, at.1) == Some((*window, Grip::Button(*button)));
                 frame.hover = on.then_some((*window, *button));

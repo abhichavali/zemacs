@@ -186,15 +186,17 @@ impl Renderer {
 // these read what exists and derive the rest.
 
 /// The segments of the right group a strip of `cols` has room for: all of them, or
-/// what is left of them once the widest have gone, one at a time, until the group
-/// takes no more than two thirds. Whole segments, since half a percentage is worse
-/// than none, and the widest first, which is the list of minor modes and never the
-/// position. The rest is the left group's, and a floating window is often narrow
-/// enough to need it: without this its strip said nothing at all.
+/// what is left of them once the widest have gone, one at a time, until the other
+/// group has a third, and enough for the mode and the start of a name. Whole
+/// segments, since half a percentage is worse than none, and the widest first,
+/// which is the list of minor modes and never the position. A floating window is
+/// often narrow enough to need it: without this its strip said nothing at all.
 pub(crate) fn right_kept<T>(right: &[T], cols: usize, text: impl Fn(&T) -> &str) -> Vec<&T> {
     let mut kept: Vec<_> = right.iter().map(|s| (str_cells(text(s)), s)).collect();
-    while kept.iter().map(|(w, _)| w).sum::<usize>() * 3 > cols * 2 {
-        let widest = (0..kept.len()).max_by_key(|&i| kept[i].0).unwrap_or(0);
+    let room = (cols * 2 / 3).min(cols.saturating_sub(14));
+    while kept.iter().map(|(w, _)| w).sum::<usize>() > room {
+        // The first of two as wide, being the further from the edge.
+        let widest = (0..kept.len()).rev().max_by_key(|&i| kept[i].0).unwrap_or(0);
         kept.remove(widest);
     }
     kept.into_iter().map(|(_, s)| s).collect()

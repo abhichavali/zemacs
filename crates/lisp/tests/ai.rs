@@ -303,9 +303,11 @@ fn ai_mode_is_data_in_lisp() {
         let p = ed.prompt.as_ref()?;
         (p.items.len() >= 4).then(|| p.items.clone())
     });
-    assert!(labels.iter().any(|l| l == "claude"), "{labels:?}");
-    assert!(labels.iter().any(|l| l == "cursor"), "{labels:?}");
-    assert!(labels.iter().any(|l| l == "opencode"), "{labels:?}");
+    // By their first word: one that is not on this machine is offered with a note
+    // after its name, and which ones are is not this test's business.
+    for name in ["claude", "cursor", "opencode"] {
+        assert!(labels.iter().any(|l| l.split(' ').next() == Some(name)), "{labels:?}");
+    }
     // The one whose binary does not exist is offered, and says so.
     assert!(
         labels.iter().any(|l| l.starts_with("ghost  (not installed:")),

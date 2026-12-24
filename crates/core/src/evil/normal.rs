@@ -688,8 +688,8 @@ impl Editor {
                 vec![]
             }
             "z z" | "z t" | "z b" => {
-                let h = self.viewport_lines.max(1);
-                self.scroll = match seq {
+                let h = self.view.viewport_lines.max(1);
+                self.view.scroll = match seq {
                     "z t" => line,
                     "z b" => line.saturating_sub(h - 1),
                     _ => line.saturating_sub(h / 2),

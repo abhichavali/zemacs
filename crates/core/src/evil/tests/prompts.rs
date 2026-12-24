@@ -1,5 +1,5 @@
 //! `M-x` and the prompt line: completion, navigation, history, the buffer
-//! switcher and its previews, `consult-line`.
+//! switcher and its previews, `consult-line`, and a prompt Lisp opened.
 
 use super::*;
 
@@ -553,4 +553,113 @@ fn up_and_down_walk_the_history_of_a_prompt_with_nothing_to_list() {
     assert_eq!(ed.prompt.as_ref().unwrap().text, "first");
     ed.handle_key(Key::Down);
     assert_eq!(ed.prompt.as_ref().unwrap().text, "");
+}
+
+/// The prompt whose answer goes back to Lisp. Core's half of it: open one,
+/// feed it candidates, and check that both accepting and cancelling produce
+/// the call that reaches the continuation — a cancel that said nothing would
+/// leave the closure parked in the image forever.
+#[test]
+fn a_lisp_prompt_answers_its_continuation_either_way() {
+    let mut ed = fresh("");
+    ed.apply(EditorCommand::ReadFromMinibuffer {
+        id: 7,
+        label: "Name: ".into(),
+        completing: false,
+        previewing: false,
+    });
+    assert!(!ed.prompt.as_ref().unwrap().kind.completes());
+    let out = {
+        let mut out = Vec::new();
+        for k in [Key::Char('a'), Key::Char('b'), Key::Enter] {
+            out = ed.handle_key(k);
+        }
+        out
+    };
+    assert_eq!(
+        out,
+        vec![EditorCommand::CallLisp("(%prompt-reply 7 \"ab\")".into())]
+    );
+    assert!(ed.prompt.is_none());
+
+    // Escape answers NIL rather than nothing at all.
+    ed.apply(EditorCommand::ReadFromMinibuffer {
+        id: 8,
+        label: "Name: ".into(),
+        completing: false,
+        previewing: false,
+    });
+    assert_eq!(
+        ed.handle_key(Key::Esc),
+        vec![EditorCommand::CallLisp("(%prompt-reply 8 nil)".into())]
+    );
+
+    // ...and backspacing past the start is the same gesture.
+    ed.apply(EditorCommand::ReadFromMinibuffer {
+        id: 9,
+        label: "Name: ".into(),
+        completing: false,
+        previewing: false,
+    });
+    assert_eq!(
+        ed.handle_key(Key::Backspace),
+        vec![EditorCommand::CallLisp("(%prompt-reply 9 nil)".into())]
+    );
+
+    // A completing prompt draws its box, keeps the order Lisp gave, and
+    // answers the highlighted candidate rather than the typed text.
+    ed.apply(EditorCommand::ReadFromMinibuffer {
+        id: 10,
+        label: "Pick: ".into(),
+        completing: true,
+        previewing: false,
+    });
+    for c in ["alpha", "beta", "gamma"] {
+        ed.apply(EditorCommand::PromptItem(c.into()));
+    }
+    {
+        let p = ed.prompt.as_ref().unwrap();
+        assert!(p.kind.completes());
+        assert_eq!(p.current(), Some("alpha"));
+        assert_eq!(p.matches.len(), 3);
+    }
+    let out = {
+        let mut out = Vec::new();
+        for k in [Key::Char('g'), Key::Char('a'), Key::Enter] {
+            out = ed.handle_key(k);
+        }
+        out
+    };
+    assert_eq!(
+        out,
+        vec![EditorCommand::CallLisp("(%prompt-reply 10 \"gamma\")".into())]
+    );
+
+    // The answer crosses as Lisp *source*, so it has to survive READ.
+    ed.apply(EditorCommand::ReadFromMinibuffer {
+        id: 11,
+        label: "s: ".into(),
+        completing: false,
+        previewing: false,
+    });
+    let out = {
+        let mut out = Vec::new();
+        for k in [Key::Char('"'), Key::Char('\\'), Key::Enter] {
+            out = ed.handle_key(k);
+        }
+        out
+    };
+    assert_eq!(
+        out,
+        vec![EditorCommand::CallLisp(
+            r#"(%prompt-reply 11 "\"\\")"#.into()
+        )]
+    );
+
+    // A candidate arriving after the prompt has gone is dropped rather than
+    // landing in whatever picker is up next.
+    ed.open_prompt(PromptKind::Buffer);
+    let before = ed.prompt.as_ref().unwrap().items.len();
+    ed.apply(EditorCommand::PromptItem("stray".into()));
+    assert_eq!(ed.prompt.as_ref().unwrap().items.len(), before);
 }

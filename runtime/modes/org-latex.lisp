@@ -156,11 +156,13 @@ TEXT is the whole buffer, passed in rather than read here: this is called once
 per fragment being drawn and `buffer-string' is a copy of the document."
   (* (let* ((limit (length text))
             (from (min at limit))
-            ;; The start of AT's line. `position :from-end' over a prefix, which
-            ;; is the one thing there is no reader for — `line-start' takes a
-            ;; line *number* and nothing converts an offset into one.
-            (bol (let ((nl (position #\Newline text :end from :from-end t)))
-                   (if nl (1+ nl) 0)))
+            ;; The start of AT's line, a character at a time. Not `position
+            ;; :from-end', which in ECL walks forward from the top of TEXT: once
+            ;; per fragment, that was seconds to open a long file full of them.
+            (bol (loop with i = from
+                       while (and (plusp i) (char/= (char text (1- i)) #\Newline))
+                       do (decf i)
+                       finally (return i)))
             (after (or (position #\* text :start bol :test #'char/=) limit))
             (stars (- after bol)))
        ;; A heading is stars *then a space*: `**bold**' at the start of a line is

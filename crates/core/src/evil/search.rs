@@ -55,14 +55,12 @@ impl Editor {
 
     /// Every search hit in `buf` between two buffer lines, as char ranges.
     ///
-    /// **Bounded by the window on purpose.** The whole-buffer answer is what an
-    /// index would be, and `HlKind::Match`'s own doc said an index was what this
-    /// wanted — but the reason it said so was that the alternative on offer was
-    /// *one overlay per hit*, and `overlays_for_line` is a linear scan per drawn
-    /// line. A screenful of text scanned once per pane is neither: it is the
-    /// same shape as the highlight spans beside it, it cannot grow with the
-    /// file, and there is nothing to keep in step with an edit because it is
-    /// recomputed from the text every time it is asked for.
+    /// **Bounded by the window on purpose**, and not an overlay per hit in the
+    /// whole buffer. A screenful of text scanned once per pane is the same shape
+    /// as the highlight spans beside it, it cannot grow with the file, and there
+    /// is nothing to keep in step with an edit, or with the next letter of the
+    /// pattern, because it is recomputed from the text every time it is asked
+    /// for.
     ///
     /// `last` is exclusive and clamped, so a pane whose rows outrun the buffer
     /// asks about lines that are not there and gets nothing rather than a panic.

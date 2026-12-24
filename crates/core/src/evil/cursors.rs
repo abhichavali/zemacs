@@ -207,7 +207,7 @@ impl Editor {
             // lead's doing.
             let shared = extra.then(|| {
                 (
-                    (self.scroll, self.scroll_row, self.scroll_px),
+                    (self.view.scroll, self.view.scroll_row, self.view.scroll_px),
                     self.status.clone(),
                     (self.last_search.clone(), self.search_backward),
                 )
@@ -224,7 +224,7 @@ impl Editor {
             (c.lead, c.done) = (!extra, false);
             match shared {
                 Some((view, status, search)) if extra => {
-                    (self.scroll, self.scroll_row, self.scroll_px) = view;
+                    (self.view.scroll, self.view.scroll_row, self.view.scroll_px) = view;
                     self.status = status;
                     (self.last_search, self.search_backward) = search;
                 }
@@ -623,7 +623,7 @@ impl Editor {
             let lines = buf.line_of(start)..=buf.line_of(end.saturating_sub(1).max(start));
             at.extend(
                 lines
-                    .filter(|&l| crate::fold_hiding(buf.overlays(), buf.line_start(l)).is_none())
+                    .filter(|&l| buf.fold_over(l).is_none())
                     .map(|l| buf.first_non_blank(l)),
             );
         }

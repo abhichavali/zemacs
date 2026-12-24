@@ -210,8 +210,9 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*project-directory*=     | Where =project-clone= puts checkouts.                            |
 | =*org-agenda-files*=      | Files the org agenda scans; unset means the current buffer.    |
 | =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
-| =*claude-key-file*=       | Anthropic key for =SPC a c=. Set *below* =(load-runtime-modules)=. |
-| =*claude-venv*=           | Python venv holding =claude-agent-sdk=, which =SPC a c= runs on; =M-x claude-setup= makes it. Same placement. |
+| =*claude-model*=          | The model =SPC a c=, the chat window and =ai-reformat= ask, by its API name, such as ="claude-opus-5-6"= (the default, unless =$ZEMACS_CLAUDE_MODEL= names another). =M-x claude-model= picks one for the session. Set *below* =(load-runtime-modules)=. |
+| =*claude-ant*=            | Anthropic's =ant= command, which =SPC a c= runs on: a name looked for on =PATH= and where its installers put it, or a whole path. Default ="ant"=. Same placement. |
+| =*claude-python*=         | The Python that runs =claude_agent.py=; any 3.9+, standard library only. Default ="python3"=. Same placement. |
 | =*ai-reformat-limit*=     | The most characters =ai-reformat= (~SPC a =~) sends at once, default 60000. Same placement. |
 | =*claude-confirm-edits*=  | With =T= (default), =SPC a c= previews edits to your source buffer and init file and applies them on =yes=. =NIL= applies them without asking. Same placement. |
 | =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
@@ -259,7 +260,7 @@ The rest of these, with reasons, are in [[file:threading.org][threading.org]] an
 * Environment
 
 =ZEMACS_INIT= (config path), =ZEMACS_RUNTIME= (the shipped Lisp), =ZEMACS_FONT=,
-=ZEMACS_PROSE_FONT=, =ANTHROPIC_API_KEY= (=SPC a c=; else =*claude-key-file*=),
-=ZEMACS_CLAUDE_MODEL= (default =claude-sonnet-5-6=, always at low effort), =ANTHROPIC_BASE_URL= (another
-endpoint for =SPC a c=; how its test reaches a fake), =LC_TOKEN= (the LeetCode
+=ZEMACS_PROSE_FONT=, =ZEMACS_CLAUDE_MODEL= (what =*claude-model*= starts as),
+=ANTHROPIC_API_KEY= (read by =ant=, and used instead of the sign-in =M-x claude-login= made),
+=ANTHROPIC_BASE_URL= (=ant='s too: another endpoint, which is how the tests reach a fake), =LC_TOKEN= (the LeetCode
 server's token, used only when =SPC L c= has not stored one).

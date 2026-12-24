@@ -293,8 +293,8 @@ fn line_and_screen_motions() {
     assert_eq!(ed.buffer.cursor_line_col(), (0, 0));
     // `H`/`L` are about the window, so they read what is drawn.
     let mut ed = fresh("1\n2\n3\n4\n5\n6\n7\n8\n");
-    ed.viewport_lines = 4;
-    ed.scroll = 2;
+    ed.view.viewport_lines = 4;
+    ed.view.scroll = 2;
     feed(&mut ed, &keys("H"));
     assert_eq!(ed.buffer.cursor_line_col(), (2, 0));
     feed(&mut ed, &keys("L"));
@@ -688,17 +688,17 @@ fn join_paste_and_scroll_take_their_counts() {
     assert_eq!(text(&run("ab", "yl3p")), "aaaab");
     // `C-f` and `C-b` move a screenful, less the two lines of overlap.
     let mut ed = fresh("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n");
-    ed.viewport_lines = 4;
+    ed.view.viewport_lines = 4;
     feed(&mut ed, &[Key::Ctrl('f')]);
     assert_eq!(ed.buffer.cursor_line_col(), (2, 0));
     feed(&mut ed, &[Key::Ctrl('b')]);
     assert_eq!(ed.buffer.cursor_line_col(), (0, 0));
     // `C-e` scrolls the view and drags point only when it has to.
     let mut ed = fresh("1\n2\n3\n4\n5\n6\n7\n8\n");
-    ed.viewport_lines = 4;
+    ed.view.viewport_lines = 4;
     feed(&mut ed, &keys("jj"));
     feed(&mut ed, &[Key::Ctrl('e')]);
-    assert_eq!(ed.scroll, 1);
+    assert_eq!(ed.view.scroll, 1);
     assert_eq!(ed.buffer.cursor_line_col(), (2, 0), "still on screen, so it stays");
     feed(&mut ed, &[Key::Ctrl('e')]);
     assert_eq!(ed.buffer.cursor_line_col(), (2, 0));

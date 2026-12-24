@@ -16,14 +16,9 @@
 //!
 //! A window is in the tree, or it **floats**: lifted out of it and drawn over
 //! what is there, with a title bar to drag it by and edges to resize it by. It
-//! is the same window on the same buffer either way, so nothing that works in a
-//! split has to be taught about floats.
-//!
-//! The pointer moves a window with a [`Hold`] ([`Frame::hold`], [`Frame::carry`],
-//! [`Frame::let_go`], [`Frame::call_off`]) and the keyboard with an [`Arrange`].
-//! Both go through [`Frame::docked`], which answers how everything would be
-//! afterwards: the preview is read off that answer and the drop installs it, so
-//! the two cannot differ.
+//! is the same window on the same buffer either way — [`Frame::float`] and
+//! [`Frame::snap`] move one between the two — so nothing that works in a split
+//! has to be taught about floats.
 //!
 //! The split directions are named after the *result* rather than the divider,
 //! because "horizontal split" means opposite things in vim and Emacs:
@@ -110,117 +105,89 @@ pub struct Divider {
 
 /// A window lifted out of the tree. `at` is x, y, width and height as shares of
 /// the frame, so one put in a corner is still in it when the frame is resized.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Float {
     pub window: WindowId,
     pub at: [f32; 4],
-    /// Where in the tree it came from, if it did.
-    pub home: Option<Home>,
-}
-
-/// The place in the tree a float was lifted out of: one half of a split, with
-/// the windows of `beside` in the other. Windows and not a path, because the
-/// tree goes on changing while the float is out of it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Home {
-    pub beside: Vec<WindowId>,
-    pub dir: Split,
-    /// Whether it was the first half, and what share that half had.
-    pub first: bool,
-    pub ratio: f32,
 }
 
 /// Where a float opens the first time: over the right half, clear of the edges.
 const FLOAT_AT: [f32; 4] = [0.48, 0.1, 0.48, 0.78];
-/// The most of the frame a pane torn out of it takes, in quarters: with all of
-/// its height a column could only be moved sideways.
-const TORN: i32 = 3;
-
-/// The buttons at the right of a float's title bar, from the edge inwards.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Close,
-    /// Over the whole frame, and back.
-    Full,
-    /// Into the tree.
-    Dock,
-}
-
-pub const BUTTONS: [Button; 3] = [Button::Close, Button::Full, Button::Dock];
+/// How near a float's edge the pointer has to be to take hold of it.
+const EDGE: i32 = 7;
 
 /// The part of a float under the pointer that does something when pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grip {
-    /// The title bar, or the modeline of any window.
+    /// The title bar.
     Move,
     /// Which edges come along: -1 is left or top, 1 is right or bottom.
     Resize(i32, i32),
-    Button(Button),
+    Close,
 }
 
-/// A side or a corner, as the direction it is in: `(-1, 0)` is the left side,
-/// `(1, -1)` the corner at the top right.
+/// The side or corner of the frame a dragged float would tile itself into, as
+/// the direction it is in: `(-1, 0)` is the left side, `(1, -1)` the corner at
+/// the top right.
 pub type Snap = (i32, i32);
 
-/// Where a window can be let go of to join the tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dock {
-    /// A side or a corner of the frame.
-    Frame(Snap),
-    /// A side of this pane, half of which it takes; `(0, 0)` is the middle, and
-    /// the two trade places.
-    Pane(WindowId, Snap),
+/// Which part of a buffer a pane shows, and how much of it fits.
+///
+/// One value and not six fields, because it is kept twice: the focused window's
+/// is the live one, on [`Editor`](crate::Editor), and every window parks its own.
+/// Copying the fields one by one is how a pane given another buffer kept its row
+/// offset into a line of the old one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewport {
+    /// First visible line.
+    pub scroll: usize,
+    /// Display rows of line `scroll` above the pane's top edge: the view may
+    /// start partway down a wrapped line, a heading or a figure — the only way a
+    /// match deep in a line taller than the pane can be shown at all, and what
+    /// lets the wheel move through a picture smoothly. See `rows.rs`.
+    pub scroll_row: usize,
+    /// Pixels of the top row above the pane's edge, as `(scroll, scroll_row,
+    /// px)`: it counts only while the view is still at the position it was set
+    /// for, so whatever else moves the view voids it without having to know it
+    /// exists. Read it through [`sub_row_px`](crate::rows::sub_row_px).
+    pub scroll_px: (usize, usize, i32),
+    /// The pane as the renderer last measured it, which it does every frame, as
+    /// it does the two below. See [`Pane`](crate::rows::Pane).
+    pub pane: crate::rows::Pane,
+    /// Lines that fit.
+    pub viewport_lines: usize,
+    /// Cells of text the pane has across, gutter already taken out. A *visual*
+    /// line is a row of cells, and how many cells fit is a fact about a font and
+    /// a pane that core cannot possibly know.
+    ///
+    /// This is the entire channel by which layout reaches the command loop. `0`
+    /// means nothing has drawn yet, which every reader takes as "no wrapping" —
+    /// so a headless `Editor` (every test, every Lisp-only path) moves by buffer
+    /// line exactly as it always did.
+    pub wrap_cols: usize,
 }
 
-/// Where every window is. What a drag that is called off goes back to, and what
-/// [`Frame::docked`] answers before anything has moved.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Placement {
-    layout: Layout,
-    floats: Vec<Float>,
-    full: Option<WindowId>,
+impl Default for Viewport {
+    /// A pane nothing has drawn yet, at the top of its buffer.
+    fn default() -> Self {
+        Self {
+            scroll: 0,
+            scroll_row: 0,
+            scroll_px: (0, 0, 0),
+            pane: Default::default(),
+            viewport_lines: 24,
+            wrap_cols: 0,
+        }
+    }
 }
 
-/// A window in hand, from the press to the release.
-#[derive(Clone, Debug)]
-pub struct Hold {
-    pub window: WindowId,
-    grip: Grip,
-    /// The pixel it was taken hold of at, and the rectangle it had there.
-    at: (i32, i32),
-    rect: Rect,
-    before: Placement,
-    /// Whether the pointer has gone far enough to mean it. A press that never
-    /// does was a click.
-    pub moved: bool,
-}
-
-/// What the keyboard does to where the current window is. Directions are
-/// [`Snap`]s.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arrange {
-    /// Focus the nearest window that way.
-    Focus(Snap),
-    /// Into the tree at a side or corner of the frame, from wherever it is.
-    Dock(Snap),
-    /// A float goes that many steps right and down; a pane trades places with
-    /// its neighbour that way.
-    Nudge(i32, i32),
-    /// That many steps wider and taller.
-    Size(i32, i32),
-    /// Over the whole frame, and back.
-    Full,
-    /// Trade places: a pane with the next one, a float with the pane under it.
-    Swap,
-    /// Give the panes of every row and column equal shares.
-    Balance,
-    /// Focus the next float.
-    NextFloat,
-    /// Take the window in hand: the keys arrange it until [`Arrange::Done`], and
-    /// [`Arrange::CallOff`] puts everything back.
-    Hand,
-    Done,
-    CallOff,
+impl Viewport {
+    /// Put `line` at the top, whole. For whatever changes *what* is shown: rows
+    /// into the line that was at the top mean nothing in another one.
+    pub fn show_from(&mut self, line: usize) {
+        self.scroll = line;
+        self.scroll_row = 0;
+    }
 }
 
 /// A viewport onto a buffer.
@@ -231,22 +198,7 @@ pub struct Window {
     /// Cursor and scroll live here, not in the buffer: the same buffer shown in
     /// two windows has two cursors.
     pub cursor: usize,
-    pub scroll: usize,
-    /// Rows of line `scroll` hidden above the top edge. See `Editor::scroll_row`.
-    pub scroll_row: usize,
-    /// Pixels of the top row above the edge. See `Editor::scroll_px`.
-    pub scroll_px: (usize, usize, i32),
-    /// This pane's measurements, written by the renderer each frame.
-    pub pane: crate::rows::Pane,
-    /// Lines that fit, written by the renderer each frame.
-    pub viewport_lines: usize,
-    /// Cells of text this window has across, gutter already taken out — written
-    /// by the renderer each frame, exactly as `viewport_lines` is and for the
-    /// same reason: only the renderer knows how wide a cell is in pixels or how
-    /// many digits the line numbers claimed. It is what makes a *visual* line a
-    /// thing core can reason about, and `0` means "nothing has drawn this window
-    /// yet", which every reader treats as "no wrapping".
-    pub wrap_cols: usize,
+    pub view: Viewport,
     /// Magnification for *this pane*, as a percentage of the body size — one of
     /// [`ZOOM_STEPS`], and 100 for a window nobody has zoomed.
     ///
@@ -283,40 +235,6 @@ pub fn zoom_step(zoom: u16, by: i32) -> u16 {
     ZOOM_STEPS[want]
 }
 
-impl Placement {
-    /// Two windows change places, in the tree or out of it, and in what the
-    /// floats remember of where they came from.
-    fn trade(&mut self, a: WindowId, b: WindowId) {
-        let to = |id| if id == a { b } else if id == b { a } else { id };
-        rename(&mut self.layout, &to);
-        for f in &mut self.floats {
-            f.window = to(f.window);
-            if let Some(home) = &mut f.home {
-                home.beside.iter_mut().for_each(|w| *w = to(*w));
-            }
-        }
-    }
-}
-
-/// `r` moved so that all of it is in `area`, or as much as there is room for.
-fn kept_in(r: Rect, area: Rect) -> Rect {
-    let keep = |at: i32, len: i32, lo: i32, of: i32| at.min(lo + of - len).max(lo);
-    Rect { x: keep(r.x, r.w, area.x, area.w), y: keep(r.y, r.h, area.y, area.h), ..r }
-}
-
-/// The part of a pane the pointer is over: its middle, or the side it is nearest
-/// to as a share of the pane, so that a wide one is not all top and bottom.
-fn zone(r: Rect, x: i32, y: i32) -> Snap {
-    let off = |v: i32, at: i32, len: i32| (v - at) as f32 / len.max(1) as f32 - 0.5;
-    let (h, v) = (off(x, r.x, r.w), off(y, r.y, r.h));
-    let sign = |s: f32| if s < 0.0 { -1 } else { 1 };
-    match h.abs().max(v.abs()) < 0.2 {
-        true => (0, 0),
-        _ if h.abs() > v.abs() => (sign(h), 0),
-        _ => (0, sign(v)),
-    }
-}
-
 /// An OS window holding a tree of editor windows.
 pub struct Frame {
     pub windows: Vec<Window>,
@@ -324,29 +242,16 @@ pub struct Frame {
     /// The windows that are not in `layout`, lowest first.
     pub floats: Vec<Float>,
     pub current: WindowId,
-    /// The window drawn over the whole frame for now, wherever its place is. It
-    /// hides the tree, so it lasts until a window of the tree has the keyboard.
-    pub full: Option<WindowId>,
     /// The window of the tree that had focus last: what a float is over, where
     /// focus goes when it closes, and what a split made from one splits.
     under: WindowId,
     next_id: WindowId,
     /// Where the last float was put, and so where the next one opens.
     last_float: [f32; 4],
-    /// Height of a float's title bar, written by the renderer each frame. Every
-    /// other distance here is counted in it, which is what makes an edge as easy
-    /// to take hold of on a display with twice the pixels.
+    /// Height of a float's title bar, written by the renderer each frame.
     pub title_h: i32,
-    /// The pixels the windows are in, written with it: a command from the
-    /// keyboard comes with no area of its own.
-    pub area: Rect,
-    /// Where the window being dragged would go if it were let go of now, and the
-    /// rectangle it would have there.
-    pub snapping: Option<(Dock, Rect)>,
-    /// The title bar button under the pointer.
-    pub hover: Option<(WindowId, Button)>,
-    /// How everything was when the keyboard took the current window in hand.
-    pub in_hand: Option<Placement>,
+    /// Where the float being dragged would go if it were let go of now.
+    pub snapping: Option<(WindowId, Snap)>,
 }
 
 impl Frame {
@@ -356,26 +261,17 @@ impl Frame {
                 id: 0,
                 buffer,
                 cursor: 0,
-                scroll: 0,
-                scroll_row: 0,
-                scroll_px: (0, 0, 0),
-                pane: Default::default(),
-                viewport_lines: 24,
-                wrap_cols: 0,
+                view: Viewport::default(),
                 zoom: 100,
             }],
             layout: Layout::Leaf(0),
             floats: Vec::new(),
             current: 0,
-            full: None,
             under: 0,
             next_id: 1,
             last_float: FLOAT_AT,
             title_h: 24,
-            area: Rect::new(0, 0, 1100, 760),
             snapping: None,
-            hover: None,
-            in_hand: None,
         }
     }
 
@@ -385,21 +281,14 @@ impl Frame {
     ///
     /// The caller promises every leaf and every float names one of `windows`;
     /// the next id is taken past the largest, so a later split cannot reuse one.
-    pub fn from_parts(
-        windows: Vec<Window>,
-        layout: Layout,
-        floats: Vec<Float>,
-        current: WindowId,
-        full: Option<WindowId>,
-    ) -> Self {
+    pub fn from_parts(windows: Vec<Window>, layout: Layout, floats: Vec<Float>, current: WindowId) -> Self {
         let next_id = windows.iter().map(|w| w.id + 1).max().unwrap_or(0);
         let under = match leaves(&layout).contains(&current) {
             true => current,
             false => first_leaf(&layout),
         };
         let last_float = floats.last().map_or(FLOAT_AT, |f| f.at);
-        let full = full.filter(|id| windows.iter().any(|w| w.id == *id));
-        Self { windows, layout, floats, current, full, under, next_id, last_float, ..Self::new(0) }
+        Self { windows, layout, floats, current, under, next_id, last_float, title_h: 24, snapping: None }
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {
@@ -446,12 +335,7 @@ impl Frame {
             id,
             buffer: current.buffer,
             cursor: current.cursor,
-            scroll: current.scroll,
-            scroll_row: current.scroll_row,
-            scroll_px: current.scroll_px,
-            pane: current.pane,
-            viewport_lines: current.viewport_lines,
-            wrap_cols: current.wrap_cols,
+            view: current.view,
             // A split inherits the zoom, so `C-<ret>` beside a magnified pane
             // gives you two of that size rather than one of each.
             zoom: current.zoom,
@@ -474,13 +358,11 @@ impl Frame {
             self.layout = Layout::Leaf(top.window);
         }
         self.windows.retain(|w| w.id != gone);
-        self.full = self.full.filter(|id| *id != gone);
-        self.hover = None;
-        if self.window(self.under).is_none() || self.is_floating(self.under) {
+        if self.window(self.under).is_none() {
             self.under = first_leaf(&self.layout);
         }
         if self.current == gone {
-            self.focus(self.full.unwrap_or(self.under));
+            self.current = self.under;
         }
         true
     }
@@ -503,22 +385,15 @@ impl Frame {
         self.focus(order[(at + 1) % order.len()]);
     }
 
-    /// Focus a window, raising it when it floats. One of the tree's cannot be
-    /// seen under a window that is over the whole frame, so that one goes back.
+    /// Focus a window, raising it when it floats.
     pub fn focus(&mut self, id: WindowId) {
         if self.window(id).is_none() {
             return;
         }
-        if id != self.current {
-            self.in_hand = None;
-        }
         self.current = id;
         match self.floats.iter().position(|f| f.window == id) {
             Some(i) => self.floats[i..].rotate_left(1),
-            None => {
-                self.under = id;
-                self.full = self.full.filter(|full| *full == id);
-            }
+            None => self.under = id,
         }
     }
 
@@ -531,7 +406,7 @@ impl Frame {
     /// Open a float on what the current window shows, and focus it.
     pub fn open_float(&mut self) -> WindowId {
         let id = self.another();
-        self.lift(id, None);
+        self.lift(id);
         id
     }
 
@@ -541,153 +416,70 @@ impl Frame {
         if self.is_floating(id) || self.window(id).is_none() {
             return;
         }
-        match self.unhook(id) {
-            Some(home) => self.lift(id, home),
-            None => drop(self.open_float()),
+        if !remove_leaf(&mut self.layout, id) {
+            self.open_float();
+            return;
         }
-    }
-
-    /// Take a leaf out of the tree, answering where it was. `None` for the only
-    /// one, which stays.
-    fn unhook(&mut self, id: WindowId) -> Option<Home> {
-        let home = home_of(&self.layout, id)?;
-        remove_leaf(&mut self.layout, id);
         self.under = first_leaf(&self.layout);
-        self.full = self.full.filter(|full| *full != id);
-        Some(home)
+        self.lift(id);
     }
 
-    fn lift(&mut self, window: WindowId, home: impl Into<Option<Home>>) {
+    fn lift(&mut self, window: WindowId) {
         let mut at = self.last_float;
-        // Not exactly over another, or there would seem to be one. Counted, since
-        // one as big as the frame has nowhere else to be.
-        for _ in 0..self.floats.len() {
-            if self.floats.iter().any(|f| f.at == at) {
-                at = [(at[0] + 0.03) % (1.0 - at[2]).max(0.03), (at[1] + 0.03) % (1.0 - at[3]).max(0.03), at[2], at[3]];
-            }
+        // Not exactly over another, or there would seem to be one.
+        while self.floats.iter().any(|f| f.at == at) {
+            at = [(at[0] + 0.03) % (1.0 - at[2]).max(0.03), (at[1] + 0.03) % (1.0 - at[3]).max(0.03), at[2], at[3]];
         }
-        self.floats.push(Float { window, at, home: home.into() });
+        self.floats.push(Float { window, at });
         self.current = window;
     }
 
-    /// Put a float back where it was lifted from, or into the right half when it
-    /// was not lifted from anywhere.
-    pub fn put_back(&mut self, id: WindowId) {
-        if let Some(i) = self.floats.iter().position(|f| f.window == id) {
-            let f = self.floats.remove(i);
-            rehome(&mut self.layout, id, f.home.as_ref());
-            self.full = self.full.filter(|full| *full != id);
+    /// Put a float into the tree, on the side or in the corner `to` names. A
+    /// side is half of the frame. A corner shares the window that is there: the
+    /// half of it on that side while it is as wide as the frame, and after that
+    /// the quarter in the corner itself.
+    pub fn snap(&mut self, id: WindowId, to: Snap) {
+        if self.is_floating(id) {
+            self.floats.retain(|f| f.window != id);
+            self.layout = snapped(&self.layout, id, to);
             self.focus(id);
         }
     }
 
-    /// Where every window is now.
-    pub fn placement(&self) -> Placement {
-        Placement { layout: self.layout.clone(), floats: self.floats.clone(), full: self.full }
+    /// The rectangle a float would have after [`Frame::snap`].
+    pub fn snap_rect(&self, id: WindowId, to: Snap, area: Rect) -> Rect {
+        let mut panes = Vec::new();
+        collect_panes(&snapped(&self.layout, id, to), area, &mut panes);
+        panes.iter().find(|p| p.window == id).map_or(area, |p| p.rect)
     }
 
-    /// Put every window where `to` says. Nothing happens when it is about other
-    /// windows than there are: one opened or closed since.
-    pub fn restore(&mut self, to: Placement) {
-        let mut ids = leaves(&to.layout);
-        ids.extend(to.floats.iter().map(|f| f.window));
-        ids.sort_unstable();
-        let mut here: Vec<_> = self.windows.iter().map(|w| w.id).collect();
-        here.sort_unstable();
-        if ids != here {
-            return;
-        }
-        (self.layout, self.floats, self.full) = (to.layout, to.floats, to.full);
-        self.under = match leaves(&self.layout).contains(&self.current) {
-            true => self.current,
-            false => first_leaf(&self.layout),
-        };
-    }
-
-    // --- docking ----------------------------------------------------------
-
-    /// How everything would be with window `id` let go of at `to`: `before` is
-    /// how it was when it was taken hold of, which is what two windows trading
-    /// places trade. `None` where some pane would be left with less than
-    /// [`Frame::least`], or for the only one in the tree.
-    fn docked(&self, id: WindowId, to: Dock, before: &Placement, area: Rect) -> Option<Placement> {
-        if let Dock::Pane(other, (0, 0)) = to {
-            let mut p = before.clone();
-            p.trade(id, other);
-            return Some(Placement { full: None, ..p });
-        }
-        let mut p = Placement { full: None, ..self.placement() };
-        if self.is_floating(id) {
-            p.floats.retain(|f| f.window != id);
-        } else if !remove_leaf(&mut p.layout, id) {
-            return None;
-        }
-        match to {
-            Dock::Frame(side) => p.layout = snapped(&p.layout, id, side),
-            Dock::Pane(other, side) => replace_leaf(&mut p.layout, other, |leaf| beside(leaf, id, side)),
-        }
-        let (w, h) = least_of(&p.layout, self.least());
-        (w <= area.w && h <= area.h).then_some(p)
-    }
-
-    /// The side or corner of `area` the pointer is at: within a few pixels of it,
-    /// or past it. One rule for all four sides, and narrow, because a title bar
-    /// is dragged *near* the top, and a window to near every other side, by
-    /// people who only want it there. The pointer can always go past the edge.
-    fn snap_at(&self, area: Rect, x: i32, y: i32) -> Option<Snap> {
+    /// The side or corner of `area` the pointer is at.
+    pub fn snap_at(&self, area: Rect, x: i32, y: i32) -> Option<Snap> {
         let near = |v: i32, lo: i32, len: i32, m: i32| {
             i32::from(v >= lo + len - m) - i32::from(v < lo + m)
         };
-        let (edge, reach) = (self.edge(), self.title_h * 4);
-        let side = (near(x, area.x, area.w, edge), near(y, area.y, area.h, edge));
-        // A corner is reached from along either of its sides.
-        let corner = (
-            near(x, area.x, area.w, reach.min(area.w / 4)),
-            near(y, area.y, area.h, reach.min(area.h / 4)),
-        );
-        match (side, corner) {
+        let (edge, corner) = (self.title_h, self.title_h * 4);
+        let at = |m| (near(x, area.x, area.w, m), near(y, area.y, area.h, m));
+        match (at(edge), at(corner)) {
             ((0, 0), _) => None,
-            (_, (x, y)) if x != 0 && y != 0 => Some(corner),
-            _ => Some(side),
+            (_, c) if c.0 != 0 && c.1 != 0 => Some(c),
+            // The top on its own is where a title bar gets dragged by accident.
+            ((0, -1), _) if y >= area.y => None,
+            (side, _) => Some(side),
         }
     }
-
-    /// Where a window let go of at the pointer would go: a side or corner of the
-    /// frame, always, and with `panes` a side or the middle of the pane there.
-    fn dock_at(&self, id: WindowId, area: Rect, (x, y): (i32, i32), panes: bool) -> Option<Dock> {
-        if let Some(to) = self.snap_at(area, x, y) {
-            return Some(Dock::Frame(to));
-        }
-        let under = |p: &Pane| {
-            // Its half of the divider too, so that crossing one offers no less.
-            let r = p.rect;
-            p.window != id && Rect::new(r.x, r.y, r.w + DIVIDER, r.h + DIVIDER).contains(x, y)
-        };
-        let p = self.tiles(&self.layout, area).into_iter().find(under).filter(|_| panes)?;
-        Some(Dock::Pane(p.window, zone(p.rect, x, y)))
-    }
-
-    /// How near an edge the pointer has to be to be at it.
-    fn edge(&self) -> i32 {
-        (self.title_h / 4).max(5)
-    }
-
-    // --- rectangles -------------------------------------------------------
 
     /// The whole of a float, title bar and border included.
     pub fn float_rect(&self, f: &Float, area: Rect) -> Rect {
-        if self.full == Some(f.window) {
-            return area;
-        }
         let px = |share: f32, of: i32| (share * of as f32).round() as i32;
-        let (w, h) = self.sized(px(f.at[2], area.w), px(f.at[3], area.h), area);
-        kept_in(Rect::new(area.x + px(f.at[0], area.w), area.y + px(f.at[1], area.h), w, h), area)
-    }
-
-    /// A size a float can have in `area`.
-    fn sized(&self, w: i32, h: i32, area: Rect) -> (i32, i32) {
-        let least = self.least();
-        (w.max(least.0).min(area.w), h.max(least.1).min(area.h))
+        let w = px(f.at[2], area.w).max(self.title_h * 8).min(area.w);
+        let h = px(f.at[3], area.h).max(self.title_h * 4).min(area.h);
+        Rect::new(
+            area.x + px(f.at[0], area.w).clamp(0, area.w - w),
+            area.y + px(f.at[1], area.h).clamp(0, area.h - h),
+            w,
+            h,
+        )
     }
 
     /// What is left of a float for its window.
@@ -699,12 +491,6 @@ impl Frame {
         }
     }
 
-    /// One button of the title bar of a float at `r`.
-    pub fn button_rect(&self, r: Rect, button: Button) -> Rect {
-        let i = BUTTONS.iter().position(|b| *b == button).unwrap_or(0) as i32;
-        Rect::new(r.x + r.w - (i + 1) * self.title_h, r.y, self.title_h, self.title_h)
-    }
-
     /// The float under a point, border included.
     fn float_at(&self, area: Rect, x: i32, y: i32) -> Option<&Float> {
         self.floats.iter().rev().find(|f| self.float_rect(f, area).contains(x, y))
@@ -712,25 +498,20 @@ impl Frame {
 
     /// The part of a float to take hold of under a point.
     pub fn grip_at(&self, area: Rect, x: i32, y: i32) -> Option<(WindowId, Grip)> {
-        let edge = self.edge();
         for f in self.floats.iter().rev() {
             let r = self.float_rect(f, area);
-            // One over the whole frame has the frame's edges, and those are not its.
-            let m = if self.full == Some(f.window) { 0 } else { edge };
-            if !Rect::new(r.x - m, r.y - m, r.w + 2 * m, r.h + 2 * m).contains(x, y) {
+            if !Rect::new(r.x - EDGE, r.y - EDGE, r.w + 2 * EDGE, r.h + 2 * EDGE).contains(x, y) {
                 continue;
             }
             // A corner reaches further along both of its edges.
             let side = |v: i32, lo: i32, len: i32, m: i32| i32::from(v >= lo + len - m) - i32::from(v < lo + m);
-            let near = (side(x, r.x, r.w, m), side(y, r.y, r.h, m));
+            let near = (side(x, r.x, r.w, EDGE), side(y, r.y, r.h, EDGE));
             let grip = match near {
                 (0, 0) if y >= r.y + self.title_h => return None,
-                (0, 0) => match BUTTONS.iter().find(|b| self.button_rect(r, **b).contains(x, y)) {
-                    Some(b) => Grip::Button(*b),
-                    None => Grip::Move,
-                },
-                (0, v) => Grip::Resize(side(x, r.x, r.w, m * 3), v),
-                (h, _) => Grip::Resize(h, side(y, r.y, r.h, m * 3)),
+                (0, 0) if x >= r.x + r.w - self.title_h => Grip::Close,
+                (0, 0) => Grip::Move,
+                (0, v) => Grip::Resize(side(x, r.x, r.w, EDGE * 3), v),
+                (h, _) => Grip::Resize(h, side(y, r.y, r.h, EDGE * 3)),
             };
             return Some((f.window, grip));
         }
@@ -748,51 +529,22 @@ impl Frame {
         ];
         if let Some(f) = self.floats.iter_mut().find(|f| f.window == id) {
             f.at = at;
+            self.last_float = at;
         }
     }
 
-    /// Where the next float opens is where this one has been left.
-    fn settle(&mut self, id: WindowId) {
-        if let Some(f) = self.floats.iter().find(|f| f.window == id) {
-            self.last_float = f.at;
-        }
-    }
-
-    // --- the pointer ------------------------------------------------------
-
-    /// Take hold of a window at a pixel: a float by whichever [`Grip`] is there,
-    /// any window by its modeline, which is a [`Grip::Move`]. Nothing moves yet.
-    pub fn hold(&self, window: WindowId, grip: Grip, area: Rect, at: (i32, i32)) -> Option<Hold> {
-        let rect = match self.floats.iter().find(|f| f.window == window) {
-            Some(f) => self.float_rect(f, area),
-            None => self.panes(area).into_iter().find(|p| p.window == window)?.rect,
-        };
-        Some(Hold { window, grip, at, rect, before: self.placement(), moved: false })
-    }
-
-    /// The pointer has gone to `to` with a window in hand. `panes` is whether it
-    /// may dock into the pane there. False when the window cannot come along:
-    /// the only one of the tree, which has to have one.
-    pub fn carry(&mut self, hold: &mut Hold, area: Rect, to: (i32, i32), panes: bool) -> bool {
-        let (dx, dy) = (to.0 - hold.at.0, to.1 - hold.at.1);
-        let mut r = hold.rect;
-        match hold.grip {
-            Grip::Button(_) => return true,
+    /// A float that was at `from` when it was taken hold of at `(x0, y0)`, with
+    /// the pointer now at `(x, y)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn drag_float(&mut self, id: WindowId, grip: Grip, from: Rect, area: Rect, (x0, y0): (i32, i32), (x, y): (i32, i32)) {
+        let (dx, dy) = (x - x0, y - y0);
+        let mut r = from;
+        match grip {
+            Grip::Close => return,
             Grip::Move => {
-                // Far enough that it cannot have been a click, once.
-                if !hold.moved && dx.abs().max(dy.abs()) < self.title_h / 3 {
-                    return true;
-                }
-                if !hold.moved && !self.pull_out(hold, area) {
-                    return false;
-                }
-                r = hold.rect;
-                r = kept_in(Rect::new(r.x + dx, r.y + dy, r.w, r.h), area);
-                self.snapping = self.dock_at(hold.window, area, to, panes).and_then(|to| {
-                    let p = self.docked(hold.window, to, &hold.before, area)?;
-                    let at = self.tiles(&p.layout, area).into_iter().find(|p| p.window == hold.window)?;
-                    Some((to, at.rect))
-                });
+                r.x = (from.x + dx).clamp(area.x, (area.x + area.w - r.w).max(area.x));
+                r.y = (from.y + dy).clamp(area.y, (area.y + area.h - r.h).max(area.y));
+                self.snapping = self.snap_at(area, x, y).map(|s| (id, s));
             }
             Grip::Resize(h, v) => {
                 // The far edge stays where it is, whichever one is moving.
@@ -804,195 +556,18 @@ impl Frame {
                     }
                     _ => (at, len),
                 };
-                let least = self.least();
-                (r.x, r.w) = edge(r.x, r.w, dx, h, least.0, area.x, area.x + area.w);
-                (r.y, r.h) = edge(r.y, r.h, dy, v, least.1, area.y, area.y + area.h);
+                (r.x, r.w) = edge(from.x, from.w, dx, h, self.title_h * 8, area.x, area.x + area.w);
+                (r.y, r.h) = edge(from.y, from.h, dy, v, self.title_h * 4, area.y, area.y + area.h);
             }
         }
-        hold.moved = true;
-        self.place_float(hold.window, r, area);
-        true
+        self.place_float(id, r, area);
     }
 
-    /// Make a window that is about to be moved one that can be: a pane is lifted
-    /// out of the tree, and one over the whole frame gets its own size back. The
-    /// pixel it is held by stays where it is in it. False for the only pane.
-    fn pull_out(&mut self, hold: &mut Hold, area: Rect) -> bool {
-        let id = hold.window;
-        let size = match self.floats.iter().position(|f| f.window == id) {
-            Some(_) if self.full != Some(id) => return true,
-            Some(i) => {
-                self.full = None;
-                let r = self.float_rect(&self.floats[i], area);
-                (r.w, r.h)
-            }
-            None => {
-                let pane = self.tiles(&self.layout, area).into_iter().find(|p| p.window == id);
-                let (Some(pane), Some(home)) = (pane, self.unhook(id)) else { return false };
-                self.floats.push(Float { window: id, at: FLOAT_AT, home: Some(home) });
-                self.focus(id);
-                let most = |v: i32| v * TORN / 4;
-                (pane.rect.w.min(most(area.w)), (pane.rect.h + self.title_h).min(most(area.h)))
-            }
-        };
-        let (w, h) = self.sized(size.0, size.1, area);
-        let (r, (x, y)) = (hold.rect, hold.at);
-        let across = (x - r.x) as f32 / r.w.max(1) as f32;
-        let bottom = r.y + r.h;
-        hold.rect = Rect::new(
-            x - (across * w as f32).round() as i32,
-            // By its title it hangs from the pointer, by its modeline it stands on it.
-            if y - r.y <= bottom - y { r.y } else { bottom - h },
-            w,
-            h,
-        );
-        true
-    }
-
-    /// The button came up: a window over a place that offered to take it goes
-    /// into it, and any other stays where it is.
-    pub fn let_go(&mut self, hold: Hold, area: Rect) {
-        if let Some((to, _)) = self.snapping.take() {
-            if let Some(p) = self.docked(hold.window, to, &hold.before, area) {
-                self.restore(p);
-                self.focus(hold.window);
-            }
+    /// The button came up: a float over a snap zone goes into it.
+    pub fn drop_float(&mut self) {
+        if let Some((id, to)) = self.snapping.take() {
+            self.snap(id, to);
         }
-        self.settle(hold.window);
-    }
-
-    /// Put everything back to how it was when the window was taken hold of.
-    pub fn call_off(&mut self, hold: Hold) {
-        self.snapping = None;
-        self.restore(hold.before);
-    }
-
-    // --- the keyboard -----------------------------------------------------
-
-    /// Do `op` to the current window, or say why not.
-    pub fn arrange(&mut self, op: Arrange) -> Result<(), &'static str> {
-        let (id, area) = (self.current, self.area);
-        match op {
-            Arrange::Focus(to) => {
-                let next = self.toward(id, to, true).ok_or("no window that way")?;
-                self.focus(next);
-            }
-            Arrange::Dock(to) => {
-                if self.layout == Layout::Leaf(id) {
-                    return Err("this pane is the only one");
-                }
-                let p = self.docked(id, Dock::Frame(to), &self.placement(), area);
-                self.restore(p.ok_or("no room for another pane there")?);
-                self.focus(id);
-            }
-            Arrange::Nudge(dx, dy) => {
-                self.full = None;
-                if let Some(r) = self.floating_rect(id, area) {
-                    let step = self.title_h * 2;
-                    self.place_float(id, kept_in(Rect::new(r.x + dx * step, r.y + dy * step, r.w, r.h), area), area);
-                    self.settle(id);
-                } else {
-                    let other = self.toward(id, (dx.signum(), dy.signum()), false).ok_or("no pane that way")?;
-                    self.trade(id, other);
-                }
-            }
-            Arrange::Size(dw, dh) => {
-                self.full = None;
-                let (dw, dh) = (dw * self.title_h, dh * self.title_h);
-                if let Some(r) = self.floating_rect(id, area) {
-                    let (w, h) = self.sized(r.w + dw, r.h + dh, area);
-                    self.place_float(id, kept_in(Rect::new(r.x, r.y, w, h), area), area);
-                    self.settle(id);
-                } else {
-                    self.widen(id, area, dw, dh)?;
-                }
-            }
-            Arrange::Full if self.windows.len() == 1 => return Err("this window is the only one"),
-            Arrange::Full => self.full = (self.full != Some(id)).then_some(id),
-            Arrange::Swap => {
-                let panes = leaves(&self.layout);
-                let other = match panes.iter().position(|w| *w == id) {
-                    Some(_) if panes.len() == 1 => return Err("this pane is the only one"),
-                    Some(i) => panes[(i + 1) % panes.len()],
-                    None => self.under,
-                };
-                self.trade(id, other);
-            }
-            Arrange::Balance => balance(&mut self.layout),
-            Arrange::NextFloat => {
-                let mut ids: Vec<_> = self.floats.iter().map(|f| f.window).collect();
-                let top = *ids.last().ok_or("no window floats")?;
-                ids.sort_unstable();
-                self.focus(match ids.iter().position(|f| *f == id) {
-                    Some(i) => ids[(i + 1) % ids.len()],
-                    None => top,
-                });
-            }
-            Arrange::Hand => self.in_hand = Some(self.placement()),
-            Arrange::Done => self.in_hand = None,
-            Arrange::CallOff => {
-                if let Some(before) = self.in_hand.take() {
-                    self.restore(before);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn floating_rect(&self, id: WindowId, area: Rect) -> Option<Rect> {
-        self.floats.iter().find(|f| f.window == id).map(|f| self.float_rect(f, area))
-    }
-
-    /// Two windows trade places, floating or not. Focus stays with the window.
-    fn trade(&mut self, a: WindowId, b: WindowId) {
-        let mut p = self.placement();
-        p.trade(a, b);
-        self.restore(Placement { full: None, ..p });
-    }
-
-    /// The nearest window that way. A pane's neighbours are panes and a float's
-    /// are floats, and with `any` the other kind answers when there is none:
-    /// panes lie edge to edge, so which is next is plain, and a float over two of
-    /// them is next to neither.
-    fn toward(&self, id: WindowId, (dx, dy): Snap, any: bool) -> Option<WindowId> {
-        let all = self.places(self.area);
-        let me = all.iter().find(|p| p.window == id)?.rect;
-        let middle = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
-        // How far it is that way, and how far aside of it.
-        let score = |r: Rect, tiled: bool| {
-            let ((x, y), (mx, my)) = (middle(r), middle(me));
-            let along = (x - mx) * dx + (y - my) * dy;
-            let gap = |a: i32, al: i32, b: i32, bl: i32| (b - (a + al)).max(a - (b + bl)).max(0);
-            let aside = match dx {
-                0 => gap(me.x, me.w, r.x, r.w),
-                _ => gap(me.y, me.h, r.y, r.h),
-            };
-            let past = match (dx, dy) {
-                (1, _) => r.x >= me.x + me.w,
-                (-1, _) => r.x + r.w <= me.x,
-                (_, 1) => r.y >= me.y + me.h,
-                _ => r.y + r.h <= me.y,
-            };
-            (along > 0 && (past || !tiled)).then_some(along + 4 * aside)
-        };
-        let floating = self.is_floating(id);
-        let nearest = |floats: bool| {
-            let kind = all.iter().filter(|p| p.window != id && self.is_floating(p.window) == floats);
-            kind.filter_map(|p| Some((score(p.rect, !floats && !floating)?, p.window))).min().map(|(_, w)| w)
-        };
-        nearest(floating).or_else(|| any.then(|| nearest(!floating)).flatten())
-    }
-
-    /// Give a pane more room, from the nearest divider that has any to give.
-    fn widen(&mut self, id: WindowId, area: Rect, dw: i32, dh: i32) -> Result<(), &'static str> {
-        let path = path_to(&self.layout, id).unwrap_or_default();
-        let (dir, by) = if dw != 0 { (Split::Columns, dw) } else { (Split::Rows, dh) };
-        let dividers = self.dividers(area);
-        let near = dividers.iter().filter(|d| d.dir == dir && path.starts_with(&d.path));
-        let d = near.max_by_key(|d| d.path.len()).ok_or("no pane beside it to give or take room")?;
-        let by = if path[d.path.len()] == Side::First { by } else { -by };
-        self.drag_divider(d, d.rect.x + by, d.rect.y + by);
-        Ok(())
     }
 
     /// A label per window, in tree order, for ace-window style jumping.
@@ -1008,39 +583,13 @@ impl Frame {
             .collect()
     }
 
-    /// Every window's rectangle within `area` that is on screen: the tree's, and
-    /// then the floats over them from the lowest up, so drawing them in order is
-    /// right. What a window over the whole frame hides is left out.
+    /// Every window's rectangle within `area`: the tree's, and then the floats
+    /// over them from the lowest up, so drawing them in order is right.
     pub fn panes(&self, area: Rect) -> Vec<Pane> {
-        let mut out = self.places(area);
-        let tiles = out.len() - self.floats.len();
-        if let Some(i) = out.iter().position(|p| Some(p.window) == self.full) {
-            match i < tiles {
-                true => out = std::iter::once(Pane { rect: area, ..out[i] }).chain(out.drain(tiles..)).collect(),
-                false => drop(out.drain(..i)),
-            }
-        }
-        out
-    }
-
-    /// The same with nothing left out: where each window is when none of them is
-    /// over the whole frame, but for the float that is.
-    pub fn places(&self, area: Rect) -> Vec<Pane> {
-        let mut out = self.tiles(&self.layout, area);
+        let mut out = Vec::new();
+        collect_panes(&self.layout, area, &mut out);
         out.extend(self.floats.iter().map(|f| self.float_pane(f, area)));
         out
-    }
-
-    fn tiles(&self, layout: &Layout, area: Rect) -> Vec<Pane> {
-        let mut out = Vec::new();
-        collect_panes(layout, area, self.least(), &mut out);
-        out
-    }
-
-    /// The least a pane or a float is given: twenty-odd columns by three lines
-    /// and a modeline.
-    fn least(&self) -> (i32, i32) {
-        (self.title_h * 8, self.title_h * 4)
     }
 
     /// The pane under a point: the topmost, and none on a float's title bar.
@@ -1051,13 +600,10 @@ impl Frame {
         self.panes(area).into_iter().find(|p| p.rect.contains(x, y))
     }
 
-    /// Every divider within `area`, for drawing and for mouse hit-testing. None
-    /// while a window is over all of them.
+    /// Every divider within `area`, for drawing and for mouse hit-testing.
     pub fn dividers(&self, area: Rect) -> Vec<Divider> {
         let mut out = Vec::new();
-        if self.full.is_none() {
-            collect_dividers(&self.layout, area, self.least(), &mut Vec::new(), &mut out);
-        }
+        collect_dividers(&self.layout, area, &mut Vec::new(), &mut out);
         out
     }
 
@@ -1066,16 +612,15 @@ impl Frame {
         self.pane_at(area, x, y).map(|p| p.window)
     }
 
-    /// The divider under a point, or within a few pixels of one.
+    /// The divider under a point, within [`DIVIDER`] pixels.
     pub fn divider_at(&self, area: Rect, x: i32, y: i32) -> Option<Divider> {
         if self.float_at(area, x, y).is_some() {
             return None;
         }
-        let m = (self.title_h / 6).max(DIVIDER);
         self.dividers(area).into_iter().find(|d| {
             let grab = match d.dir {
-                Split::Columns => Rect::new(d.rect.x - m, d.rect.y, d.rect.w + m * 2, d.rect.h),
-                Split::Rows => Rect::new(d.rect.x, d.rect.y - m, d.rect.w, d.rect.h + m * 2),
+                Split::Columns => Rect::new(d.rect.x - DIVIDER, d.rect.y, d.rect.w + DIVIDER * 2, d.rect.h),
+                Split::Rows => Rect::new(d.rect.x, d.rect.y - DIVIDER, d.rect.w, d.rect.h + DIVIDER * 2),
             };
             grab.contains(x, y)
         })
@@ -1148,118 +693,34 @@ fn replace_leaf(node: &mut Layout, id: WindowId, make: impl FnOnce(Layout) -> La
     }
 }
 
-/// `node` and a leaf for `id` in halves, the leaf on the side `to` names.
-fn beside(node: Layout, id: WindowId, to: Snap) -> Layout {
-    let dir = if to.0 != 0 { Split::Columns } else { Split::Rows };
-    join(node, id, dir, to.0 < 0 || to.1 < 0, 0.5)
-}
-
-fn join(node: Layout, id: WindowId, dir: Split, first: bool, ratio: f32) -> Layout {
-    let (a, b) = match first {
-        true => (Layout::Leaf(id), node),
-        false => (node, Layout::Leaf(id)),
-    };
-    Layout::Split { dir, ratio, first: Box::new(a), second: Box::new(b) }
-}
-
-/// `node` with a leaf for `id` added on the side or in the corner `to` names. A
-/// side is half of the frame. A corner shares the window that is there: the half
-/// of it on that side while it is as wide as the frame, and after that the
-/// quarter in the corner itself.
+/// `node` with a leaf for `id` added on the side or in the corner `to` names.
 fn snapped(node: &Layout, id: WindowId, to: Snap) -> Layout {
-    if to.0 == 0 || to.1 == 0 {
-        return beside(node.clone(), id, to);
-    }
-    // The pane in that corner. Any area big enough to tell them apart.
-    let area = Rect::new(0, 0, 10_000, 10_000);
-    let mut panes = Vec::new();
-    collect_panes(node, area, (0, 0), &mut panes);
-    let corner = (if to.0 < 0 { 0 } else { area.w - 1 }, if to.1 < 0 { 0 } else { area.h - 1 });
-    let mut out = node.clone();
-    if let Some(p) = panes.iter().find(|p| p.rect.contains(corner.0, corner.1)) {
-        let to = if p.rect.w == area.w { (to.0, 0) } else { (0, to.1) };
-        replace_leaf(&mut out, p.window, |leaf| beside(leaf, id, to));
-    }
-    out
-}
-
-/// What [`Home`] would bring the leaf holding `id` back to where it is.
-fn home_of(node: &Layout, id: WindowId) -> Option<Home> {
-    let Layout::Split { dir, ratio, first, second } = node else { return None };
-    let home = |other: &Layout, first| Home { beside: leaves(other), dir: *dir, first, ratio: *ratio };
-    match (first.as_ref(), second.as_ref()) {
-        (Layout::Leaf(a), other) if *a == id => Some(home(other, true)),
-        (other, Layout::Leaf(b)) if *b == id => Some(home(other, false)),
-        (a, b) => home_of(a, id).or_else(|| home_of(b, id)),
-    }
-}
-
-/// `node` with `id` back where `home` says it was, or as near as what is left of
-/// the windows it was beside allows. With none of them it has nowhere to go back
-/// to and takes the right half.
-fn rehome(node: &mut Layout, id: WindowId, home: Option<&Home>) {
-    let here = leaves(node);
-    let left: Vec<_> = home.map_or(vec![], |h| h.beside.iter().filter(|w| here.contains(w)).collect());
-    let Some(home) = home.filter(|_| !left.is_empty()) else {
-        *node = snapped(node, id, (1, 0));
-        return;
+    let split = |dir, before: bool, other: Layout| {
+        let (first, second) = match before {
+            true => (Layout::Leaf(id), other),
+            false => (other, Layout::Leaf(id)),
+        };
+        Layout::Split { dir, ratio: 0.5, first: Box::new(first), second: Box::new(second) }
     };
-    // Beside the smallest subtree with all of them in it.
-    fn put(node: &mut Layout, left: &[&WindowId], id: WindowId, home: &Home) {
-        let has = |n: &Layout| left.iter().all(|w| leaves(n).contains(w));
-        match node {
-            Layout::Split { first, .. } if has(first) => put(first, left, id, home),
-            Layout::Split { second, .. } if has(second) => put(second, left, id, home),
-            all => *all = join(all.clone(), id, home.dir, home.first, home.ratio),
+    match to {
+        (0, y) => split(Split::Rows, y < 0, node.clone()),
+        (x, 0) => split(Split::Columns, x < 0, node.clone()),
+        (x, y) => {
+            // The pane in that corner. Any area big enough to tell them apart.
+            let area = Rect::new(0, 0, 10_000, 10_000);
+            let mut panes = Vec::new();
+            collect_panes(node, area, &mut panes);
+            let corner = (if x < 0 { 0 } else { area.w - 1 }, if y < 0 { 0 } else { area.h - 1 });
+            let mut out = node.clone();
+            if let Some(p) = panes.iter().find(|p| p.rect.contains(corner.0, corner.1)) {
+                let (dir, before) = match p.rect.w == area.w {
+                    true => (Split::Columns, x < 0),
+                    false => (Split::Rows, y < 0),
+                };
+                replace_leaf(&mut out, p.window, |leaf| split(dir, before, leaf));
+            }
+            out
         }
-    }
-    put(node, &left, id, home);
-}
-
-/// Equal shares for everything side by side, and for everything stacked.
-fn balance(node: &mut Layout) {
-    fn count(node: &Layout, along: Split) -> usize {
-        match node {
-            Layout::Split { dir, first, second, .. } if *dir == along => count(first, along) + count(second, along),
-            _ => 1,
-        }
-    }
-    if let Layout::Split { dir, ratio, first, second } = node {
-        let (a, b) = (count(first, *dir), count(second, *dir));
-        *ratio = a as f32 / (a + b) as f32;
-        balance(first);
-        balance(second);
-    }
-}
-
-/// The way from the root to the leaf holding `id`.
-fn path_to(node: &Layout, id: WindowId) -> Option<Vec<Side>> {
-    match node {
-        Layout::Leaf(found) => (*found == id).then(Vec::new),
-        Layout::Split { first, second, .. } => [(Side::First, first), (Side::Second, second)]
-            .into_iter()
-            .find_map(|(side, n)| path_to(n, id).map(|rest| [vec![side], rest].concat())),
-    }
-}
-
-/// Every leaf called something else.
-fn rename(node: &mut Layout, to: &impl Fn(WindowId) -> WindowId) {
-    match node {
-        Layout::Leaf(id) => *id = to(*id),
-        Layout::Split { first, second, .. } => {
-            rename(first, to);
-            rename(second, to);
-        }
-    }
-}
-
-/// The least `node` can be drawn in with `unit` for every pane.
-fn least_of(node: &Layout, unit: (i32, i32)) -> (i32, i32) {
-    let Layout::Split { dir, first, second, .. } = node else { return unit };
-    let (a, b) = (least_of(first, unit), least_of(second, unit));
-    match dir {
-        Split::Columns => (a.0 + DIVIDER + b.0, a.1.max(b.1)),
-        Split::Rows => (a.0.max(b.0), a.1 + DIVIDER + b.1),
     }
 }
 
@@ -1283,43 +744,31 @@ fn remove_leaf(node: &mut Layout, id: WindowId) -> bool {
 }
 
 /// Split `area` into the two child rectangles, leaving [`DIVIDER`] between.
-/// `ratio` is a wish: neither side gets less than `least` says it needs, and
-/// where there is not room for both they share in proportion to it.
-fn halves(area: Rect, dir: Split, ratio: f32, least: (i32, i32)) -> (Rect, Rect, Rect) {
+fn halves(area: Rect, dir: Split, ratio: f32) -> (Rect, Rect, Rect) {
     let ratio = ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
-    let usable = match dir {
-        Split::Columns => (area.w - DIVIDER).max(0),
-        Split::Rows => (area.h - DIVIDER).max(0),
-    };
-    let (lo, hi) = least;
-    let a = match lo + hi <= usable {
-        true => ((usable as f32 * ratio).round() as i32).clamp(lo, usable - hi),
-        false => (usable as f32 * lo as f32 / (lo + hi) as f32).round() as i32,
-    };
     match dir {
-        Split::Columns => (
-            Rect::new(area.x, area.y, a, area.h),
-            Rect::new(area.x + a + DIVIDER, area.y, usable - a, area.h),
-            Rect::new(area.x + a, area.y, DIVIDER, area.h),
-        ),
-        Split::Rows => (
-            Rect::new(area.x, area.y, area.w, a),
-            Rect::new(area.x, area.y + a + DIVIDER, area.w, usable - a),
-            Rect::new(area.x, area.y + a, area.w, DIVIDER),
-        ),
+        Split::Columns => {
+            let usable = (area.w - DIVIDER).max(0);
+            let a = (usable as f32 * ratio).round() as i32;
+            (
+                Rect::new(area.x, area.y, a, area.h),
+                Rect::new(area.x + a + DIVIDER, area.y, usable - a, area.h),
+                Rect::new(area.x + a, area.y, DIVIDER, area.h),
+            )
+        }
+        Split::Rows => {
+            let usable = (area.h - DIVIDER).max(0);
+            let a = (usable as f32 * ratio).round() as i32;
+            (
+                Rect::new(area.x, area.y, area.w, a),
+                Rect::new(area.x, area.y + a + DIVIDER, area.w, usable - a),
+                Rect::new(area.x, area.y + a, area.w, DIVIDER),
+            )
+        }
     }
 }
 
-/// What each child of a split has to have along it, with `unit` for a pane.
-fn needs(dir: Split, first: &Layout, second: &Layout, unit: (i32, i32)) -> (i32, i32) {
-    let along = |n| match dir {
-        Split::Columns => least_of(n, unit).0,
-        Split::Rows => least_of(n, unit).1,
-    };
-    (along(first), along(second))
-}
-
-fn collect_panes(node: &Layout, area: Rect, unit: (i32, i32), out: &mut Vec<Pane>) {
+fn collect_panes(node: &Layout, area: Rect, out: &mut Vec<Pane>) {
     match node {
         Layout::Leaf(id) => out.push(Pane {
             window: *id,
@@ -1331,14 +780,14 @@ fn collect_panes(node: &Layout, area: Rect, unit: (i32, i32), out: &mut Vec<Pane
             first,
             second,
         } => {
-            let (a, b, _) = halves(area, *dir, *ratio, needs(*dir, first, second, unit));
-            collect_panes(first, a, unit, out);
-            collect_panes(second, b, unit, out);
+            let (a, b, _) = halves(area, *dir, *ratio);
+            collect_panes(first, a, out);
+            collect_panes(second, b, out);
         }
     }
 }
 
-fn collect_dividers(node: &Layout, area: Rect, unit: (i32, i32), path: &mut Vec<Side>, out: &mut Vec<Divider>) {
+fn collect_dividers(node: &Layout, area: Rect, path: &mut Vec<Side>, out: &mut Vec<Divider>) {
     let Layout::Split {
         dir,
         ratio,
@@ -1348,7 +797,7 @@ fn collect_dividers(node: &Layout, area: Rect, unit: (i32, i32), path: &mut Vec<
     else {
         return;
     };
-    let (a, b, bar) = halves(area, *dir, *ratio, needs(*dir, first, second, unit));
+    let (a, b, bar) = halves(area, *dir, *ratio);
     out.push(Divider {
         rect: bar,
         dir: *dir,
@@ -1356,10 +805,10 @@ fn collect_dividers(node: &Layout, area: Rect, unit: (i32, i32), path: &mut Vec<
         area,
     });
     path.push(Side::First);
-    collect_dividers(first, a, unit, path, out);
+    collect_dividers(first, a, path, out);
     path.pop();
     path.push(Side::Second);
-    collect_dividers(second, b, unit, path, out);
+    collect_dividers(second, b, path, out);
     path.pop();
 }
 
@@ -1415,11 +864,11 @@ mod tests {
     fn a_split_shares_the_buffer_and_position() {
         let mut f = Frame::new(7);
         f.current_window_mut().cursor = 42;
-        f.current_window_mut().scroll = 5;
+        f.current_window_mut().view.scroll = 5;
         let new = f.split(Split::Columns);
         assert_eq!(f.window(new).unwrap().buffer, 7);
         assert_eq!(f.window(new).unwrap().cursor, 42);
-        assert_eq!(f.window(new).unwrap().scroll, 5);
+        assert_eq!(f.window(new).unwrap().view.scroll, 5);
         // focus follows the new window
         assert_eq!(f.current, new);
     }

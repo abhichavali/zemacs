@@ -71,12 +71,7 @@ fn a_click_in_a_zoomed_pane_lands_on_the_character_under_it() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 0,
+        view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 200,
     };
     let doc = doc_rect(pane, STATUS, 0);

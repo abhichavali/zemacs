@@ -108,6 +108,9 @@ fn shift_is_a_modifier_on_the_named_keys() {
     );
     assert_eq!(m(Keycode::Left, Mod::RSHIFTMOD), Some(Key::ShiftLeft));
     assert_eq!(m(Keycode::Up, Mod::LSHIFTMOD), Some(Key::ShiftUp));
+    assert_eq!(m(Keycode::Up, Mod::LALTMOD), Some(Key::MetaUp));
+    assert_eq!(m(Keycode::Down, Mod::LGUIMOD), Some(Key::MetaDown));
+    assert_eq!(m(Keycode::Down, Mod::LALTMOD | Mod::LSHIFTMOD), Some(Key::MetaShiftDown));
     assert_eq!(
         m(Keycode::Right, Mod::LGUIMOD | Mod::LSHIFTMOD),
         Some(Key::MetaShiftRight)

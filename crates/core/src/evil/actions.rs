@@ -82,6 +82,10 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     "cursors-lines",
     "cursors-clear",
     "comment-line",
+    "move-lines-up",
+    "move-lines-down",
+    "duplicate-lines-up",
+    "duplicate-lines-down",
     "open-link",
     "terminal",
     "terminal-normal",
@@ -90,6 +94,66 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
 ];
 
 impl Editor {
+    /// The first and last of the lines the selection touches, or the cursor's.
+    fn lines_in_hand(&self) -> (usize, usize) {
+        let (a, b) = match self.selection() {
+            Some(s) if self.mode.is_visual() => s,
+            _ => (self.buffer.cursor, self.buffer.cursor),
+        };
+        (self.buffer.line_of(a), self.buffer.line_of(b.saturating_sub(1).max(a)))
+    }
+
+    /// Move the lines in hand past the one above or below, cursor and selection on
+    /// them. It is that other line which moves, so nothing about these changes.
+    fn move_lines(&mut self, by: isize) -> Vec<EditorCommand> {
+        let buf = &self.buffer;
+        let (first, last) = self.lines_in_hand();
+        let (start, end, all) = (buf.line_start(first), buf.line_end(last), buf.len_chars());
+        let mut cmds = vec![EditorCommand::Checkpoint];
+        let shift: isize = if by < 0 {
+            if first == 0 {
+                return vec![];
+            }
+            let from = buf.line_start(first - 1);
+            let line = buf.slice_string(from, start - 1);
+            cmds.push(EditorCommand::InsertAt(end, format!("\n{line}")));
+            cmds.push(EditorCommand::DeleteRange(from, start));
+            from as isize - start as isize
+        } else {
+            // Past the last newline there is no line, only the end.
+            if end + 1 >= all {
+                return vec![];
+            }
+            let to = buf.line_end(last + 1);
+            let line = buf.slice_string(end + 1, to);
+            cmds.push(EditorCommand::DeleteRange(end, to));
+            cmds.push(EditorCommand::InsertAt(start, format!("{line}\n")));
+            (to - end) as isize
+        };
+        self.carry(cmds, shift)
+    }
+
+    /// Copy the lines in hand, and stay on the copy below or the one above.
+    fn duplicate_lines(&mut self, below: bool) -> Vec<EditorCommand> {
+        let (first, last) = self.lines_in_hand();
+        let (start, end) = (self.buffer.line_start(first), self.buffer.line_end(last));
+        let copy = self.buffer.slice_string(start, end) + "\n";
+        let shift = if below { (end + 1 - start) as isize } else { 0 };
+        self.carry(vec![EditorCommand::Checkpoint, EditorCommand::InsertAt(start, copy)], shift)
+    }
+
+    /// `cmds`, and then the cursor `shift` from where it is, and the other end of a
+    /// selection with it.
+    fn carry(&mut self, mut cmds: Vec<EditorCommand>, shift: isize) -> Vec<EditorCommand> {
+        if self.buffer.read_only() != crate::ReadOnly::No {
+            return vec![EditorCommand::Message("this buffer is read-only".into())];
+        }
+        let moved = |at: usize| at.saturating_add_signed(shift);
+        self.visual_anchor = self.visual_anchor.map(moved);
+        cmds.push(EditorCommand::MoveTo(moved(self.buffer.cursor)));
+        cmds
+    }
+
     /// Send source to the Lisp image, refusing to send nothing.
     fn eval_text(&self, src: String) -> Vec<EditorCommand> {
         if src.trim().is_empty() {
@@ -138,6 +202,10 @@ impl Editor {
                     cmds
                 }
             },
+            "move-lines-up" => self.move_lines(-1),
+            "move-lines-down" => self.move_lines(1),
+            "duplicate-lines-up" => self.duplicate_lines(false),
+            "duplicate-lines-down" => self.duplicate_lines(true),
             "find-file" => {
                 self.open_prompt(PromptKind::File);
                 vec![]

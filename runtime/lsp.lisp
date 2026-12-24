@@ -511,6 +511,7 @@ capabilities, as `\"hoverProvider\"'. The companions are asked first with
               (jobj "completionItem"
                     (jobj "snippetSupport" :false
                           "insertReplaceSupport" :false
+                          "labelDetailsSupport" t
                           "resolveSupport"
                           (jobj "properties" (jarr "documentation" "detail"
                                                    "additionalTextEdits"))
@@ -742,6 +743,13 @@ help) and must not go to a server without it."
        ;; word typed would be worse than one that never appears.
        (%lsp-set key :completion (and (jget result "capabilities" "completionProvider") t))
        (%lsp-set key :capabilities (jget result "capabilities"))
+       (loop for (name field) in '((:resolves "resolveProvider"))
+             do (%lsp-set key name (and (jget result "capabilities" "completionProvider" field) t)))
+       ;; Asked on cursor movements, so a word each and not a walk of the lot.
+       (loop for (name provider) in '((:uses "documentHighlightProvider")
+                                      (:hints "inlayHintProvider")
+                                      (:callers "callHierarchyProvider"))
+             do (%lsp-set key name (and (jget result "capabilities" provider) t)))
        ;; `textDocumentSync' is either the number itself or an object with a
        ;; `change' in it, and both spellings are shipped — `jget' on an integer
        ;; answers NIL, so asking for the field is safe either way. 2 is
@@ -1007,6 +1015,11 @@ and a mode with no server registered all fall out on the first test."
   ;; time you pressed the key.
   nil)
 
+;;; A hook added later runs earlier, so the completions go on first: they are asked
+;;; for after the server has been told of the letter. The other way about it answers
+;;; for the text without it, which for a new word is every name in scope and never one
+;;; that would have to be imported.
+(add-hook '*after-change-functions* 'lsp-complete-maybe)
 (add-hook '*after-change-functions* 'lsp-ensure)
 
 (defun lsp-did-save ()
@@ -2408,8 +2421,22 @@ AT is a character offset, as is everything else here."
          (k 0))
     (loop while (and (< k n) (%lsp-word-char-p (char text (- n k 1))))
           do (incf k))
-    (when (plusp k)
+    (when (or (plusp k) (%lsp-member-p text n))
       (cons (- p k) (subseq text (- n k))))))
+
+(defun %lsp-member-p (text at)
+  "Whether what comes at AT in TEXT belongs to what is before it: after a `.' that is
+not a number's, a `->' or a `::'. There the list is what you came for, and it is
+short enough to be worth having before a letter is typed."
+  (flet ((before (n) (and (>= (- at n) 0) (char text (- at n)))))
+    (case (before 1)
+      (#\. (let ((start (loop with i = (1- at)
+                             while (and (plusp i) (%lsp-word-char-p (char text (1- i)))) do (decf i)
+                             finally (return i))))
+             (and (< 1 at) (char/= (before 2) #\.)
+                  (not (and (< start (1- at)) (digit-char-p (char text start)))))))
+      (#\> (eql (before 2) #\-))
+      (#\: (eql (before 2) #\:)))))
 
 (defun %lsp-prefix-p (prefix candidate)
   "True when CANDIDATE starts with PREFIX, ignoring case."
@@ -2492,12 +2519,12 @@ moved on — which puts the caller back on the anchor it computed itself."
     (and range (%lsp-offset-at (jget range "start")))))
 
 (defun %lsp-completion-row (item)
-  "(INSERT FILTER ROW DOC BEG) for one `CompletionItem', or NIL for a labelless one.
+  "(INSERT FILTER ROW DOC BEG ITEM) for one `CompletionItem', or NIL for a labelless one.
 
 INSERT is what goes in the buffer, FILTER is what the prefix is tested against,
-ROW is what is drawn, DOC is what the panel beside the list shows, and BEG is
-where the server says the text goes — five fields because LSP says the first
-three can differ, and a server that sets `filterText' has told us the label is
+ROW is what is drawn, DOC is what the panel beside the list shows, BEG is where
+the server says the text goes, and ITEM is what it sent, which is how it is asked
+for the rest. Separate fields because LSP says the first three can differ, and a server that sets `filterText' has told us the label is
 not what to match on.
 
 ROW is tab-separated into KIND, LABEL and DETAIL, which the renderer draws as
@@ -2517,13 +2544,15 @@ so nothing arrives with `$1' in it either way."
                      (jget item "insertText")
                      label))
          (filter (or (jget item "filterText") label))
-         (detail (or (jget item "detail") "")))
+         ;; Where it would be imported from says more than that it would be.
+         (detail (or (jget item "labelDetails" "description") (jget item "detail") "")))
     (when (plusp (length label))
       (list insert filter
             (format nil "~a~c~a~c~a"
                     (%lsp-completion-kind item) #\Tab label #\Tab detail)
             (%lsp-doc-string item)
-            (%lsp-edit-range item)))))
+            (%lsp-edit-range item)
+            item))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The documentation panel
@@ -2586,10 +2615,58 @@ documentation sends — an empty panel is not drawn at all."
          (row (nth (getf *lsp-completion* :index) rows))
          (doc (fourth row)))
     (completion-doc)
+    ;; Asked for once: an empty string is a candidate that has been.
+    (when (and row (null doc) (%lsp-get (lsp-session-for-buffer) :resolves))
+      (setf (fourth row) "")
+      (%lsp-completion-resolve
+       (sixth row)
+       (lambda (item)
+         (let ((text (%lsp-doc-string item)))
+           (when (and text (plusp (length text)))
+             (setf (fourth row) text)
+             (when (eq row (nth (getf *lsp-completion* :index) (getf *lsp-completion* :shown)))
+               (%lsp-completion-doc-draw)))))))
     (when (and doc (plusp (length doc)))
       (dolist (line (%lsp-first-n (%lsp-wrap doc *lsp-doc-columns*) *lsp-doc-lines*))
         (completion-doc line))))
   nil)
+
+(defun %lsp-completion-resolve (item then)
+  "Ask for what the server left out of ITEM, and pass THEN the whole of it."
+  (rpc-request (%lsp-get (lsp-session-for-buffer) :conn) "completionItem/resolve"
+               ;; An empty list or a `false' was read as NIL, which would go back as
+               ;; something it is not; a field that is not there is always legal.
+               (remove nil item :key #'cdr)
+               (lambda (result error) (unless error (funcall then result)))))
+
+;;; The import a candidate needs. A server either sends the edit with the candidate
+;;; (clangd) or makes it when asked about the one accepted (pyright), by which time you
+;;; are typing the next thing. So it goes in where it was worked out for, provided all
+;;; the text above the line you were on is still what it was, and what you are typing
+;;; is below it and is not touched.
+
+(defun %lsp-completion-import (row)
+  "Make the other edits that go with accepting ROW, a `#include' or an import."
+  (let* ((item (sixth row)) (path (buffer-file-name))
+         (end (line-start)) (above (buffer-substring 0 end)))
+    (flet ((edit (item)
+             (let ((edits (jget item "additionalTextEdits")))
+               (when (and edits (equal path (buffer-file-name))
+                          (<= end (point-max))
+                          (string= above (buffer-substring 0 end)))
+                 (let ((new (%lsp-edited above edits)))
+                   ;; Between what the two texts begin with and what they end with.
+                   (let* ((from (or (mismatch above new) end))
+                          (back (- (length new) (or (mismatch new above :from-end t) 0)))
+                          (back (min back (- end from) (- (length new) from)))
+                          (text (subseq new from (- (length new) back))))
+                     (%do "edit-elsewhere" text from (- end back))
+                     (message (format nil "added ~a"
+                                      (string-trim '(#\Space #\Newline #\,)
+                                                   (or (jget (first edits) "newText") ""))))))))))
+      (cond ((jget item "additionalTextEdits") (edit item))
+            ((%lsp-get (lsp-session-for-buffer) :resolves)
+             (%lsp-completion-resolve item #'edit))))))
 
 (defun %lsp-completion-hide ()
   "Take the popup down and forget what was in it.
@@ -2642,6 +2719,17 @@ rather than an append."
           (getf *lsp-completion* :index) 0)
     (%lsp-completion-draw)))
 
+(defun %lsp-completion-sorted (items)
+  "ITEMS best first, by what the server says to sort them by. They need not come so:
+basedpyright sends an object's `__doc__' before its own names."
+  (flet ((worse-p (a b)
+           (let ((a (or (jget a "sortText") (jget a "label") ""))
+                 (b (or (jget b "sortText") (jget b "label") "")))
+             (string< a b))))
+    (if (loop for (a b) on items while b never (worse-p b a))
+        items
+        (stable-sort (copy-list items) #'worse-p))))
+
 (defun %lsp-completion-reply (path at result error)
   "A server's answer, checked against the buffer as it is *now*.
 
@@ -2654,7 +2742,7 @@ typing a word at all. Nothing is retried, because the next keystroke asks again.
                (eql at (getf live :at))
                (equal path (buffer-file-name)))
       (setf (getf *lsp-completion* :items)
-            (loop for item in (%lsp-completion-items result)
+            (loop for item in (%lsp-completion-sorted (%lsp-completion-items result))
                   for row = (%lsp-completion-row item)
                   when row collect row))
       ;; `isIncomplete' means "this is not the whole answer, ask me again".
@@ -2737,7 +2825,9 @@ is why a server only sets it when it had to."
     (let ((where (and (lsp-session-for-buffer) (%lsp-completion-prefix))))
       (cond
         ((null where) (%lsp-completion-hide))
-        ((and (not force) (< (length (cdr where)) *lsp-completion-minimum*))
+        ((and (not force) (< (length (cdr where)) *lsp-completion-minimum*)
+              (not (let ((bol (line-start)))
+                     (%lsp-member-p (buffer-substring bol (car where)) (- (car where) bol)))))
          (%lsp-completion-hide))
         ((and *lsp-completion*
               (not force)
@@ -2748,7 +2838,8 @@ is why a server only sets it when it had to."
         (t (%lsp-completion-request (car where))))))
   nil)
 
-(add-hook '*after-change-functions* 'lsp-complete-maybe)
+;;; `lsp-complete-maybe' is on the hook already: it goes there with `lsp-ensure',
+;;; which has to have run before it.
 
 ;;; ---------------------------------------------------------------------------
 ;;; The keys
@@ -2833,7 +2924,8 @@ have. NIL means there is nothing to accept."
              (if (cdr (cursors))
                  (%do "replace-before" (first row) (- (point) beg) 0)
                  (replace-region beg (point) (first row))))
-           (%lsp-completion-hide))))
+           (%lsp-completion-hide)
+           (%lsp-completion-import row))))
   nil)
 
 (defun lsp-complete ()

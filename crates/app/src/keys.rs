@@ -92,12 +92,18 @@ pub(crate) fn key_from_keydown(kc: Keycode, keymod: Mod, raw: bool) -> Option<Ke
     // spell them and they would otherwise be dropped on the floor — which is
     // exactly what `⌘←` used to do.
     //
-    // One arm per key that exists rather than a table over both modifiers:
-    // `M-<up>`/`M-<down>` and `M-S-<up>`/`M-S-<down>` are the four this
-    // deliberately does *not* name, since a key nothing binds is a match arm in
-    // four crates for nothing. Ctrl is excluded from the whole block, as above.
+    // One arm per key that exists rather than a table over both modifiers. Ctrl is
+    // excluded from the whole block, as above.
+    //
+    // `⌥↑` and `⌥↓` are `⌘`'s here, and only here: they are how VS Code, which hands
+    // have learnt, moves a line, and unlike `⌥-` they type nothing.
+    let alt = keymod.intersects(Mod::LALTMOD | Mod::RALTMOD);
     if !ctrl {
         let modified = match (kc, meta, shift) {
+            (Keycode::Up, _, false) if meta || alt => Some(Key::MetaUp),
+            (Keycode::Down, _, false) if meta || alt => Some(Key::MetaDown),
+            (Keycode::Up, _, true) if meta || alt => Some(Key::MetaShiftUp),
+            (Keycode::Down, _, true) if meta || alt => Some(Key::MetaShiftDown),
             (Keycode::Left, true, false) => Some(Key::MetaLeft),
             (Keycode::Right, true, false) => Some(Key::MetaRight),
             (Keycode::Left, true, true) => Some(Key::MetaShiftLeft),

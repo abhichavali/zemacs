@@ -82,6 +82,7 @@ impl Editor {
             EditorCommand::MoveTo(i) => self.buffer.cursor = i.min(self.buffer.len_chars()),
             EditorCommand::Cursors(what) => self.set_cursors(what),
             EditorCommand::ReplaceBefore { len, text } => self.replace_before(len, text),
+            EditorCommand::EditElsewhere { start, end, text } => self.edit_elsewhere(start, end, text),
             EditorCommand::RewriteBuffer { id, version, text } => {
                 self.rewrite_buffer(id, version, &text);
             }

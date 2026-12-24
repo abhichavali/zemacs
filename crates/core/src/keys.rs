@@ -169,11 +169,15 @@ pub enum Key {
     ShiftUp,
     ShiftDown,
     /// `⌘⇧←`/`⌘⇧→` — org's promote/demote *subtree*, which is precisely what
-    /// plain `M-<left>` deliberately does not do. No `M-S-<up>`/`M-S-<down>`
-    /// twins: nothing binds them, and a variant nothing produces is a match arm
-    /// in four crates for a key nobody presses.
+    /// plain `M-<left>` deliberately does not do.
     MetaShiftLeft,
     MetaShiftRight,
+    /// `⌘↑`, `⌘↓` and those with Shift, or with `⌥` for `⌘`: the lines under the
+    /// cursor moved, and copied, as every IDE has it.
+    MetaUp,
+    MetaDown,
+    MetaShiftUp,
+    MetaShiftDown,
     Enter,
     Tab,
     /// `⇧⇥`. Its own key and not a shifted `Tab`, because that is what every
@@ -231,6 +235,10 @@ impl Key {
             Key::ShiftDown => "S-<down>".into(),
             Key::MetaShiftLeft => "M-S-<left>".into(),
             Key::MetaShiftRight => "M-S-<right>".into(),
+            Key::MetaUp => "M-<up>".into(),
+            Key::MetaDown => "M-<down>".into(),
+            Key::MetaShiftUp => "M-S-<up>".into(),
+            Key::MetaShiftDown => "M-S-<down>".into(),
             Key::Enter => "<ret>".into(),
             Key::Tab => "<tab>".into(),
             Key::BackTab => "<backtab>".into(),
@@ -309,6 +317,10 @@ impl Key {
             "<delete>" | "<del>" => Key::Delete,
             "M-S-<left>" => Key::MetaShiftLeft,
             "M-S-<right>" => Key::MetaShiftRight,
+            "M-<up>" => Key::MetaUp,
+            "M-<down>" => Key::MetaDown,
+            "M-S-<up>" => Key::MetaShiftUp,
+            "M-S-<down>" => Key::MetaShiftDown,
             // `<f1>`…`<f12>`, and nothing outside that range: `zemacs-term` has
             // sequences for exactly these twelve, so an `<f13>` would be a
             // binding that parses and can then never be pressed.
@@ -404,6 +416,10 @@ mod tests {
             Key::ShiftDown,
             Key::MetaShiftLeft,
             Key::MetaShiftRight,
+            Key::MetaUp,
+            Key::MetaDown,
+            Key::MetaShiftUp,
+            Key::MetaShiftDown,
             Key::Enter,
             Key::Tab,
             Key::BackTab,

@@ -48,6 +48,13 @@ pub enum EditorCommand {
         len: usize,
         text: String,
     },
+    /// Put `text` in place of `[start, end)`, and leave the cursor on the text it is
+    /// on rather than taking it there.
+    EditElsewhere {
+        start: usize,
+        end: usize,
+        text: String,
+    },
     /// Make buffer `id` read `text`, in small edits: see [`Editor::rewrite_buffer`].
     RewriteBuffer {
         id: BufferId,
@@ -581,6 +588,7 @@ impl EditorCommand {
                 | EditorCommand::DeleteRange(..)
                 | EditorCommand::InsertAt(..)
                 | EditorCommand::ReplaceBefore { .. }
+                | EditorCommand::EditElsewhere { .. }
                 | EditorCommand::Paste { .. }
                 | EditorCommand::Undo
                 | EditorCommand::Redo

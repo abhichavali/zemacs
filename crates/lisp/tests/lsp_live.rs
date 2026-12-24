@@ -182,7 +182,7 @@ fn real_servers_answer() {
         // Line 3, on the call to `helper`; its definition is on line 1.
         lisp.eval(r#"(goto-char (search-forward "helper()" 0))"#.into());
         lisp.eval("(lsp-goto-definition)".into());
-        wait_for_jump(&shared, &lisp, &rx, &mut seen, &format!("{dir}/main.c:1:"));
+        wait_for_jump(&shared, &lisp, &rx, &mut seen, &format!("{dir}/main.c:1:12"));
 
         lisp.eval("(lsp-stop)".into());
         wait(&shared, &lisp, "clangd shutting down", |m| {
@@ -216,7 +216,7 @@ fn real_servers_answer() {
 
         lisp.eval(r#"(goto-char (search-forward "helper() +" 0))"#.into());
         lisp.eval("(lsp-goto-definition)".into());
-        wait_for_jump(&shared, &lisp, &rx, &mut seen, &format!("{dir}/main.py:1:"));
+        wait_for_jump(&shared, &lisp, &rx, &mut seen, &format!("{dir}/main.py:1:5"));
 
         lisp.eval("(lsp-stop)".into());
         wait(&shared, &lisp, "pylsp shutting down", |m| {

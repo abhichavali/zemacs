@@ -1575,6 +1575,15 @@ here makes the binding work, `define-key' does that."
 ;;; ending in `/') moves the file into it.
 (define-leader "SPC f R" "dired-rename")
 
+;;; The lines under the cursor or in the selection, moved and copied. ⌘ is `M-', and
+;;; ⌥ with an up or down arrow is taken for it.
+(dolist (mode '("normal" "insert" "visual" "visual-line"))
+  (loop for (keys command) on '("M-<up>" "move-lines-up" "M-<down>" "move-lines-down"
+                                "M-S-<up>" "duplicate-lines-up"
+                                "M-S-<down>" "duplicate-lines-down")
+        by #'cddr
+        do (define-key mode keys command)))
+
 ;;; Where the windows are, beside `SPC w w', and here for the same reason. Each
 ;;; is on `C-w' too, which core has itself so that a window moves while the image
 ;;; is busy; what these add is a name, a docstring and, for the ones a hand wants
@@ -2251,6 +2260,9 @@ buffer."
 ;;;                   `*python-mode-functions*'.
 ;;;   ide-test.lisp   `SPC m t': the test you are in, run by pytest or CTest, with ✓
 ;;;                   or ✗ beside it afterwards. After `ide.lisp' for its panes.
+;;;   ide-read.lisp   the other uses of the name you are on, types after their line
+;;;                   (`SPC l i') and who calls a function (`SPC l h'). After
+;;;                   `ide.lisp', which does its asking.
 ;;;   debug.lisp      `SPC d' — a debugger for Python, C and C++: breakpoints, the
 ;;;                   stack and the variables beside the code, a console.
 ;;;                   `dap_bridge.py' is the child that speaks the Debug Adapter
@@ -2286,7 +2298,7 @@ buffer."
     "modes/math-code.lisp" "modes/math-written.lisp"
     ;; After `math-code.lisp', whose `*python-mode-functions*' it joins.
     "modes/leetcode.lisp" "modes/problems.lisp" "modes/ide.lisp"
-    "modes/ide-test.lisp"
+    "modes/ide-test.lisp" "modes/ide-read.lisp"
     ;; After `ide.lisp', whose interpreter and compiler it runs programs with.
     "modes/debug.lisp")
   "The shipped runtime, in load order. `modes/modes.lisp' is not here: it comes

@@ -173,6 +173,10 @@ impl Editor {
             | Key::CtrlMeta(_)
             | Key::MetaEnter
             | Key::MetaShiftEnter
+            | Key::MetaUp
+            | Key::MetaDown
+            | Key::MetaShiftUp
+            | Key::MetaShiftDown
             | Key::MetaShiftLeft
             | Key::MetaShiftRight
             | Key::F(_) => vec![],

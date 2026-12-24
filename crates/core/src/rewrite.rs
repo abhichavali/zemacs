@@ -150,7 +150,6 @@ impl Editor {
     /// edited. The cursor stays on what it was on and that stays where it was on
     /// the screen.
     pub fn rewrite_buffer(&mut self, id: BufferId, version: u64, text: &str) -> bool {
-        let live = id == self.buffer.id;
         let Some(buf) = self.buffer_by_id_mut(id) else { return false };
         if buf.read_only() != ReadOnly::No || buf.change_count() != version {
             return false;
@@ -160,6 +159,25 @@ impl Editor {
             return true;
         }
         Self::checkpoint_buffer(buf);
+        self.edit_around_point(id, &edits);
+        true
+    }
+
+    /// Put `text` in place of `[start, end)` of the live buffer without the cursor
+    /// having gone there: the import that comes with a name being typed further down.
+    /// Part of the undo that typing is in.
+    pub(crate) fn edit_elsewhere(&mut self, start: usize, end: usize, text: String) {
+        let n = self.buffer.len_chars();
+        if start <= end && end <= n && self.buffer.read_only() == ReadOnly::No {
+            self.edit_around_point(self.buffer.id, &[(start, end - start, text)]);
+        }
+    }
+
+    /// Make `edits` to buffer `id`, each about the text as it is before any of them.
+    /// Every window's cursor stays on its text, and this one's where it is on screen.
+    fn edit_around_point(&mut self, id: BufferId, edits: &[(usize, usize, String)]) {
+        let live = id == self.buffer.id;
+        let Some(buf) = self.buffer_by_id_mut(id) else { return };
         let line = buf.line_of(buf.cursor);
         let moved = |mut at: usize| {
             for (start, removed, text) in edits.iter().rev() {
@@ -201,7 +219,6 @@ impl Editor {
         }
         self.revision += 1;
         self.touch();
-        true
     }
 }
 
@@ -217,6 +234,21 @@ mod tests {
         }
         assert_eq!(text.into_iter().collect::<String>(), new, "{old:?} by {edits:?}");
         edits
+    }
+
+    #[test]
+    fn an_import_goes_in_above_without_moving_what_is_being_typed() {
+        let mut ed = Editor::new();
+        ed.load("a\nb\n", None, None);
+        ed.apply(EditorCommand::SetMode(Mode::Insert));
+        ed.apply(EditorCommand::Checkpoint);
+        ed.apply(EditorCommand::MoveTo(3));
+        ed.apply(EditorCommand::InsertText("xy".into()));
+        ed.apply(EditorCommand::EditElsewhere { start: 0, end: 1, text: "import q\nA".into() });
+        ed.apply(EditorCommand::InsertText("z".into()));
+        assert_eq!(ed.buffer.text.to_string(), "import q\nA\nbxyz\n");
+        ed.apply(EditorCommand::Undo);
+        assert_eq!(ed.buffer.text.to_string(), "a\nb\n", "one with the typing");
     }
 
     #[test]

@@ -33,6 +33,43 @@ fn dd_deletes_the_line() {
 }
 
 #[test]
+fn lines_move_and_are_copied_with_the_cursor_and_the_selection_on_them() {
+    let run = |text: &str, before: &str, verb: &str| {
+        let mut ed = fresh(text);
+        feed(&mut ed, &keys(before));
+        for c in ed.run_action(verb) {
+            ed.apply(c);
+        }
+        let on = ed.buffer.char_at(ed.buffer.cursor).unwrap_or('$');
+        (ed.buffer.text.to_string(), on, ed)
+    };
+    let text = |r: (String, char, Editor)| (r.0, r.1);
+    // The last line has a newline after it or has none, and keeps it that way.
+    for end in ["", "\n"] {
+        let abc = format!("ab\ncd\nef{end}");
+        assert_eq!(text(run(&abc, "jl", "move-lines-down")), (format!("ab\nef\ncd{end}"), 'd'));
+        assert_eq!(text(run(&abc, "jl", "move-lines-up")), (format!("cd\nab\nef{end}"), 'd'));
+        assert_eq!(text(run(&abc, "jjl", "move-lines-up")), (format!("ab\nef\ncd{end}"), 'f'));
+        assert_eq!(text(run(&abc, "l", "move-lines-up")).0, abc, "nowhere to go");
+        assert_eq!(text(run(&abc, "jj", "move-lines-down")).0, abc);
+        let (now, on, ed) = run(&abc, "jjl", "duplicate-lines-down");
+        assert_eq!((now, on), (format!("ab\ncd\nef\nef{end}"), 'f'));
+        assert_eq!(ed.buffer.cursor_line_col(), (3, 1));
+        assert_eq!(run(&abc, "jjl", "duplicate-lines-up").2.buffer.cursor_line_col(), (2, 1));
+    }
+    // Again with the same selection, and one undo each.
+    let (now, _, mut ed) = run("a\nb\nc\nd\n", "Vj", "move-lines-down");
+    assert_eq!(now, "c\na\nb\nd\n");
+    for c in ed.run_action("move-lines-down") {
+        ed.apply(c);
+    }
+    assert_eq!(ed.buffer.text.to_string(), "c\nd\na\nb\n");
+    assert_eq!(ed.selection(), Some((4, 8)));
+    ed.apply(EditorCommand::Undo);
+    assert_eq!(ed.buffer.text.to_string(), "c\na\nb\nd\n");
+}
+
+#[test]
 fn yy_then_p_duplicates_a_line() {
     let mut ed = fresh("aaa\nbbb");
     feed(&mut ed, &keys("yyp"));

@@ -740,8 +740,8 @@ impl Term {
             Key::ShiftEnter => Input::Enter,
             Key::ShiftLeft => Input::Left,
             Key::ShiftRight => Input::Right,
-            Key::ShiftUp => Input::Up,
-            Key::ShiftDown => Input::Down,
+            Key::ShiftUp | Key::MetaUp | Key::MetaShiftUp => Input::Up,
+            Key::ShiftDown | Key::MetaDown | Key::MetaShiftDown => Input::Down,
             // `C-M-x` and the two split keys belong to the editor. Leaving them
             // unhandled is what lets `C-<ret>` still split a window while a
             // child has the keyboard — and the `M-S-` keys join them because

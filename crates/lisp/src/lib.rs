@@ -966,6 +966,10 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
             arg.split_whitespace().filter_map(|p| p.parse().ok()).collect(),
         )),
         "replace-before" => EditorCommand::ReplaceBefore { len: n, text: arg },
+        "edit-elsewhere" => {
+            let (start, end) = ordered(a as c_long, b as c_long);
+            EditorCommand::EditElsewhere { start, end, text: arg }
+        }
         "rewrite-buffer" => EditorCommand::RewriteBuffer { id: n, version: b.max(0) as u64, text: arg },
 
         // The register — vim's unnamed one, which `p` pastes from.

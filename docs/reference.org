@@ -1159,13 +1159,22 @@ reader is right there.
 | =(window-id)=                | R  | Id of the focused window.                            |
 | =(window-scroll)=            | R  | First visible line, 0-based.                         |
 | =(window-height)=            | R  | Lines that fit in the viewport.                      |
-| =(split-window-right)=       | H  | Split side by side; the new window takes focus.      |
-| =(split-window-below)=       | H  | Split stacked; the new window takes focus.           |
+| =(split-window-right)=       | H  | Split side by side; the new window takes focus. Refused, with a message, when a pane would be too small to use. |
+| =(split-window-below)=       | H  | Split stacked; the same.                             |
 | =(delete-window)=            | H  | Close the focused one. The last one cannot be closed. |
 | =(other-window)=             | H  | Focus the next in tree order, wrapping.              |
 | =(select-window id)=         | H  | Focus by id.                                         |
 | =(window-floating-p)=        | R  | Whether the focused one floats. =(%query "window-floating-p" id 0)= asks of another. |
-| =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back among the panes. |
+| =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back where it was among the panes. |
+| =(float-buffer)=             | H  | Ask for a buffer and open it in a float (=C-w b=).     |
+| =(next-float)=               | H  | Focus the next floating window (=C-w <tab>=).          |
+| =(window-focus-left)= =-below= =-above= =-right= | H | Focus the nearest window that way. |
+| =(window-dock-left)= =-bottom= =-top= =-right=, =-top-left= =-top-right= =-bottom-left= =-bottom-right= | H | Into the tree at that side or corner of the frame, floating or not. |
+| =(window-move-left)= =-down= =-up= =-right=  | H | Move a float a step; trade a pane with its neighbour. |
+| =(window-narrower)= =(window-wider)= =(window-shorter)= =(window-taller)= | H | One step of size. |
+| =(window-maximize)=          | H  | The whole frame for the focused one, and back (=C-w m=). |
+| =(window-swap)=              | H  | Trade with the next pane, or a float with the pane under it (=C-w x=). |
+| =(window-balance)=           | H  | Equal shares for all the panes (~C-w =~).            |
 | =(scroll-lines n)=           | H  | Scroll the view N *screen rows* (buffer lines before the first frame is drawn); negative is toward the top. Point is dragged only as far as keeps it on screen. |
 | =(frame-count)=              | R  | Number of OS windows.                                |
 | =(frame-index)=              | R  | Which one has focus, 0-based.                        |
@@ -1176,9 +1185,10 @@ reader is right there.
 A window is in the frame's tree or floats over it, and nothing else about it
 changes: the same buffer, cursor and keys. =(%do "open-float" nil 0 0)= opens
 one on the live buffer and focuses it, so switch buffers in it afterwards, as
-after a split. The mouse does the rest (=crates/core/src/frame.rs=): a title bar
-drags, an edge resizes, a side or corner of the frame takes it into the tree.
-Splitting a float splits what is under it.
+after a split. Splitting a float splits what is under it. The mouse needs no Lisp:
+"Buffers, windows and frames" in the guide says what it does. The commands above are
+one step each; the verbs under them take a number of steps, =(%do "window-move" nil -3 0)=.
+What cannot be done is said in the status line, and is not an error.
 
 The split names describe the *result*, not the divider, because "horizontal
 split" means opposite things in vim and Emacs.
@@ -2750,6 +2760,9 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="split-window-right"= ="split-window-below"=  | —     | —          | —   |
 | ="delete-window"= ="other-window"=             | —     | —          | —   |
 | ="open-float"= ="float-window"=                | —     | —          | —   |
+| ="window-focus"= ="window-dock"=               | —     | -1 left, 1 right, or 0 | -1 up, 1 down, or 0 |
+| ="window-move"= ="window-size"=                | —     | steps right, or wider  | steps down, or taller |
+| ="window-full"= ="window-swap"= ="window-balance"= ="next-float"= | — | — | — |
 | ="select-window"=                            | —     | window id  | —   |
 | ="new-frame"= ="delete-frame"=                 | —     | —          | —   |
 | ="select-frame"=                             | —     | frame index | —  |

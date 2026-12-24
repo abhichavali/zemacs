@@ -381,6 +381,11 @@ impl Editor {
     // --- dashboard -------------------------------------------------------
 
     fn dashboard_key(&mut self, key: Key) -> Vec<EditorCommand> {
+        // Mid-sequence a key belongs to the sequence: the `f` of `SPC f f` is not
+        // the "Find file" item, nor the `l` of `C-w l` the one that opens a row.
+        if !self.pending.keys.is_empty() {
+            return self.normal_key(key);
+        }
         // Single-key bindings work here too, so `(define-key "dashboard" ...)`
         // means something. Item hotkeys below win only if nothing is bound.
         if let Some(cmd) = self.keymap.get(&(Mode::Dashboard, key.token())) {
@@ -405,13 +410,8 @@ impl Editor {
                     .map(|i| i.action.clone());
                 action.map(|a| self.run_action(&a)).unwrap_or_default()
             }
-            // An item hotkey, but only when nothing is already part-typed:
-            // mid-sequence, `f` belongs to `SPC f f` and not to the dashboard's
-            // "Find file" item.
-            Key::Char(c)
-                if self.pending.keys.is_empty()
-                    && self.dashboard.entries().iter().any(|i| i.key == c) =>
-            {
+            // An item hotkey.
+            Key::Char(c) if self.dashboard.entries().iter().any(|i| i.key == c) => {
                 let action = self
                     .dashboard
                     .entries()

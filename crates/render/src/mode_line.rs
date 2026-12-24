@@ -81,15 +81,13 @@ impl Renderer {
         let (left, right) = modeline::segments(editor, buf, is_active);
         // The right group is placed from the edge inwards, so the position and
         // the mode stay put as the file name and the status message change
-        // length. Dropped whole rather than clipped when the pane is too narrow
-        // to hold both: half a percentage is worse than none.
+        // length.
+        let right = right_kept(&right, cols, |s| &s.text);
         let right_cols: usize = right.iter().map(|s| str_cells(&s.text)).sum();
         let left_budget = cols.saturating_sub(right_cols + 1);
-        self.draw_segments(&left, x, y, left_budget, color, strip, editor);
-        if right_cols + 1 <= cols {
-            let rx = rect.x + rect.w - inset - right_cols as i32 * self.cell_w;
-            self.draw_segments(&right, rx, y, right_cols, color, strip, editor);
-        }
+        self.draw_segments(left.iter(), x, y, left_budget, color, strip, editor);
+        let rx = rect.x + rect.w - inset - right_cols as i32 * self.cell_w;
+        self.draw_segments(right.into_iter(), rx, y, right_cols, color, strip, editor);
     }
 
     /// Draw modeline segments left to right, stopping at `cols`.
@@ -100,9 +98,9 @@ impl Renderer {
     ///
     /// `strip` is needed only by the filled segments — see [`Strip`].
     #[allow(clippy::too_many_arguments)]
-    fn draw_segments(
+    fn draw_segments<'a>(
         &mut self,
-        segments: &[modeline::Segment],
+        segments: impl Iterator<Item = &'a modeline::Segment>,
         x: i32,
         y: i32,
         cols: usize,
@@ -186,6 +184,23 @@ impl Renderer {
 // completion style) and `EditorCommand::SetSyntaxColor`, whose face names come
 // from `HlKind::from_name` — and there is no modeline face in `HlKind`. So
 // these read what exists and derive the rest.
+
+/// The segments of the right group a strip of `cols` has room for: all of them, or
+/// what is left of them once the widest have gone, one at a time, until the other
+/// group has a third, and enough for the mode and the start of a name. Whole
+/// segments, since half a percentage is worse than none, and the widest first,
+/// which is the list of minor modes and never the position. A floating window is
+/// often narrow enough to need it: without this its strip said nothing at all.
+pub(crate) fn right_kept<T>(right: &[T], cols: usize, text: impl Fn(&T) -> &str) -> Vec<&T> {
+    let mut kept: Vec<_> = right.iter().map(|s| (str_cells(text(s)), s)).collect();
+    let room = (cols * 2 / 3).min(cols.saturating_sub(14));
+    while kept.iter().map(|(w, _)| w).sum::<usize>() > room {
+        // The first of two as wide, being the further from the edge.
+        let widest = (0..kept.len()).rev().max_by_key(|&i| kept[i].0).unwrap_or(0);
+        kept.remove(widest);
+    }
+    kept.into_iter().map(|(_, s)| s).collect()
+}
 
 /// Width of the modeline's 3D border in pixels — Emacs's `:box :line-width`.
 /// Positive raises the strip, negative sinks it (see [`bevel`]), 0 is flat.

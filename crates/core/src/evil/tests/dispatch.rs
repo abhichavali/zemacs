@@ -742,3 +742,15 @@ fn dashboard_hotkey_runs_lisp() {
     let out = ed.handle_key(Key::Char('p'));
     assert!(out.contains(&EditorCommand::CallLisp("(zemacs-projects)".into())));
 }
+
+/// `C-w l` over the dashboard opened the row it was on, and `C-w j` moved down it.
+#[test]
+fn a_window_command_on_the_dashboard_is_not_one_of_its_items() {
+    let mut ed = Editor::new();
+    ed.apply(EditorCommand::ShowDashboard);
+    assert_eq!(ed.mode, Mode::Dashboard);
+    for (key, to) in [(Key::Char('l'), (1, 0)), (Key::Char('j'), (0, 1))] {
+        ed.handle_key(Key::Ctrl('w'));
+        assert_eq!(ed.handle_key(key), [EditorCommand::Arrange(frame::Arrange::Focus(to))]);
+    }
+}

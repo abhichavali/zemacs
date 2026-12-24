@@ -1570,8 +1570,53 @@ here makes the binding work, `define-key' does that."
 ;;; ending in `/') moves the file into it.
 (define-leader "SPC f R" "dired-rename")
 
-;;; `C-w f', beside `SPC w w', and here for the same reason.
+;;; Where the windows are, beside `SPC w w', and here for the same reason. Each
+;;; is on `C-w' too, which core has itself so that a window moves while the image
+;;; is busy; what these add is a name, a docstring and, for the ones a hand wants
+;;; often, `SPC w'. All of them would be more than the which-key panel shows.
 (define-leader "SPC w f" "float-window")
+(macrolet ((commands (&rest rows)
+             `(progn
+                ,@(loop for (key name verb right down doc) in rows
+                        collect `(defun ,name () ,doc (%do ,verb nil ,right ,down) nil)
+                        when key
+                          collect `(define-leader ,(format nil "SPC w ~a" key)
+                                                  ,(string-downcase name))))))
+  (commands
+   ("h" window-focus-left   "window-focus" -1  0 "Go to the window on the left.")
+   ("j" window-focus-below  "window-focus"  0  1 "Go to the window below.")
+   ("k" window-focus-above  "window-focus"  0 -1 "Go to the window above.")
+   ("l" window-focus-right  "window-focus"  1  0 "Go to the window on the right.")
+   ("<tab>" next-float      "next-float"    0  0 "Go to the next floating window.")
+   ("H" window-dock-left    "window-dock"  -1  0 "Make this window, floating or not, the left half of the frame.")
+   ("J" window-dock-bottom  "window-dock"   0  1 "Make this window, floating or not, the bottom half of the frame.")
+   ("K" window-dock-top     "window-dock"   0 -1 "Make this window, floating or not, the top half of the frame.")
+   ("L" window-dock-right   "window-dock"   1  0 "Make this window, floating or not, the right half of the frame.")
+   (nil window-dock-top-left     "window-dock" -1 -1 "Put this window in the top left corner of the frame: `C-w Y'.")
+   (nil window-dock-top-right    "window-dock"  1 -1 "Put this window in the top right corner of the frame: `C-w U'.")
+   (nil window-dock-bottom-left  "window-dock" -1  1 "Put this window in the bottom left corner of the frame: `C-w B'.")
+   (nil window-dock-bottom-right "window-dock"  1  1 "Put this window in the bottom right corner of the frame: `C-w N'.")
+   (nil window-move-left    "window-move"  -1  0 "Move a floating window left, or trade places with the pane there: `C-w S-<left>'.")
+   (nil window-move-down    "window-move"   0  1 "Move a floating window down, or trade places with the pane there: `C-w S-<down>'.")
+   (nil window-move-up      "window-move"   0 -1 "Move a floating window up, or trade places with the pane there: `C-w S-<up>'.")
+   (nil window-move-right   "window-move"   1  0 "Move a floating window right, or trade places with the pane there: `C-w S-<right>'.")
+   (nil window-narrower     "window-size"  -1  0 "Make this window a little narrower: `C-w <', `5 C-w <' for more.")
+   (nil window-wider        "window-size"   1  0 "Make this window a little wider: `C-w >', `5 C-w >' for more.")
+   (nil window-shorter      "window-size"   0 -1 "Make this window a little shorter: `C-w -', `5 C-w -' for more.")
+   (nil window-taller       "window-size"   0  1 "Make this window a little taller: `C-w +', `5 C-w +' for more.")
+   ("=" window-balance  "window-balance" 0 0 "Give the panes side by side, and those stacked, equal shares.")
+   ("m" window-maximize "window-full"    0 0 "Give this window all of the frame, and again to put it back.")
+   ("x" window-swap     "window-swap"    0 0 "Trade places with the next pane, or from a floating window with the pane under it.")))
+
+(defun float-buffer ()
+  "Pick a buffer and open it in a floating window over this one."
+  (completing-read "Float: " (buffer-names)
+                   (lambda (name)
+                     (when name
+                       (%do "open-float" nil 0 0)
+                       (switch-to-buffer name))))
+  nil)
+(define-leader "SPC w b" "float-buffer")
 
 ;;; `M-x help', above, on the key Doom gives it: beside `SPC h t', the tutorial,
 ;;; and here for the same reason as `SPC f R'.

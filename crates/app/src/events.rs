@@ -103,16 +103,21 @@ fn file_drop_keeps_its_window_position_and_native_path() {
 
 /// What the pointer has hold of.
 enum Held {
-    Divider(Divider),
-    /// A float, by its title bar or an edge: where it was when it was taken
-    /// hold of, in which area, and at which pixel.
-    Float { window: WindowId, grip: Grip, from: Rect, area: Rect, at: (i32, i32) },
+    /// A divider, and how everything was when it was taken hold of.
+    Divider(Divider, Placement),
+    /// A float by its title bar or an edge, or any window by its modeline.
+    Window(Hold),
+    /// A button of a title bar, which counts if the pointer comes up on it too.
+    Button(WindowId, Button),
 }
 
 /// Something being dragged, and the frame it belongs to.
 struct Drag {
     frame: usize,
     held: Held,
+    /// Where the pointer was last, for the key that changes where a window may
+    /// go while the hand is still.
+    at: (i32, i32),
 }
 
 /// The mouse state machine. A struct rather than a couple of locals in the
@@ -141,38 +146,68 @@ impl Mouse {
     pub(crate) fn press(&mut self, frame: &Frame, index: usize, area: Rect, x: i32, y: i32) -> Option<WindowId> {
         match frame.divider_at(area, x, y) {
             Some(divider) => {
-                self.drag = Some(Drag { frame: index, held: Held::Divider(divider) });
+                let held = Held::Divider(divider, frame.placement());
+                self.drag = Some(Drag { frame: index, held, at: (x, y) });
                 None
             }
             None => frame.window_at(area, x, y),
         }
     }
 
-    /// Take hold of a float in frame `index`.
+    /// Take hold of a window in frame `index`.
     pub(crate) fn grab(&mut self, frame: &Frame, index: usize, area: Rect, window: WindowId, grip: Grip, at: (i32, i32)) {
-        if let Some(f) = frame.floats.iter().find(|f| f.window == window) {
-            let from = frame.float_rect(f, area);
-            self.drag = Some(Drag { frame: index, held: Held::Float { window, grip, from, area, at } });
-        }
+        let held = match grip {
+            Grip::Button(button) => Some(Held::Button(window, button)),
+            _ => frame.hold(window, grip, area, at).map(Held::Window),
+        };
+        self.drag = held.map(|held| Drag { frame: index, held, at });
     }
 
-    /// Motion only means something while a divider or a float is held; with no button down
-    /// there is nothing to move.
+    /// Motion only means something while something is held; with no button down
+    /// there is nothing to move. `panes` is whether a window may go into the
+    /// pane under the pointer. False when what was held cannot be moved, which
+    /// ends the drag.
     ///
     /// The coordinates are deliberately *not* range-checked. A drag has to
     /// survive the pointer leaving the pane and even the window — SDL captures
     /// the mouse for the duration of a press, so the numbers keep arriving in
-    /// the right window's space — and clamping is `drag_divider`'s job.
-    pub(crate) fn motion(&self, frames: &mut [Frame], x: i32, y: i32) {
-        let Some(drag) = &self.drag else { return };
+    /// the right window's space — and clamping is `frame.rs`'s job.
+    pub(crate) fn motion(&mut self, frames: &mut [Frame], area: Rect, at: (i32, i32), panes: bool) -> bool {
+        let Some(drag) = &mut self.drag else { return true };
+        let Some(frame) = frames.get_mut(drag.frame) else { return true };
+        drag.at = at;
+        let goes = match &mut drag.held {
+            Held::Divider(divider, _) => {
+                frame.drag_divider(divider, at.0, at.1);
+                true
+            }
+            Held::Window(hold) => {
+                frame.hover = None;
+                frame.carry(hold, area, at, panes)
+            }
+            Held::Button(window, button) => {
+                let on = frame.grip_at(area, at.0, at.1) == Some((*window, Grip::Button(*button)));
+                frame.hover = on.then_some((*window, *button));
+                true
+            }
+        };
+        if !goes {
+            self.drag = None;
+        }
+        goes
+    }
+
+    /// Put whatever is held back to where it was taken from. False when nothing is.
+    pub(crate) fn call_off(&mut self, frames: &mut [Frame]) -> bool {
+        let Some(drag) = self.drag.take() else { return false };
         if let Some(frame) = frames.get_mut(drag.frame) {
-            match &drag.held {
-                Held::Divider(divider) => frame.drag_divider(divider, x, y),
-                &Held::Float { window, grip, from, area, at } => {
-                    frame.drag_float(window, grip, from, area, at, (x, y))
-                }
+            match drag.held {
+                Held::Divider(_, before) => frame.restore(before),
+                Held::Window(hold) => frame.call_off(hold),
+                Held::Button(..) => frame.hover = None,
             }
         }
+        true
     }
 
     /// Every gesture ends here, including the ones that ended somewhere the
@@ -219,11 +254,11 @@ impl Cursors {
 
 /// What the pointer looks like at `(x, y)`: which way the thing under it moves.
 fn pointer_shape(frame: &Frame, area: Rect, x: i32, y: i32) -> SystemCursor {
-    match frame.grip_at(area, x, y) {
-        Some((_, Grip::Resize(_, 0))) => SystemCursor::SizeWE,
-        Some((_, Grip::Resize(0, _))) => SystemCursor::SizeNS,
-        Some((_, Grip::Resize(h, v))) if h == v => SystemCursor::SizeNWSE,
-        Some((_, Grip::Resize(..))) => SystemCursor::SizeNESW,
+    match frame.grip_at(area, x, y).map(|(_, grip)| grip) {
+        Some(Grip::Resize(_, 0)) => SystemCursor::SizeWE,
+        Some(Grip::Resize(0, _)) => SystemCursor::SizeNS,
+        Some(Grip::Resize(h, v)) if h == v => SystemCursor::SizeNWSE,
+        Some(Grip::Resize(..)) => SystemCursor::SizeNESW,
         Some(_) => SystemCursor::Arrow,
         None => match frame.divider_at(area, x, y).map(|d| d.dir) {
             Some(Split::Columns) => SystemCursor::SizeWE,
@@ -331,7 +366,7 @@ impl App {
 
     /// What the pointer at `(x, y)` in frame `i` is resting on, into
     /// [`Editor::tooltip`] — a diagnostic's message when it is a mark in the
-    /// gutter, and nothing at all anywhere else.
+    /// gutter, and nothing at all anywhere else. A button of a title bar lights up.
     ///
     /// **This runs once per pixel of pointer movement**, which is the whole
     /// shape of it. Resolving a pixel to a buffer line means walking the visible
@@ -349,6 +384,11 @@ impl App {
     /// keystroke would be stuck: the cheap answer matches, the work is skipped,
     /// and the box only returns when you cross into the next row.
     pub(crate) fn hover(&mut self, editor: &mut Editor, i: usize, x: i32, y: i32) {
+        let area = self.renderers[i].content_area();
+        editor.frames[i].hover = match editor.frames[i].grip_at(area, x, y) {
+            Some((window, Grip::Button(button))) => Some((window, button)),
+            _ => None,
+        };
         let hit = self.renderers[i].gutter_row(editor, i, x, y);
         let seen = (hit.map(|(w, row)| (i, w, row)), editor.tooltip.is_some());
         if seen == self.hovered {
@@ -412,6 +452,68 @@ impl App {
     fn alt_held(&self) -> bool {
         let alt = Mod::LALTMOD | Mod::RALTMOD;
         self.sdl.keyboard().mod_state().intersects(alt)
+    }
+
+    /// The pointer has gone to `to`, in pixels of frame `i`, with something held.
+    fn drag_to(&mut self, editor: &mut Editor, i: usize, to: (i32, i32)) {
+        let Some(area) = self.renderers.get(i).map(Renderer::content_area) else {
+            return;
+        };
+        let panes = self.alt_held();
+        if !self.mouse.motion(&mut editor.frames, area, to, panes) {
+            let why = "the only pane stays: `C-w f` floats a copy of it, and a split gives it a neighbour";
+            editor.apply(EditorCommand::Message(why.into()));
+        }
+    }
+
+    /// The button came up with something held.
+    fn drop_held(&mut self, editor: &mut Editor, drag: Drag) {
+        let Some(frame) = editor.frames.get_mut(drag.frame) else {
+            return;
+        };
+        match drag.held {
+            Held::Divider(..) => {}
+            Held::Window(hold) if hold.moved => frame.let_go(hold),
+            Held::Window(hold) => self.modeline_clicked(editor, drag.frame, hold.at),
+            Held::Button(window, button) => {
+                let area = self.renderers[drag.frame].content_area();
+                let on = frame.grip_at(area, drag.at.0, drag.at.1) == Some((window, Grip::Button(button)));
+                frame.hover = None;
+                if on && frame.current == window {
+                    let cmd = match button {
+                        Button::Close => EditorCommand::CloseWindow,
+                        Button::Full => EditorCommand::Arrange(Arrange::Full),
+                        Button::Dock => EditorCommand::ToggleFloat,
+                    };
+                    self.dispatch(editor, cmd);
+                }
+            }
+        }
+    }
+
+    /// A press on a modeline that did not turn into a drag. What a segment
+    /// *means* is Lisp's, as it is for a scene and for a terminal, and behind the
+    /// same `fboundp` guard: a config that never loaded `runtime/library.lisp`
+    /// gets silence rather than an undefined function per click. The template
+    /// names which segment; the text is what it said this frame.
+    fn modeline_clicked(&mut self, editor: &mut Editor, i: usize, (x, y): (i32, i32)) {
+        let clicked = self.renderers.get(i).and_then(|r| r.modeline_click(editor, i, x, y));
+        if let Some((_, template, text)) = clicked {
+            self.call_lisp(
+                "%MODELINE-CLICK",
+                &format!("{} {}", zemacs_rpc::lisp::string(&template), zemacs_rpc::lisp::string(&text)),
+            );
+        }
+    }
+
+    /// A key typed while something is held, which is for the hand and not for the
+    /// buffer: Escape puts it back where it was and the rest do nothing. False
+    /// when nothing is held.
+    pub(crate) fn key_while_dragging(&mut self, editor: &mut Editor, key: Key) -> bool {
+        match key {
+            Key::Esc => self.mouse.call_off(&mut editor.frames),
+            _ => self.mouse.dragging().is_some(),
+        }
     }
 
     /// One SDL event, routed. `Break` is the window server saying quit — the one
@@ -526,14 +628,37 @@ impl App {
                     // painted there until the next keystroke.
                     // Nothing has to touch `hovered`: it records whether a box
                     // was up, so taking one down is itself the invalidation.
-                    WindowEvent::MouseLeave => editor.tooltip = None,
+                    WindowEvent::MouseLeave => {
+                        editor.tooltip = None;
+                        if let Some(frame) = frame.and_then(|i| editor.frames.get_mut(i)) {
+                            frame.hover = None;
+                        }
+                    }
                     // Nobody is looking. Not "stop drawing" — anything that
                     // actually changes still draws, because `generation` says
                     // so and the waker brings the loop round to see it — only
                     // "stop doing the things whose whole purpose was that
                     // somebody might be looking". See [`App::focused`].
-                    WindowEvent::FocusLost => self.focused = false,
+                    WindowEvent::FocusLost => {
+                        self.focused = false;
+                        // A window in hand goes back where it was. The button may
+                        // come up over another application and never be heard of
+                        // here, and until it is, every key but Escape is the
+                        // drag's: see `key_while_dragging`.
+                        if frame.is_some() && self.mouse.dragging() == frame {
+                            self.mouse.call_off(&mut editor.frames);
+                        }
+                    }
                     _ => {}
+                }
+            }
+            // ⌥ says whether a window in hand may go into the pane under it,
+            // and is pressed and let go with the pointer still.
+            Event::KeyDown { keycode: Some(Keycode::LAlt | Keycode::RAlt), .. }
+            | Event::KeyUp { keycode: Some(Keycode::LAlt | Keycode::RAlt), .. } => {
+                if let Some((i, at)) = self.mouse.drag.as_ref().map(|d| (d.frame, d.at)) {
+                    self.drag_to(editor, i, at);
+                    editor.touch(); // a key coming up asks for no frame by itself
                 }
             }
             // Keys are not routed by window: the editor is global and the
@@ -610,9 +735,10 @@ impl App {
                 // A float's title bar and edges, before anything under them.
                 if let Some((window, grip)) = editor.frames[i].grip_at(area, x, y) {
                     self.dispatch(editor, EditorCommand::FocusWindow(window));
-                    match grip {
-                        Grip::Close => self.dispatch(editor, EditorCommand::CloseWindow),
-                        _ => self.mouse.grab(&editor.frames[i], i, area, window, grip, (x, y)),
+                    if grip == Grip::Move && clicks > 1 && clicks % 2 == 0 {
+                        self.dispatch(editor, EditorCommand::Arrange(Arrange::Full));
+                    } else {
+                        self.mouse.grab(&editor.frames[i], i, area, window, grip, (x, y));
                     }
                     return ControlFlow::Continue(());
                 }
@@ -624,29 +750,18 @@ impl App {
                 if let Some(window) = pressed {
                     self.dispatch(editor, EditorCommand::FocusWindow(window));
                     // The strip along the bottom of the pane, before anything
-                    // treats the click as a position in the text. It is inside
+                    // treats the press as a position in the text. It is inside
                     // the pane rectangle, so without this the pointer fell
                     // through to `click_target`, which measures rows from the
                     // top of the document and answers end-of-buffer for
                     // anything below the last one: clicking the modeline
                     // teleported the cursor to the end of the file.
                     //
-                    // What a segment *means* is Lisp's, as it is for a scene
-                    // and for a terminal, and behind the same `fboundp` guard:
-                    // a config that never loaded `runtime/library.lisp` gets
-                    // silence rather than an undefined function per click. The
-                    // template names which segment; the text is what it said
-                    // this frame.
-                    let on_the_strip = self.renderers[i].modeline_click(editor, i, x, y);
-                    if let Some((_, template, text)) = on_the_strip {
-                        self.call_lisp(
-                            "%MODELINE-CLICK",
-                            &format!(
-                                "{} {}",
-                                zemacs_rpc::lisp::string(&template),
-                                zemacs_rpc::lisp::string(&text)
-                            ),
-                        );
+                    // It is what a window is held by, so whether this is a click
+                    // on a segment or the start of a drag is known only when the
+                    // pointer moves or the button comes up: see `modeline_clicked`.
+                    if self.renderers[i].on_modeline(editor, i, x, y) {
+                        self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
                         return ControlFlow::Continue(());
                     }
                     // A pane showing a scene has no character to land
@@ -758,9 +873,8 @@ impl App {
                 y,
                 ..
             } => {
-                if let Some(frame) = self.mouse.dragging().and_then(|i| editor.frames.get_mut(i)) {
-                    frame.drop_float();
-                    self.mouse.release();
+                if let Some(drag) = self.mouse.drag.take() {
+                    self.drop_held(editor, drag);
                     return ControlFlow::Continue(());
                 }
                 let selecting = self.mouse.release();
@@ -808,8 +922,8 @@ impl App {
                 // bug this avoids.
                 Some(i) => {
                     if let Some(renderer) = self.renderers.get(i) {
-                        let (x, y) = renderer.to_pixels(x as i32, y as i32);
-                        self.mouse.motion(&mut editor.frames, x, y);
+                        let to = renderer.to_pixels(x as i32, y as i32);
+                        self.drag_to(editor, i, to);
                     }
                 }
                 None => {

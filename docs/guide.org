@@ -195,15 +195,46 @@ buffers.
 | =C-M-<ret>=, =C-w s=                  | Split stacked                                 |
 | =C-w C-w=, =C-w w=                    | The next window                               |
 | =M-o=, =SPC w w=                      | Pick a window by its label                    |
+| =C-w h= =j= =k= =l=                      | The window to the left, below, above, right   |
 | =C-q=, =C-w c=, =C-x w=, =:close=        | Close this window                             |
-| =C-w f=, =SPC w f=                    | Float this window over the others; put it back |
-| ~C-w +~, ~C-w -~, ~C-w =~                | Text larger, smaller, back, in this window only |
 | =M-x new-frame=, =M-x delete-frame=   | Another OS window, on the dashboard; close it |
 
-A floating window is an ordinary window lying over the panes. Drag its title bar
-to move it, or an edge or corner to size it, and click =×= to close it. Drag it to the left,
-right or bottom of the frame and it becomes a pane there; in a corner it takes the
-corner. The place it will take lights up before you let go.
+** Moving windows
+
+Every window can be picked up. Drag it by its *modeline*, the bar along its bottom,
+and it comes out of its place and floats over the others; a click there is still only
+a click. A floating window has a title bar, which it is dragged by too, and edges and
+corners that size it.
+
+Let go with the pointer right at an edge or corner of the frame and the window docks
+there; hold =⌥= and the pane under the pointer offers its halves and its middle, where
+the two trade places; anywhere else it floats where you leave it. The place it will take
+lights up before you let go. =Esc= during any drag puts everything back.
+
+The title bar names the buffer, with =●= before it while its file is not saved, and is
+bright in the window that has the keyboard. Its buttons put the window back among the
+panes, where it came from if that is still there; give it the whole frame, or its own
+size back; and close it. Double-clicking the title bar is the middle one.
+
+All of it from the keyboard, on =C-w= and mostly on =SPC w= too:
+
+| Keys                              | Does                                          |
+|-----------------------------------+-----------------------------------------------|
+| =C-w f=                             | Float this window; put it back where it was   |
+| =C-w b=                             | Pick a buffer and open it in a floating window |
+| =C-w <tab>=                         | The next floating window                      |
+| =C-w m=                             | This window over the whole frame, and back    |
+| =C-w H= =J= =K= =L=                      | Dock it at the left, bottom, top, right       |
+| =C-w Y= =U= =B= =N=                      | Dock it in a corner: top left, top right, bottom left, bottom right |
+| =C-w x=                             | Trade places with the next pane, or from a floating window with the pane under it |
+| =C-w= and =⇧= with an arrow            | Move a floating window; a pane trades places with the one there |
+| =C-w <= =>= =-= =+=                      | Narrower, wider, shorter, taller; =5 C-w >= is five steps |
+| ~C-w =~                             | Equal shares for all the panes                |
+
+On =SPC w= are =h j k l=, =H J K L=, =<tab>=, =b=, =f=, =m=, =x= and ~=~; the others have names
+as well, =M-x window-dock-top-left= and so on. In a terminal =C-w= is the shell's:
+use =M-o=, or the mouse. A pane is never made too small to use, so a split or a dock
+that would is refused.
 
 Each frame's title names the project it shows. =:q= closes a window first and
 quits only from the last one.
@@ -525,8 +556,9 @@ installs it, and afterwards which account you are signed in with.
 =⌘⏎= keeps it. Press it in place of =RET= when you ask, over the answer, or at any other
 time, and the conversation opens in a floating window with a line at the bottom to
 write the next question on. Code in the answers is coloured. It is a buffer like
-any other: search it, copy from it, drag it by its title bar, or drag it to a side
-or corner to make it a pane.
+any other: search it, copy from it, drag it by its title bar, size it by its edges, or
+push it against a side or corner of the frame to make it a pane. Dragged by its bar at
+the bottom, a pane floats again. "Buffers, windows and frames" has the rest, and the keys.
 
 Your questions stand on a band of their own. The grey line above the one you write on
 names the model and, while Claude works, says what it is doing: thinking, reading a
@@ -604,8 +636,8 @@ that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 |----------------------+-----------------------------------------------|
 | =SPC t t=              | Pick a theme, previewed as you move           |
 | =M-x choose-font=      | Pick a font, previewed                        |
-| =M-+= =M--= =M-0=        | Everything larger, smaller, back              |
-| ~C-w +~, ~C-w -~, ~C-w =~   | The same in this window only                  |
+| =M-+= =M--= =M-0=        | Text larger, smaller, back, in this window only |
+| =M-x text-scale-increase= | Everything larger; =text-scale-decrease= smaller |
 | =SPC t w=              | Wrap long lines in this buffer, or not        |
 | =SPC t f=, =SPC t F=, =SPC t u= | Fold here, fold all, open all        |
 

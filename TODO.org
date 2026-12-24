@@ -47,21 +47,35 @@ test. =~/.zemacs.d/anthropic-key=, =claude-venv/= and =claude-agent/= from befor
 read any more and can be deleted by hand. The model is named in the window and not in
 its title bar, which shows a buffer's name and nothing else.
 
+* DONE Windows you can pick up
+Any window drags, by its modeline or its title bar, out of the tree and back into it:
+=crates/core/src/frame/moving.rs=, whose header has the docking rule, and "Moving
+windows" in the guide.
+
+- The docking zone at an edge is as deep as a float's own border and no deeper. A whole
+  title bar of it, as there was at first, docked windows that were being laid flush.
+- Docking into a pane takes =⌥=, since every point of a float's way across the frame is
+  over some pane.
+- =C-w + - == are vim's (taller, shorter, balance) and no longer the zoom, which is on
+  =⌘+ ⌘- ⌘0=. =C-w h j k l= go by direction.
+- With one pane, a corner is the half it is in: a quarter would leave the pane an L,
+  which the tree cannot say.
+
+Left out: dragging a window from one frame to another; tabs of buffers in one float;
+=C-w= in a terminal, where it is the shell's.
+
 * DONE Python and C++ as in an IDE, floating windows, a Claude you can keep
 - *Typing* (=crates/core/src/evil/code.rs=): =Enter= splits a line that is too long,
   carries comments and strings on, and indents; brackets and quotes close; =g c=.
 - *=ide.lisp=*: reformat, fixes and refactorings, signatures, run, test, header and
   source, and the project's own line length. =M-x python-setup= installs ruff.
-- *Floating windows* (=crates/core/src/frame.rs=): a window over the tree, dragged,
-  sized, and snapped into it at a side or corner. =C-w f=. Dragging one costs about
-  1.6 ms a frame, at the display's rate.
+- *Floating windows*: a window over the tree. See "Windows you can pick up", above.
 - *=⌘⏎=*: the conversation with Claude as a buffer in one of those.
 - *Links* underlined in every buffer; =g x= and ⌘-click.
 - *AI reformat* (~SPC a =~): Claude lays the buffer or selection out better. What it
   answers is checked to say the same before it goes in unasked.
 
-Left out: a ruler at the fill column; reformat on save; tearing a pane out of the
-tree with the mouse (=C-w f= does it from the keyboard); run configurations beyond
+Left out: a ruler at the fill column; reformat on save; run configurations beyond
 "this file" (=SPC p c= builds a project).
 
 * DONE LeetCode in the editor

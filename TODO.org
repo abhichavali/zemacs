@@ -5,6 +5,16 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* PAUSED More of an IDE for Python and C++
+Paused on 2026-12-24, on the branch =wip/ide-editing= (pushed, not reviewed, not in
+main). Written there: comments that break as you type past the edge, checking from the
+first file, reformat on save, going from problem to problem, and running the test you
+are in. Half written: =runtime/modes/ide-read.lisp=, which marks the other uses of a
+name and shows inferred types and callers.
+To take it up: merge main, keep the folder per process in =lsp_live.rs= with the column
+at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
+typing against main, and read the diff before it is merged.
+
 * DONE A debugger for Python, C and C++
 =SPC d=, over the Debug Adapter Protocol: =runtime/modes/debug.lisp= on
 =runtime/dap_bridge.py=, which talks to =debugpy= or =lldb-dap=. Breakpoints that move with

@@ -1203,9 +1203,15 @@ here would put a command in the list that errors the moment you run it."
          (let ((args (first info)))
            (or (null args) (member (first args) lambda-list-keywords))))))
 
+(defvar *command-keys* nil)             ; `which-key.lisp' says what it is
+
 (defun refresh-commands ()
   "Publish the functions of this package that `(name)' can call as M-x
 candidates. Clears first, so reloading the config does not duplicate the list."
+  (let ((*command-keys* (and (fboundp '%command-keys) (funcall '%command-keys))))
+    (%refresh-commands)))
+
+(defun %refresh-commands ()
   (clear-commands)
   (dolist (name *extra-commands*) (register-command name))
   (do-symbols (s (find-package :zemacs))

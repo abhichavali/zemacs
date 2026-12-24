@@ -794,7 +794,8 @@ window is left out from the right, but the name never is."
 
 (defun dired-redraw ()
   "Draw the listing again, after changing how it looks."
-  (dired "redraw"))
+  (dired "redraw")
+  nil)
 
 (defun dired-next-layout ()
   "The next of `*dired-layouts*': more about each file, or less."
@@ -806,7 +807,8 @@ window is left out from the right, but the name never is."
   (completing-read label (append (mapcar (lambda (row) (string-downcase (car row))) table) others)
                    (lambda (answer)
                      (when answer
-                       (funcall then (car (find answer table :test #'string-equal :key #'car)))))))
+                       (funcall then (car (find answer table :test #'string-equal :key #'car))))))
+  nil) ; what a command answers is shown in the status line
 
 (defun dired-sort ()
   "Choose what to sort by."
@@ -836,7 +838,8 @@ included. An empty answer shows them all again, and so does another directory."
                (lambda (text)
                  (when text
                    (setf *dired-filter* (and (string/= text "") (cons (dired-directory) text)))
-                   (dired-redraw)))))
+                   (dired-redraw))))
+  nil)
 
 (defun dired-mark-files (files &optional (mark "*"))
   "Give FILES, from `dired-files', the MARK \"*\" or \"D\"; NIL takes it off."
@@ -852,7 +855,8 @@ included. An empty answer shows them all again, and so does another directory."
   (read-string "Mark: "
                (lambda (text)
                  (when (and text (string/= text ""))
-                   (dired-mark-when (lambda (file) (dired-match-p text file)))))))
+                   (dired-mark-when (lambda (file) (dired-match-p text file))))))
+  nil)
 
 (defun dired-home () "Go to your home directory." (dired "~"))
 
@@ -885,7 +889,8 @@ included. An empty answer shows them all again, and so does another directory."
 
 (defun dired-help ()
   "Dired's keys, and how to change what it looks like."
-  (help "Files and directories"))
+  (help "Dired")
+  nil)
 
 ;;; Files that do not open as text
 

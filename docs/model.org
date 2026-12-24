@@ -297,8 +297,8 @@ markup, dired and magit. =(face-list)= is the whole closed vocabulary;
 =(syntax-color "keyword")= reads one back as =(R G B)=; =(set-syntax-color "keyword"
 r g b)= writes one. Components are 0.0–1.0 and are clamped.
 
-That sharing is deliberate: a directory in dired is a =type= and a file size is a
-=number=, so a theme that only knows about source code colours dired for free.
+That sharing is deliberate: a directory in dired is a =function= and a file size is a
+=comment=, so a theme that only knows about source code colours dired for free.
 
 * Settings
 

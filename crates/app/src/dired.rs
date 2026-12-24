@@ -275,9 +275,10 @@ impl Dired {
         }
     }
 
-    /// Once a frame: keep up with the disk, with git, and with which listing the
-    /// keyboard is in.
-    pub fn attend(&mut self, editor: &mut Editor) {
+    /// Once a frame: keep up with git, with which listing the keyboard is in,
+    /// and, when it is time to `sweep`, with the disk. Not every frame, since
+    /// the disk may be across a network and take as long as it likes.
+    pub fn attend(&mut self, editor: &mut Editor, sweep: bool) {
         let live = editor.buffer.kind == BufferKind::Dired;
         let came = live && !std::mem::replace(&mut self.attended, live);
         // Over ssh, coming back to a listing is not worth a round trip: `g r`.
@@ -289,7 +290,7 @@ impl Dired {
             return;
         }
         let mut stale = came && self.remote.is_none();
-        for (dir, stamp) in &mut self.stamps {
+        for (dir, stamp) in self.stamps.iter_mut().filter(|_| sweep) {
             let now = std::fs::metadata(&*dir).and_then(|m| m.modified()).ok();
             stale |= now != *stamp;
             // Noted before it is read, so a directory that has gone is said once.
@@ -2236,13 +2237,13 @@ mod tests {
         let shown = |editor: &Editor| editor.buffer_by_id(listing).unwrap().text.to_string();
         assert_eq!(dired.watched().collect::<Vec<_>>(), [dir.clone()]);
         editor.apply(EditorCommand::CreateBuffer("*notes*".into()));
-        dired.attend(&mut editor);
+        dired.attend(&mut editor, true);
         std::fs::write(dir.join("new.txt"), "x").unwrap();
-        dired.attend(&mut editor);
+        dired.attend(&mut editor, true);
         assert!(shown(&editor).contains("new.txt"), "{}", shown(&editor));
         assert_eq!(editor.buffer.name(), "*notes*");
         std::fs::remove_dir_all(&dir).unwrap();
-        dired.attend(&mut editor);
+        dired.attend(&mut editor, true);
         assert!(editor.status.contains("dired:"), "{}", editor.status);
     }
 

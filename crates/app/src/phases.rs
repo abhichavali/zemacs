@@ -319,7 +319,11 @@ impl App {
         // verb, and a verb added later through a fourth door would have been
         // unsent again. Once a frame, unconditionally, is the shape that cannot
         // be arrived at from the wrong side. See [`Remote::take_from`].
-        self.dired.attend(editor);
+        // Files on disk are looked at when the watcher says one changed, and
+        // every so often in case it could not: a file open here, and further
+        // down a directory that is listed.
+        let sweep = self.revert_watch.watch.take_fired() || self.last_revert.elapsed() >= self.revert_every();
+        self.dired.attend(editor, sweep);
         if let Some(path) = self.dired.open_file.take() {
             open_file(editor, &path, &self.init_path, &mut self.remote);
         }
@@ -401,7 +405,7 @@ impl App {
         //
         // ...or at once, when the watcher says a file changed: an agent's edit
         // should be on screen within a frame, not within a tick.
-        if self.revert_watch.watch.take_fired() || self.last_revert.elapsed() >= self.revert_every() {
+        if sweep {
             self.revert_watch.also = self.gutter.indexes();
             self.revert_watch.also.extend(self.dired.watched());
             self.revert_watch.poll(editor);

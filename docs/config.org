@@ -234,6 +234,50 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*notebook-cell-keys*=   | Keys that stay the notebook's inside a markdown cell, where org's keys otherwise apply: the cell commands (=SPC m m=, =SPC m d=, =] ]=, …). |
 | =*notebook-code-band*= =*notebook-header-band*= | Faces whose colours are the bands behind a code cell and a cell's header; ="popup"=, ="current-line"=. |
 
+** Configuring dired
+
+All of what a listing looks like. Set these *below* =(load-runtime-modules)=; in a
+running editor follow with =(dired-redraw)=. A /file/ below is what =(dired-files)=
+answers and =(dired-file-name file)= and its relatives read; a /cell/ is a string or
+=(STRING :face "comment" ...)=. Both are in reference.org, "What dired does and what it
+looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, your way".
+
+| Variable                  | Default and meaning                                         |
+|---------------------------+-------------------------------------------------------------|
+| =*dired-layouts*=           | The columns, a list per layout; the first is what you start with and =(= goes to the next. Columns there are: =:mark= =:icon= =:name= =:git= =:size= =:date= =:permissions= =:kind=, and those of =define-dired-column=. |
+| =*dired-sort*=              | =:name=. Or =:date= =:size= =:extension= =:kind=, or a function of a file that answers a number (largest first) or a string. |
+| =*dired-reverse*=           | =NIL=. =T= turns the order round.                               |
+| =*dired-directories-first*= | =T=.                                                          |
+| =*dired-group*=             | =NIL=. =:kind=, =:date= or =:extension= puts headings over the files; so does a function that answers a heading, or =(N . HEADING)= for the Nth. |
+| =*dired-omit*=              | =NIL=. Names to leave out, =("*.pyc" "__pycache__")=; =H= shows them with the dotfiles. |
+| =*dired-show-dots*=         | =NIL=. =T= gives =..= a row.                                      |
+| =*dired-icons*=             | =T=.                                                          |
+| =*dired-directory-suffix*=  | =""=. ="/"= after a directory's name.                           |
+| =*dired-name-width*=        | =48=. The most columns a name is shown in; a longer one loses its middle. |
+| =*dired-date-format*=       | =:relative= ("3 min ago"). =:short=, =:iso=, or a function of a universal time. |
+| =*dired-size-format*=       | =:human= ("1.2 MB"). =:bytes=, or a function of the number of bytes. |
+| =*dired-dim*=               | =(:face "comment" :slant :normal)=. The look of everything that is not a name. |
+| =*dired-git-faces*=         | Git's letter -> the face of the name and the mark.          |
+| =*dired-name-functions*=    | How a name looks: functions of a file, asked in turn until one answers a plist such as =(:face "warning" :weight :bold)=. |
+| =*dired-header*= =*dired-footer*= | =(dired-breadcrumbs dired-summary)= and =NIL=. Functions of nothing that each answer a line, as a list of cells, or =NIL=. |
+| =*dired-page-function*=     | =dired-page=. The whole page: a function of the files that answers =(KEY . CELLS)= rows. |
+| =*dired-after-draw-functions*= | =NIL=. Called when a page has been drawn.                  |
+| =*dired-sorts*= =*dired-groups*= | What =s= and =SPC m g= offer: =(NAME . FUNCTION)= each.        |
+
+- =(add-dired-type '(".zig" "build.zig") :icon "code" :face "warning" :kind "Code")= says
+  what a kind of file is. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
+  =archive audio binary book braces c check chevron-down chevron-right clock code config
+  cpp database dot file file-link filter folder folder-link folder-open font gear git
+  image info key lambda license lock markdown notebook outline package pdf python style
+  table terminal test tex text trash up video web=. Only the shape of an icon counts; its
+  colour is the face's.
+- =(add-dired-opener ".mp4" (lambda (path) ...))= says what =RET= does on one.
+- Keys go in the ="dired"= map: =(define-key "dired" "z" "my-command")=. A letter you have
+  bound there yourself is never taken by a new one of ours.
+- =dired-mode-hook= is the mode's; run your own code from =*dired-after-draw-functions*=.
+
+** Language servers and the server
+
 Language servers: =(lsp-register-server 'rust-mode "rust-analyzer")=, below
 =(load-runtime-modules)=. A notebook uses the server registered for
 =LANGUAGE-mode=, from its kernelspec (=python-mode= for Python).

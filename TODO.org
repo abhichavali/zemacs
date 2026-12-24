@@ -15,6 +15,22 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE Dired you would want to look at, and can change
+=runtime/modes/dired.lisp= draws the listing: icons in the theme's colours, the path as
+names, what git says, sizes and dates in words, a directory's files opened in place, sort,
+filter, headings. Every part is a variable, a function or a column a config can replace.
+
+- Rust keeps the files, the marks and the verbs, and a row is tied to its file by a
+  number. The old page tied them by counting lines, so what it looked like was fixed in
+  Rust, where a mistake would have deleted the wrong file.
+- A mark acts only when it is on the page, since Lisp can now leave files off it.
+- =%draw-page= hands over the whole page in one call. 5,000 files went from 400 ms to 180:
+  strings crossed to C through =princ-to-string=, for every primitive there is.
+- The icons are ours, drawn on a 16×16 grid, because the font on a Mac has none.
+
+Open: a listing over =/ssh:= does not refresh by itself and says nothing about git. The path
+at the top cannot be clicked. Files are drawn all at once, however many are on screen.
+
 * DONE A debugger for Python, C and C++
 =SPC d=, over the Debug Adapter Protocol: =runtime/modes/debug.lisp= on
 =runtime/dap_bridge.py=, which talks to =debugpy= or =lldb-dap=. Breakpoints that move with

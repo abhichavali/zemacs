@@ -1521,6 +1521,15 @@ editor, headless, median of the =ZEMACS_PERF= reports on a busy machine:
 ** TODO Colour the whole of a frozen terminal
 =COLOURED_RUNS= in =crates/app/src/term.rs= keeps 4 000 coloured runs of a scrollback
 because each cost something in every frame. It no longer does.
+** TODO Keys typed behind a Lisp command can overtake it
+A key bound to Lisp is queued for the image and the next key is read at once, in
+whatever mode the editor is still in. =M-<ret>= in org makes a heading and enters
+insert mode; =tests= typed before it has run is =t e=, =s=, =t s= in normal mode,
+which moves and deletes. The control test hit it one run in four on a loaded
+machine (it waits for the mode now). By hand it takes an image that is busy for as
+long as you take between two keys. Holding keys back while a *bound* form is
+unfinished would close it, with a limit of a few tens of milliseconds so that a
+slow command still does not freeze typing: =docs/threading.org= promises that.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

@@ -190,6 +190,21 @@ fn org_structure_edits_an_outline() {
         }};
     }
 
+    /// Wait for a command that ends in insert mode to have got there.
+    ///
+    /// The mode is the Lisp thread's to change and the keys do not wait for it:
+    /// `t e s t s` sent on the heels of `M-<ret>` was read in *normal* mode one
+    /// run in four on a busy machine, where `t e` is a motion and `s` deletes.
+    macro_rules! typing {
+        () => {{
+            let deadline = Instant::now() + PATIENCE;
+            while req(&mut z, "state", "")["mode"] != "INSERT" {
+                assert!(Instant::now() < deadline, "the new heading never took the keyboard");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }};
+    }
+
     req(
         &mut z,
         "eval",
@@ -244,6 +259,7 @@ fn org_structure_edits_an_outline() {
 
     // A sibling of a task is a task, with an empty box and no keyword.
     req(&mut z, "keys", r#","keys":"<esc> M-<ret>""#);
+    typing!();
     req(&mut z, "keys", r#","keys":"t e s t s <esc>""#);
     text_becomes!("* Release [0/3]\n** [ ] docs\n** [ ] tests\n** [ ] ship\n");
 
@@ -252,6 +268,7 @@ fn org_structure_edits_an_outline() {
     // arrive disagreeing — and the new box makes the parent's cookie wrong,
     // which is why the command recounts before you have typed anything.
     req(&mut z, "keys", r#","keys":"<esc> g g j M-S-<ret>""#);
+    typing!();
     req(&mut z, "keys", r#","keys":"a p i <esc>""#);
     text_becomes!("* Release [0/4]\n** [ ] docs\n** TODO [ ] api\n** [ ] tests\n** [ ] ship\n");
 

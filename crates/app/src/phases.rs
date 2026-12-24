@@ -326,11 +326,11 @@ impl App {
 
         refresh_file_completions(editor, &mut self.last_file_query, &mut self.remote);
         refresh_grep(editor, &mut self.grep);
-        let grep_root = match &self.grep.shown {
+        let (grep, project) = (&self.grep, &self.project);
+        refresh_preview(editor, |ed| match &grep.shown {
             Some((root, _)) => root.clone(),
-            None => self.project.search_root(editor),
-        };
-        refresh_preview(editor, &grep_root);
+            None => project.search_root(ed),
+        });
 
         adopt_highlights(editor, highlighter);
 

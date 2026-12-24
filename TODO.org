@@ -1515,6 +1515,11 @@ changed. Main is the main thread's time per key, CPU the whole process's.
   and its complaint over the status line and through the message log. Remembered
   per file now (=*lsp-failed*=): 0.15 to 0.4 ms of CPU, 0.27 ms of time, which is
   what plain text costs. The same for a server that ends before the handshake.
+- *Every turn of the loop looked for the project.* The picker's preview was handed
+  the root a grep hit would be relative to, found by a climb to =/= with a =stat=
+  per marker per directory, with no picker open and under the editor lock. It is
+  looked up when a candidate needs it. A turn's work outside drawing, per =j= in a
+  short file eight directories deep: 0.6 → 0.2 ms.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

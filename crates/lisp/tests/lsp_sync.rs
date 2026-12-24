@@ -24,7 +24,11 @@ use zemacs_core::{EditorCommand, Mode, Shared};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-const DIR: &str = "/tmp/zemacs_lsp_sync";
+/// Its own for each run: two checkouts are tested on one machine at the same
+/// time, and with one name between them each deleted the other's files.
+fn dir() -> String {
+    format!("/tmp/zemacs_lsp_sync-{}", std::process::id())
+}
 /// Eight characters on the first line, and a sentinel on the second that is
 /// unique in the whole log — resending it is how a full-text `didChange` is
 /// caught pretending to be a ranged one.
@@ -145,16 +149,17 @@ fn changes_go_out_as_ranges_counted_in_utf16() {
         std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    let _ = std::fs::remove_dir_all(DIR);
-    std::fs::create_dir_all(DIR).unwrap();
-    let py_file = format!("{DIR}/main.py");
-    let c_file = format!("{DIR}/main.c");
-    let log_inc = format!("{DIR}/incremental.log");
-    let log_full = format!("{DIR}/full.log");
+    let dir = dir();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let py_file = format!("{dir}/main.py");
+    let c_file = format!("{dir}/main.c");
+    let log_inc = format!("{dir}/incremental.log");
+    let log_full = format!("{dir}/full.log");
     std::fs::write(&py_file, PY_SOURCE).unwrap();
     std::fs::write(&c_file, C_SOURCE).unwrap();
     // A root marker, so both sessions stop here rather than at /tmp.
-    std::fs::write(format!("{DIR}/pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+    std::fs::write(format!("{dir}/pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
 
     let init = std::env::temp_dir()
         .join(format!("zemacs_test_lsp_sync_init-{}.lisp", std::process::id()));
@@ -203,7 +208,7 @@ fn changes_go_out_as_ranges_counted_in_utf16() {
     }
     after_change(&lisp);
     wait(&shared, &lisp, "the handshake", |m| {
-        m.starts_with("lsp: python-mode ready in /tmp/zemacs_lsp_sync/")
+        m.starts_with(&format!("lsp: python-mode ready in {dir}/"))
     });
     wait_for_log(&lisp, &log_inc, "textDocument/didOpen");
     // The document the server was told about is the one on disk, byte for byte.
@@ -539,7 +544,7 @@ fn changes_go_out_as_ranges_counted_in_utf16() {
     }
     after_change(&lisp);
     wait(&shared, &lisp, "the second handshake", |m| {
-        m.starts_with("lsp: c-mode ready in /tmp/zemacs_lsp_sync/")
+        m.starts_with(&format!("lsp: c-mode ready in {dir}/"))
     });
     wait_for_log(&lisp, &log_full, "textDocument/didOpen");
     says(
@@ -564,5 +569,5 @@ fn changes_go_out_as_ranges_counted_in_utf16() {
     );
 
     zemacs_rpc::stop_all();
-    let _ = std::fs::remove_dir_all(DIR);
+    let _ = std::fs::remove_dir_all(&dir);
 }

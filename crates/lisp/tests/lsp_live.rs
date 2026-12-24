@@ -21,7 +21,11 @@ use zemacs_core::{EditorCommand, Shared};
 /// the slowest thing in this file by an order of magnitude.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-const DIR: &str = "/tmp/zemacs_lsp_live";
+/// Its own for each run: two checkouts are tested on one machine at the same
+/// time, and with one name between them each deleted the other's files.
+fn dir() -> String {
+    format!("/tmp/zemacs_lsp_live-{}", std::process::id())
+}
 const C_SOURCE: &str = "static int helper(void) { return 1; }\n\nint main(void) { return helper(); }\n";
 const PY_SOURCE: &str = "def helper():\n    return 1\n\n\ndef main():\n    return helper() + undefined_thing\n";
 
@@ -116,17 +120,18 @@ fn real_servers_answer() {
         return;
     }
 
-    std::fs::create_dir_all(DIR).unwrap();
-    let c_file = format!("{DIR}/main.c");
-    let py_file = format!("{DIR}/main.py");
+    let dir = dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let c_file = format!("{dir}/main.c");
+    let py_file = format!("{dir}/main.py");
     std::fs::write(&c_file, C_SOURCE).unwrap();
     std::fs::write(&py_file, PY_SOURCE).unwrap();
     // Root markers, so `lsp-project-root` stops here rather than at /tmp — and
     // so clangd has a compilation database instead of guessing.
-    std::fs::write(format!("{DIR}/pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+    std::fs::write(format!("{dir}/pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
     std::fs::write(
-        format!("{DIR}/compile_commands.json"),
-        format!(r#"[{{"directory":"{DIR}","file":"{c_file}","command":"clang -c main.c"}}]"#),
+        format!("{dir}/compile_commands.json"),
+        format!(r#"[{{"directory":"{dir}","file":"{c_file}","command":"clang -c main.c"}}]"#),
     )
     .unwrap();
 
@@ -168,7 +173,7 @@ fn real_servers_answer() {
         // The whole trigger: the editor says the document moved.
         after_change(&lisp);
         wait(&shared, &lisp, "clangd's handshake", |m| {
-            m.starts_with("lsp: c-mode ready in /tmp/zemacs_lsp_live/")
+            m.starts_with(&format!("lsp: c-mode ready in {dir}/"))
         });
         // A real server also *publishes* — an empty list for a file with nothing
         // wrong with it, which is how it says "I looked".
@@ -177,7 +182,7 @@ fn real_servers_answer() {
         // Line 3, on the call to `helper`; its definition is on line 1.
         lisp.eval(r#"(goto-char (search-forward "helper()" 0))"#.into());
         lisp.eval("(lsp-goto-definition)".into());
-        wait_for_jump(&shared, &lisp, &rx, &mut seen, "/zemacs_lsp_live/main.c:1:");
+        wait_for_jump(&shared, &lisp, &rx, &mut seen, &format!("{dir}/main.c:1:"));
 
         lisp.eval("(lsp-stop)".into());
         wait(&shared, &lisp, "clangd shutting down", |m| {
@@ -197,7 +202,7 @@ fn real_servers_answer() {
         }
         after_change(&lisp);
         wait(&shared, &lisp, "pylsp's handshake", |m| {
-            m.starts_with("lsp: python-mode ready in /tmp/zemacs_lsp_live/")
+            m.starts_with(&format!("lsp: python-mode ready in {dir}/"))
         });
         // pyflakes has something to say about this file, which is the half of
         // diagnostics a fake server cannot prove: a real analysis, at a real
@@ -211,7 +216,7 @@ fn real_servers_answer() {
 
         lisp.eval(r#"(goto-char (search-forward "helper() +" 0))"#.into());
         lisp.eval("(lsp-goto-definition)".into());
-        wait_for_jump(&shared, &lisp, &rx, &mut seen, "/zemacs_lsp_live/main.py:1:");
+        wait_for_jump(&shared, &lisp, &rx, &mut seen, &format!("{dir}/main.py:1:"));
 
         lisp.eval("(lsp-stop)".into());
         wait(&shared, &lisp, "pylsp shutting down", |m| {
@@ -220,5 +225,5 @@ fn real_servers_answer() {
     }
 
     zemacs_rpc::stop_all();
-    let _ = std::fs::remove_dir_all(DIR);
+    let _ = std::fs::remove_dir_all(&dir);
 }

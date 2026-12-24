@@ -53,7 +53,7 @@ while (m := receive(sys.stdin.buffer)) is not None:
     p, method, result = m.get("params") or {}, m["method"], True
     if method == "start": p["on_disk"] = open(p["file"]).read()
     with open(here + "/log", "a") as f: f.write(json.dumps([method, p], sort_keys=True) + "\n")
-    if method == "view": result = view(here + "/prog.py", 3, p["open"])
+    if method == "view": result = dict(view(here + "/prog.py", 3, p["open"]), frame=p.get("frame", 0))
     if method == "evaluate": result = dict(value="#.(setf *trapped* t)", type="", inside=[])
     say(id=m["id"], result=result)
     if method == "start":
@@ -313,6 +313,15 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
         text(ed, "*debug-console*").ends_with("line\nnext\nValueError: no\n❯ draft").then_some(())
     });
     wait(&shared, "the panel to say so", |ed| text(ed, "*debug*").starts_with("ValueError: no\n").then_some(()));
+
+    // --- a caller, from the panel: `RET' on it goes there ----------------------
+    lisp.eval("(progn (set-evil-state \"normal\") (select-window (first (find \"*debug*\" (window-list) \
+               :key #'second :test #'string=))) (goto-line 6) (debug-panel-open))".into());
+    asked("view", "\"frame\": 1");
+    wait(&shared, "the caller, lit and under the cursor", |ed| {
+        (lit(ed)? == (prog.clone(), 4) && ed.buffer.path.as_ref() == Some(&prog)
+            && ed.buffer.cursor_line_col().0 == 3).then_some(())
+    });
 
     // --- the end --------------------------------------------------------------
     lisp.eval("(debug-continue)".into());

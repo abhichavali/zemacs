@@ -164,15 +164,16 @@ or NIL if that is what was deleted.
 The nearest line reading the same with one of the same neighbours, which is how a
 reformatted file keeps its breakpoints. Failing that the line it was on, unless
 lines have gone: retyping a line keeps its mark, and deleting it does not."
-  (destructuring-bind (above text below) (db-point-near point)
+  (destructuring-bind (&optional above text below) (db-point-near point)
     (flet ((same-p (line)
              (and (equal (%db-trimmed line) text)
                   (or (equal (%db-trimmed (1- line)) above)
                       (equal (%db-trimmed (1+ line)) below)))))
       (let ((was (db-point-line point)))
-        (or (loop for away from 0 to 300
-                  when (same-p (- was away)) return (- was away)
-                  when (same-p (+ was away)) return (+ was away))
+        (or (and text
+                 (loop for away from 0 to 300
+                       when (same-p (- was away)) return (- was away)
+                       when (same-p (+ was away)) return (+ was away)))
             (and (>= (line-count) (db-point-lines point)) was))))))
 
 (defun %db-follow (points)
@@ -375,12 +376,13 @@ one it was last shown in, any other, or a new one."
     (when (and (> *db-height* 8) (not (< 3 row (- *db-height* 3))))
       (scroll-lines (- row (floor *db-height* 2))))))
 
-(defun %db-go-to (path line &optional stay)
+(defun %db-go-to (path line &optional go)
   "Show LINE of PATH as where the program is. The keyboard stays with the panel or
-the console if it is there, or with whatever STAY says to leave it with."
+the console if it is there, unless GO; a terminal gives it up, since the program is
+not reading any more."
   (let* ((here (window-id)) (code (%db-code-window))
-         (back (and (/= here code)
-                    (or stay (string/= (buffer-name) (format nil "*~a*" *db-terminal-name*)))
+         (back (and (/= here code) (not go)
+                    (string/= (buffer-name) (format nil "*~a*" *db-terminal-name*))
                     here)))
     (when (/= here code) (select-window code))
     ;; Asked in that window: the live buffer is the first of the list.
@@ -397,10 +399,10 @@ the console if it is there, or with whatever STAY says to leave it with."
   "The stack frame that is shown."
   (nth (or (jget *db-view* "frame") 0) (jget *db-view* "frames")))
 
-(defun %db-show-frame (&optional stay)
+(defun %db-show-frame (&optional go)
   (let* ((frame (%db-frame)) (path (jget frame "path")))
     (if path
-        (%db-go-to path (jget frame "line") stay)
+        (%db-go-to path (jget frame "line") go)
         (progn (%db-dark) (setf *db-at* nil)))))
 
 ;;; ---------------------------------------------------------------------------
@@ -489,8 +491,7 @@ code, and then that is where it is."
                             ;; Drawn when its file is next on screen.
                             (progn (when (db-point-overlay point)
                                      (delete-overlay (db-point-overlay point)))
-                                   (setf (db-point-overlay point) nil
-                                         (db-point-near point) '("" "" "")
+                                   (setf (db-point-overlay point) nil (db-point-near point) nil
                                          (db-point-lines point) 0)))))))
             ((db-point-overlay point) (%db-dress point)))
       (%db-draw))))
@@ -812,26 +813,24 @@ that nothing catches always stops the program."
 ;;; ---------------------------------------------------------------------------
 ;;; Looking
 
-(defun %db-look (&rest at)
-  "Ask for the variables again: another frame or thread, a row opened, a watch."
+(defun %db-look (&optional at go)
+  "Ask for the variables again: for a row opened or a watch, or AT another frame or
+thread, which is shown. GO takes the keyboard there."
   (when (eq *db-state* :stopped)
-    (%db-call "view" (append (apply #'jobj at)
+    (%db-call "view" (append at
                              (jobj "open" (or *db-open* :empty-array)
                                    "watches" (or *db-watches* :empty-array)))
               (lambda (view)
                 (when (eq *db-state* :stopped)
                   (%db-take view)
-                  (when at (%db-show-frame)))))))
-
-(defun %db-select-frame (index)
-  (when (<= 0 index (1- (length (jget *db-view* "frames")))) (%db-look "frame" index)))
+                  (when at (%db-show-frame go)))))))
 
 (defun %db-step-frame (by)
   (if (eq *db-state* :stopped)
       (let ((to (+ (or (jget *db-view* "frame") 0) by)))
         (cond ((< to 0) (%db-say "this is where the program is"))
               ((>= to (length (jget *db-view* "frames"))) (%db-say "nothing called this"))
-              (t (%db-select-frame to))))
+              (t (%db-look (jobj "frame" to)))))
       (%db-say "the program is not stopped"))
   nil)
 
@@ -1076,8 +1075,8 @@ ID when it is there already: a read-only one does not say."
   "Go to the frame, thread or breakpoint on this line, or open or close the value."
   (let ((row (%db-row)))
     (case (first row)
-      (:frame (%db-select-frame (second row)))
-      (:thread (%db-look "thread" (second row)))
+      (:frame (%db-look (jobj "frame" (second row)) t))
+      (:thread (%db-look (jobj "thread" (second row))))
       (:all-frames (setf *db-all-frames* t) (%db-draw))
       (:value (%db-toggle (second row)))
       (:watch (if (fourth row) (%db-toggle (third row)) (%db-say "that is all of it")))

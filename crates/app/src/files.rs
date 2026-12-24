@@ -488,8 +488,7 @@ pub(crate) fn backup_into(dir: &Path, target: &Path) {
 // --- recent files --------------------------------------------------------
 
 fn recent_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".local/share/zemacs/recent"))
+    Some(state_home()?.join(".local/share/zemacs/recent"))
 }
 
 pub(crate) fn read_recent() -> Vec<PathBuf> {
@@ -543,7 +542,7 @@ pub(crate) fn remember_recent(path: &Path) {
 /// history is a by-product of use rather than something to curate.
 pub(crate) fn project_remember(path: &Path) {
     if let Some(found) = zemacs_project::find(path) {
-        zemacs_project::remember(&found.root);
+        remember_project(&found.root);
     }
 }
 

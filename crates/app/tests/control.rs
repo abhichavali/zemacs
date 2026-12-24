@@ -38,7 +38,15 @@ impl Zemacs {
         Self::launch(Command::new(env!("CARGO_BIN_EXE_zemacs")))
     }
 
+    /// With a home directory of its own unless `command` has one: an editor opens
+    /// and saves files, and remembers them, and yours should not hear of these.
     fn launch(mut command: Command) -> Zemacs {
+        if !command.get_envs().any(|(name, _)| name == "HOME") {
+            let home = std::env::temp_dir().join(format!("zhome-{}", std::process::id()));
+            std::fs::create_dir_all(&home).expect("a scratch home");
+            command.env("HOME", &home);
+        }
+        command.env_remove("XDG_DATA_HOME");
         let mut child = command
             .arg("--control")
             .stdin(Stdio::piped())

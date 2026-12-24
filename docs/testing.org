@@ -180,6 +180,10 @@ whole text, which in ECL walks forward from its start.
   =#[test]=s — each is its own process, so the one-test rule does not apply.
 - *Temp paths collide* between concurrent runs unless they carry the process id,
   as the existing tests' =std::process::id()= suffixes do.
+- *Nor may one write to the home directory of whoever runs it.* The unit tests of
+  =zemacs-app= have one of their own (=state_home= in =crates/app/src/boot.rs=), and
+  so has every editor =crates/app/tests/control.rs= starts. A script that starts
+  one sets =$HOME= itself.
 
 * Writing a new one
 

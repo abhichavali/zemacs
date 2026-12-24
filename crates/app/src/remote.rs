@@ -300,7 +300,7 @@ impl Remote {
             (Job::Remember(dir), tramp::Reply::Probe(hits)) => {
                 let found = zemacs_project::pick(&hits);
                 if let Some(found) = &found {
-                    zemacs_project::remember(&found.root);
+                    remember_project(&found.root);
                 }
                 self.roots.insert(dir.to_string(), found.map(|f| f.name()));
             }

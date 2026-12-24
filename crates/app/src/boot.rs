@@ -133,7 +133,26 @@ pub(crate) fn usable_path(out: &str) -> Option<&str> {
 /// can predict, and a fallback that silently kept finding the old path would
 /// make this change invisible — which is the one outcome it must not have.
 pub fn config_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".zemacs.d"))
+    Some(state_home()?.join(".zemacs.d"))
+}
+
+/// The home directory that what zemacs writes for itself is under. A unit test has
+/// one of its own: tests open and save files, and with the real one `cargo test`
+/// left their backups in the developer's `~/.zemacs.d` and their names on the
+/// dashboard as recent files.
+pub(crate) fn state_home() -> Option<PathBuf> {
+    match cfg!(test) {
+        true => Some(std::env::temp_dir().join(format!("zemacs_home_test-{}", std::process::id()))),
+        false => std::env::var_os("HOME").map(PathBuf::from),
+    }
+}
+
+/// Put `root` at the top of the recent projects. Not in a unit test, for the reason
+/// at [`state_home`]: that list is another crate's file, under the real home.
+pub(crate) fn remember_project(root: &Path) {
+    if !cfg!(test) {
+        zemacs_project::remember(root);
+    }
 }
 
 /// Where the *shipped* Lisp lives — `library.lisp`, `themes/`, `modes/`, the LSP

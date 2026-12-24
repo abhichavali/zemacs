@@ -62,8 +62,8 @@ moment the editor starts. NIL waits for `leetcode-listen' to switch it on.")
 (defvar *lc-page-view* :problem "What it shows: :PROBLEM, :RESULT, :HISTORY, :SOLUTION.")
 (defvar *lc-marks* (make-hash-table)
   "Buffer id -> (OVERLAY WANTED): the error mark there is and the (LINE TEXT)
-there should be. Two halves because an overlay can only be made in the live
-buffer, and the result may land while you are looking at another.")
+there should be. Two halves because a line is found in the live buffer, and the
+result may land while you are looking at another.")
 
 (defparameter *lc-page-buffer* "*leetcode*")
 

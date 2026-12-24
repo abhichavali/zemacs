@@ -5,6 +5,29 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE A debugger for Python, C and C++
+=SPC d=, over the Debug Adapter Protocol: =runtime/modes/debug.lisp= on
+=runtime/dap_bridge.py=, which talks to =debugpy= or =lldb-dap=. Breakpoints that move with
+the text, conditions, log points, stepping, the stack and the variables in a panel, a
+console that takes expressions, the test at point.
+
+- A stop is two messages, =stopped= with the stack and =view= with the variables as one
+  tree, so a dozen round trips to the adapter are none for the image.
+- The bridge forks: the editor hangs up on a child with SIGKILL, and what is debugged
+  has to be stopped after that.
+- A process is killed only if it is in a session the bridge began, by number and start
+  time. The first draft worked the tree out after the program had ended, when what it
+  had started was nobody's child any more, and left that running.
+- lldb-dap answers =launch= *before* it is ready for breakpoints, debugpy after.
+
+Open: C++ under lldb has been run on a core file and not on a live program, since the
+machine it was written on had Developer Mode off. =sudo DevToolsSecurity -enable=, then
+=scripts/test_debugger.py=, is the check.
+
+Left out: attaching to a process that is already running; following a Python program's
+child processes; breakpoints kept across restarts of the editor; changing a variable in
+the panel (the console does it).
+
 * DONE Claude through Anthropic's =ant= command, with a sign-in and no key
 =SPC a c=, the chat window and AI reformat ask through =ant=, which signs in with the
 browser (=M-x claude-login=). The API key file, the venv and the Agent SDK's child are
@@ -53,7 +76,7 @@ Left out: dragging a window from one frame to another; tabs of buffers in one fl
   answers is checked to say the same before it goes in unasked.
 
 Left out: a ruler at the fill column; reformat on save; run configurations beyond
-"this file" (=SPC p c= builds a project); a debugger.
+"this file" (=SPC p c= builds a project).
 
 * DONE LeetCode in the editor
 =SPC L=: problems from a server that speaks the editor protocol

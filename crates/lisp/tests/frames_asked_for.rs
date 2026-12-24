@@ -52,7 +52,7 @@ const WRITES: &[(&str, &str)] = &[
     ("%MAKE-MARKER", "(%make-marker 1 0)"),
     ("SET-MARKER", "(set-marker 1 2)"),
     ("DELETE-MARKER", "(delete-marker 1)"),
-    ("MAKE-OVERLAY", "(make-overlay 0 2)"),
+    ("%MAKE-OVERLAY", "(make-overlay 0 2)"),
     ("%IMAGE-FILE", "(%image-file FIGURE 0)"),
     ("SET-EVIL-STATE", "(set-evil-state \"insert\")"),
     ("OPEN-PROMPT", "(open-prompt \"command\")"),

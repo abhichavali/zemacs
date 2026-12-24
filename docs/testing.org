@@ -17,6 +17,7 @@ test without it passing for the wrong reason.
 | The control protocol end to end        | =cargo test -p zemacs-app --test control=                        |
 | =SPC a c=: its agent, then end to end    | =python3 scripts/test_claude_agent.py=, =python3 scripts/test_claude.py= (below) |
 | The LeetCode child against a stand-in server | =python3 scripts/test_leetcode.py=                          |
+| The debugger against the real debugpy and lldb-dap | =python3 scripts/test_debugger.py=                    |
 | Everything                             | =cargo test --workspace= — 10+ minutes on an 8 GB machine; leave it to the end, or to someone with the RAM |
 
 A Lisp integration file compiles once and then runs in seconds. Every
@@ -41,6 +42,7 @@ run on a machine without the tool proves nothing about that feature.
 | =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
 | =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, the event poll. |
+| =scripts/test_debugger.py=                   | =runtime/dap_bridge.py= against the real =debugpy= (=~/.zemacs.d/debugpy=, or the environment of the Python =$ZEMACS_DEBUGPY= names) and =lldb-dap=, and against =ps=: that ending a session leaves nothing running and kills nothing else. It says what it skips. C++ under lldb needs =sudo DevToolsSecurity -enable= once; the rest of C++ is checked against a stand-in that says things in lldb's order. |
 | =crates/dired/tests/dir.rs=, =crates/git/tests/repo.rs=, =remote.rs=, =crates/project/tests/project.rs=, =crates/term/tests/pty.rs=, =crates/tramp/tests/live.rs= | The crate against a real filesystem, repository, PTY or host. |
 
 =crates/core/tests/= and =crates/figure/tests/= exist and are empty.

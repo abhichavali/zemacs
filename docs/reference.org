@@ -230,10 +230,11 @@ renderer knows none of those words.
 
 | Form                            |   | Answers                                                  |
 |---------------------------------+---+----------------------------------------------------------|
-| =(make-overlay beg end)=          | P | A handle (an integer), or =NIL= for an empty range.         |
+| =(make-overlay beg end &optional buffer)= | H | A handle (an integer), or =NIL= for an empty range. =buffer= is an id, for one you are not in; without it, the live one. |
 | =(overlay-put ov prop value)=     | H | Sets a property. Answers =value=.                          |
 | =(overlay-get ov prop)=           | H | Reads one back, or =NIL=.                                  |
 | =(overlay-position ov)=           | R | =(START . END)=, or =NIL= if it is gone or in another buffer. |
+| =(overlay-place ov)=              | H | =(BUFFER START END FIRST-LINE LAST-LINE)= whichever buffer it is in, or =NIL= if it is gone. |
 | =(overlay-start ov)=              | H | =(car (overlay-position ov))=                              |
 | =(overlay-end ov)=                | H | =(cdr (overlay-position ov))=                              |
 | =(overlays-in beg end)=           | R | =(ID START END)= per overlay *overlapping* the range, oldest first. |
@@ -264,6 +265,7 @@ range covers, and three are about the *lines* it touches, whole.
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
 | =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. |
+| =gutter-face=      | a name from =(face-list)=      | That mark's colour, when the text is to keep its own. Without it the mark takes =face=. |
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
 
 =line-prefix= and =gutter= look alike and are opposites, which is worth stating
@@ -2665,6 +2667,60 @@ To run something when these modes start, push onto =*python-mode-functions*= or
 (add-hook '*c-mode-functions* (lambda () (enable-minor-mode 'visual-line)))
 #+end_src
 
+* The debugger
+
+=SPC d=, for Python, C and C++. =runtime/modes/debug.lisp= is what you see and press;
+=runtime/dap_bridge.py= is one child per session, over [[*Subprocesses and JSON-RPC][rpc.lisp]], speaking the Debug
+Adapter Protocol to =debugpy= or =lldb-dap=.
+
+| Command                     | Key            | Effect                                        |
+|-----------------------------+----------------+-----------------------------------------------|
+| =debug-start=                 | =SPC d d=, =F5=    | Save and debug this file, or =debug-continue= when stopped. Elsewhere, and in a header, the last program again. |
+| =debug-start-with-arguments=  | =SPC d a=        | Asks for them; split as a shell would, kept per file. |
+| =debug-start-in-terminal=     | =SPC d i=        | In a =*debug-terminal*= pane, for one that reads input. |
+| =debug-program=               | =SPC d P=        | An executable already built, by path.          |
+| =debug-test=, =debug-tests=     | =SPC d t=, =SPC d T= | pytest, on the test at point or on the project. |
+| =debug-breakpoint=            | =SPC d b=, =F9=    | On or off. A line with nothing on it is refused. |
+| =debug-breakpoint-when=       | =SPC d B=        | With a condition in the program's language.   |
+| =debug-log-point=             | =SPC d l=        | Print, with ={expression}= worked out, and go on. |
+| =debug-breakpoints-clear=     | =SPC d X=        | All of them.                                  |
+| =debug-continue=              | =SPC d c=        | To the next breakpoint.                       |
+| =debug-over= =-into= =-out=       | =F10= =F11= =F12=, =SPC d n= =s= =o= | A step. Pressed again before the last one is over, nothing. |
+| =debug-to-cursor=             | =SPC d h=        | Run to this line, starting the program if need be. |
+| =debug-pause=, =debug-restart=  | =SPC d p=, =SPC d r= |                                             |
+| =debug-stop=                  | =SPC d q=        | Kill the program and what it started; with nothing running, close the windows. |
+| =debug-caller=, =debug-callee=  | =SPC d K=, =SPC d J= | Another frame of the stack, and its variables. |
+| =debug-evaluate=, =debug-value= | =SPC d e=, =SPC d k= | An expression asked for; the selection or name at point. |
+| =debug-watch=                 | =SPC d w=        | Keep one in the panel.                        |
+| =debug-raised=                | =SPC d x=        | Whether caught exceptions stop it too.        |
+| =debug-windows=, =debug-console= | =SPC d u=, =SPC d C= | Show or hide them; go to the console.       |
+| =debug-setup=                 | —              | Install or update =debugpy= in =*debug-debugpy*=.  |
+| =debug-help=                  | =SPC d ?=        |                                               |
+
+=F11= with Shift is not a key a binding can name, so stepping out is =F12=.
+
+*Breakpoints* are overlays, so they move with the text. One is lost only with its
+line: retyped, or carried off by a reformat, it is found again by the text of the line
+and its neighbours. They last as long as the editor does. The mark is =●=, =◆= with a
+condition, =◇= for a log point, =○= for one the program has no code at.
+
+*What runs*: Python with =*debug-python*= or the project's =.venv=; C and C++ compiled by
+the command =ide-run= uses, into =~/.zemacs.d/run/=. The program is started by the
+adapter from a list of words, without a shell.
+
+*Ending it.* A process is the session's if it is in a session (=setsid=) that the bridge
+began, or was seen below one of those, known by its number and when it started. Only
+those are killed. The bridge outlives the editor for as long as that takes, so quitting,
+or the editor being killed, leaves nothing running.
+
+Ceilings: nothing already running can be attached to; a Python program's own child
+processes run without being debugged; a program that makes itself a daemon may outlive
+the session.
+
+=dap_bridge.py= by hand: =start=, =breakpoints=, =resume=, =view=, =evaluate=, =pause=,
+=exceptions= and =stop=, each documented on the method of =Session= it calls. It is run
+against the real adapters by =scripts/test_debugger.py=.
+
 * Links
 
 =(link-at-point)= is the address in the text point is on, or =NIL=: =https=, =http=,
@@ -2728,7 +2784,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="save-text"=                                | ="PATH\nTEXT"= | buffer id | its version |
 | ="set"=                                      | ="NAME VALUE"=, a setting from =(settings)= and its value as text | — | — |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
-| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= | face name; unknown or =NIL= clears | overlay | — |
+| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= ="overlay-gutter-face"= | face name; unknown or =NIL= clears | overlay | — |
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-slant"=                            | ="italic"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-display"= ="overlay-line-prefix"= ="overlay-gutter"= ="overlay-help-echo"= | text, =NIL= clears | overlay | — |

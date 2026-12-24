@@ -608,7 +608,7 @@ screen; an edit that loses a race with your typing is worked out again."
   "Draw a band behind each question asked, when the window is where you are.
 
 ponytail: one asked from another window with this one open gets its band when you
-come back to it, since an overlay can only be made in the live buffer. Its colour
+come back to it, since the text it is made from is read off the live buffer. Its colour
 is the text's (`❯' in `crates/syntax/src/markdown.rs') and is there at once."
   (when (%claude-here-p)
     (mapc #'delete-overlay *claude-bands*)

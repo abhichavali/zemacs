@@ -720,11 +720,16 @@ pub extern "C" fn rs_delete_marker(id: c_long) {
 // with something: a handle, and an image id. Every *change* to an overlay fits
 // the `%do` envelope and is an arm of `command_for` below.
 
-/// The handle, or 0 — never a live overlay — for an empty range or no editor.
+/// The handle, or 0 — never a live overlay — for an empty range, no such buffer
+/// or no editor. `buffer` is an id, and 0 the live one.
 #[no_mangle]
-pub extern "C" fn rs_make_overlay(start: c_long, end: c_long) -> c_long {
+pub extern "C" fn rs_make_overlay(start: c_long, end: c_long, buffer: c_long) -> c_long {
     let (start, end) = ordered(start, end);
-    with_editor(|ed| ed.make_overlay(start, end)).unwrap_or(0) as c_long
+    with_editor(|ed| match buffer {
+        0 => ed.make_overlay(start, end),
+        id => ed.make_overlay_in(id.max(0) as usize, start, end),
+    })
+    .unwrap_or(0) as c_long
 }
 
 /// Render one LaTeX fragment and remember the pixels; the answer is the id an
@@ -1059,6 +1064,11 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "overlay-gutter" => EditorCommand::Overlay(OverlayEdit::Gutter(
             a.max(0) as u64,
             (!arg.is_empty()).then_some(arg),
+        )),
+        // Its own colour, for a mark whose line keeps the text's.
+        "overlay-gutter-face" => EditorCommand::Overlay(OverlayEdit::GutterFace(
+            a.max(0) as u64,
+            HlKind::from_name(&arg),
         )),
         // ...and the one attribute that changes no pixel: what the pointer
         // resting on this overlay says. It comes down the same envelope as the

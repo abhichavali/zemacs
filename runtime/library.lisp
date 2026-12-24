@@ -96,7 +96,8 @@ is. Every caller degrades to doing nothing rather than to guessing."
 ;;; So: check first, name the cause, say what to do about it.
 
 (defparameter *required-primitives*
-  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p" "cursors")
+  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p" "cursors"
+    "%make-overlay")
   "Host functions this library calls that older builds do not have. There is no
 need to list the ones that have always existed.")
 
@@ -2219,6 +2220,11 @@ buffer."
 ;;;                   signatures, run and test, and the project's own line length.
 ;;;                   After `lsp.lisp', which it asks, and `math-code.lisp' for
 ;;;                   `*python-mode-functions*'.
+;;;   debug.lisp      `SPC d' — a debugger for Python, C and C++: breakpoints, the
+;;;                   stack and the variables beside the code, a console.
+;;;                   `dap_bridge.py' is the child that speaks the Debug Adapter
+;;;                   Protocol to debugpy or lldb-dap. After `ide.lisp', whose
+;;;                   interpreter and compiler it uses, and `rpc.lisp'.
 
 (defparameter *runtime-modules*
   '("plugins/project.lisp"
@@ -2248,7 +2254,9 @@ buffer."
     "modes/math.lisp" "modes/ai.lisp" "modes/claude.lisp" "modes/tutor.lisp"
     "modes/math-code.lisp" "modes/math-written.lisp"
     ;; After `math-code.lisp', whose `*python-mode-functions*' it joins.
-    "modes/leetcode.lisp" "modes/ide.lisp")
+    "modes/leetcode.lisp" "modes/ide.lisp"
+    ;; After `ide.lisp', whose interpreter and compiler it runs programs with.
+    "modes/debug.lisp")
   "The shipped runtime, in load order. `modes/modes.lisp' is not here: it comes
 up at the top of this file, because everything in it is needed before anything
 else can be declared.")

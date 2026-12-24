@@ -226,6 +226,33 @@ fn overlays_reach_the_editor_and_move_with_the_text() {
     );
     says(&shared, &lisp, "(hash-table-count *overlay-properties*)", "0");
 
+    // --- in a buffer you are not in --------------------------------------
+    //
+    // What a debugger needs: a stop is in some file, and it may not be the one
+    // you are looking at. `overlay-position' keeps answering for this buffer
+    // only, since a position means nothing without one.
+    load(&shared, "one\ntwo\nthree\n");
+    lisp.eval("(defvar *home* (first (%query \"buffer-text-info\" 0 0)))".into());
+    says(&shared, &lisp, "(list 'home (integerp *home*))", "(HOME T)");
+    lisp.eval("(create-buffer \"*elsewhere*\")".into());
+    wait(&shared, "the other buffer", |ed| (ed.buffer.name() == "*elsewhere*").then_some(()));
+    lisp.eval(
+        "(progn (defvar *far* (make-overlay 4 7 *home*))
+                (overlay-put *far* 'gutter \"o\")
+                (overlay-put *far* 'gutter-face \"error\"))"
+            .into(),
+    );
+    says(
+        &shared,
+        &lisp,
+        "(list 'far (equal (overlay-place *far*) (list *home* 4 7 2 2)) (overlay-position *far*))",
+        "(FAR T NIL)",
+    );
+    says(&shared, &lisp, "(list 'no-such-buffer (make-overlay 0 1 99999))", "(NO-SUCH-BUFFER NIL)");
+    lisp.eval("(switch-to-buffer \"zemacs_overlay_test.org\")".into());
+    wait(&shared, "home again", |ed| (ed.buffer.name() != "*elsewhere*").then_some(()));
+    says(&shared, &lisp, "(list 'back (overlay-position *far*))", "(BACK (4 . 7))");
+
     // --- the LaTeX fragment reader ---------------------------------------
     //
     // The one reader answered outside `query.rs`, and what `org-latex-preview`

@@ -42,14 +42,18 @@ below. It is kept true by the rule in
   library only), `jupyter_bridge.py` (the child behind `notebook-mode`:
   `.ipynb` in and out, and kernels on a Jupyter server; standard library only),
   `leetcode_bridge.py` (the child behind `leetcode-mode`: HTTP to the user's
-  LeetCode server, and the only code that reads its token; standard library only).
+  LeetCode server, and the only code that reads its token; standard library only),
+  `dap_bridge.py` (the child behind the debugger, `SPC d`: the Debug Adapter
+  Protocol to `debugpy` or `lldb-dap`, and the only code that kills a debugged
+  program; standard library only).
 - `docs/` — see the [Documentation map](#documentation-map).
 - `scripts/` — `install.sh`, `bundle.sh` (the `.app`), `zemacs_ctl.py` and its
   CLI `zemacs-ctl` (control-mode client; `--attach` for a running editor),
   `zemacs_mcp.py` (MCP server over the running editor's socket), `test_claude_agent.py` (that child
   by itself) and `test_claude.py` (`SPC a c` end to end), both against
   `fake_claude.py`, a stand-in API, `test_leetcode.py` (the LeetCode child against
-  `fake_leetcode.py`, a stand-in server).
+  `fake_leetcode.py`, a stand-in server), `test_debugger.py` (the debugger's child
+  against the real `debugpy` and `lldb-dap`).
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
@@ -128,8 +132,9 @@ module (the user's init loads `library.lisp` and calls
 
 Prerequisites: `brew install ecl sdl3 sdl3_ttf pkgconf` and stable Rust.
 Features also shell out to `git`, `rg`, `mutool` (PDF), `latex` + `dvipng`
-(LaTeX previews), `python3` and `ant` (`SPC a c`; `brew install
-anthropics/tap/ant`).
+(LaTeX previews), `python3`, `ant` (`SPC a c`; `brew install
+anthropics/tap/ant`), and to debug (`SPC d`) `debugpy`, which `M-x debug-setup`
+installs, and Xcode's `lldb-dap`.
 
 | Task | Command |
 |---|---|
@@ -154,7 +159,7 @@ Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ZEMACS_CLAUDE_MODEL` (what `SPC a c` asks), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CONFIG_DIR` (all
-three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
+three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_DEBUGPY` (the Python whose `debugpy` `scripts/test_debugger.py` uses), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 
@@ -168,6 +173,9 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
   API; seconds, no build) and `python3 scripts/test_claude.py` (the same in the real
   editor). Both skip without `ant`
 - The LeetCode child against a stand-in server: `python3 scripts/test_leetcode.py`
+- The debugger's child against the real adapters and `ps`: `python3
+  scripts/test_debugger.py` (half a minute; skips Python without `debugpy`, and C++
+  under lldb where macOS would ask for a password)
 - Where the time goes, without a window (start, opening, typing, hooks):
   `cargo run --release -p zemacs-lisp --example perf`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run

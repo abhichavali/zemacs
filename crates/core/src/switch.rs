@@ -82,6 +82,23 @@ impl Editor {
         self.buffer.id
     }
 
+    /// Give a generated buffer that is not the live one its text, without going to
+    /// it: a command that ended in a pane beside the one being typed in. The
+    /// cursors in it go to the last line, which is how the command ended.
+    pub fn fill_parked(&mut self, id: BufferId, text: &str) {
+        let Some(b) = self.others.iter_mut().find(|b| b.id == id && b.kind.is_generated()) else {
+            return;
+        };
+        b.adopt(text);
+        b.move_to_line_col(b.len_lines(), 0);
+        let (at, last) = (b.cursor, b.len_lines());
+        for w in self.frames.iter_mut().flat_map(|f| f.windows.iter_mut()).filter(|w| w.buffer == id) {
+            w.cursor = at;
+            w.view.show_from(last.saturating_sub(w.view.viewport_lines.max(1)));
+        }
+        self.revision += 1;
+    }
+
     // --- end of the term-agent block ------------------------------------------
 
     /// The focused frame.

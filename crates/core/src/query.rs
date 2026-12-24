@@ -210,6 +210,20 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
             Some((start, end)) => format!("({start} . {end})"),
             None => "nil".into(),
         },
+        // What the file defines, from the parse that colours it: `(NAME KIND LINE
+        // LAST DEPTH NAME-LINE)`, outermost first and down the file. LINE is where
+        // its decorators begin and NAME-LINE where its name is.
+        "definitions" => list(buf.defs.iter().map(|d| {
+            let line = |at: usize| buf.line_of(at.min(n)) + 1;
+            let kind = match d.kind {
+                crate::DefKind::Function => ":function",
+                crate::DefKind::Class => ":class",
+                crate::DefKind::Namespace => ":namespace",
+            };
+            format!("({} {kind} {} {} {} {})", string(&d.name), line(d.start), line(d.end), d.depth, line(d.at))
+        })),
+        // The names of the ones point is in, outermost first.
+        "definitions-at-point" => list(buf.defs_around(buf.cursor).map(|d| string(&d.name))),
         // Overlapping `[a, b)`, oldest first — which is also the order the
         // renderer resolves them in, so a caller reading this sees them in
         // priority order. `(ID START END)` each, so the common walk needs no

@@ -1182,6 +1182,7 @@ config may add to rather than replace.")
           '("make-marker" "point-marker" "theme-names" "theme-choices" "runtime-file"
             "buffer-lines" "buffer-names" "beginning-of-line" "end-of-line"
             "check-required-primitives" "server-running-p"
+            "after-save-hook" "definitions-hook"
             ;; Zero-argument only in the sense that calling it with none means
             ;; "stop waiting for a keystroke". The useful call takes the function
             ;; the key goes to, and a bare one is a no-op — see `avy.lisp', which
@@ -1331,7 +1332,8 @@ bindings; a menu built first prints a column of blanks."
 ;;;   %+  ● when there are unsaved changes     %p  Top / Bot / All / a percentage
 ;;;   %r  ◈ when it is read-only               %P  unix permissions
 ;;;   %s  the last message, active pane only   %%  a literal %
-;;;   %k  the half-typed key sequence
+;;;   %k  the half-typed key sequence          %w  the class and function you are in
+;;;   %E  ●3, how many errors                  %W  ▲3, how many warnings
 ;;;
 ;;; **A segment whose codes all come back empty is dropped whole**, which is the
 ;;; whole of the conditional logic and is why no code needs an `if' around it:
@@ -1440,6 +1442,9 @@ editor keeps for a headless session. Your init runs after this and may
   ;; disturbing at the edge of the group than in the middle of it. Empty almost
   ;; always, and an empty `%N' drops the whole segment.
   (modeline-segment :right "%N  " :face "accent")
+  (modeline-segment :right "%w  " :face "comment")
+  (modeline-segment :right "%E " :face "error")
+  (modeline-segment :right "%W " :face "warning")
   (modeline-segment :right "%P  " :face "comment")
   (modeline-segment :right "%M  " :face "type")
   (modeline-segment :right "%n" :face "comment")
@@ -1875,6 +1880,27 @@ you clicked is a word and the link behind it is nowhere on the screen. Only when
 there is no such link does the row itself get read for one."
   (let ((url (or uri (%url-at line col))))
     (when url (browse-url url))))
+
+(defvar *terminal-exit-functions* nil
+  "Functions called with (NAME STATUS) when a command in a terminal pane is over:
+the buffer's name, `*compile*', and its exit code, or NIL when a signal ended it.")
+
+(defun %terminal-exited (name status)
+  "The editor's word that a pane's command is over. Its text is all there."
+  (dolist (f *terminal-exit-functions*) (ignore-errors (funcall f name status))))
+
+(defun definitions ()
+  "The functions, classes and namespaces of this buffer, outermost first and down
+the file: (NAME KIND LINE LAST-LINE DEPTH NAME-LINE), KIND being `:function',
+`:class' or `:namespace'."
+  (%query "definitions" 0 0))
+
+(defun definitions-at-point ()
+  "The names of the definitions point is in, outermost first."
+  (%query "definitions-at-point" 0 0))
+
+(dolist (n '("definitions" "definitions-at-point"))
+  (pushnew n *hidden-commands* :test #'string=))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Editing the selection

@@ -346,9 +346,22 @@ pub(crate) fn adopt_parse(editor: &mut Editor, done: zemacs_syntax::Done) {
     }
     // An edit moves the colours with the text, so what the parse says is nearly
     // always on the screen already, and then there is no frame to ask for.
-    if buffer.highlights == done.spans {
+    // The definitions the same way; where the cursor is can be read off them, so
+    // a new list is something to draw.
+    let defs = done.defs.filter(|defs| *defs != buffer.defs);
+    if buffer.highlights == done.spans && defs.is_none() {
         return;
     }
+    if let Some(defs) = defs {
+        buffer.defs = defs;
+        // Whoever shows them, or marks a line by them.
+        if editor.buffer.id == done.buffer {
+            editor.pending_hooks.push("definitions-hook".into());
+        }
+    }
+    let Some(buffer) = editor.buffer_by_id_mut(done.buffer) else {
+        return;
+    };
     buffer.highlights = done.spans;
     // A parse landing is the classic thing that happens between keystrokes: the
     // file arrives grey and turns colour a frame or two later, off a worker

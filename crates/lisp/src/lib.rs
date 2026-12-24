@@ -950,6 +950,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
             arg.split_whitespace().filter_map(|p| p.parse().ok()).collect(),
         )),
         "replace-before" => EditorCommand::ReplaceBefore { len: n, text: arg },
+        "rewrite-buffer" => EditorCommand::RewriteBuffer { id: n, version: b.max(0) as u64, text: arg },
 
         // The register — vim's unnamed one, which `p` pastes from.
         "yank" | "yank-lines" => {
@@ -1054,6 +1055,16 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // drawn ones because the mouse lives on this side — see
         // `Overlay::help_echo`, and see the `:help-echo` arm in `shim.c`.
         "overlay-help-echo" => EditorCommand::Overlay(OverlayEdit::HelpEcho(
+            a.max(0) as u64,
+            (!arg.is_empty()).then_some(arg),
+        )),
+        // The two an error is shown with: a wavy line under the text it is about,
+        // and its message after the end of the line.
+        "overlay-underline" => EditorCommand::Overlay(OverlayEdit::Underline(
+            a.max(0) as u64,
+            HlKind::from_name(&arg),
+        )),
+        "overlay-after" => EditorCommand::Overlay(OverlayEdit::After(
             a.max(0) as u64,
             (!arg.is_empty()).then_some(arg),
         )),
@@ -1218,6 +1229,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // how a watcher says "nothing to report" without the caller having to
         // know whether a segment exists.
         "modeline-note" => EditorCommand::SetModelineNote(arg),
+        "set-problems" => EditorCommand::SetProblems(a.max(0) as usize, b.max(0) as usize),
         "modeline-clear" => EditorCommand::Modeline(None),
         "modeline-segment" => EditorCommand::Modeline(Some((
             a & 1 != 0,

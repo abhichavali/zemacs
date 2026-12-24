@@ -81,6 +81,17 @@ impl Editor {
         id
     }
 
+    /// [`Editor::make_overlay_with`] in a buffer that need not be the live one.
+    pub fn overlay_in(&mut self, buffer: BufferId, start: usize, end: usize, f: impl FnOnce(&mut Overlay)) {
+        let id = self.next_overlay_id;
+        self.next_overlay_id += 1;
+        let Some(b) = self.buffer_by_id_mut(buffer) else { return };
+        let n = b.len_chars();
+        if start.min(n) < end.min(n) {
+            b.overlays.add_with(id, start.min(n), end.min(n), f);
+        }
+    }
+
     /// `(start, end)` now, or `None` if it was deleted, never existed, or
     /// belongs to a buffer that is not the live one — the same contract
     /// [`Editor::marker_position`] has.

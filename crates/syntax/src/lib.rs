@@ -38,6 +38,7 @@
 
 mod markdown;
 mod org;
+mod outline;
 
 pub use org::{bullets, latex_fragment_at, latex_fragments, Bullet, BulletKind, LatexFragment};
 
@@ -51,7 +52,7 @@ use ropey::Rope;
 use tree_sitter::{
     InputEdit, Language, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
 };
-use zemacs_core::{BufferId, Change, HlKind, Span};
+use zemacs_core::{BufferId, Change, Definition, HlKind, Span};
 
 /// The capture names we recognize, and the [`HlKind`] each folds onto.
 ///
@@ -658,6 +659,15 @@ impl Session {
         }
         out
     }
+
+    /// What the document [`Session::highlight`] last kept a tree of defines.
+    /// `text` is that same text, for its offsets.
+    pub fn definitions(&self, buffer: BufferId, text: &Rope) -> Vec<Definition> {
+        let Some(p) = self.parsed.iter().find(|p| p.buffer == buffer) else {
+            return Vec::new();
+        };
+        outline::definitions(&p.tree, &p.text, text)
+    }
 }
 
 /// Re-run the query only where the tree moved, and splice the result into the
@@ -945,6 +955,9 @@ pub struct Done {
     /// for as long as it takes the re-request to come back.
     pub lang: String,
     pub spans: Vec<Span>,
+    /// What the file defines, for the live buffer. `None` for a parked one, whose
+    /// tree is not kept, and whose list is the one it had when it was live.
+    pub defs: Option<Vec<Definition>>,
 }
 
 /// Put `req` in the pending set, folding it into whatever was already waiting
@@ -1021,6 +1034,7 @@ pub fn spawn_worker() -> Worker {
                     req.edits.as_deref(),
                 );
                 let done = Done {
+                    defs: req.keep.then(|| session.definitions(req.buffer, &req.text)),
                     buffer: req.buffer,
                     seen: req.seen,
                     lang: req.lang,

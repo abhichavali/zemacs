@@ -82,6 +82,63 @@ pub enum ReadOnly {
     Claimed,
 }
 
+/// What kind of thing a [`Definition`] is, as far as an outline cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefKind {
+    Function,
+    /// A class, and whatever else has members: a struct, an enum, an `impl`.
+    Class,
+    Namespace,
+}
+
+/// One thing a file defines, in char offsets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    pub name: String,
+    pub kind: DefKind,
+    /// Decorators and a `template <...>` included.
+    pub start: usize,
+    /// The name itself.
+    pub at: usize,
+    pub end: usize,
+    /// How many of the ones before it in the list this is inside of.
+    pub depth: u8,
+}
+
+impl Buffer {
+    /// The definitions `at` is in, outermost first.
+    pub fn defs_around(&self, at: usize) -> impl Iterator<Item = &Definition> {
+        let n = self.defs.partition_point(|d| d.start <= at);
+        self.defs[..n].iter().filter(move |d| at <= d.end)
+    }
+
+    /// `Class.method`, `ns::Class::method`: where `at` is. Empty at the top level.
+    pub fn place_name(&self, at: usize) -> String {
+        let sep = match self.language.as_deref() {
+            Some("c" | "cpp" | "rust") => "::",
+            _ => ".",
+        };
+        self.defs_around(at).map(|d| d.name.as_str()).collect::<Vec<_>>().join(sep)
+    }
+
+    /// Carry the definitions along with the text after `[start, start + removed)`
+    /// became `inserted` characters, as `adjust_highlights` does the colours.
+    pub(crate) fn adjust_defs(&mut self, start: usize, removed: usize, inserted: usize) {
+        let end = start + removed;
+        let moved = |p: usize| match p {
+            p if p >= end => p - removed + inserted,
+            p => p.min(start),
+        };
+        for d in &mut self.defs {
+            // What is typed right after one is not in it, until the parse says so;
+            // what is typed right before one is not either.
+            d.end = if d.end == start && removed == 0 { d.end } else { moved(d.end) };
+            (d.start, d.at) = (moved(d.start), moved(d.at));
+        }
+        self.defs.retain(|d| d.start < d.end);
+    }
+}
+
 /// Does this buffer wrap its long lines?
 ///
 /// The buffer's own answer when it has one, the editor's otherwise. A free
@@ -212,6 +269,13 @@ pub struct Buffer {
     /// Only the live buffer can be edited, so a parked buffer's spans stay
     /// valid for as long as it is parked.
     pub highlights: Vec<Span>,
+    /// The functions, classes and namespaces in it, outermost first and down the
+    /// file, from the same parse as [`Buffer::highlights`] and moved by edits in
+    /// the same way until the next one lands.
+    pub defs: Vec<Definition>,
+    /// Errors and warnings in it, as whoever checks it last said: what the
+    /// modeline's `%E` and `%W` are. See [`EditorCommand::SetProblems`](crate::EditorCommand).
+    pub problems: (usize, usize),
     /// What has happened to this text, for anything that has to keep a copy of
     /// it in step — the syntax thread's tree, the image, a language server.
     ///
@@ -307,6 +371,8 @@ impl Buffer {
             file_mode: None,
             visited: None,
             highlights: Vec::new(),
+            defs: Vec::new(),
+            problems: (0, 0),
             changes: Changes::default(),
             within: None,
             undo: Vec::new(),

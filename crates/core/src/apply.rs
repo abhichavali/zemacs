@@ -82,6 +82,9 @@ impl Editor {
             EditorCommand::MoveTo(i) => self.buffer.cursor = i.min(self.buffer.len_chars()),
             EditorCommand::Cursors(what) => self.set_cursors(what),
             EditorCommand::ReplaceBefore { len, text } => self.replace_before(len, text),
+            EditorCommand::RewriteBuffer { id, version, text } => {
+                self.rewrite_buffer(id, version, &text);
+            }
             EditorCommand::ScrollLines(d) => self.scroll_lines(d),
             EditorCommand::ScrollPixels(d) => self.scroll_pixels(d),
             EditorCommand::Undo => self.undo(),
@@ -96,6 +99,7 @@ impl Editor {
                 self.dashboard.selected = 0;
             }
             EditorCommand::SetModelineNote(note) => self.modeline_note = note,
+            EditorCommand::SetProblems(errors, warnings) => self.buffer.problems = (errors, warnings),
             EditorCommand::Message(m) => {
                 // The status line shows one message; the log keeps the rest.
                 // Without it a burst — a config load, a command that reports

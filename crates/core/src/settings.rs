@@ -71,6 +71,25 @@ impl LineOverflow {
     pub const MARKER: char = '→';
 }
 
+/// See [`Settings::inline_diagnostics`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineDiagnostics {
+    /// The line the cursor is on, which is the one you are about to mend.
+    Line,
+    All,
+    Off,
+}
+
+/// See [`Settings::format_on_save`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatOnSave {
+    /// Where the project itself says how: a file of its own that configures the
+    /// formatter. Anywhere else a first save would rewrite somebody's file.
+    Project,
+    Always,
+    Never,
+}
+
 // `Clone` but no longer `Copy`: `font_path` is a `String`, and every reader in
 // the tree already takes `&Settings` — so the bound was costing nothing and
 // keeping it would have meant putting the font somewhere other than the settings
@@ -163,6 +182,16 @@ pub struct Settings {
     pub git_gutter: bool,
     /// Say who last changed the cursor's line, after its end.
     pub inline_blame: bool,
+    /// Which lines say what is wrong with them after their end.
+    pub inline_diagnostics: InlineDiagnostics,
+    /// Whether a save reformats, in the languages with a formatter. Only Lisp
+    /// reads it (`runtime/modes/ide.lisp`), as one of `project always never`.
+    pub format_on_save: FormatOnSave,
+    /// Types nobody wrote down, after the end of the line that needs them. Only
+    /// Lisp reads it (`runtime/modes/ide-read.lisp`).
+    pub inlay_hints: bool,
+    /// A faint line down a code buffer at [`Settings::fill_column`].
+    pub fill_column_ruler: bool,
     /// The longest a line of code may be. Not [`Settings::text_width`], which
     /// is a measure the text is *drawn* at, and wins for `gq` when it is set.
     pub fill_column: usize,
@@ -199,6 +228,10 @@ impl Default for Settings {
             scroll_animation: 100,
             git_gutter: true,
             inline_blame: false,
+            inline_diagnostics: InlineDiagnostics::Line,
+            format_on_save: FormatOnSave::Project,
+            inlay_hints: false,
+            fill_column_ruler: true,
             fill_column: 79, // PEP 8's
             smart_keys: true,
         }
@@ -304,6 +337,64 @@ pub const SETTINGS: &[Setting] = &[
             max: 400,
             get: |s| s.fill_column as i64,
             set: |s, v| s.fill_column = v as usize,
+        },
+    },
+    Setting {
+        name: "fill-column-ruler",
+        doc: "In Python, C and C++, a faint line down the buffer at the fill column.",
+        kind: Kind::Boolean {
+            get: |s| s.fill_column_ruler,
+            set: |s, v| s.fill_column_ruler = v,
+        },
+    },
+    Setting {
+        name: "inline-diagnostics",
+        doc: "Which lines say what is wrong with them after their end: the cursor's, all of them, or none.",
+        kind: Kind::OneOf {
+            values: &["line", "all", "off"],
+            get: |s| match s.inline_diagnostics {
+                InlineDiagnostics::Line => "line",
+                InlineDiagnostics::All => "all",
+                InlineDiagnostics::Off => "off",
+            },
+            set: |s, v| {
+                s.inline_diagnostics = match v {
+                    "line" => InlineDiagnostics::Line,
+                    "all" | "t" | "on" => InlineDiagnostics::All,
+                    "off" | "nil" => InlineDiagnostics::Off,
+                    _ => return false,
+                };
+                true
+            },
+        },
+    },
+    Setting {
+        name: "inlay-hints",
+        doc: "In Python and C++, the types the code does not say, faint after the end of the line.",
+        kind: Kind::Boolean {
+            get: |s| s.inlay_hints,
+            set: |s, v| s.inlay_hints = v,
+        },
+    },
+    Setting {
+        name: "format-on-save",
+        doc: "Whether saving Python, C or C++ reformats it: where the project has written down a style, always, or never.",
+        kind: Kind::OneOf {
+            values: &["project", "always", "never"],
+            get: |s| match s.format_on_save {
+                FormatOnSave::Project => "project",
+                FormatOnSave::Always => "always",
+                FormatOnSave::Never => "never",
+            },
+            set: |s, v| {
+                s.format_on_save = match v {
+                    "project" => FormatOnSave::Project,
+                    "always" | "t" | "on" => FormatOnSave::Always,
+                    "never" | "nil" | "off" => FormatOnSave::Never,
+                    _ => return false,
+                };
+                true
+            },
         },
     },
     Setting {

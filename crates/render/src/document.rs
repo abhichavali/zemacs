@@ -3,6 +3,7 @@
 //! grid, which is drawn instead of the text.
 
 use super::*;
+use crate::git_marks::face_color;
 
 impl Renderer {
     // --- document ---------------------------------------------------------
@@ -140,6 +141,20 @@ impl Renderer {
         // `gutter_number`. Per window either way: each pane counts from its own
         // cursor, which is what makes an inactive split's gutter describe
         // itself rather than the focused pane.
+
+        // Where the fill column is, for the code whose Enter key goes by it. Down
+        // the whole pane first, then again over each row's bands.
+        //
+        // ponytail: `fill-column` is the live buffer's, so with two projects side
+        // by side the other pane's rule is where this one's edge is. The way up is
+        // the column on the buffer, as `text_width` is.
+        let ruled = matches!(buf.language.as_deref(), Some("python" | "c" | "cpp"));
+        let ruler = (set.fill_column_ruler && ruled && set.fill_column < visible_cols(text_w, cell_w))
+            .then(|| x0 + set.fill_column as i32 * cell_w);
+        let ruler_c = rgb(mix(bg, fg, 0.12));
+        if let Some(x) = ruler {
+            self.fill(x, doc.y, 1, doc.h, ruler_c);
+        }
 
         // `row` is a display row in the pane, `line` a buffer line: with
         // wrapping the two advance at different rates.
@@ -391,6 +406,9 @@ impl Renderer {
                     }
                     None => {}
                 }
+                if let Some(x) = ruler {
+                    self.fill(x, y, 1, row_h, ruler_c);
+                }
                 // Overlay backgrounds go under the selection and the cursor: a
                 // config painting a range must not be able to hide where the
                 // editor thinks you are.
@@ -463,7 +481,7 @@ impl Renderer {
                     // chrome, but chrome you are meant to notice. A face on the
                     // overlay overrides, the way `line_prefix` takes its colour.
                     let c = match face {
-                        Some(k) => rgb(editor.theme.color(k, fg)),
+                        Some(k) => rgb(face_color(&editor.theme, k, fg)),
                         None => num_cur_c,
                     };
                     // Clamped to the one column there is. A longer mark would
@@ -595,11 +613,40 @@ impl Renderer {
                     let x = lx0 + col as i32 * lb.cw;
                     self.draw_glyph(FOLD_MARKER, x, ty, marker_c, Cut::plain(draw_pct));
                 }
-                // Who wrote this line, after the last of its rows.
-                if active && set.inline_blame && line == cur_line && r + skip + 1 == text_rows {
-                    if let Some((_, text)) = buf.git.blame.as_ref().filter(|(at, _)| (start..=end).contains(at)) {
+                // The waves, over the text's descenders rather than under the row
+                // below: there is no gap between rows to put them in.
+                for &(s, e, o) in &ov_runs {
+                    let Some(k) = o.underline else { continue };
+                    let (a, b) = (visual_col(&cells, s), visual_col(&cells, e));
+                    // Something to see where a range covers only the line's end.
+                    if let Some((a, b)) = row_span((a, b.max(a + 1)), rs, rs + lb.cols) {
+                        let c = rgb(face_color(&editor.theme, k, fg));
+                        self.draw_wave(lx0 + a as i32 * lb.cw, y + row_h, (b - a) as i32 * lb.cw, c);
+                    }
+                }
+                // What is said about the line, after the last of its rows: what is
+                // wrong with it, or else who wrote it.
+                if r + skip + 1 == text_rows {
+                    let here = active && line == cur_line;
+                    let wrong = |k| matches!(k, Some(HlKind::Error | HlKind::Warning));
+                    let note = style.after.filter(|&(_, k)| match set.inline_diagnostics {
+                        _ if !wrong(k) => true,
+                        // Half a line is always wrong, and saying so moves about
+                        // beside the letters as they are typed.
+                        _ if here && editor.mode == Mode::Insert => false,
+                        InlineDiagnostics::All => true,
+                        InlineDiagnostics::Line => here,
+                        InlineDiagnostics::Off => false,
+                    });
+                    let blame = || {
+                        let (at, text) = buf.git.blame.as_ref()?;
+                        (here && set.inline_blame && (start..=end).contains(at))
+                            .then_some((text.as_str(), None))
+                    };
+                    if let Some((text, k)) = note.or_else(blame) {
                         let x = lx0 + (shown + usize::from(folds_here)) as i32 * lb.cw;
-                        self.draw_blame(editor, text, x, y + row_h - line_h, pane.x + pane.w, zoom);
+                        let k = k.unwrap_or(HlKind::Comment);
+                        self.draw_note(editor, text, k, x, y + row_h - line_h, pane.x + pane.w, zoom);
                     }
                 }
 

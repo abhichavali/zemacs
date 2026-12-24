@@ -66,6 +66,7 @@ pub mod minibuffer;
 pub mod modeline;
 pub mod overlay;
 pub mod query;
+mod rewrite;
 pub mod rows;
 pub mod scene;
 pub mod session;
@@ -89,7 +90,9 @@ use std::path::PathBuf;
 
 pub use ropey::Rope;
 
-pub use buffer::{major_mode_for, wraps, Buffer, BufferKind, ReadOnly, FUNDAMENTAL};
+pub use buffer::{
+    major_mode_for, wraps, Buffer, BufferKind, DefKind, Definition, ReadOnly, FUNDAMENTAL,
+};
 pub use change::Change;
 pub use command::{CompletionEdit, EditorCommand};
 pub use dashboard::Dashboard;
@@ -101,7 +104,7 @@ pub use marker::{Insertion, MarkerId};
 pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt, PromptKind};
 pub use overlay::{fold_hiding, fold_starts_in, Image, ImageId, Overlay, OverlayEdit, OverlayId};
 pub use popup::{Completion, ContextMenu, Notice, Tooltip};
-pub use settings::{LineOverflow, Settings};
+pub use settings::{FormatOnSave, InlineDiagnostics, LineOverflow, Settings};
 pub use theme::{FaceStyle, HlKind, Span, Theme};
 
 /// The editor, as the app and the Lisp image both hold it.

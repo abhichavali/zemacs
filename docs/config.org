@@ -65,6 +65,10 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Tab width            | =(set-tab-width 4)=                    | =(tab-width)=               | 1–16, default =4=.                      |
 | Fill column          | =(set-fill-column 79)=                 | =(fill-column)=             | 20–400, default =79=. Where =Enter= splits a line of code, a comment wraps as you type it, and =g q= wraps a paragraph. Python and C++ buffers take their project's own (=ruff.toml=, =pyproject.toml=, =.clang-format=). |
 | Smart typing         | =(set-smart-keys t)=                   | =(smart-keys-p)=            | On or off; default =t=. Python, C and C++: =Enter= indents, splits and continues comments, comments wrap as you type, brackets and quotes close themselves. |
+| Fill column line     | =(set-fill-column-ruler t)=            | =(fill-column-ruler-p)=     | A faint line down Python, C and C++ buffers at the fill column; default =t=. |
+| Errors in the text   | =(set-inline-diagnostics "line")=      | =(inline-diagnostics)=      | Which lines say what is wrong after their end: ="line"= (the cursor's), ="all"= or ="off"=; default ="line"=. Never the line being typed. |
+| Format on save       | =(set-format-on-save "project")=       | =(format-on-save)=          | ="project"= reformats Python, C and C++ on save only where the project configures the formatter (=ruff.toml=, =[tool.ruff]=, =.clang-format=); or ="always"=, ="never"=; default ="project"=. |
+| Types after lines    | =(set-inlay-hints nil)=                | =(inlay-hints-p)=           | In Python and C++, the types the code does not say, faint after the end of the line; default =nil=. =SPC l i= toggles it. |
 | Text column          | =(set-text-width 0)=                   | =(text-width)=              | Columns, centred in the pane; 0, the default, is full width. |
 | Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= (the default) or ="truncate"=.       |
 | Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       | On or off; default =t=. Generated buffers ignore it. |

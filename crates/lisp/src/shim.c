@@ -1404,7 +1404,8 @@ static const char *LIBRARY_FORM =
  * and `display' replace or recolour the cells a range covers; `image' puts a
  * bitmap over them; `scale', `weight' and `slant' say what *type* they are set
  * in; `line-background', `line-prefix', `gutter' and `fold' are about the lines
- * the range touches rather than about its cells. `help-echo' is the odd one and
+ * the range touches rather than about its cells; `underline' and `after' add to
+ * the range and to the end of its line. `help-echo' is the odd one and
  * is sent down for a reason of its own — it draws nothing, and its reader is the
  * mouse. Everything else a config puts on an overlay stops here.
  *
@@ -1504,6 +1505,14 @@ static const char *OVERLAY_FORM =
      * whatever was put — this arm is the copy the pointer can reach. */
     "       (:help-echo"
     "        (zemacs::%do \"overlay-help-echo\" (and value (string value)) ov 0))"
+    /* A wavy line under the range in a face's colour, the text keeping its own;
+     * and a note after the end of the line it starts on, which is in no cell and
+     * so moves nothing. An error is one overlay with both, and its `gutter' mark
+     * and its note take the underline's colour when there is no `face'. */
+    "       (:underline"
+    "        (zemacs::%do \"overlay-underline\" (zemacs::%overlay-face value) ov 0))"
+    "       (:after"
+    "        (zemacs::%do \"overlay-after\" (and value (string value)) ov 0))"
     /* The line property that changes how many rows there are: the lines after
      * the overlay's first one stop occupying rows at all. The renderer does
      * not draw them and `j' steps over them, which is code folding — and

@@ -45,6 +45,9 @@ enum Start {
     Reuse,
     /// One command's output, in a pane, with the editor keeping the keyboard.
     Output,
+    /// [`Start::Output`] without going to the pane: the tests, whose answer is
+    /// marks in the file you ran them from.
+    Aside,
 }
 
 /// One live child and the buffer showing it.
@@ -220,16 +223,13 @@ impl Term {
             // `output:` is `rerun:` with the keyboard kept: a build is
             // something you *read*, not something you type at, so the pane
             // opens beside what you were working on and `q` dismisses it.
-            other => match (
-                other.strip_prefix("run:"),
-                other.strip_prefix("rerun:"),
-                other.strip_prefix("output:"),
-                other.strip_prefix("shell:"),
-            ) {
-                (Some(rest), ..) => self.run_harness(editor, rest, Start::New),
-                (_, Some(rest), ..) => self.run_harness(editor, rest, Start::Reuse),
-                (_, _, Some(rest), _) => self.run_harness(editor, rest, Start::Output),
-                (.., Some(line)) => self.shell(editor, line),
+            // `aside:` is that with the cursor left where it was.
+            other => match other.split_once(':') {
+                Some(("run", rest)) => self.run_harness(editor, rest, Start::New),
+                Some(("rerun", rest)) => self.run_harness(editor, rest, Start::Reuse),
+                Some(("output", rest)) => self.run_harness(editor, rest, Start::Output),
+                Some(("aside", rest)) => self.run_harness(editor, rest, Start::Aside),
+                Some(("shell", line)) => self.shell(editor, line),
                 _ => editor.apply(EditorCommand::Message(format!(
                     "unknown terminal verb: {other}"
                 ))),
@@ -276,15 +276,17 @@ impl Term {
         // it is given, and half a frame is not enough of one. Stacked, the
         // pane is as wide as the editor and the code above it keeps the shape
         // you were reading it in.
-        if start == Start::Output {
+        let from = editor.frame().current;
+        if matches!(start, Start::Output | Start::Aside) {
             // On screen means *go to that window*, not merely "do not split":
             // pressed from the code window, `show` below would otherwise put
             // the output in the window you pressed it from, and the build is
             // then on screen twice with your file gone from under you.
-            let pane = existing.and_then(|i| {
-                let id = self.sessions[i].buffer;
-                (editor.frame().windows.iter()).find(|w| w.buffer == id).map(|w| w.id)
-            });
+            //
+            // By the buffer's name and not by its session: the command that is
+            // over has none, and its pane is the one to use again.
+            let named = |id| editor.buffer_by_id(id).is_some_and(|b| b.given_name.as_deref() == Some(&buffer));
+            let pane = (editor.frame().windows.iter()).find(|w| named(w.buffer)).map(|w| w.id);
             match pane {
                 Some(id) => editor.apply(EditorCommand::FocusWindow(id)),
                 None => editor.apply(EditorCommand::SplitWindow(zemacs_core::frame::Split::Rows)),
@@ -306,10 +308,21 @@ impl Term {
                 let (_, placed) = placed(self.sessions[i].cwd.clone(), Some(command));
                 self.sessions[i].inner.set_command(placed.expect("a command stays a command"));
                 self.restart(editor);
+                if start == Start::Aside {
+                    editor.apply(EditorCommand::FocusWindow(from));
+                }
                 return;
             }
         }
         self.spawn(editor, &buffer, Some(command), start);
+        if start == Start::Aside {
+            // `sync` gives a session's buffer its mode once it is the live one,
+            // which this may not be before the command is over.
+            if editor.buffer.given_name.as_deref() == Some(&buffer) {
+                editor.buffer.major_mode = "terminal-output-mode".into();
+            }
+            editor.apply(EditorCommand::FocusWindow(from));
+        }
     }
 
     /// `shell:COMMAND` — what evil's `:!cmd` becomes.
@@ -525,7 +538,7 @@ impl Term {
         };
         let name = self.unique_name(&name);
         let buffer = editor.show_named(BufferKind::Terminal, Some(&name), "");
-        let output = start == Start::Output;
+        let output = matches!(start, Start::Output | Start::Aside);
         self.sessions.push(Session {
             buffer,
             name,
@@ -800,7 +813,7 @@ impl Term {
     pub fn freeze(&mut self, editor: &mut Editor) {
         let Some(i) = self.current(editor) else { return };
         self.sessions[i].frozen = true;
-        let (text, runs) = self.sessions[i].inner.history(fg(editor), bg(editor));
+        let (text, runs) = self.sessions[i].inner.history(fg(editor), bg(editor), false);
         let name = self.sessions[i].name.clone();
         show_history(editor, &name, &text, &runs);
         editor.apply(EditorCommand::SetMode(Mode::Normal));
@@ -865,7 +878,7 @@ impl Term {
         self.reap_bangs(editor);
         self.reap(editor);
 
-        let mut exited: Vec<(String, Option<i32>, String, Vec<Run>)> = Vec::new();
+        let mut exited: Vec<(BufferId, String, Option<i32>, String, Vec<Run>)> = Vec::new();
         self.sessions.retain_mut(|session| {
             if let Some((_, cols, rows)) = sizes.iter().find(|(id, ..)| *id == session.buffer) {
                 session.inner.resize(*cols, *rows);
@@ -877,8 +890,8 @@ impl Term {
                 // in the list, so without this the buffer keeps whatever the
                 // previous frame happened to leave and a build loses the last
                 // lines it printed. On a failure those are the error.
-                let (text, runs) = session.inner.history(fg(editor), bg(editor));
-                exited.push((session.name.clone(), session.inner.exit_status(), text, runs));
+                let (text, runs) = session.inner.history(fg(editor), bg(editor), session.output);
+                exited.push((session.buffer, session.name.clone(), session.inner.exit_status(), text, runs));
                 return false;
             }
             true
@@ -886,8 +899,8 @@ impl Term {
 
         // Report and freeze *after* the retain, so the borrow of `self` is over
         // before the editor is touched.
-        for (name, status, text, runs) in exited {
-            self.retire(editor, &name, status, &text, &runs);
+        for (buffer, name, status, text, runs) in exited {
+            self.retire(editor, buffer, &name, status, &text, &runs);
             editor.touch();
         }
 
@@ -980,6 +993,7 @@ impl Term {
     fn retire(
         &mut self,
         editor: &mut Editor,
+        buffer: BufferId,
         name: &str,
         status: Option<i32>,
         text: &str,
@@ -999,14 +1013,23 @@ impl Term {
             // refresh below, which no longer runs for a session that is gone.
             show_history(editor, name, text, runs);
             editor.apply(EditorCommand::SetMode(Mode::Normal));
+        } else {
+            editor.fill_parked(buffer, text);
+            for run in runs.iter().skip(runs.len().saturating_sub(COLOURED_RUNS)) {
+                editor.overlay_in(buffer, run.start, run.end, |o| paint(o, run));
+            }
         }
+        // Its lines were put back together, so the pane is what folds them now.
+        if let Some(b) = editor.buffer_by_id_mut(buffer).filter(|b| b.major_mode == "terminal-output-mode") {
+            b.line_overflow = Some(zemacs_core::LineOverflow::Wrap);
+        }
+        // What is waiting for the command to be over: the tests' results, a
+        // server just installed.
+        editor.pending_lisp.push(crate::lisp_call(
+            "%TERMINAL-EXITED",
+            &format!("{} {}", zemacs_rpc::lisp::string(name), status.map_or("nil".into(), |s| s.to_string())),
+        ));
     }
-
-    // ponytail: only into the buffer that is *current*. `show_named` is the one
-    // way to write buffer text and it switches to what it writes, so doing this
-    // unconditionally would have a background agent's death steal the window
-    // out from under you. A pane you were not looking at keeps the flattening
-    // its last visible frame left; a by-id text setter in core is the upgrade.
 
     /// Drop sessions whose buffer has been killed.
     ///
@@ -1125,15 +1148,17 @@ const COLOURED_RUNS: usize = 4_000;
 fn show_history(editor: &mut Editor, name: &str, text: &str, runs: &[Run]) {
     editor.show_named(BufferKind::Terminal, Some(name), text);
     for run in runs.iter().skip(runs.len().saturating_sub(COLOURED_RUNS)) {
-        editor.make_overlay_with(run.start, run.end, |o| {
-            o.fg_rgb = run.fg.map(to_floats);
-            o.bg_rgb = run.bg.map(to_floats);
-            // `None` and not `Some(false)`: the child said nothing about weight
-            // here, and nothing is not the same claim as "upright".
-            o.bold = run.bold.then_some(true);
-            o.italic = run.italic.then_some(true);
-        });
+        editor.make_overlay_with(run.start, run.end, |o| paint(o, run));
     }
+}
+
+fn paint(o: &mut zemacs_core::Overlay, run: &Run) {
+    o.fg_rgb = run.fg.map(to_floats);
+    o.bg_rgb = run.bg.map(to_floats);
+    // `None` and not `Some(false)`: the child said nothing about weight here, and
+    // nothing is not the same claim as "upright".
+    o.bold = run.bold.then_some(true);
+    o.italic = run.italic.then_some(true);
 }
 
 /// A path as it should arrive in a child's prompt: quoted if it has to be, and

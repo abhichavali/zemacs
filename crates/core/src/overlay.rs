@@ -206,9 +206,22 @@ pub struct Overlay {
     ///
     /// Not `display`, which replaces the cells it covers, and not an
     /// `after-string`, which does not exist and would be the wrong shape anyway:
-    /// a hover message is transient and lives at the pointer, and an
-    /// `after-string` is permanent and lives at the end of a line.
+    /// a hover message is transient and lives at the pointer, and
+    /// [`Overlay::after`] is permanent and lives at the end of a line.
     pub help_echo: Option<String>,
+    /// A wavy line under the covered text, in this face's colour. The text keeps
+    /// its own colour, which is what a `face` could not leave it: a name that is
+    /// misspelt is still a string or a type, and you have to read it to mend it.
+    pub underline: Option<HlKind>,
+    /// A note drawn after the end of the line the overlay starts on: an error's
+    /// message, a type, what a test said. Pixels only, like the blame. It is in no
+    /// cell, so it moves nothing, the cursor cannot go there and it is cut where
+    /// the pane ends.
+    ///
+    /// In the overlay's `face`, or its `underline`'s. A note in one of the two
+    /// faces that mean something is wrong is drawn as
+    /// [`Settings::inline_diagnostics`](crate::Settings::inline_diagnostics) says.
+    pub after: Option<String>,
     /// **Hide the lines after this overlay's first one.** The one payload here
     /// that is about *lines* rather than about cells, and the whole of code
     /// folding: everything else an overlay carries replaces some characters with
@@ -222,6 +235,12 @@ pub struct Overlay {
 }
 
 impl Overlay {
+    /// The colour of what it draws beside the text, its mark and its note: its
+    /// face, or the one it underlines in when it leaves the text's colour alone.
+    pub fn ink(&self) -> Option<HlKind> {
+        self.face.or(self.underline)
+    }
+
     fn new(id: OverlayId, start: usize, end: usize) -> Self {
         Self {
             id,
@@ -240,6 +259,8 @@ impl Overlay {
             line_prefix: None,
             gutter: None,
             help_echo: None,
+            underline: None,
+            after: None,
             fold: false,
         }
     }
@@ -321,6 +342,10 @@ pub enum OverlayEdit {
     /// What the pointer resting on this overlay says. See [`Overlay::help_echo`]
     /// — the one attribute here that changes no pixel until a mouse asks.
     HelpEcho(OverlayId, Option<String>),
+    /// See [`Overlay::underline`].
+    Underline(OverlayId, Option<HlKind>),
+    /// See [`Overlay::after`].
+    After(OverlayId, Option<String>),
     /// Fold, or unfold, the lines after this overlay's first one.
     Fold(OverlayId, bool),
     Delete(OverlayId),
@@ -344,6 +369,8 @@ impl OverlayEdit {
             | OverlayEdit::LinePrefix(id, _)
             | OverlayEdit::Gutter(id, _)
             | OverlayEdit::HelpEcho(id, _)
+            | OverlayEdit::Underline(id, _)
+            | OverlayEdit::After(id, _)
             | OverlayEdit::Fold(id, _)
             | OverlayEdit::Delete(id) => Some(id),
             OverlayEdit::RemoveIn(..) => None,
@@ -453,7 +480,7 @@ impl Places {
 /// rather than a slow implementation. The three modes that clear their own
 /// overlays do it with `(mapc #'delete-overlay ovs)` over a list in creation
 /// order, so every delete takes the front of the list and shifts every survivor
-/// down — an [`Overlay`] is 184 bytes, so clearing 4000 of them moves 1.5 GB and
+/// down — an [`Overlay`] is some 200 bytes, so clearing 4000 of them moves 1.5 GB and
 /// measures 41 ms against a 37 ms memory-bandwidth floor. No cheaper removal
 /// exists for an order-preserving compacted array, and creation order is load
 /// bearing: it is the order the renderer resolves attributes in. The two ways
@@ -621,6 +648,8 @@ impl Overlays {
             OverlayEdit::LinePrefix(_, s) => o.line_prefix = s,
             OverlayEdit::Gutter(_, s) => o.gutter = s,
             OverlayEdit::HelpEcho(_, s) => o.help_echo = s,
+            OverlayEdit::Underline(_, k) => o.underline = k,
+            OverlayEdit::After(_, s) => o.after = s,
             OverlayEdit::Fold(_, f) => o.fold = f,
             OverlayEdit::Delete(_) | OverlayEdit::RemoveIn(..) => unreachable!("returned above"),
         }

@@ -48,6 +48,12 @@ pub enum EditorCommand {
         len: usize,
         text: String,
     },
+    /// Make buffer `id` read `text`, in small edits: see [`Editor::rewrite_buffer`].
+    RewriteBuffer {
+        id: BufferId,
+        version: u64,
+        text: String,
+    },
     /// Scroll the view by whole lines; negative is toward the top of the file.
     /// The mouse wheel produces these.
     ScrollLines(i32),
@@ -68,6 +74,8 @@ pub enum EditorCommand {
     Status(String),
     /// Set the `%N` modeline note. Empty takes it down.
     SetModelineNote(String),
+    /// How many errors and warnings the live buffer has, for its modeline.
+    SetProblems(usize, usize),
     Quit,
 
     // --- settings, all reachable from Lisp ---

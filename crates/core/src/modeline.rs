@@ -33,6 +33,9 @@
 //! | `%l` | The line number, 1-based.                           |
 //! | `%c` | The column, 1-based.                                |
 //! | `%p` | Where you are: `Top`, `Bot`, `All`, or a percentage. |
+//! | `%w` | The class and function the cursor is in: `Class.method`. |
+//! | `%E` | `●3`, the errors in the buffer; nothing when there are none. |
+//! | `%W` | `▲3`, the warnings.                                 |
 //! | `%%` | A literal `%`.                                      |
 //!
 //! **A segment whose codes all expand to nothing is dropped whole**, and that is
@@ -58,6 +61,14 @@ pub enum Face {
     /// shape at the left edge that is a different colour in each — recognisable
     /// at the edge of vision, which a word is not.
     Mode,
+}
+
+/// `●3`, or nothing for none.
+fn count(mark: char, n: usize) -> String {
+    match n {
+        0 => String::new(),
+        n => format!("{mark}{n}"),
+    }
 }
 
 // ponytail: which face each mode takes is the table below and is not settable —
@@ -288,6 +299,9 @@ impl<'a> Fields<'a> {
                 true => "◈".into(),
                 false => String::new(),
             },
+            'w' => self.buf.place_name(self.buf.text.try_line_to_char(self.line).unwrap_or(0) + self.col),
+            'E' => count('●', self.buf.problems.0),
+            'W' => count('▲', self.buf.problems.1),
             'P' => self.buf.file_mode.map(permissions).unwrap_or_default(),
             'M' => major_mode_label(self.buf),
             'n' => self.buf.minor_modes.iter().map(|m| format!("+{m} ")).collect(),

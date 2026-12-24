@@ -75,6 +75,9 @@ pub struct LineStyle<'a> {
     /// the whole point of it is that it takes no columns off the line — see
     /// [`crate::Overlay::gutter`].
     pub gutter: Option<(&'a str, Option<HlKind>)>,
+    /// A note for after the end of the line, and its colour. In no cell, so not
+    /// in [`LineBox`] either: see [`crate::Overlay::after`].
+    pub after: Option<(&'a str, Option<HlKind>)>,
 }
 
 /// One buffer line's grid, once its overlays have had their say.
@@ -176,7 +179,11 @@ pub fn line_style<'a>(
             style.prefix = Some((p.as_str(), o.face));
         }
         if let Some(g) = &o.gutter {
-            style.gutter = Some((g.as_str(), o.face));
+            style.gutter = Some((g.as_str(), o.ink()));
+        }
+        // Only where it starts, or a note on three lines would be said thrice.
+        if let (Some(a), true) = (&o.after, o.start >= start) {
+            style.after = Some((a.as_str(), o.ink()));
         }
     }
     style

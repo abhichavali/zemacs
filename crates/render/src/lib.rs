@@ -101,7 +101,7 @@ use zemacs_core::rows::{
 };
 use zemacs_core::{
     dashboard::Row as Dash, fold_hiding, fold_starts_in, Buffer, BufferId, BufferKind,
-    CompletionStyle, Editor, FaceStyle, HlKind, Image, ImageId, LineOverflow, Mode, Overlay,
+    CompletionStyle, Editor, FaceStyle, HlKind, Image, ImageId, InlineDiagnostics, LineOverflow, Mode, Overlay,
     Completion, ContextMenu, Settings, Span, Theme, Viewport, Window,
 };
 // `zemacs_gui::Rect` is deliberately not imported: `Rect` in this file is

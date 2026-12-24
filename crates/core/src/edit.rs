@@ -172,7 +172,7 @@ impl Buffer {
     /// adjusting at each call site is the point: a mutation path that forgets to
     /// adjust is exactly the bug markers exist to prevent, and one that forgets
     /// to *splice* does not compile.
-    fn splice(&mut self, start: usize, removed: usize, text: &str) {
+    pub(crate) fn splice(&mut self, start: usize, removed: usize, text: &str) {
         let start = start.min(self.len_chars());
         let removed = removed.min(self.len_chars() - start);
         if removed > 0 {
@@ -186,6 +186,7 @@ impl Buffer {
         self.overlays.adjust(start, removed, inserted);
         self.git.adjust(start, removed, inserted);
         self.adjust_highlights(start, removed, inserted, text);
+        self.adjust_defs(start, removed, inserted);
         for c in &mut self.carets {
             c.adjust(start, removed, inserted);
         }
@@ -304,6 +305,8 @@ impl Buffer {
         self.overlays.clear();
         self.git.clear();
         self.highlights.clear();
+        self.defs.clear();
+        self.problems = (0, 0);
     }
 
     pub(crate) fn insert_char(&mut self, c: char) {

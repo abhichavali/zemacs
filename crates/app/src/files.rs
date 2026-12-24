@@ -328,6 +328,9 @@ fn write_buffer(editor: &mut Editor, path: Option<PathBuf>, guard: Save, remote:
             }
             remember_recent(&target);
             autosave_forget(&editor.buffer);
+            // The same signal however the save was asked for: `:w`, `SPC f s`
+            // and a menu never pass through Lisp's `save-file`.
+            editor.pending_hooks.push("after-save-hook".into());
             editor.apply(EditorCommand::Message(format!(
                 "wrote {} ({} bytes)",
                 display_path(&target),

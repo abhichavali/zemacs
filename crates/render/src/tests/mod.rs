@@ -61,6 +61,8 @@ fn overlay(id: u64, start: usize, end: usize) -> Overlay {
         line_prefix: None,
         gutter: None,
         help_echo: None,
+        underline: None,
+        after: None,
         fold: false,
     }
 }

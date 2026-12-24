@@ -121,7 +121,7 @@ fn a_parse_that_agrees_with_the_screen_asks_for_no_frame() {
         let was = ed.generation;
         let spans = zemacs_syntax::highlight("python", &ed.buffer.text.to_string());
         let (buffer, seen) = (ed.buffer.id, ed.buffer.change_count());
-        adopt_parse(ed, zemacs_syntax::Done { buffer, seen, lang: "python".into(), spans: spans.clone() });
+        adopt_parse(ed, zemacs_syntax::Done { buffer, seen, lang: "python".into(), spans: spans.clone(), defs: None });
         assert_eq!(ed.buffer.highlights, spans);
         ed.generation != was
     };

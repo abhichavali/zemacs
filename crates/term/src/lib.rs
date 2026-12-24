@@ -895,7 +895,11 @@ impl Terminal {
     /// offsets are counted off the text as it is built, so they cannot.
     ///
     /// Char offsets, because that is what the rope and an overlay both count.
-    pub fn history(&self, fg: [u8; 3], bg: [u8; 3]) -> (String, Vec<Run>) {
+    ///
+    /// `whole` puts a line the grid had to fold at its right edge back together,
+    /// for a command's output, where `/a/long/path.py:12: message` is one thing to
+    /// read and to open. A screen somebody's program laid out wants its rows.
+    pub fn history(&self, fg: [u8; 3], bg: [u8; 3], whole: bool) -> (String, Vec<Run>) {
         let term = self.term.lock();
         let grid = term.grid();
         let (rows, cols) = (grid.screen_lines(), grid.columns());
@@ -919,12 +923,21 @@ impl Terminal {
             // `trim_end`'s rule — the same `char::is_whitespace` it uses —
             // asked of the cells, so the offsets below are measured against the
             // text that lands in the buffer rather than against the grid.
-            let used = cells
-                .iter()
-                .rposition(|(c, _)| !c.is_whitespace())
-                .map_or(0, |i| i + 1);
+            let folded = whole
+                && row + 1 < rows as i32
+                && cols > 0
+                && line[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            let used = match folded {
+                true => cells.len(),
+                false => cells
+                    .iter()
+                    .rposition(|(c, _)| !c.is_whitespace())
+                    .map_or(0, |i| i + 1),
+            };
             out.extend(cells[..used].iter().map(|&(c, _)| c));
-            out.push('\n');
+            if !folded {
+                out.push('\n');
+            }
 
             let mut col = 0;
             while col < used {
@@ -948,7 +961,7 @@ impl Terminal {
                 }
                 col = end;
             }
-            at += used + 1;
+            at += used + usize::from(!folded);
         }
         // Blank rows below the prompt are not history, and landing on them with
         // `G` would look like the buffer had lost its contents. No run reaches
@@ -1520,7 +1533,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             term.poll();
-            let (text, runs) = term.history(FG, BG);
+            let (text, runs) = term.history(FG, BG, false);
             if text == "日本 x\nbold" {
                 // Char offsets, so 日本 is two of them and not six bytes.
                 let of = |r: &Run| -> String {

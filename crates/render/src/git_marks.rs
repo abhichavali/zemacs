@@ -84,10 +84,10 @@ impl Renderer {
         }
     }
 
-    /// The blame, `x` being where the row's text ended and `right` the pane's
-    /// edge. Cut to fit, and in the pane's own size whatever the line's is: it
-    /// is a note about the line and not part of it.
-    pub(crate) fn draw_blame(&mut self, editor: &Editor, text: &str, x: i32, y: i32, right: i32, zoom: u16) {
+    /// A note after a line, the blame or an error's message, `x` being where the
+    /// row's text ended and `right` the pane's edge. Cut to fit, and in the pane's
+    /// own size whatever the line's is: it is about the line and not part of it.
+    pub(crate) fn draw_note(&mut self, editor: &Editor, text: &str, face: HlKind, x: i32, y: i32, right: i32, zoom: u16) {
         let cell = scaled(self.cell_w, zoom).max(1);
         let x = x + BLAME_GAP as i32 * cell;
         let room = ((right - PAD - x) / cell).max(0) as usize;
@@ -95,7 +95,30 @@ impl Renderer {
             return;
         }
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        let c = rgb(editor.theme.color(HlKind::Comment, mix(bg, fg, 0.45)));
+        let c = rgb(match face {
+            HlKind::Comment => editor.theme.color(face, mix(bg, fg, 0.45)),
+            // Softer than the mark in the gutter: a sentence of it is a lot of
+            // red, and it must not be read before the code it is about.
+            _ => mix(bg, face_color(&editor.theme, face, fg), 0.8),
+        });
         self.draw_run(&truncate(text, room), x, y, c, Cut::plain(scale_step(zoom)));
+    }
+
+    /// A wavy line `w` wide along the bottom of a row that ends at `bottom`.
+    ///
+    /// Two steps to a wave, in whole pixels: at this size that is what a curve
+    /// comes out as, only crisp, and a page of errors is hundreds of them a frame.
+    pub(crate) fn draw_wave(&mut self, x: i32, bottom: i32, w: i32, color: Color) {
+        let thick = (self.line_h + 12) / 24;
+        let thick = thick.max(1);
+        let step = thick * 2;
+        // From the pane's own pixels, so that two waves side by side join up.
+        let mut at = x - x.rem_euclid(step);
+        while at < x + w {
+            let up = if (at / step) % 2 == 0 { thick } else { 0 };
+            let (from, to) = (at.max(x), (at + step).min(x + w));
+            self.fill(from, bottom - thick - up, to - from, thick, color);
+            at += step;
+        }
     }
 }

@@ -625,6 +625,16 @@ binds in its buffers only, and minor modes are consulted before the major one."
 (defvar *buffer-switch-functions* nil
   "Functions called with no arguments after the buffer on screen changes.")
 
+(defvar *after-save-functions* nil
+  "Functions called with no arguments after a file is on disk, however the save
+was asked for. The buffer on screen is the one saved, unless you have gone to
+another in the same moment.")
+
+(defvar *definitions-functions* nil
+  "Functions called with no arguments when what the buffer on screen defines, its
+`(definitions)', has changed: a parse has landed that found a function added,
+renamed or longer.")
+
 (defvar *em-changed-functions* nil
   "Functions called with no arguments after the body text's size in device
 pixels changes — the font size, a zoom, the window moving to a display of
@@ -641,6 +651,14 @@ another scale, and once at startup when the first frame learns the display's.")
 (unless (fboundp 'point-moved-hook)
   (defun point-moved-hook ()
     (dolist (f *point-moved-functions*) (ignore-errors (funcall f)))))
+
+(unless (fboundp 'after-save-hook)
+  (defun after-save-hook ()
+    (dolist (f *after-save-functions*) (ignore-errors (funcall f)))))
+
+(unless (fboundp 'definitions-hook)
+  (defun definitions-hook ()
+    (dolist (f *definitions-functions*) (ignore-errors (funcall f)))))
 
 (unless (fboundp 'em-changed-hook)
   (defun em-changed-hook ()

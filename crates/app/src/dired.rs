@@ -787,8 +787,7 @@ impl Dired {
         let named = |b: &zemacs_core::Buffer| b.kind == BufferKind::Dired && b.given_name.as_deref() == Some(&name);
         if editor.buffer.kind == BufferKind::Dired && !named(&editor.buffer) && !editor.others.iter().any(named) {
             editor.buffer.given_name = Some(name);
-            editor.scroll = 0;
-            editor.scroll_row = 0;
+            editor.view.show_from(0);
         }
         self.remote = tramp::parse(&dir.to_string_lossy());
         self.dir = Some(dir);

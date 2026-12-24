@@ -65,18 +65,15 @@ impl Renderer {
         // off-by-one at the bottom edge.
         let hits: Vec<(usize, usize)> = editor.search_hits(
             buf,
-            win.scroll,
-            win.scroll + doc_lines(pane, status_h, line_h) + 1,
+            win.view.scroll,
+            win.view.scroll + doc_lines(pane, status_h, line_h) + 1,
         );
         // Every pane draws its own buffer's spans. Handing an empty slice to
         // anything but the live buffer is what used to make a split lose its
         // colours the moment focus moved.
         let spans: &[Span] = &buf.highlights;
-        // ...and its own overlays, for the same reason. Empty on nearly every
-        // buffer, and everything below early-outs on that, so a config that
-        // never makes one pays a slice length per line.
-        //
-        // Priority, since two things now claim the same cell:
+        // ...and its own overlays, for the same reason, asked for line by line
+        // below. Priority, since two things now claim the same cell:
         //   1. an overlay's `face` / `background` beats the syntax highlight;
         //   2. among overlapping overlays the *most recently made* wins, and per
         //      attribute — one that sets only a background does not wipe an
@@ -84,7 +81,6 @@ impl Renderer {
         //   3. the selection and the cursor beat both, because they are claims
         //      about the editor rather than about the text and must never be
         //      paintable over.
-        let overlays: &[Overlay] = buf.overlays();
         let block_cursor = editor.mode != Mode::Insert;
         let ligatures = set.ligatures && self.body.ligates();
 
@@ -129,12 +125,12 @@ impl Renderer {
         // monotonic cursor walks them alongside the lines — no rescan per line.
         let mut si = 0usize;
         // Pixels the whole pane is drawn up by: the wheel's glide, between
-        // rows (`Editor::scroll_px`). One more row then peeks in at the bottom.
-        let px = sub_row_px(win.scroll, win.scroll_row, win.scroll_px).clamp(0, line_h - 1);
+        // rows (`Viewport::scroll_px`). One more row then peeks in at the bottom.
+        let px = sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px).clamp(0, line_h - 1);
         let rows = doc_lines(pane, status_h, line_h) + usize::from(px > 0);
         // A view that starts partway into a line, by rows or by pixels, draws
         // that line above the text area's top edge; keep it inside the band.
-        let cut = px > 0 || win.scroll_row > 0;
+        let cut = px > 0 || win.view.scroll_row > 0;
         if cut {
             self.set_clip(Area { x: pane.x, y: doc.y, w: pane.w, h: doc.h });
         }
@@ -147,11 +143,15 @@ impl Renderer {
 
         // `row` is a display row in the pane, `line` a buffer line: with
         // wrapping the two advance at different rates.
-        let (mut row, mut line) = (0usize, win.scroll);
+        let (mut row, mut line) = (0usize, win.view.scroll);
         while row < rows && line < buf.len_lines() {
             let start = buf.line_start(line);
             let len = buf.line_len(line);
             let end = start + len;
+
+            // Everything on the line, once, for the four questions below.
+            let on = buf.overlays_on(start, end);
+            let on = || on.iter().copied();
 
             // A folded line occupies no row at all — the one thing an overlay
             // could not do before, since every other payload replaces cells and
@@ -162,7 +162,7 @@ impl Renderer {
             // not be: `spans_for_line` only retires a span that ends before the
             // line it is asked about, so skipping here leaves the walk exactly
             // where the next drawn line needs it.
-            if fold_hiding(overlays, start).is_some() {
+            if fold_hiding(on(), start).is_some() {
                 line += 1;
                 continue;
             }
@@ -170,14 +170,14 @@ impl Renderer {
             let (next, runs) = spans_for_line(spans, si, start, end);
             si = next;
 
-            let ov_runs = overlays_for_line(overlays, start, end);
+            let ov_runs = overlays_for_line(on(), start, end);
             let links = buf.links_on(line);
             // What the overlays say about the *line*, resolved before its cells
             // because the cell width it decides is the unit everything below is
             // measured in. `pct` is the type size; 100 is the body, and on a
             // buffer with no typesetting overlays every derived quantity here
             // collapses to what it was before any of this existed.
-            let style = line_style(overlays, start, end);
+            let style = line_style(on(), start, end);
             let pct = style.scale.max(100);
             // What the glyphs are rasterised at: this line's own scale on top of
             // the window's, snapped back onto the closed step set both were
@@ -322,8 +322,8 @@ impl Renderer {
             // visual rows are skipped, and the rest of them lift the line that
             // many rows higher, clipped at the top edge — half a heading, or the
             // lower half of a figure.
-            let hidden = match line == win.scroll {
-                true => hidden_rows(metrics, buf, line, text_w, wrap, set.tab_width, win.scroll_row),
+            let hidden = match line == win.view.scroll {
+                true => hidden_rows(metrics, buf, line, text_w, wrap, set.tab_width, win.view.scroll_row),
                 false => 0,
             };
             let skip = (hidden / lb.tall).min(text_rows - 1);
@@ -352,7 +352,7 @@ impl Renderer {
                 .then(|| truncation_marker(cells.len(), lb.cols))
                 .flatten();
             // This line is the visible head of a fold, so it says so.
-            let folds_here = fold_starts_in(overlays, start, end);
+            let folds_here = fold_starts_in(on(), start, end);
 
             let mut ri = 0usize;
             for (r, (rs, re)) in wrap_rows(&breaks, cells.len())

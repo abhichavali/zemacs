@@ -21,14 +21,11 @@ impl Editor {
     /// renderer does not draw a hidden line, so `j` must not land on one either
     /// — a cursor on a row that is not drawn is a cursor nobody can see, and the
     /// next keystroke would edit text nobody can see. One predicate,
-    /// [`zemacs_core::fold_hiding`](crate::fold_hiding), answers for both sides.
+    /// [`Buffer::fold_over`](crate::Buffer::fold_over), answers for both sides.
     ///
     /// Answers `line` itself when there is no visible line that way: the end of
     /// the document, and equally a fold that runs to it. `j` on the last line
     /// already stays put, so a fold reaching the end behaves the same.
-    ///
-    /// Free on a buffer with no overlays, which is nearly all of them — the
-    /// predicate is a scan of an empty slice.
     pub(crate) fn step_line(&self, line: usize, down: bool) -> usize {
         let buf = &self.buffer;
         let mut l = line;
@@ -38,7 +35,7 @@ impl Editor {
                 (false, l) if l > 0 => l - 1,
                 _ => return line,
             };
-            if crate::fold_hiding(buf.overlays(), buf.line_start(l)).is_none() {
+            if buf.fold_over(l).is_none() {
                 return l;
             }
         }
@@ -199,9 +196,9 @@ impl Editor {
             // ask what is *drawn* rather than what is in the buffer, which is
             // why they read `scroll` and `viewport_lines`.
             "H" | "M" | "L" => {
-                let h = self.viewport_lines.max(1);
-                let top = self.scroll.min(buf.last_line());
-                let bottom = (self.scroll + h - 1).min(buf.last_line());
+                let h = self.view.viewport_lines.max(1);
+                let top = self.view.scroll.min(buf.last_line());
+                let bottom = (self.view.scroll + h - 1).min(buf.last_line());
                 let target = match seq {
                     "H" => (top + n - 1).min(bottom),
                     "L" => bottom.saturating_sub(n - 1).max(top),
@@ -353,15 +350,15 @@ impl Editor {
     /// prose half a pane of buffer lines is several screenfuls.
     fn scroll_by(&mut self, down: bool, n: usize) -> Vec<EditorCommand> {
         if self.rows_known() {
-            let (line, row) = (self.scroll, self.scroll_row);
+            let (line, row) = (self.view.scroll, self.view.scroll_row);
             self.set_top(match down {
                 true => self.rows_fwd(line, row, n),
                 false => self.rows_back(line, row, n),
             });
         } else {
-            self.scroll = match down {
-                true => self.scroll + n,
-                false => self.scroll.saturating_sub(n),
+            self.view.scroll = match down {
+                true => self.view.scroll + n,
+                false => self.view.scroll.saturating_sub(n),
             };
         }
         if self.visual_lines() {
@@ -388,13 +385,13 @@ impl Editor {
             self.scroll_rows(if down { n as i64 } else { -(n as i64) });
             return vec![];
         }
-        let h = self.viewport_lines.max(1);
-        self.scroll = match down {
-            true => (self.scroll + n).min(self.buffer.last_line()),
-            false => self.scroll.saturating_sub(n),
+        let h = self.view.viewport_lines.max(1);
+        self.view.scroll = match down {
+            true => (self.view.scroll + n).min(self.buffer.last_line()),
+            false => self.view.scroll.saturating_sub(n),
         };
         let (line, col) = self.buffer.cursor_line_col();
-        let target = line.clamp(self.scroll, (self.scroll + h - 1).min(self.buffer.last_line()));
+        let target = line.clamp(self.view.scroll, (self.view.scroll + h - 1).min(self.buffer.last_line()));
         if target == line {
             return vec![];
         }

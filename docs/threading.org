@@ -115,13 +115,20 @@ the shape of every "wrap the selection in something" command.
 
 *On screen* a form's writes do appear together. The draw loop does not draw a
 frame while the Lisp thread is part-way through writing: from a form's first
-write until the queue of forms is empty (=zemacs_core::frame_held=, set in
-=emit= and cleared by the Lisp thread's loop). So "delete this line's overlays,
+write until the queue of forms is empty (=zemacs_core::frame_held=, set by every
+primitive that writes, =make-overlay= and =replace-region= included, and cleared by
+the Lisp thread's loop). So "delete this line's overlays,
 make them again" is never drawn half-done, and the hooks one keystroke queues
 are drawn as one. The wait is capped at 32 ms (=LISP_HOLD= in
 =crates/app/src/phases.rs=): a longer form, a cold LaTeX pass, is drawn as it
 goes. This is about the screen only. A keystroke can still land between two
 primitives, as above.
+
+Reading costs no frame. =(point)=, =(buffer-string)= and every other question
+neither draws nor wakes the main loop, so a hook that looks and finds nothing to do
+is free on screen. A write asks for a frame *whether or not it changed anything*,
+so a hook that puts back what is already there costs a second frame per keystroke:
+compare first, as =org-modern-refresh-line= does.
 
 ** The rule
 

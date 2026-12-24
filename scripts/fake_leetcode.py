@@ -84,7 +84,7 @@ env, cases = dict(globals()), []
 try:
     exec(compile(code, 'solution.py', 'exec'), env)
 except BaseException as e:
-    print(json.dumps({'error': ''.join(traceback.format_exception_only(e)), 'line': line(e), 'cases': []})); sys.exit()
+    print(json.dumps({'error': ''.join(traceback.format_exception_only(type(e), e)), 'line': line(e), 'cases': []})); sys.exit()
 for i, text in enumerate(inputs):
     args, out, c = eval(f'dict({text})'), io.StringIO(), {'index': i, 'input': text, 'error': None, 'line': None, 'actual': None}
     c['expected'] = str(want(**args))

@@ -118,7 +118,7 @@ pub fn line_cells(buf: &Buffer, l: usize, tab_width: usize) -> Vec<(char, usize)
     let start = buf.line_start(l);
     let end = start + buf.line_len(l);
     let text = buf.slice_string(start, end);
-    crate::display::line_cells(&text, tab_width, buf.overlays(), start, end)
+    crate::display::line_cells(&text, tab_width, buf.overlays_on(start, end), start, end)
 }
 
 /// The type sizes the renderer will ever open a face at, as percentages of the
@@ -161,9 +161,13 @@ pub fn scaled(v: i32, pct: u16) -> i32 {
 /// overlay's type: the row height has to hold every run on the line, and a
 /// last-wins rule would let a later 1× overlay clip a 2× one's glyphs into the
 /// line below.
-pub fn line_style<'a>(overlays: &'a [Overlay], start: usize, end: usize) -> LineStyle<'a> {
+pub fn line_style<'a>(
+    overlays: impl IntoIterator<Item = &'a Overlay>,
+    start: usize,
+    end: usize,
+) -> LineStyle<'a> {
     let mut style = LineStyle::default();
-    for o in overlays.iter().filter(|o| on_line(o, start, end)) {
+    for o in overlays.into_iter().filter(|o| on_line(o, start, end)) {
         if let Some(s) = o.scale {
             style.scale = style.scale.max(scale_step(s));
         }
@@ -232,15 +236,9 @@ pub fn image_rows(height: u32, depth: u32, line_h: i32, ascent: i32) -> usize {
 /// because those later lines are blank rows it owns — which is why
 /// `\begin{equation}` is unchanged and a one-line `$$…$$` is not.
 ///
-/// ponytail: a linear scan of the buffer's overlays per line, on top of the
-/// three [`line_rows`] already makes (`fold_hiding`, `line_style`,
-/// `line_cells`). Measured in `docs/boundary.org`: ≈7×10⁻⁵ ms per overlay per
-/// frame per scan, so a fourth is 0.03 ms a frame at the two dozen overlays a
-/// config makes by hand and 0.2 ms at the few thousand org-modern makes for a
-/// long file. The `has_images` guard is what keeps that off every session that
-/// has never rasterised anything, which is nearly all of them; the real upgrade
-/// path is the one that crate names — an overlay list sorted by `start`, so a
-/// line is binary-searched instead of scanned.
+/// Asks for the line's overlays a second time, after [`line_rows`]. The
+/// `has_images` guard keeps that off every session that has never rasterised
+/// anything, which is nearly all of them.
 pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
     if !m.editor.has_images() {
         return 1;
@@ -248,7 +246,7 @@ pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
     let start = buf.line_start(l);
     let end = start + buf.line_len(l);
     let mut tall = 1usize;
-    for o in buf.overlays().iter().filter(|o| on_line(o, start, end)) {
+    for o in buf.overlays_on(start, end).into_iter().filter(|o| on_line(o, start, end)) {
         // A continuation row: the bitmap is the earlier line's, and this row is
         // one of the blank ones the substitution left behind.
         if o.start < start {
@@ -263,9 +261,7 @@ pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
         // away, and a hidden row buys no height: counting it here is what let
         // the equation's lower half paint over the heading beneath it.
         let last = buf.text.char_to_line(o.end.saturating_sub(1));
-        let blanked = (l + 1..=last)
-            .filter(|&k| fold_hiding(buf.overlays(), buf.line_start(k)).is_none())
-            .count();
+        let blanked = (l + 1..=last).filter(|&k| buf.fold_over(k).is_none()).count();
         let want = image_rows(img.height, img.depth, m.line_h, m.ascent);
         tall = tall.max(want.saturating_sub(blanked).max(1));
     }
@@ -294,16 +290,19 @@ pub fn line_rows(
     tab_width: usize,
 ) -> usize {
     let start = buf.line_start(l);
-    if fold_hiding(buf.overlays(), start).is_some() {
+    let end = start + buf.line_len(l);
+    let on = buf.overlays_on(start, end);
+    let on = || on.iter().copied();
+    if fold_hiding(on(), start).is_some() {
         return 0;
     }
-    let b = line_box(
-        &line_style(buf.overlays(), start, start + buf.line_len(l)),
-        text_w,
-        m.cell_w,
-    );
+    let b = line_box(&line_style(on(), start, end), text_w, m.cell_w);
     let visual = match wrap {
-        true => wrap_breaks(&line_cells(buf, l, tab_width), b.cols).len(),
+        true => {
+            let text = buf.slice_string(start, end);
+            let cells = crate::display::line_cells(&text, tab_width, on(), start, end);
+            wrap_breaks(&cells, b.cols).len()
+        }
         false => 1,
     };
     (visual * b.tall).max(image_tall(m, buf, l))
@@ -425,32 +424,32 @@ pub fn rows_between(
 impl Editor {
     /// Whether a frame has been drawn, so rows can be counted at all.
     pub(crate) fn rows_known(&self) -> bool {
-        self.pane.rows > 0 && self.pane.cell_w > 0
+        self.view.pane.rows > 0 && self.view.pane.cell_w > 0
     }
 
     /// Rows a "screenful" is: the pane's rows, or its lines before any frame.
     pub(crate) fn page_rows(&self) -> usize {
-        if self.rows_known() { self.pane.rows } else { self.viewport_lines }
+        if self.rows_known() { self.view.pane.rows } else { self.view.viewport_lines }
     }
 
     fn metrics(&self) -> Metrics<'_> {
-        let p = self.pane;
+        let p = self.view.pane;
         Metrics { editor: self, cell_w: p.cell_w, line_h: p.line_h, ascent: p.ascent }
     }
 
     fn rows_of(&self, l: usize) -> usize {
         let wrap = wraps(&self.buffer, &self.settings);
-        line_rows(self.metrics(), &self.buffer, l, self.pane.text_w, wrap, self.settings.tab_width)
+        line_rows(self.metrics(), &self.buffer, l, self.view.pane.text_w, wrap, self.settings.tab_width)
     }
 
     fn hidden(&self, l: usize, row: usize) -> usize {
         let wrap = wraps(&self.buffer, &self.settings);
-        hidden_rows(self.metrics(), &self.buffer, l, self.pane.text_w, wrap, self.settings.tab_width, row)
+        hidden_rows(self.metrics(), &self.buffer, l, self.view.pane.text_w, wrap, self.settings.tab_width, row)
     }
 
     /// The top of the view as the renderer will actually draw it.
     fn top(&self) -> (usize, usize) {
-        (self.scroll, self.hidden(self.scroll, self.scroll_row))
+        (self.view.scroll, self.hidden(self.view.scroll, self.view.scroll_row))
     }
 
     /// The furthest down the top of the view may go.
@@ -460,25 +459,26 @@ impl Editor {
             (last, usize::MAX)
         } else {
             // The last row of the document on the last row of the pane.
-            self.rows_back(last, self.rows_of(last).saturating_sub(1), self.pane.rows - 1)
+            self.rows_back(last, self.rows_of(last).saturating_sub(1), self.view.pane.rows - 1)
         }
     }
 
     /// Put the top of the view at `(line, row)`, no further than the end allows.
     pub(crate) fn set_top(&mut self, (line, row): (usize, usize)) {
         let (line, row) = (line, row).min(self.top_limit());
-        self.scroll = line;
-        self.scroll_row = self.hidden(line, row);
+        self.view.scroll = line;
+        self.view.scroll_row = self.hidden(line, row);
     }
 
     /// The buffer line and its box, as wrapped rows: (breaks, cells, tall).
     fn wrapped(&self, line: usize) -> (Vec<usize>, Vec<crate::display::Cell>, usize) {
         let buf = &self.buffer;
         let start = buf.line_start(line);
+        let end = start + buf.line_len(line);
         let b = line_box(
-            &line_style(buf.overlays(), start, start + buf.line_len(line)),
-            self.pane.text_w,
-            self.pane.cell_w,
+            &line_style(buf.overlays_on(start, end), start, end),
+            self.view.pane.text_w,
+            self.view.pane.cell_w,
         );
         let cells = line_cells(buf, line, self.settings.tab_width);
         let breaks = match wraps(buf, &self.settings) {
@@ -492,7 +492,7 @@ impl Editor {
     /// all. A heading or a figure is several rows, and demanding all of them
     /// pulled the view straight back each time the wheel moved it partway in.
     fn point_shown(&self, (line, r0, r1): (usize, usize, usize), top: (usize, usize)) -> bool {
-        (line, r1) >= top && (line, r0) <= self.rows_fwd(top.0, top.1, self.pane.rows - 1)
+        (line, r1) >= top && (line, r0) <= self.rows_fwd(top.0, top.1, self.view.pane.rows - 1)
     }
 
     /// The cursor's line, and the first and last display row of it point is on.
@@ -535,7 +535,7 @@ impl Editor {
             false => self.rows_fwd(line, row, n),
         });
         let top = self.top();
-        let bottom = self.rows_fwd(top.0, top.1, self.pane.rows - 1);
+        let bottom = self.rows_fwd(top.0, top.1, self.view.pane.rows - 1);
         let (line, r0, r1) = self.cursor_rows();
         if self.point_shown((line, r0, r1), top) {
             return;
@@ -558,8 +558,8 @@ impl Editor {
         if !self.rows_known() {
             return;
         }
-        let h = self.pane.line_h.max(1);
-        let total = sub_row_px(self.scroll, self.scroll_row, self.scroll_px) + d;
+        let h = self.view.pane.line_h.max(1);
+        let total = sub_row_px(self.view.scroll, self.view.scroll_row, self.view.scroll_px) + d;
         self.scroll_rows(total.div_euclid(h) as i64);
         let t = self.top();
         let pinned = match total < 0 {
@@ -567,13 +567,13 @@ impl Editor {
             false => t >= self.top_limit() || self.rows_fwd(t.0, t.1, 1) == t,
         };
         let px = if pinned { 0 } else { total.rem_euclid(h) };
-        self.scroll_px = (self.scroll, self.scroll_row, px);
+        self.view.scroll_px = (self.view.scroll, self.view.scroll_row, px);
     }
 
     /// Put the cursor's row at the top (`0`), middle (`1`) or bottom (`2`).
     pub(crate) fn recenter(&mut self, place: u8) {
         let (line, r0, r1) = self.cursor_rows();
-        let rows = self.pane.rows;
+        let rows = self.view.pane.rows;
         self.set_top(match place {
             0 => (line, r0),
             1 => self.rows_back(line, r0, rows / 2),
@@ -591,7 +591,7 @@ impl Editor {
         } else if (line, r0) < top {
             (line, r0)
         } else {
-            self.rows_back(line, r1, self.pane.rows - 1)
+            self.rows_back(line, r1, self.view.pane.rows - 1)
         });
     }
 }
@@ -610,8 +610,8 @@ mod tests {
         let text = format!("{}{long}\n{}", "short\n".repeat(5), "tail\n".repeat(20));
         ed.buffer = Buffer::from_str(&text);
         ed.settings.line_overflow = LineOverflow::Wrap;
-        ed.wrap_cols = 40;
-        ed.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+        ed.view.wrap_cols = 40;
+        ed.view.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
         ed
     }
 
@@ -619,7 +619,7 @@ mod tests {
     fn on_screen(ed: &Editor) -> bool {
         let (line, r0, r1) = ed.cursor_rows();
         let top = ed.top();
-        (line, r0) >= top && (line, r1) <= ed.rows_fwd(top.0, top.1, ed.pane.rows - 1)
+        (line, r0) >= top && (line, r1) <= ed.rows_fwd(top.0, top.1, ed.view.pane.rows - 1)
     }
 
     #[test]
@@ -628,26 +628,26 @@ mod tests {
         // Where a search would land: thirty rows into the long line.
         let deep = ed.buffer.line_start(5) + 1203;
         ed.apply(EditorCommand::MoveTo(deep));
-        assert_eq!(ed.scroll, 5, "the view starts inside the long line");
-        assert!(ed.scroll_row > 0, "and partway down it, or the match is off screen");
+        assert_eq!(ed.view.scroll, 5, "the view starts inside the long line");
+        assert!(ed.view.scroll_row > 0, "and partway down it, or the match is off screen");
         assert!(on_screen(&ed));
 
         // Half a page is five *rows*: still inside the same buffer line.
-        let before = (ed.scroll_row, ed.cursor_rows().1);
+        let before = (ed.view.scroll_row, ed.cursor_rows().1);
         for cmd in ed.handle_key(crate::Key::Ctrl('d')) {
             ed.apply(cmd);
         }
-        assert_eq!((ed.scroll_row, ed.cursor_rows().1), (before.0 + 5, before.1 + 5));
+        assert_eq!((ed.view.scroll_row, ed.cursor_rows().1), (before.0 + 5, before.1 + 5));
         assert!(on_screen(&ed));
 
         // The wheel moves the view by rows and drags point only to the edge.
         ed.apply(EditorCommand::ScrollLines(-20));
-        assert_eq!(ed.scroll_row, before.0 + 5 - 20);
+        assert_eq!(ed.view.scroll_row, before.0 + 5 - 20);
         assert!(on_screen(&ed));
 
         // Back to the top, and the offset goes with it.
         ed.apply(EditorCommand::MoveTo(0));
-        assert_eq!((ed.scroll, ed.scroll_row), (0, 0));
+        assert_eq!((ed.view.scroll, ed.view.scroll_row), (0, 0));
     }
 
     #[test]
@@ -655,7 +655,7 @@ mod tests {
         let mut ed = Editor::new();
         ed.mode = Mode::Normal;
         ed.buffer = Buffer::from_str(&format!("above\n[[fig.png]]\n{}", "below\n".repeat(30)));
-        ed.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+        ed.view.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
         // 200 px tall: eleven rows on a 20 px line, taller than the pane.
         ed.add_image(1, crate::overlay::Image { width: 40, height: 200, depth: 0, rgba: vec![0; 40 * 200 * 4] });
         let fig = ed.buffer.line_start(1);
@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn the_glide_moves_the_view_by_pixels_and_never_past_either_end() {
         let mut ed = wrapped(); // 20 px rows
-        let px = |ed: &Editor| sub_row_px(ed.scroll, ed.scroll_row, ed.scroll_px);
+        let px = |ed: &Editor| sub_row_px(ed.view.scroll, ed.view.scroll_row, ed.view.scroll_px);
 
         // Up from the very top: nothing to show above the first row.
         ed.apply(EditorCommand::ScrollPixels(-7));

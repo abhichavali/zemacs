@@ -1032,7 +1032,9 @@ pub fn spawn_worker() -> Worker {
                 // The app drains this channel from its main loop, which has to
                 // be awake to do it. Without this a finished parse waits for
                 // whatever wakes the loop next, and the colour arrives late.
-                zemacs_core::wake();
+                // Quietly: whether there is a frame in it is for whoever
+                // compares it with the colours on the screen.
+                zemacs_core::wake_quietly();
             }
         })
         .expect("failed to spawn syntax thread");

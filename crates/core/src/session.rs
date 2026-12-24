@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::frame::{self, Frame, Layout, Split, Window, WindowId, ZOOM_STEPS};
+use crate::frame::{self, Frame, Layout, Split, Viewport, Window, WindowId, ZOOM_STEPS};
 use crate::minibuffer::PromptKind;
 use crate::{BufferId, BufferKind, Editor, EditorCommand};
 
@@ -104,7 +104,7 @@ pub fn snapshot(ed: &Editor) -> String {
     for b in ed.buffers().filter(|b| carried(b)) {
         let live = b.id == ed.buffer.id;
         // The live buffer's scroll is the editor's, not the copy parked on it.
-        let scroll = if live { ed.scroll } else { b.saved_scroll };
+        let scroll = if live { ed.view.scroll } else { b.saved_scroll };
         let _ = writeln!(
             out,
             "buffer {} {:?} {} {scroll} {}",
@@ -142,9 +142,9 @@ pub fn snapshot(ed: &Editor) -> String {
             // being edited and is only parked on the window by `sync_window`,
             // which a `&Editor` cannot run — so it is read where it really is.
             let (buffer, cursor, scroll, row) = if f == focused && w.id == fr.current {
-                (ed.buffer.id, ed.buffer.cursor, ed.scroll, ed.scroll_row)
+                (ed.buffer.id, ed.buffer.cursor, ed.view.scroll, ed.view.scroll_row)
             } else {
-                (w.buffer, w.cursor, w.scroll, w.scroll_row)
+                (w.buffer, w.cursor, w.view.scroll, w.view.scroll_row)
             };
             let _ = writeln!(out, "window {} {buffer} {cursor} {scroll} {row} {}", w.id, w.zoom);
         }
@@ -427,8 +427,7 @@ pub fn restore(
         ed.buffer.cursor = b.cursor.min(ed.buffer.len_chars());
         let scroll = b.scroll.min(ed.buffer.len_lines().saturating_sub(1));
         ed.buffer.saved_scroll = scroll;
-        ed.scroll = scroll;
-        ed.scroll_row = 0;
+        ed.view.show_from(scroll);
         map.insert(b.id, ed.buffer.id);
     }
 
@@ -461,12 +460,11 @@ pub fn restore(
                             id,
                             buffer,
                             cursor: cursor.min(len),
-                            scroll: scroll.min(lines.saturating_sub(1)),
-                            scroll_row: if scroll < lines { row } else { 0 },
-                            scroll_px: (0, 0, 0),
-                            pane: Default::default(),
-                            viewport_lines: 24,
-                            wrap_cols: 0,
+                            view: Viewport {
+                                scroll: scroll.min(lines.saturating_sub(1)),
+                                scroll_row: if scroll < lines { row } else { 0 },
+                                ..Default::default()
+                            },
                             zoom: if ZOOM_STEPS.contains(&zoom) { zoom } else { 100 },
                         }
                     })
@@ -574,7 +572,7 @@ mod tests {
         ed.buffer.modified = true;
         opener(&mut ed, &a);
         ed.buffer.cursor = 8;
-        ed.scroll = 1;
+        ed.view.scroll = 1;
         opener(&mut ed, &b);
         // Unsaved, unicode, and holding text that looks like a record.
         let edited = "é ünïcode 🚀\nlayout leaf 0\ntext 3\n\n";
@@ -635,13 +633,13 @@ mod tests {
         let mut ed = Editor::new();
         opener(&mut ed, &a);
         ed.buffer.cursor = 25;
-        ed.scroll = 2;
+        ed.view.scroll = 2;
         let text = snapshot(&ed);
         std::fs::write(&a, "x").unwrap();
         let mut fresh = Editor::new();
         assert_eq!(restore(&mut fresh, &text, &mut opener), Ok(2));
         assert_eq!(fresh.buffer.cursor, 1);
-        assert_eq!(fresh.scroll, 0);
+        assert_eq!(fresh.view.scroll, 0);
         assert_eq!(fresh.frame().current_window().cursor, 1);
         let _ = std::fs::remove_dir_all(dir);
     }

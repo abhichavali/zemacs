@@ -66,7 +66,7 @@ fn the_navigation_block_moves_scrolls_and_deletes() {
     // The page keys are `C-f`/`C-b`, which this asserts by running the same
     // check `join_paste_and_scroll_take_their_counts` makes of those.
     let mut ed = fresh("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n");
-    ed.viewport_lines = 4;
+    ed.view.viewport_lines = 4;
     feed(&mut ed, &[Key::PageDown]);
     assert_eq!(ed.buffer.cursor_line_col(), (2, 0));
     feed(&mut ed, &[Key::PageUp]);

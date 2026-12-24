@@ -2071,7 +2071,7 @@ buffer that saved it.
 
 * Claude — editing source and configuring the editor
 
-=runtime/modes/claude.lisp=, over an agent process on the Claude Agent SDK
+=runtime/modes/claude.lisp=, over an agent process on Anthropic's =ant= command
 (below). =SPC a c= can inspect and edit your source buffer, change the running
 editor, and save lasting settings in your init file.
 
@@ -2083,24 +2083,31 @@ editor, and save lasting settings in your init file.
 | =claude-window-send=     | =⌘⏎=, =RET= | In that window: send what is written.                   |
 | =ai-reformat=            | ~SPC a =~ | Have Claude lay out the buffer, or the selected lines, better; one undo. |
 | =claude-log=             | =SPC a l= | The session's exchange in =*claude-log*=, every evaluated form and proposed edit included. |
-| =claude-new=             | —       | Forget the conversation.                                  |
-| =claude-stop=            | —       | Stop mid-answer. The conversation is kept.                |
-| =claude-setup=           | —       | Make =*claude-venv*= and install the SDK into it, with =uv=, in an output pane. |
-| =claude-set-key=         | —       | Save the API key to =*claude-key-file*=, mode 600.          |
+| =claude-new=             | =SPC m n= in the window | Forget the conversation.                  |
+| =claude-stop=            | =SPC m s= in the window | Stop mid-answer. The conversation is kept. |
+| =claude-model=           | =SPC m m= in the window | Pick =*claude-model*= from the models your account has. The conversation goes on with it. |
+| =claude-login=           | —       | Run =ant auth login= in a terminal: it opens your browser, once. |
+| =claude-setup=           | —       | Say which =ant= was found and what it is signed in with, or how to install one. |
 
 The answer streams into the notice (see [[*The notice][The notice]]), titled =Claude=, and stays
 there when it is done; it is also logged once, as one line, with =message=.
-Progress (=claude: thinking…=, =claude: eval …=, =claude: read …=) goes to the
-status line through =status-message=, so it never enters the message log.
+Progress (=claude: thinking…=, =claude: eval …=, =claude: reading …=) goes to the
+status line through =status-message=, so it never enters the message log, and to the
+foot of the window.
 =Esc= dismisses the panel, and it stays down for the rest of that answer.
 Follow-ups continue the same conversation until =claude-new=, because the
 history is the agent process's memory.
 
 *The window.* =*ask-claude*= is a =text-mode= buffer with the minor mode
 =claude-chat=, coloured as markdown, and opened with ="open-float"=. The text is its
-whole state: lines beginning with =❯= are questions, the last of them is the one
-being written, and an answer goes between that and the question above it, through
-=%replace-buffer-range=, whether or not the buffer is on screen. While it is on
+whole state: lines beginning with =❯= are questions, and the last of them is the one
+being written. Over that is the foot, a line beginning with =⋯= that names the model
+and, during a turn, what Claude is doing. The answer goes between the foot and the
+question above it, through
+=%replace-buffer-range=, whether or not the buffer is on screen. Nothing is remembered
+by position, so all of it can be edited, the marks included, while an answer arrives.
+Overlays put a =line-background= behind each question; they are made again from the text
+when you come to the buffer. While it is on
 screen the panel stays down. A question sent from it is about the last editable
 buffer you were in, which is what =read_source= and =edit_source= then work on.
 =⌘⏎= is =claude-meta-return= in every state; in org text it is org's own =M-<ret>=
@@ -2114,19 +2121,19 @@ the notice and asked about. Moved whitespace is not a difference, so in Python a
 indent that changes the meaning would pass: read the result, or use =SPC m f=.
 =*ai-reformat-limit*= (60000 characters) is the most sent at once.
 
-*The agent.* =runtime/claude_sdk_agent.py=, run by the Python in =*claude-venv*=
-(=~/.zemacs.d/claude-venv=): the SDK runs the tool loop, so the answer streams,
-=claude-stop= interrupts a turn without losing the conversation, long
-conversations are compacted, and files are read and edited with the SDK's own
-Read, Grep, Glob and Edit, fenced by a hook to =docs/=, =runtime/= and the init
-file. The separate =read_source= and =edit_source= tools work through the editor.
-The SDK runs a bundled Claude Code binary with every settings source off and a
-config directory of its own (=claude-agent/= beside the key file), so none of
-your Claude Code setup reaches it. Without the venv, =SPC a c= says so and names
-=M-x claude-setup=, which runs these two (and needs =uv= on =$PATH=):
+*The agent.* =runtime/claude_agent.py=, run by =*claude-python*= (3.9 or later, nothing
+to install), is the tool loop. Each request to the model is one =ant beta:messages
+create=, its body on stdin and the events of the answer on stdout, so there is no HTTP,
+key or retry in this repository: =ant= has the sign-in (=claude-login=) and does those.
+=$ANTHROPIC_API_KEY=, when set, wins over the sign-in, and an error says so. Requests
+stream, think adaptively at =low= effort, are cached (the system prompt for an hour), ask
+for a fallback model when one declines, and are compacted by the API when a conversation
+gets long. A turn that is stopped, cut off or fails leaves a conversation the next
+question can go on from.
 
-: uv venv ~/.zemacs.d/claude-venv
-: uv pip install --python ~/.zemacs.d/claude-venv/bin/python claude-agent-sdk
+=read_file=, =grep= and =glob= see =docs/=, =runtime/= and the init file, by the path a
+link leads to, and nothing else; =edit_config= changes the init file only.
+=read_source= and =edit_source= work through the editor.
 
 *How it acts.* The agent is a JSON-RPC child. It runs the tool loop and can
 evaluate Lisp in package =ZEMACS=, reload the init file through the checked
@@ -2137,9 +2144,10 @@ answer so far, whole, a few times a second).
 
 | Direction       | Message                         | Answer                                         |
 |-----------------+---------------------------------+------------------------------------------------|
-| editor → agent | =ask {prompt, context}=           | ={text}=, the final answer                       |
+| editor → agent | =ask {prompt, context, model}=    | ={text}=, the final answer                       |
 | editor → agent | =interrupt= (notification)        | —                                              |
-| editor → agent | =reformat {text, mode, width}=    | ={text}=, or an error if it did not come back whole |
+| editor → agent | =reformat {text, mode, width, model}= | ={text}=, or an error if it did not come back whole |
+| editor → agent | =models {}=                       | ={models}=, the names =claude-model= offers         |
 | agent → editor | =eval {code}=                     | what was printed and the value, or =ERROR: …=    |
 | agent → editor | =load-config {}=                  | ="ok"= or =ERROR: …=                              |
 | agent → editor | =confirm-edit {file, old, new}=   | ="yes"= applies the edit; anything else refuses it |
@@ -2173,10 +2181,10 @@ the buffer, mode, theme and font you are in. Everything else it looks up.
 *What you are trusting.* =eval= is unrestricted — it can call anything you can.
 Do not ask it to act on the contents of a file you would not run.
 
-*Settings.* =$ANTHROPIC_API_KEY=, else the file =*claude-key-file*= names
-(=~/.zemacs.d/anthropic-key=). =$ZEMACS_CLAUDE_MODEL= picks the model
-(=claude-sonnet-5-6=); effort is =low=, fixed in the agent. =$ANTHROPIC_BASE_URL= (the SDK's own) points the agent at
-another endpoint, which is how =scripts/test_claude.py= tests it.
+*Settings.* =*claude-model*= is the model, from the next question on: what
+=$ZEMACS_CLAUDE_MODEL= says, else =claude-opus-5-6=. Effort is =low=, fixed in the agent.
+=*claude-ant*= and =*claude-python*= say which programs to run. =$ANTHROPIC_BASE_URL= and
+=$ANTHROPIC_CONFIG_DIR= are =ant='s own, and how =scripts/test_claude.py= reaches a fake.
 
 *Ceilings.* One question at a time. The notice keeps a line's indentation and
 collapses the runs of spaces after it, so the system prompt asks for plain text
@@ -2485,14 +2493,16 @@ The eglot equivalent, written entirely in Lisp on top of the above, in
 (lsp-register-server 'go-mode "gopls")
 #+end_src
 
-=pylsp= and =clangd= ship registered. A server that is not installed reports in the
-status line the first time a buffer in its mode is touched, and nothing else
-breaks.
+=pylsp= and =clangd= ship registered. A server that is not installed, or that ends
+before it has answered the handshake, reports in the status line once per file you
+open, and nothing else breaks. It is not tried again on the next keystroke:
+opening another file in the project, =M-x lsp=, =SPC l r= or registering a server
+tries it again, and =SPC l s= lists it under "Did not start".
 
 | Form                              |   | Effect                                                    |
 |-----------------------------------+---+-----------------------------------------------------------|
 | =(lsp)=                             | H | Start a server for the live buffer, or say why not.       |
-| =(lsp-stop)= =(lsp-restart)=          | H | =didClose=, =shutdown=, =exit=, then hang up. A stop *sticks*: its diagnostics go with it and editing does not bring it back. =M-x lsp= or =lsp-restart= is the way back. A server that *dies* is a different thing and still repairs itself on the next keystroke. |
+| =(lsp-stop)= =(lsp-restart)=          | H | =didClose=, =shutdown=, =exit=, then hang up. A stop *sticks*: its diagnostics go with it and editing does not bring it back. =M-x lsp= or =lsp-restart= is the way back. A server that *dies* after it was running is a different thing and still repairs itself on the next keystroke. |
 | =(lsp-status)=                      | H | Every running server in a =*lsp*= buffer: which binary it actually is, the project's virtualenv and whether the server runs from it or was merely told about it, what it reported as its own name and version, the sync mode it negotiated, and what is registered but not running. =SPC l s=. |
 | =(lsp-goto-definition)=             | H | Jump to the definition under the cursor. =g d=.             |
 | =(lsp-find-references)=             | H | Every use of it, in a listing you can walk. =g r=.          |
@@ -2763,10 +2773,10 @@ should write it by hand: =(modeline-segment SIDE TEMPLATE :face … :bold …
 :filled …)= in =library.lisp= is the door, and the section on the modeline above
 is what to read.
 
-Adding a verb is an =EditorCommand= variant with its arm in =Editor::apply=
-(=crates/core/src/lib.rs=), one arm of the =match= in =zemacs_lisp::command_for=,
-and a one-line =DEFUN= over =%do= — in =shim.c= or in a runtime file — plus a row
-in this table. Nothing in C. Adding a reader is one arm of the =match= in
+Adding a verb is an =EditorCommand= variant (=crates/core/src/command.rs=) with
+its arm in =Editor::apply= (=crates/core/src/apply.rs=), one arm of the =match= in
+=zemacs_lisp::command_for=, and a one-line =DEFUN= over =%do= — in =shim.c= or in a
+runtime file — plus a row in this table. Nothing in C. Adding a reader is one arm of the =match= in
 =zemacs_core::query= plus a Lisp name: the list in =QUERIES_FORM= for a
 zero-argument reader, or a =DEFUN= over =%query= in a runtime file.
 

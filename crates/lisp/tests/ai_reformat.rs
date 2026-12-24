@@ -73,7 +73,7 @@ fn only_an_answer_that_says_the_same_goes_in_unasked() {
     let (shared, lisp, dir) = boot("ai_reformat");
     let v = |form: &str| value(&shared, &lisp, form);
     let open = |text: &str, language: Option<&str>| shared.lock().unwrap().load(text, None, language.map(String::from));
-    v("(defun %claude-sdk-python () \"python\") (defun %claude-start () t)
+    v("(defun %claude-ant () \"ant\") (defun %claude-start () t)
        (defvar *asked* nil) (defvar *reply* nil)
        (defun rpc-request (conn method params callback)
          (declare (ignore conn)) (setf *asked* (cons method params) *reply* callback) 1)

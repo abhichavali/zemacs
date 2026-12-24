@@ -23,6 +23,36 @@ fn a_grep_for_a_pattern_typed_past_is_dropped() {
     assert_eq!(shown, Some((at("/b"), "foo".to_string())));
 }
 
+/// The project root behind a preview is a climb to `/` with a `stat` per marker
+/// per directory, and the preview is refreshed on every turn of the loop: it is
+/// looked up for a candidate that needs one, once, and never with no picker up.
+#[test]
+fn a_turn_of_the_loop_with_no_picker_open_looks_for_no_project() {
+    let dir = std::env::temp_dir().join(fixture("preview_root"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hit.rs"), "fn hit() {}\n").unwrap();
+    let asked = std::cell::Cell::new(0);
+    let turn = |ed: &mut Editor| {
+        refresh_preview(ed, |_| {
+            asked.set(asked.get() + 1);
+            dir.clone()
+        })
+    };
+
+    let mut ed = Editor::new();
+    turn(&mut ed);
+    assert_eq!(asked.get(), 0, "nothing is being previewed");
+
+    let mut prompt = zemacs_core::Prompt::new(PromptKind::Grep, "Search project: ", vec!["hit.rs:1:fn hit() {}".into()]);
+    prompt.refilter();
+    ed.prompt = Some(prompt);
+    turn(&mut ed);
+    assert_eq!(ed.preview.as_ref().map(|p| p.lines[0].as_str()), Some("fn hit() {}"), "under the root");
+    turn(&mut ed);
+    assert_eq!(asked.get(), 1, "the same candidate again is not looked up again");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn file_prompt_completes_from_the_filesystem() {
     let dir = std::env::temp_dir().join(fixture("completion"));

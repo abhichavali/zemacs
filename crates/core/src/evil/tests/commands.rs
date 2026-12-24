@@ -183,7 +183,7 @@ fn ctrl_enter_splits_side_by_side_and_ctrl_meta_enter_stacks() {
 #[test]
 fn a_split_shows_the_same_buffer_and_windows_scroll_independently() {
     let mut ed = fresh("a\nb\nc\nd\ne\nf\ng\nh");
-    ed.viewport_lines = 3;
+    ed.view.viewport_lines = 3;
     let first = ed.frame().current;
     ed.apply(EditorCommand::SplitWindow(crate::frame::Split::Columns));
     let second = ed.frame().current;
@@ -195,11 +195,11 @@ fn a_split_shows_the_same_buffer_and_windows_scroll_independently() {
 
     // scroll in the focused window, then look at the other one
     ed.apply(EditorCommand::ScrollLines(4));
-    let moved = ed.scroll;
+    let moved = ed.view.scroll;
     assert!(moved > 0);
     ed.apply(EditorCommand::FocusNextWindow);
     assert_eq!(ed.frame().current, first);
-    assert_eq!(ed.scroll, 0, "the other window kept its own scroll");
+    assert_eq!(ed.view.scroll, 0, "the other window kept its own scroll");
 }
 
 #[test]

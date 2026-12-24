@@ -5,6 +5,25 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE Claude through Anthropic's =ant= command, with a sign-in and no key
+=SPC a c=, the chat window and AI reformat ask through =ant=, which signs in with the
+browser (=M-x claude-login=). The API key file, the venv and the Agent SDK's child are
+gone; =runtime/claude_agent.py= is the tool loop, on the Python a Mac has.
+
+- One =ant= a request. It starts in about 0.1 s, which is small beside an answer, and
+  there is nothing to keep alive or sign in again between questions.
+- The loop is written out, since two of its tools wait for a yes, and the
+  conversation only grows: the API checks that, and the cache is worth it.
+- =ant= replaces a string that begins with =@= in a request by the file it names. The
+  agent writes every string so that none is (=literal=).
+- The window says what Claude is doing, over the line you write on, and names the
+  model; =SPC m m= picks another.
+
+Open: only ever run against =scripts/fake_claude.py=; the first real question is the
+test. =~/.zemacs.d/anthropic-key=, =claude-venv/= and =claude-agent/= from before are not
+read any more and can be deleted by hand. The model is named in the window and not in
+its title bar, which shows a buffer's name and nothing else.
+
 * DONE Python and C++ as in an IDE, floating windows, a Claude you can keep
 - *Typing* (=crates/core/src/evil/code.rs=): =Enter= splits a line that is too long,
   carries comments and strings on, and indents; brackets and quotes close; =g c=.
@@ -99,7 +118,8 @@ Then moved onto the Claude Agent SDK (=claude_sdk_agent.py=, in
 =~/.zemacs.d/claude-venv=): streaming, interrupt, compaction and the SDK's own
 file tools replaced the hand-written loop's ceilings. The stdlib fallback agent
 was then deleted rather than kept in step — two system prompts and two fences
-for an install that =M-x claude-setup= now does in one command.
+for an install that =M-x claude-setup= now does in one command. (Since replaced
+in its turn: see the entry about =ant=.)
 
 The answer streams into the notice (=say=), progress goes to an unlogged status
 line (=status-message=), and an edit of the config is shown and asked about
@@ -720,7 +740,8 @@ because core is not the layer that knows what a label means; =which_key= and
 =completion= carry feature names because core *draws* those, and this draws
 nothing.
 
-*The ceiling was measured and it is not close.* The renderer walks the whole
+*The ceiling was measured and it is not close* (and has since gone: see "Reading
+overlays by position" under PERFORMANCE). The renderer walked the whole
 overlay =Vec= per drawn line, five times over — display substitutions, line style,
 runs, and the two fold questions. At 45 drawn lines one scan costs 0.03 ms per
 frame at 24 overlays, 0.09 ms at 1024, 0.33 ms at 4096 and 1.19 ms at 16384: flat
@@ -728,8 +749,7 @@ noise until about a thousand, then linear at ≈7×10⁻⁵ ms per overlay per f
 scan. avy's whole frame is under a hundredth of a millisecond. It stays there
 because candidates are scoped to the *visible* region — =window-scroll= and
 =window-height= are already readers — and capped at =(length *avy-keys*)=, which is
-not an arbitrary cap: an unlabelled candidate is not a candidate. The interval
-tree =overlay.rs= owes is still owed, to something that labels a whole buffer.
+not an arbitrary cap: an unlabelled candidate is not a candidate.
 
 *Bound to =SPC j c=*, in the =SPC j= jump group beside =SPC j j=, and deliberately
 not to =/=. avy's own README suggests =/= and doom binds it; here =/= is search, in
@@ -1452,6 +1472,115 @@ At 4.5 MB the residual is parse 2.9 ms / requery 6.6 ms / span copy and char
 conversion 8.5 ms — the O(file) bookkeeping now dominates, and its upgrade
 (hand the caller the changed run rather than the whole list) is a change to
 core's and the renderer's side of the boundary rather than to =crates/syntax=.
+** DONE Starting, and opening a long org file
+Measured with =crates/lisp/examples/perf.rs= (=docs/testing.org=, "Timing the
+Lisp side"), release, on an M-series Mac with 8 GB:
+
+| what                     | before  | after   |
+|--------------------------+---------+---------|
+| start to config loaded   | 1010 ms | 262 ms  |
+| launch to Lisp answering | 1.4 s   | 0.57 s  |
+| open org, 200 lines      | 22 ms   | 9 ms    |
+| open org, 5 000 lines    | 5.7 s   | 0.18 s  |
+| open org, 20 000 lines   | minutes | 0.68 s  |
+
+- =refresh-commands= put each command's key beside it with =where-is=, which
+  reads every binding there is: 500 reads of 600 rows, three quarters of the
+  start. It reads them once now (=%command-keys=).
+- An overlay was found by scanning the list, twice per attribute, and every
+  attribute then ran the end of =Editor::apply=, which measures two screenfuls of
+  rows, each scanning the list again. An id is found by binary search (creation
+  order is id order), and the view is checked once per frame (=settle_view=).
+- =%org-latex-scale= looked for a line's start with =position :from-end=, which in
+  ECL walks from the top of the text. =lsp.lisp= had already found that out.
+** DONE Less work per key and per wake-up
+Counted in the real editor under =--control=, 40 ms between keys, M-series Mac;
+"wasted" is a frame drawn whole and thrown away because nothing in it had
+changed. Main is the main thread's time per key, CPU the whole process's.
+
+| per key, before → after    | wasted frames | main, ms     | CPU, ms      |
+|----------------------------+---------------+--------------+--------------|
+| =j= in 280 lines of Python | 1.0 → 0       | 1.12 → 0.79  | 3.7 → 2.0    |
+| =j= in 240 lines of org    | 0.9 → 0       | 1.64 → 1.11  | 4.7 → 3.0    |
+| =j= in 10 000 lines of org | 1.0 → 0       | 9.1 → 6.6    | 11.3 → 7.7   |
+| a letter in plain text     | 1.0 → 0       | 0.77 → 0.54  | 2.5 → 1.8    |
+| a letter in 280 lines of Python | 2.0 → 0  | 1.27 → 0.47  | 5.5 → 3.5    |
+| a letter in 10 000 lines of org | 1.1 → 0  | 12.1 → 1.4   | 17.5 → 8.3   |
+
+The last two rows were measured after "Reading overlays by position" below was
+merged, and most of the org one's time is that. Of Python's two frames too many one
+was thrown away and one was shown: the same letter with its colours put right.
+
+- *A question asked for a frame.* =with_editor= touched the generation and woke the
+  loop for every primitive, reads included, so the hooks a cursor move runs, which
+  ask fourteen questions and write nothing, drew the screen a second time. Reading
+  is =read_editor= now, which is handed =&Editor= and so cannot be a write that
+  forgot to say so.
+- *A language server that is not installed was started on every keystroke.*
+  =lsp-ensure= tried again each time: a failed =exec= per character in any Python
+  file without =pylsp=, 1.3 to 1.9 ms of CPU and 3 to 8.5 ms of the image's time,
+  and its complaint over the status line and through the message log. Remembered
+  per file now (=*lsp-failed*=): 0.15 to 0.4 ms of CPU, 0.27 ms of time, which is
+  what plain text costs. The same for a server that ends before the handshake.
+- *Every turn of the loop looked for the project.* The picker's preview was handed
+  the root a grep hit would be relative to, found by a climb to =/= with a =stat=
+  per marker per directory, with no picker open and under the editor lock. It is
+  looked up when a candidate needs it. A turn's work outside drawing, per =j= in a
+  short file eight directories deep: 0.6 → 0.2 ms.
+- *org-modern put back what was already there.* Every key took the line's overlays
+  out and made the same ones again. A line that is right is left alone now, and the
+  block a line is in is found by halving rather than by asking every block in the
+  file. =org-modern-refresh-line=: 0.08 → 0.03 ms at 5 000 lines, 0.65 → 0.1 ms at
+  50 000, and what is left there is =overlays-in=. Finding the blocks again, which
+  is what RET costs: 8 → 3.5 ms and 79 → 34 ms.
+- *A letter typed in code was shown twice, the first time wrong.* The colours stayed
+  at their old offsets until the parse landed, so for one frame every colour after
+  the cursor sat a character too far left. They move with the text now, as markers
+  and overlays do (=Buffer::splice=), and a parse that says what is on the screen
+  already is not drawn. Frames shown per letter in Python: 2.2 → 1.2.
+- *Every wake-up drew a frame, and so did letting a key go.* =route_event= touched
+  for any SDL event, and a wake-up is one, so a parse landing was a frame whatever
+  it said. =wake_quietly= is for a producer that knows better; =wake= still asks for
+  the frame, because a terminal's colours and cursor have nobody else to. Frames
+  drawn per letter: 2.2 → 1.0 in org, 2.1 → 1.1 in Python. The key coming up is not
+  in those numbers: =--control= never sends one.
+** DONE Reading overlays by position
+A frame of a long org file was slow for one reason: every line drawn or measured
+walked the buffer's whole overlay list, up to five times. A line is now asked for
+its own (=Buffer::overlays_on=), out of a tree sorted by place that =Overlays= keeps
+to itself. Release, 45 rows of pane, best of five; the last two rows are the real
+editor, headless, median of the =ZEMACS_PERF= reports on a busy machine:
+
+| what                                      | before   | after   |
+|-------------------------------------------+----------+---------|
+| 45 lines asked three questions, 150 ovs   | 0.03 ms  | 0.03 ms |
+| the same, 3 750 overlays                  | 0.49 ms  | 0.03 ms |
+| the same, 15 000 overlays                 | 1.92 ms  | 0.03 ms |
+| one typed character in core, 200 lines    | 0.09 ms  | 0.05 ms |
+| the same, org of 5 000 lines              | 1.27 ms  | 0.08 ms |
+| the same, org of 50 000 lines             | 11.9 ms  | 0.25 ms |
+| =draw= per frame, org of 10 000 lines     | 4.5 ms   | 0.3 ms  |
+| =input= per frame, org of 10 000 lines    | 1.2 ms   | 0.2 ms  |
+
+- The tree is allowed to be behind the list, which is what keeps writes as cheap
+  as they were: new overlays are looked at one by one, deleted ones find nothing,
+  and it is built again once questions have wasted about what building costs.
+  20 000 overlays made with a question after each take 12 ms altogether.
+- An edit moves it rather than throwing it away, because the rule that moves
+  positions keeps their order.
+- Code files cost what they did.
+** TODO Colour the whole of a frozen terminal
+=COLOURED_RUNS= in =crates/app/src/term.rs= keeps 4 000 coloured runs of a scrollback
+because each cost something in every frame. It no longer does.
+** TODO Keys typed behind a Lisp command can overtake it
+A key bound to Lisp is queued for the image and the next key is read at once, in
+whatever mode the editor is still in. =M-<ret>= in org makes a heading and enters
+insert mode; =tests= typed before it has run is =t e=, =s=, =t s= in normal mode,
+which moves and deletes. The control test hit it one run in four on a loaded
+machine (it waits for the mode now). By hand it takes an image that is busy for as
+long as you take between two keys. Holding keys back while a *bound* form is
+unfinished would close it, with a limit of a few tens of milliseconds so that a
+slow command still does not freeze typing: =docs/threading.org= promises that.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

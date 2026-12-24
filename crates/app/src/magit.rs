@@ -951,7 +951,7 @@ struct Picked {
 /// The row a char offset sits on.
 ///
 /// ponytail: a binary search over `line_start`, because core's own `line_of` is
-/// crate-private and `crates/core/src/lib.rs` is not this change's to widen. The
+/// crate-private and `crates/core/src/buffer.rs` is not this change's to widen. The
 /// upgrade is one `pub` over there; ten comparisons on a status buffer is not a
 /// reason to ask for it.
 fn row_of(editor: &Editor, at: usize) -> usize {

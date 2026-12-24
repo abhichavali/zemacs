@@ -240,6 +240,8 @@ impl HlKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::fresh;
+    use crate::{Buffer, EditorCommand, Image, Mode, ReadOnly};
     use zemacs_gui::{Align, Node, Run, Style};
 
     /// The one invariant the whole colour bridge rests on: `crates/gui` holds a
@@ -312,5 +314,244 @@ mod tests {
             images(&scene).collect::<Vec<_>>(),
             vec![(11, 40, 20), (22, 0, 0)]
         );
+    }
+
+    /// A scene of one paragraph, named by its own text so one buffer's page can
+    /// be told from another's.
+    fn page(text: &str) -> zemacs_gui::Scene {
+        let mut scene = zemacs_gui::Scene::default();
+        let node = scene.push(zemacs_gui::Node::Text {
+            runs: vec![zemacs_gui::Run::Text {
+                text: text.into(),
+                style: zemacs_gui::Style::default(),
+                tag: None,
+            }],
+            align: zemacs_gui::Align::Start,
+        });
+        scene.set_root(node);
+        scene
+    }
+
+    /// The text of the page a buffer is showing, or `None` for a buffer drawn
+    /// as a grid of cells like every other one.
+    fn page_text(buffer: &Buffer) -> Option<String> {
+        let scene = buffer.scene.as_ref()?;
+        let zemacs_gui::Node::Text { runs, .. } = scene.node(scene.root()?)? else {
+            return None;
+        };
+        match runs.first()? {
+            zemacs_gui::Run::Text { text, .. } => Some(text.clone()),
+            zemacs_gui::Run::Image { .. } => None,
+        }
+    }
+
+    /// A scene is not an editing surface, and this is where that stops being a
+    /// sentence in `docs/gui.org` and becomes the keyboard refusing you.
+    #[test]
+    fn installing_a_scene_makes_the_buffer_read_only_and_clearing_it_puts_it_back() {
+        let mut ed = fresh("hello");
+        assert_eq!(ed.buffer.read_only(), ReadOnly::No);
+        ed.apply(EditorCommand::SetScene(Some(page("a"))));
+        assert_eq!(ed.buffer.read_only(), ReadOnly::Claimed);
+        // The same claim `org-frozen` makes, refused by the same one guard: no
+        // way into Insert, and nothing gets typed.
+        ed.apply(EditorCommand::SetMode(Mode::Insert));
+        assert_eq!(ed.mode, Mode::Normal);
+        ed.apply(EditorCommand::InsertText("x".into()));
+        assert_eq!(ed.buffer.text.to_string(), "hello");
+
+        // A page rebuilt over the top of the last one is a swap, not a second
+        // claim — that is what would leave the buffer frozen forever.
+        ed.apply(EditorCommand::SetScene(Some(page("b"))));
+        assert_eq!(page_text(&ed.buffer).as_deref(), Some("b"));
+        ed.apply(EditorCommand::SetScene(None));
+        assert!(ed.buffer.scene.is_none());
+        assert_eq!(ed.buffer.read_only(), ReadOnly::No);
+
+        // ...and "what was there before" is a claim as readily as the absence
+        // of one: a page shown over a document a mode had already frozen
+        // leaves it frozen on the way out.
+        ed.apply(EditorCommand::SetReadOnly(true));
+        ed.apply(EditorCommand::SetScene(Some(page("c"))));
+        ed.apply(EditorCommand::SetScene(None));
+        assert_eq!(ed.buffer.read_only(), ReadOnly::Claimed);
+    }
+
+    /// A scene is swapped in whole, which is the right API and would otherwise
+    /// mean the reader loses their place on every re-render: a curriculum
+    /// rebuilds its page when one problem's state changes, and somebody
+    /// answering question nine would be thrown back to question one.
+    #[test]
+    fn re_installing_a_scene_keeps_the_reader_where_they_were() {
+        let mut ed = fresh("");
+        ed.apply(EditorCommand::SetScene(Some(page("a"))));
+        // The wheel, in the pixels a scene scrolls in.
+        ed.buffer.scene.as_mut().expect("a page is up").scroll = 300;
+
+        // The incoming page carries an offset of its own and it loses: the
+        // builder in Lisp described a document, not a position in one.
+        let mut next = page("b");
+        next.scroll = 5;
+        ed.apply(EditorCommand::SetScene(Some(next)));
+        assert_eq!(page_text(&ed.buffer).as_deref(), Some("b"));
+        assert_eq!(ed.buffer.scene.as_ref().unwrap().scroll, 300);
+    }
+
+    /// The other half of the same rule: a scene taken away and a new one put up
+    /// is a *different document arriving*, not the same one re-rendered, and it
+    /// starts where a document starts.
+    #[test]
+    fn clearing_the_scene_and_installing_a_new_one_starts_at_the_top() {
+        let mut ed = fresh("");
+        ed.apply(EditorCommand::SetScene(Some(page("a"))));
+        ed.buffer.scene.as_mut().expect("a page is up").scroll = 300;
+        ed.apply(EditorCommand::SetScene(None));
+        ed.apply(EditorCommand::SetScene(Some(page("b"))));
+        assert_eq!(ed.buffer.scene.as_ref().unwrap().scroll, 0);
+    }
+
+    /// `(image ID)` with no size is the form a document wants to write, and a
+    /// node of no size lays out to a box of no size — an equation nobody can
+    /// see. Core is where the bitmap's real size lives, so core is where the
+    /// number comes from.
+    #[test]
+    fn an_image_with_no_size_takes_the_size_of_its_bitmap() {
+        let mut ed = fresh("");
+        ed.add_image(
+            7,
+            Image { width: 120, height: 40, depth: 9, rgba: vec![0; 120 * 40 * 4] },
+        );
+        let mut scene = zemacs_gui::Scene::default();
+        let figure = scene.push(zemacs_gui::Node::Image {
+            image: 7,
+            width: 0,
+            height: 0,
+            depth: 0,
+        });
+        // ...and the same for an image *in a sentence*, which is the case the
+        // whole thing is being built for.
+        let inline = scene.push(zemacs_gui::Node::Text {
+            runs: vec![zemacs_gui::Run::Image {
+                image: 7,
+                width: 0,
+                height: 0,
+                depth: 0,
+                tag: None,
+            }],
+            align: zemacs_gui::Align::Start,
+        });
+        // A figure somebody scaled on purpose keeps the number they chose.
+        let scaled = scene.push(zemacs_gui::Node::Image {
+            image: 7,
+            width: 60,
+            height: 20,
+            depth: 0,
+        });
+        let root = scene.push(zemacs_gui::Node::Block(zemacs_gui::Block {
+            children: vec![figure, inline, scaled],
+            ..Default::default()
+        }));
+        scene.set_root(root);
+        ed.apply(EditorCommand::SetScene(Some(scene)));
+
+        let scene = ed.buffer.scene.as_ref().expect("a page is up");
+        assert_eq!(
+            scene.node(figure),
+            Some(&zemacs_gui::Node::Image { image: 7, width: 120, height: 40, depth: 9 })
+        );
+        let Some(zemacs_gui::Node::Text { runs, .. }) = scene.node(inline) else {
+            panic!("the paragraph survived the pass");
+        };
+        assert_eq!(
+            runs.first(),
+            Some(&zemacs_gui::Run::Image {
+                image: 7,
+                width: 120,
+                height: 40,
+                depth: 9,
+                tag: None
+            })
+        );
+        assert_eq!(
+            scene.node(scaled),
+            Some(&zemacs_gui::Node::Image { image: 7, width: 60, height: 20, depth: 0 })
+        );
+        // An id naming no bitmap is left exactly as it came rather than given
+        // an invented size: it arrived from arithmetic in Lisp.
+        let mut orphan = zemacs_gui::Scene::default();
+        let node = orphan.push(zemacs_gui::Node::Image { image: 99, width: 0, height: 0, depth: 0 });
+        orphan.set_root(node);
+        ed.apply(EditorCommand::SetScene(None));
+        ed.apply(EditorCommand::SetScene(Some(orphan)));
+        assert_eq!(
+            ed.buffer.scene.as_ref().unwrap().node(node),
+            Some(&zemacs_gui::Node::Image { image: 99, width: 0, height: 0, depth: 0 })
+        );
+    }
+
+    /// The whole argument for the field living on the buffer: there is no scene
+    /// table, so there is nothing to sweep and nothing to leak.
+    #[test]
+    fn a_killed_buffer_takes_its_scene_with_it() {
+        let mut ed = Editor::new();
+        ed.apply(EditorCommand::CreateBuffer("*page*".into()));
+        ed.apply(EditorCommand::SetScene(Some(page("gone"))));
+        let doomed = ed.buffer.id;
+
+        // Parked rather than lost: the page follows its document out of the
+        // pane, which is what a split showing it somewhere else needs.
+        ed.apply(EditorCommand::CreateBuffer("*plain*".into()));
+        assert!(ed.buffer.scene.is_none(), "a fresh buffer is a grid of cells");
+        assert_eq!(
+            ed.buffer_by_id(doomed).and_then(page_text).as_deref(),
+            Some("gone")
+        );
+
+        let at = ed
+            .buffer_names()
+            .iter()
+            .position(|n| n.starts_with("*page*"))
+            .expect("*page* is open");
+        ed.apply(EditorCommand::KillBuffer(at));
+        assert!(ed.buffer_by_id(doomed).is_none());
+        assert!(
+            std::iter::once(&ed.buffer)
+                .chain(ed.others.iter())
+                .all(|b| page_text(b).as_deref() != Some("gone")),
+            "the scene went with the buffer, because it was never anywhere else"
+        );
+    }
+
+    /// A scene belongs to a document, so parking one and bringing it back has
+    /// to leave both pages — and both read-only claims — exactly as they were.
+    #[test]
+    fn switching_buffers_leaves_each_scene_on_its_own_buffer() {
+        let mut ed = Editor::new();
+        ed.apply(EditorCommand::CreateBuffer("*one*".into()));
+        ed.apply(EditorCommand::SetScene(Some(page("one"))));
+        ed.apply(EditorCommand::CreateBuffer("*two*".into()));
+        ed.apply(EditorCommand::SetScene(Some(page("two"))));
+
+        let index = |ed: &Editor, name: &str| {
+            ed.buffer_names()
+                .iter()
+                .position(|n| n.starts_with(name))
+                .expect("buffer is open")
+        };
+        let back = index(&ed, "*one*");
+        ed.switch_buffer(back);
+        assert_eq!(page_text(&ed.buffer).as_deref(), Some("one"));
+        assert_eq!(ed.buffer.read_only(), ReadOnly::Claimed);
+        let forward = index(&ed, "*two*");
+        ed.switch_buffer(forward);
+        assert_eq!(page_text(&ed.buffer).as_deref(), Some("two"));
+        assert_eq!(ed.buffer.read_only(), ReadOnly::Claimed);
+
+        // ...and a buffer that never had one still has none, which is the half
+        // of "undisturbed" that a swap of two identical things would hide.
+        ed.apply(EditorCommand::CreateBuffer("*three*".into()));
+        assert!(ed.buffer.scene.is_none());
+        ed.switch_buffer(index(&ed, "*one*"));
+        assert_eq!(page_text(&ed.buffer).as_deref(), Some("one"));
     }
 }

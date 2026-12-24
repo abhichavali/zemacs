@@ -107,6 +107,18 @@ fn an_overlay_on_an_empty_line_is_still_on_it() {
     assert_eq!(style.gutter, Some(("!", None)));
 }
 
+/// A mark in the gutter takes the overlay's face, and one of its own over that,
+/// so that a breakpoint's dot can be red beside code that is not.
+#[test]
+fn a_gutter_mark_can_have_a_colour_the_text_does_not() {
+    let mut dot = overlay(1, 0, 3);
+    dot.gutter = Some("●".into());
+    dot.face = Some(HlKind::Warning);
+    assert_eq!(line_style(&[dot.clone()], 0, 3).gutter, Some(("●", Some(HlKind::Warning))));
+    dot.gutter_face = Some(HlKind::Error);
+    assert_eq!(line_style(&[dot], 0, 3).gutter, Some(("●", Some(HlKind::Error))));
+}
+
 /// The other three quarters of the same test: an empty line is the *only*
 /// place the half-open rule bends, and every boundary it protects is still
 /// where it was.

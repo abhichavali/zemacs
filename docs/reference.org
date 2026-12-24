@@ -230,10 +230,11 @@ renderer knows none of those words.
 
 | Form                            |   | Answers                                                  |
 |---------------------------------+---+----------------------------------------------------------|
-| =(make-overlay beg end)=          | P | A handle (an integer), or =NIL= for an empty range.         |
+| =(make-overlay beg end &optional buffer)= | H | A handle (an integer), or =NIL= for an empty range. =buffer= is an id, for one you are not in; without it, the live one. |
 | =(overlay-put ov prop value)=     | H | Sets a property. Answers =value=.                          |
 | =(overlay-get ov prop)=           | H | Reads one back, or =NIL=.                                  |
 | =(overlay-position ov)=           | R | =(START . END)=, or =NIL= if it is gone or in another buffer. |
+| =(overlay-place ov)=              | H | =(BUFFER START END FIRST-LINE LAST-LINE)= whichever buffer it is in, or =NIL= if it is gone. |
 | =(overlay-start ov)=              | H | =(car (overlay-position ov))=                              |
 | =(overlay-end ov)=                | H | =(cdr (overlay-position ov))=                              |
 | =(overlays-in beg end)=           | R | =(ID START END)= per overlay *overlapping* the range, oldest first. |
@@ -264,6 +265,7 @@ range covers, and three are about the *lines* it touches, whole.
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
 | =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. |
+| =gutter-face=      | a name from =(face-list)=      | That mark's colour, when the text is to keep its own. Without it the mark takes =face=. |
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
 
 =line-prefix= and =gutter= look alike and are opposites, which is worth stating
@@ -2715,7 +2717,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="save-text"=                                | ="PATH\nTEXT"= | buffer id | its version |
 | ="set"=                                      | ="NAME VALUE"=, a setting from =(settings)= and its value as text | — | — |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
-| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= | face name; unknown or =NIL= clears | overlay | — |
+| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= ="overlay-gutter-face"= | face name; unknown or =NIL= clears | overlay | — |
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-slant"=                            | ="italic"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-display"= ="overlay-line-prefix"= ="overlay-gutter"= ="overlay-help-echo"= | text, =NIL= clears | overlay | — |

@@ -96,7 +96,8 @@ is. Every caller degrades to doing nothing rather than to guessing."
 ;;; So: check first, name the cause, say what to do about it.
 
 (defparameter *required-primitives*
-  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p" "cursors")
+  '("zemacs-file" "set-face-style" "%dashboard-item" "new-build-p" "cursors"
+    "%make-overlay")
   "Host functions this library calls that older builds do not have. There is no
 need to list the ones that have always existed.")
 

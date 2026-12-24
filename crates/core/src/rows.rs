@@ -176,7 +176,7 @@ pub fn line_style<'a>(
             style.prefix = Some((p.as_str(), o.face));
         }
         if let Some(g) = &o.gutter {
-            style.gutter = Some((g.as_str(), o.face));
+            style.gutter = Some((g.as_str(), o.gutter_face.or(o.face)));
         }
     }
     style

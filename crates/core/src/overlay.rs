@@ -191,6 +191,10 @@ pub struct Overlay {
     /// and stealing a column of text would be the bug this property was added to
     /// fix.
     pub gutter: Option<String>,
+    /// What colour [`Overlay::gutter`] is drawn in, when it is not the text's.
+    /// `face` colours both, which is right for a diagnostic and wrong for a
+    /// breakpoint: its dot is red and its line is still code.
+    pub gutter_face: Option<HlKind>,
     /// What the pointer resting on this overlay says — Emacs' `help-echo`,
     /// spelled the same way and meaning the same thing.
     ///
@@ -239,6 +243,7 @@ impl Overlay {
             line_background: None,
             line_prefix: None,
             gutter: None,
+            gutter_face: None,
             help_echo: None,
             fold: false,
         }
@@ -318,6 +323,8 @@ pub enum OverlayEdit {
     /// A mark in the gutter, which unlike [`OverlayEdit::LinePrefix`] leaves the
     /// text where it is.
     Gutter(OverlayId, Option<String>),
+    /// That mark's own colour; `None` leaves it to the face.
+    GutterFace(OverlayId, Option<HlKind>),
     /// What the pointer resting on this overlay says. See [`Overlay::help_echo`]
     /// — the one attribute here that changes no pixel until a mouse asks.
     HelpEcho(OverlayId, Option<String>),
@@ -343,6 +350,7 @@ impl OverlayEdit {
             | OverlayEdit::LineBackground(id, _)
             | OverlayEdit::LinePrefix(id, _)
             | OverlayEdit::Gutter(id, _)
+            | OverlayEdit::GutterFace(id, _)
             | OverlayEdit::HelpEcho(id, _)
             | OverlayEdit::Fold(id, _)
             | OverlayEdit::Delete(id) => Some(id),
@@ -620,6 +628,7 @@ impl Overlays {
             OverlayEdit::LineBackground(_, k) => o.line_background = k,
             OverlayEdit::LinePrefix(_, s) => o.line_prefix = s,
             OverlayEdit::Gutter(_, s) => o.gutter = s,
+            OverlayEdit::GutterFace(_, k) => o.gutter_face = k,
             OverlayEdit::HelpEcho(_, s) => o.help_echo = s,
             OverlayEdit::Fold(_, f) => o.fold = f,
             OverlayEdit::Delete(_) | OverlayEdit::RemoveIn(..) => unreachable!("returned above"),

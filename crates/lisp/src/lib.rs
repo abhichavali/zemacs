@@ -916,8 +916,11 @@ pub extern "C" fn rs_image_file(path: *const c_char, ems: c_long) -> c_long {
 ///
 /// `None` for a verb this build has never heard of; the caller reports it.
 fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand> {
-    use zemacs_core::frame::Split;
+    use zemacs_core::frame::{Arrange, Split};
     let n = a.max(0) as usize;
+    // Right and down, or how much wider and taller.
+    let way = (a.clamp(-1000, 1000) as i32, b.clamp(-1000, 1000) as i32);
+    let side = (way.0.signum(), way.1.signum());
     Some(match verb {
         "undo" => EditorCommand::Undo,
         "redo" => EditorCommand::Redo,
@@ -935,6 +938,14 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "delete-window" => EditorCommand::CloseWindow,
         "float-window" => EditorCommand::ToggleFloat,
         "open-float" => EditorCommand::OpenFloat,
+        "window-focus" => EditorCommand::Arrange(Arrange::Focus(side)),
+        "window-dock" => EditorCommand::Arrange(Arrange::Dock(side)),
+        "window-move" => EditorCommand::Arrange(Arrange::Nudge(way.0, way.1)),
+        "window-size" => EditorCommand::Arrange(Arrange::Size(way.0, way.1)),
+        "window-full" => EditorCommand::Arrange(Arrange::Full),
+        "window-swap" => EditorCommand::Arrange(Arrange::Swap),
+        "window-balance" => EditorCommand::Arrange(Arrange::Balance),
+        "next-float" => EditorCommand::Arrange(Arrange::NextFloat),
         "other-window" => EditorCommand::FocusNextWindow,
         "select-window" => EditorCommand::FocusWindow(n),
         "new-frame" => EditorCommand::NewFrame,

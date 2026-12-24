@@ -146,7 +146,9 @@ all work as you'd expect.
 | any    | =C-<ret>=          | split side by side                      |
 | any    | =C-M-<ret>=        | split stacked                           |
 | Normal | =C-w C-w=          | other window (=C-w= is vim's window prefix) |
-| Normal | =C-w f=            | float this window; drag it to a side or corner to make it a pane |
+| any    | drag a modeline or title bar | move that window: it floats, and docks at an edge or corner of the frame, or with =⌥= in the pane under the pointer; =Esc= calls it off |
+| Normal | =C-w f= / =C-w m=    | float this window, or give it the whole frame; again puts it back |
+| Normal | =C-w H J K L= / =C-w x= / ~C-w =~ | dock it at a side / trade places / equal shares |
 | Normal | =⌘D= / =⌘⇧D=         | another cursor on the next place that says the same / on all of them (=⌘N= skips one) |
 | Normal | =⌘J= / =⌘K= / =⌥-click= | another cursor on the line below / above / there; =Esc= goes back to one |
 | Visual | =⌘⇧L=              | a cursor on each selected line          |

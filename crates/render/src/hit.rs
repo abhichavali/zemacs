@@ -55,6 +55,26 @@ impl Renderer {
         Some((p.window, at))
     }
 
+    /// Whether the pointer is on a modeline, which is what a window is held by.
+    pub fn on_modeline(&self, editor: &Editor, frame_index: usize, x: i32, y: i32) -> bool {
+        self.modeline_at(editor, frame_index, x, y).is_some()
+    }
+
+    /// The window whose modeline is under the pointer, and the strip.
+    fn modeline_at<'a>(
+        &self,
+        editor: &'a Editor,
+        frame_index: usize,
+        x: i32,
+        y: i32,
+    ) -> Option<(&'a zemacs_core::Window, Area)> {
+        let area = area_rect(area_of(self.content_area()));
+        let frame = editor.frames.get(frame_index)?;
+        let p = frame.pane_at(area, x, y)?;
+        let rect = modeline_rect(area_of(p.rect), modeline_h(self.line_h, &editor.settings));
+        (y >= rect.y && y < rect.y + rect.h).then_some((frame.window(p.window)?, rect))
+    }
+
     /// The modeline segment under the pointer: which pane's, the template it was
     /// drawn from, and the text it expanded to. `None` when the pointer is not
     /// on a modeline, or is on a bare stretch of one.
@@ -83,17 +103,9 @@ impl Renderer {
         x: i32,
         y: i32,
     ) -> Option<(zemacs_core::frame::WindowId, String, String)> {
-        let area = area_rect(area_of(self.content_area()));
-        let status_h = modeline_h(self.line_h, &editor.settings);
-        let frame = editor.frames.get(frame_index)?;
-        let p = frame.pane_at(area, x, y)?;
-        let rect = modeline_rect(area_of(p.rect), status_h);
-        if y < rect.y || y >= rect.y + rect.h {
-            return None;
-        }
-        let win = frame.window(p.window)?;
+        let (win, rect) = self.modeline_at(editor, frame_index, x, y)?;
         let buf = editor.buffer_by_id(win.buffer)?;
-        let active = frame_index == editor.focus_frame && p.window == frame.current;
+        let active = frame_index == editor.focus_frame && win.id == editor.frames[frame_index].current;
         if active && editor.prompt.is_some() {
             return None;
         }
@@ -104,7 +116,7 @@ impl Renderer {
         // Which cell of the strip, counting from the first drawable column.
         let col = ((x - rect.x - inset) / self.cell_w.max(1)).max(0) as usize;
         let (template, text) = modeline_segment_at(&left, &right, cols, col)?;
-        Some((p.window, template.to_string(), text))
+        Some((win.id, template.to_string(), text))
     }
 
     /// The gutter row under the pointer: which pane's, and which **visual row**
@@ -329,9 +341,8 @@ pub(crate) fn offset_at(
 /// group left it, the right group is placed from the far edge inwards, and both
 /// stop when their budget runs out.
 ///
-/// The right group is dropped **whole** when the pane cannot hold it beside the
-/// left one, which is what the draw loop does — half a percentage is worse than
-/// none — so on a narrow pane there is nothing over there to click either.
+/// What a narrow pane leaves out of the right group is [`right_kept`]'s to say, to
+/// the draw loop and here, so nothing that was not drawn can be clicked.
 #[allow(clippy::type_complexity)]
 pub(crate) fn modeline_segment_at<'a>(
     left: &[(&'a str, modeline::Segment)],
@@ -339,7 +350,7 @@ pub(crate) fn modeline_segment_at<'a>(
     cols: usize,
     col: usize,
 ) -> Option<(&'a str, String)> {
-    let pick = |group: &[(&'a str, modeline::Segment)], start: usize, budget: usize| {
+    let pick = |group: &[&(&'a str, modeline::Segment)], start: usize, budget: usize| {
         let mut at = start;
         let mut room = budget;
         for (template, seg) in group {
@@ -358,10 +369,8 @@ pub(crate) fn modeline_segment_at<'a>(
         }
         None
     };
+    let right = right_kept(right, cols, |(_, s)| &s.text);
     let right_cols: usize = right.iter().map(|(_, s)| str_cells(&s.text)).sum();
-    pick(left, 0, cols.saturating_sub(right_cols + 1)).or_else(|| {
-        (right_cols + 1 <= cols)
-            .then(|| pick(right, cols - right_cols, right_cols))
-            .flatten()
-    })
+    let left: Vec<_> = left.iter().collect();
+    pick(&left, 0, cols.saturating_sub(right_cols + 1)).or_else(|| pick(&right, cols - right_cols, right_cols))
 }

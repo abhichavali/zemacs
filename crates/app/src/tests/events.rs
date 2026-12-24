@@ -118,17 +118,17 @@ fn a_divider_moves_only_while_it_is_held() {
 
     // no button down: motion is inert
     let mut mouse = Mouse::default();
-    mouse.motion(&mut frames, 250, 300);
+    mouse.motion(&mut frames, AREA, (250, 300), false);
     assert_eq!(width(&frames), before);
 
     let divider = frames[0].dividers(AREA)[0].clone();
     assert_eq!(mouse.press(&frames[0], 0, AREA, divider.rect.x, 300), None);
-    mouse.motion(&mut frames, 250, 300);
+    mouse.motion(&mut frames, AREA, (250, 300), false);
     assert!((width(&frames) - 250).abs() <= zemacs_core::frame::DIVIDER);
 
     // overshooting the pane, and the window, keeps the drag alive — core
     // clamps, so both panes are still on screen
-    mouse.motion(&mut frames, -400, 900);
+    mouse.motion(&mut frames, AREA, (-400, 900), false);
     assert!(frames[0].panes(AREA)[0].rect.w > 0);
     assert!(frames[0].panes(AREA)[1].rect.w > 0);
 
@@ -136,8 +136,34 @@ fn a_divider_moves_only_while_it_is_held() {
     mouse.release();
     assert_eq!(mouse.dragging(), None);
     let held = width(&frames);
-    mouse.motion(&mut frames, 700, 300);
+    mouse.motion(&mut frames, AREA, (700, 300), false);
     assert_eq!(width(&frames), held);
+}
+
+/// Escape, whatever it is that is held.
+#[test]
+fn a_drag_called_off_leaves_everything_where_it_was() {
+    let mut frames = vec![Frame::new(0)];
+    let right = frames[0].split(Split::Columns);
+    let was = frames[0].placement();
+    let mut mouse = Mouse::default();
+    assert!(!mouse.call_off(&mut frames), "nothing is held, so Escape is the buffer's");
+
+    let divider = frames[0].dividers(AREA)[0].clone();
+    mouse.press(&frames[0], 0, AREA, divider.rect.x, 300);
+    mouse.motion(&mut frames, AREA, (250, 300), false);
+    assert_ne!(frames[0].placement(), was);
+    assert!(mouse.call_off(&mut frames));
+    assert_eq!((frames[0].placement(), mouse.dragging()), (was.clone(), None));
+
+    // A pane by its modeline, over a place that would take it.
+    let at = (AREA.w - 100, AREA.h - 5);
+    mouse.grab(&frames[0], 0, AREA, right, Grip::Move, at);
+    assert!(mouse.motion(&mut frames, AREA, (AREA.w / 2, 0), false));
+    assert!(frames[0].is_floating(right) && frames[0].docking.is_some());
+    assert!(mouse.call_off(&mut frames));
+    assert_eq!(frames[0].placement(), was);
+    assert!(frames[0].docking.is_none());
 }
 
 /// The common case: one frame, one pane, no dividers to get in the way.

@@ -1479,6 +1479,7 @@ Lisp side"), release, on an M-series Mac with 8 GB:
 | what                     | before  | after   |
 |--------------------------+---------+---------|
 | start to config loaded   | 1010 ms | 262 ms  |
+| launch to Lisp answering | 1.4 s   | 0.57 s  |
 | open org, 200 lines      | 22 ms   | 9 ms    |
 | open org, 5 000 lines    | 5.7 s   | 0.18 s  |
 | open org, 20 000 lines   | minutes | 0.68 s  |

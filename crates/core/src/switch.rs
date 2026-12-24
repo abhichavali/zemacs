@@ -272,7 +272,6 @@ impl Editor {
         self.mode = self.buffer.kind.mode();
     }
 
-    /// Open buffer names, active first — the candidate list for the switcher.
     /// The ids behind [`Editor::buffer_names`], in the same order.
     ///
     /// The switcher needs these because [`Editor::switch_buffer`] takes an index
@@ -294,6 +293,7 @@ impl Editor {
         }
     }
 
+    /// Open buffer names, active first — the candidate list for the switcher.
     pub fn buffer_names(&self) -> Vec<String> {
         self.buffers()
             .map(|b| {
@@ -303,14 +303,6 @@ impl Editor {
             .collect()
     }
 
-    /// The switcher's rows: each name, padded to a column, then the mode the
-    /// modeline would name for that buffer.
-    ///
-    /// Separate from [`Editor::buffer_names`] rather than folded into it,
-    /// because that list is what Lisp's `buffer-list` answers with — a name
-    /// there has to still be a name you can hand back to `switch-to-buffer`.
-    /// Here nothing reads the string back: accepting goes by
-    /// [`Prompt::ids`](crate::Prompt::ids), so the row is free to be legible.
     /// The path of the live buffer, or of the buffer you came here from — the
     /// nearest file to whatever is on screen.
     ///
@@ -327,6 +319,14 @@ impl Editor {
             .or_else(|| self.others.iter().find_map(|b| b.path.clone()))
     }
 
+    /// The switcher's rows: each name, padded to a column, then the mode the
+    /// modeline would name for that buffer.
+    ///
+    /// Separate from [`Editor::buffer_names`] rather than folded into it,
+    /// because that list is what Lisp's `buffer-list` answers with — a name
+    /// there has to still be a name you can hand back to `switch-to-buffer`.
+    /// Here nothing reads the string back: accepting goes by
+    /// [`Prompt::ids`](crate::Prompt::ids), so the row is free to be legible.
     pub fn buffer_candidates(&self) -> Vec<String> {
         let names = self.buffer_names();
         let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
@@ -471,6 +471,9 @@ impl Editor {
             self.scroll = self.buffer.saved_scroll;
             self.scroll_row = 0;
             self.mode = self.buffer.kind.mode();
+            // Without it the buffer that took over kept the dead one's settings:
+            // an org file's wrapping on the Rust file behind it.
+            self.announce_buffer_switch();
             outgoing
         } else {
             self.others.remove(index - 1)
@@ -496,6 +499,7 @@ impl Editor {
                 };
                 let w = &mut frame.windows[i];
                 (w.buffer, w.cursor, w.scroll) = pick;
+                w.scroll_row = 0; // rows into a line of the buffer that is gone
             }
         }
         self.revision += 1;
@@ -739,6 +743,29 @@ mod tests {
         assert_eq!(ed.buffer.language.as_deref(), Some("lisp"));
         ed.apply(EditorCommand::SetLanguage(None));
         assert!(ed.buffer.language.is_none());
+    }
+
+    #[test]
+    fn a_buffer_uncovered_by_a_kill_starts_afresh() {
+        let mut ed = Editor::new();
+        ed.apply(EditorCommand::CreateBuffer("*a*".into()));
+        ed.apply(EditorCommand::CreateBuffer("*b*".into()));
+        ed.apply(EditorCommand::SplitWindow(frame::Split::Columns));
+        for frame in &mut ed.frames {
+            for w in &mut frame.windows {
+                w.scroll_row = 3; // part-way down a wrapped line of *b*
+            }
+        }
+        ed.scroll_row = 3;
+        ed.pending_hooks.clear();
+        ed.apply(EditorCommand::KillBuffer(0));
+        assert_eq!(ed.pending_hooks, ["buffer-switch-hook"], "Lisp is told, so its mode's settings follow");
+        assert!(ed.frames.iter().flat_map(|f| &f.windows).all(|w| w.scroll_row == 0));
+        // Killing one that is not on screen changes nothing on it.
+        ed.apply(EditorCommand::CreateBuffer("*c*".into()));
+        ed.pending_hooks.clear();
+        ed.apply(EditorCommand::KillBuffer(ed.others.len()));
+        assert!(ed.pending_hooks.is_empty());
     }
 
     #[test]

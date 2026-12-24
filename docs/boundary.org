@@ -988,7 +988,7 @@ that show up as behaviour rather than as API.
 | ● | =render/lib.rs= (=line_box=)     | =scale= sizes the whole line, not a run, and is snapped to one of four steps. |
 | ● | =core/edit.rs= (=step_history=)  | *Closed* — undo splices the range that differs, so markers and overlays run backwards through the edit. |
 |   | =core/view.rs= (=max_scroll=)    | Scrolling past the end stops at the last *buffer line*, so a fold covering the end of the file is scrolled into and draws an empty pane. |
-| ● | =core/keys.rs= (=Key=)           | Three named keys carry modifiers; a bitset at four.                  |
+| ● | =core/keys.rs= (=Key=)           | Fifteen named keys carry modifiers, one variant each; a bitset is due. |
 |   | =render/lib.rs= (=image_tall=)   | A fourth linear scan of a line's overlays per drawn line, guarded by =Editor::has_images= so only a session that has typeset something pays it. |
 | ● | =core/marker.rs=               | Markers are a linearly scanned =Vec=.                                  |
 | ● | =core/overlay.rs=              | Colours are face names, not RGB; insertion types fixed at Emacs' defaults; an overlay whose text goes, goes. Linearly scanned =Vec=, walked whole per drawn line — measured above, and flat until about a thousand of them. A fold is two-state and hides whole lines only. |

@@ -554,13 +554,13 @@ impl Editor {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// The text the status / prompt line should display.
     /// The half-typed key sequence, for the modeline. `pending` is private, so
     /// this is how anything outside core sees a which-key trail.
     pub fn pending_hint(&self) -> String {
         self.pending.hint()
     }
 
+    /// The text the status / prompt line should display.
     pub fn status_line(&self) -> String {
         if let Some(p) = &self.prompt {
             return p.line();

@@ -131,13 +131,6 @@ impl Buffer {
         (pre, old_len - pre - suf, &new[pre_bytes..new.len() - suf_bytes])
     }
 
-    /// Replace `removed` characters at `start` with `text` — the only place the
-    /// rope is edited, so it is also the only place markers have to be moved.
-    ///
-    /// Every editing operation is a splice, and funnelling them here rather than
-    /// adjusting at each call site is the point: a mutation path that forgets to
-    /// adjust is exactly the bug markers exist to prevent, and one that forgets
-    /// to *splice* does not compile.
     /// What one has to be spliced with to become the other: `(at, removed,
     /// inserted)`, all in characters.
     ///
@@ -172,6 +165,13 @@ impl Buffer {
         (at, n - at - tail, m - at - tail)
     }
 
+    /// Replace `removed` characters at `start` with `text` — the only place the
+    /// rope is edited, so it is also the only place markers have to be moved.
+    ///
+    /// Every editing operation is a splice, and funnelling them here rather than
+    /// adjusting at each call site is the point: a mutation path that forgets to
+    /// adjust is exactly the bug markers exist to prevent, and one that forgets
+    /// to *splice* does not compile.
     fn splice(&mut self, start: usize, removed: usize, text: &str) {
         let start = start.min(self.len_chars());
         let removed = removed.min(self.len_chars() - start);
@@ -204,8 +204,7 @@ impl Buffer {
 
     /// Swap the whole text out, recording the whole-document replacement it is.
     ///
-    /// The callers — undo/redo, and [`Buffer::adopt`] for everything else — are
-    /// not *edits*: each throws the undo history, the markers and the overlays
+    /// Its caller, [`Buffer::adopt`], is not an *edit*: it throws the undo history, the markers and the overlays
     /// away and starts a document over, so there is nothing for `splice` to
     /// adjust and no reason to pay for its rope surgery. The change log has to
     /// hear about it all the same. A reader that missed it would go on
@@ -369,6 +368,10 @@ impl Editor {
         }
         buffer.splice(start, removed, replacement);
         buffer.move_to_line_col(line, col);
+        // `u` still goes back past this, to what you had. `C-r` must not come
+        // forward past it: an undone edit is a whole old text, and putting it
+        // back would write over what the other program just saved.
+        buffer.redo.clear();
         // `splice` sets it and is wrong to: the buffer now holds exactly what is
         // on disk, which is the definition of unmodified.
         buffer.modified = false;
@@ -454,6 +457,9 @@ impl Editor {
                     false => w.scroll,
                 };
                 let w = &mut self.frames[f].windows[i];
+                if scroll != w.scroll {
+                    w.scroll_row = 0; // rows into the line that was at the top
+                }
                 (w.cursor, w.scroll) = (at, scroll);
             }
         }
@@ -518,6 +524,16 @@ mod tests {
         let mut ed = fresh("abc");
         feed(&mut ed, &[Key::Char('x'), Key::Char('u'), Key::Ctrl('r')]);
         assert_eq!(ed.buffer.text.to_string(), "bc");
+    }
+
+    #[test]
+    fn redo_does_not_put_old_text_over_a_file_that_changed_on_disk() {
+        let mut ed = fresh("abc");
+        feed(&mut ed, &[Key::Char('x'), Key::Char('u')]);
+        let id = ed.buffer.id;
+        assert!(ed.revert_buffer(id, "from disk"));
+        feed(&mut ed, &[Key::Ctrl('r')]);
+        assert_eq!(ed.buffer.text.to_string(), "from disk");
     }
 
     /// `narrow` on its own, because the off-by-ones live here and a whole-buffer

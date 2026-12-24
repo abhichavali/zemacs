@@ -392,6 +392,7 @@ Python, C and C++ files are edited as in an IDE. Most of it is just typing:
 
 | You type                               | You get                                       |
 |----------------------------------------+-----------------------------------------------|
+| past the edge in a comment or docstring | The word you are on, on a comment line of its own below |
 | =Enter= at the end of a line that is too long | The line split at the right place, brackets and indent as PEP 8 or clang-format want |
 | =Enter= inside brackets                  | The next line under the first argument, or indented |
 | =Enter= in the middle of a comment       | Another comment line with the rest             |

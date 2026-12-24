@@ -4,19 +4,27 @@
 
 use super::*;
 
-fn typed(lang: &str, before: &str, keys: &[Key]) -> String {
-    let mut ed = fresh("");
+fn at_cursor(ed: &mut Editor, lang: &str, before: &str) {
     ed.settings.tab_width = if lang == "cpp" { 2 } else { 4 };
     let at = before.find('|').map(|b| before[..b].chars().count()).expect("a cursor");
     ed.apply(EditorCommand::InsertText(before.replacen('|', "", 1)));
     ed.apply(EditorCommand::SetLanguage(Some(lang.into())));
     ed.apply(EditorCommand::SetMode(Mode::Insert));
     ed.apply(EditorCommand::MoveTo(at));
-    feed(&mut ed, keys);
+}
+
+fn with_cursor(ed: &Editor) -> String {
     let mut text = ed.buffer.text.to_string();
     let b = text.char_indices().nth(ed.buffer.cursor).map_or(text.len(), |(b, _)| b);
     text.insert(b, '|');
     text
+}
+
+fn typed(lang: &str, before: &str, keys: &[Key]) -> String {
+    let mut ed = fresh("");
+    at_cursor(&mut ed, lang, before);
+    feed(&mut ed, keys);
+    with_cursor(&ed)
 }
 
 #[track_caller]
@@ -233,4 +241,184 @@ fn gq_keeps_a_comments_marker_on_every_line() {
         ed.buffer.text.to_string(),
         "  // one two three\n  // four five\n  //\n  // six"
     );
+}
+
+/// `words` typed at the cursor of `before`, forty columns wide.
+fn wrapped(lang: &str, before: &str, words: &str) -> String {
+    let mut ed = fresh("");
+    ed.settings.fill_column = 40;
+    at_cursor(&mut ed, lang, before);
+    let press = |c| if c == '\n' { Key::Enter } else { Key::Char(c) };
+    feed(&mut ed, &words.chars().map(press).collect::<Vec<_>>());
+    with_cursor(&ed)
+}
+
+#[track_caller]
+fn wraps(lang: &str, before: &str, words: &str, after: &str) {
+    assert_eq!(wrapped(lang, before, words), after, "\nfrom:\n{before}\ntyping: {words}");
+}
+
+const WORDS: &str = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii";
+
+#[test]
+fn a_comment_goes_on_to_the_next_line_as_you_type_past_the_edge() {
+    wraps("python", "    # |", WORDS, "    # aaaa bbbb cccc dddd eeee ffff gggg\n    # hhhh iiii|");
+    wraps("python", "#|", WORDS, "#aaaa bbbb cccc dddd eeee ffff gggg hhhh\n#iiii|");
+    wraps("cpp", "  // |", WORDS, "  // aaaa bbbb cccc dddd eeee ffff gggg\n  // hhhh iiii|");
+    wraps("cpp", "/// |", WORDS, "/// aaaa bbbb cccc dddd eeee ffff gggg\n/// hhhh iiii|");
+    wraps("cpp", "//!  |", WORDS, "//!  aaaa bbbb cccc dddd eeee ffff gggg\n//!  hhhh iiii|");
+    wraps("cpp", "  /* |", WORDS, "  /* aaaa bbbb cccc dddd eeee ffff gggg\n   * hhhh iiii|");
+    wraps("cpp", "/**\n * |\n */", WORDS, "/**\n * aaaa bbbb cccc dddd eeee ffff gggg\n * hhhh iiii|\n */");
+    wraps("cpp", "/*\n   |\n*/", WORDS, "/*\n   aaaa bbbb cccc dddd eeee ffff gggg\n   hhhh iiii|\n*/");
+    // Down two lines and three, one word at a time.
+    let long = [WORDS; 3].join(" ");
+    let got = wrapped("cpp", "// |", &long);
+    assert_eq!(got.lines().count(), 4, "{got}");
+    assert!(got.lines().all(|l| l.starts_with("// ") && l.len() <= 41), "{got}");
+    assert_eq!(got.replace("\n//", "").replace(['|'], ""), format!("// {long}"));
+}
+
+#[test]
+fn a_docstring_goes_on_to_the_next_line_and_any_other_string_does_not() {
+    wraps(
+        "python",
+        "def f():\n    \"\"\"|\"\"\"",
+        WORDS,
+        "def f():\n    \"\"\"aaaa bbbb cccc dddd eeee ffff\n    gggg hhhh iiii|\"\"\"",
+    );
+    wraps("python", "\"\"\"One.\n\n|\n\"\"\"", WORDS, "\"\"\"One.\n\naaaa bbbb cccc dddd eeee ffff gggg hhhh\niiii|\n\"\"\"");
+    // Typed over, the closing quotes are not a word of it.
+    let one = "\"\"\"aaaa bbbb cccc dddd eeee ffff gggg|\"\"\"";
+    wraps("python", one, "\"\"\"", &format!("{}|", one.replace('|', "")));
+    for data in ["x = \"\"\"|\"\"\"", "x = '|'", "f(\"\"\"\n|\n\"\"\")", "\"\"\"\n>>> |\n\"\"\""] {
+        wraps("python", data, WORDS, &data.replace('|', &format!("{WORDS}|")));
+    }
+}
+
+#[test]
+fn a_comment_after_something_that_ended_on_its_line_is_still_a_comment() {
+    wraps("cpp", "/* a\n */ x; // |", WORDS, "/* a\n */ x; // aaaa bbbb cccc dddd eeee ffff\n       // gggg hhhh iiii|");
+    wraps("python", "x = '''\n''' # |", WORDS, "x = '''\n''' # aaaa bbbb cccc dddd eeee ffff gggg\n    # hhhh iiii|");
+}
+
+#[test]
+fn a_list_item_in_a_comment_stays_one() {
+    wraps("cpp", "// - |", WORDS, "// - aaaa bbbb cccc dddd eeee ffff gggg\n//   hhhh iiii|");
+    wraps("python", "# 12. |", WORDS, "# 12. aaaa bbbb cccc dddd eeee ffff gggg\n#     hhhh iiii|");
+    wraps(
+        "python",
+        "\"\"\"\n:param x: |\n\"\"\"",
+        WORDS,
+        "\"\"\"\n:param x: aaaa bbbb cccc dddd eeee ffff\n    gggg hhhh iiii|\n\"\"\"",
+    );
+}
+
+#[test]
+fn what_a_tool_reads_off_its_line_and_code_are_never_broken() {
+    let url = format!("https://example.com/{}", "a".repeat(40));
+    wraps("python", "# see |", &url, &format!("# see {url}|").replace("see ", "see\n# "));
+    wraps("python", "# |", &format!("{url} and on"), &format!("# {url}\n# and on|"));
+    for (lang, line) in [
+        ("python", "x = 1  # noqa: E501 |"),
+        ("python", "# type: |"),
+        ("python", "#!/usr/bin/env |"),
+        ("python", "# -*- coding: |"),
+        ("python", "# x = 1  # |"),
+        ("python", "x = 1 + |"),
+        ("python", "x = '# |"),
+        ("cpp", "#include <a>  // |"),
+        ("cpp", "#define A \\\n  1 // |"),
+        ("cpp", "x = 1;  // NOLINT(a) |"),
+        ("cpp", "s = \"// |"),
+        ("cpp", "/* a\n */ x = 1 + |"),
+        ("python", "x = '''\n''' + |"),
+        ("rust", "// |"),
+    ] {
+        wraps(lang, line, WORDS, &line.replace('|', &format!("{WORDS}|")));
+    }
+}
+
+#[test]
+fn a_line_somebody_else_left_too_long_is_left_so() {
+    let long = "# aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk";
+    wraps("python", &format!("{long}| llll"), " x y", &format!("{long} x y| llll"));
+    wraps("python", "# aa| bb cc", " dd", "# aa dd| bb cc");
+    // Typing in the middle carries what is after the cursor down with it.
+    wraps("python", "# aaaa bbbb cccc dddd eeee ffff | tail", "ggggg", "# aaaa bbbb cccc dddd eeee ffff ggggg| tail");
+    wraps("python", "# aaaa bbbb cccc dddd eeee ffff gg|, tail", "ggggggg", "# aaaa bbbb cccc dddd eeee ffff\n# ggggggggg|, tail");
+}
+
+#[test]
+fn a_comment_beside_code_goes_on_in_its_column() {
+    let cpp = "int x;  // |";
+    let after = "int x;  // aaaa bbbb cccc dddd eeee ffff\n        // gggg hhhh iiii|";
+    wraps("cpp", cpp, WORDS, after);
+    wraps("cpp", cpp, &format!("{WORDS}\n"), &after.replace('|', "\n|"));
+    wraps("python", "x = 1  # |", WORDS, "x = 1  # aaaa bbbb cccc dddd eeee ffff\n       # gggg hhhh iiii|");
+    // Finished, it goes above, as one that was pasted there does.
+    wraps(
+        "python",
+        "def f():\n    x = 1  # |",
+        &format!("{WORDS}\n"),
+        "def f():\n    # aaaa bbbb cccc dddd eeee ffff gggg\n    # hhhh iiii\n    x = 1\n    |",
+    );
+}
+
+#[test]
+fn a_wrapped_comment_is_one_undo_and_repeats_with_a_dot() {
+    let mut ed = fresh("");
+    ed.settings.fill_column = 40;
+    at_cursor(&mut ed, "python", "|a = 1\nb = 2\n");
+    feed(&mut ed, &[Key::Esc]);
+    feed(&mut ed, &keys(&format!("O# {WORDS}")));
+    feed(&mut ed, &[Key::Esc]);
+    let comment = "# aaaa bbbb cccc dddd eeee ffff gggg\n# hhhh iiii\n";
+    assert_eq!(ed.buffer.text.to_string(), format!("{comment}a = 1\nb = 2\n"));
+    feed(&mut ed, &keys("jj."));
+    assert_eq!(ed.buffer.text.to_string(), format!("{comment}a = 1\n{comment}b = 2\n"));
+    feed(&mut ed, &keys("u"));
+    assert_eq!(ed.buffer.text.to_string(), format!("{comment}a = 1\nb = 2\n"));
+    feed(&mut ed, &keys("u"));
+    assert_eq!(ed.buffer.text.to_string(), "a = 1\nb = 2\n", "one undo");
+}
+
+#[test]
+fn a_comment_wraps_under_every_cursor() {
+    let mut ed = fresh("");
+    ed.settings.fill_column = 40;
+    at_cursor(&mut ed, "cpp", "  // |\n  x;\n    // \n");
+    feed(&mut ed, &[Key::Esc]);
+    ed.apply(EditorCommand::Cursors(crate::Cursors::Set(vec![4, 17])));
+    feed(&mut ed, &keys(&format!("a{WORDS}")));
+    assert_eq!(
+        ed.buffer.text.to_string(),
+        "  // aaaa bbbb cccc dddd eeee ffff gggg\n  // hhhh iiii\n  x;\n    // aaaa bbbb cccc dddd eeee ffff\n    // gggg hhhh iiii\n"
+    );
+}
+
+/// What a letter costs half way down a big file, for a change to `code.rs` to
+/// be measured by: `cargo test -p zemacs-core --lib the_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn the_cost_of_a_letter_in_800_kilobytes() {
+    let body = "def f(a, b):\n    \"\"\"What it does, and to what.\"\"\"\n    # Why it does it.\n    return a[0] + g('one', b)\n\n\n";
+    let file = body.repeat(400_000 / body.len());
+    let past = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn";
+    for (what, line) in [
+        ("plain text", "y".into()),
+        ("a comment, short of the edge", "# aaaa".into()),
+        ("a comment, wrapping", format!("# {past} oooo ppp")),
+        ("code past the edge", format!("y = {} + pp", past[..49].replace(' ', " + "))),
+        ("a string past the edge", format!("y = '''{past} oooo ppp")),
+    ] {
+        let mut ed = fresh("");
+        at_cursor(&mut ed, "python", &format!("{file}{line}|\n{file}"));
+        let mut cost = Vec::new();
+        for _ in 0..20 {
+            let start = std::time::Instant::now();
+            feed(&mut ed, &keys("x"));
+            cost.push(start.elapsed());
+        }
+        println!("{what}: {:?}, then {:?}", cost[0], cost[1..].iter().max().unwrap());
+    }
 }

@@ -131,7 +131,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "fill-column",
-        doc: "The longest a line of code may be: where Enter splits a line, and where gq wraps.",
+        doc: "The longest a line of code may be: where Enter splits a line, comments wrap as you type, and gq wraps.",
         kind: Kind::Integer {
             min: 20,
             max: 400,
@@ -141,7 +141,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "smart-keys",
-        doc: "In Python and C++: Enter splits a long line, a comment or a string properly, and brackets and quotes close themselves.",
+        doc: "In Python and C++: Enter splits a long line, a comment or a string properly, comments wrap as you type, and brackets and quotes close themselves.",
         kind: Kind::Boolean {
             get: |s| s.smart_keys,
             set: |s, v| s.smart_keys = v,

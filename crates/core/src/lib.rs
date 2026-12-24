@@ -2076,6 +2076,9 @@ pub struct Buffer {
     /// reader that had one buffer's edits applied to another's copy would be
     /// worse off than a reader with no log at all.
     changes: Changes,
+    /// The line being typed on, what its beginning is inside of, and the edit
+    /// count that was true at: see [`Buffer::line_within`].
+    within: Option<(u64, usize, evil::Within)>,
     /// Undo history lives with the buffer, not the editor: switching files
     /// must not let one buffer's `u` restore another's text.
     undo: Vec<Snapshot>,
@@ -2161,6 +2164,7 @@ impl Buffer {
             visited: None,
             highlights: Vec::new(),
             changes: Changes::default(),
+            within: None,
             undo: Vec::new(),
             redo: Vec::new(),
             markers: marker::Markers::default(),
@@ -2724,6 +2728,26 @@ impl Buffer {
     /// toggled.
     pub fn changes_since(&self, seen: u64) -> Option<&[Change]> {
         self.changes.since(seen)
+    }
+
+    /// What the line at `ls` begins inside of: `read` of the text above it, or
+    /// what that said last time.
+    ///
+    /// Only an edit above the line can change the answer, so typing on a long
+    /// line does not have to find it out again at every letter. The change log
+    /// is what says there was none: whatever moves the text writes to it, undo
+    /// included.
+    pub(crate) fn line_within(
+        &mut self,
+        ls: usize,
+        read: impl FnOnce(ropey::RopeSlice) -> evil::Within,
+    ) -> evil::Within {
+        let known = self.within.filter(|&(seen, at, _)| {
+            at == ls && self.changes.since(seen).is_some_and(|new| new.iter().all(|c| c.start >= ls))
+        });
+        let within = known.map_or_else(|| read(self.text.slice(..ls)), |(_, _, within)| within);
+        self.within = Some((self.changes.count, ls, within));
+        within
     }
 
     fn insert_char(&mut self, c: char) {

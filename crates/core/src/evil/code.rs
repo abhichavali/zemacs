@@ -16,7 +16,9 @@
 //! ponytail: the scan and the copy of the text it runs on are linear in the
 //! file, on Enter, a bracket, a quote and `:` alone — 1 to 3 ms at 400 KB. A
 //! generated file of many megabytes would feel it; the upgrade is to start from
-//! the last top-level line, cached per buffer.
+//! the last top-level line, cached per buffer. A letter past the fill column
+//! asks too, and remembers the answer ([`Within`]), so that a long line pays
+//! once and not at every letter.
 
 use super::*;
 
@@ -120,6 +122,30 @@ enum In {
     Directive,
 }
 
+/// What the beginning of a line is inside of. With the line itself that says
+/// what any place on it is inside of, and it takes reading the file down to the
+/// line to find out, so a buffer remembers it for the line being typed on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Within {
+    /// Nothing, and whether a statement could start here.
+    Code { fresh: bool },
+    Block,
+    /// A docstring between three of these.
+    Doc(char),
+    Data(char),
+    /// A preprocessor line, or a raw string.
+    Other,
+}
+
+/// Text for people, which may be broken between any two words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Prose {
+    Comment,
+    Block,
+    /// A Python docstring. Any other triple-quoted string is data.
+    Doc,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Open {
     ch: char,
@@ -180,6 +206,35 @@ fn closer(open: char) -> char {
 }
 
 const OPERATORS: &str = "+-*/%&|^<>=!@";
+
+/// Whether a comment saying this is an instruction, a table or commented-out
+/// code: something read off the one line it is on, which no line break may go
+/// through.
+fn for_a_tool(words: &str) -> bool {
+    const FIRST: [&str; 18] = [
+        "noqa", "type:", "pylint:", "pyright:", "mypy:", "ruff:", "fmt:", "isort:", "pragma",
+        "nosec", "NOLINT", "clang-format", "IWYU", "SPDX-", "!", "-*-", "%%", "|",
+    ];
+    FIRST.iter().any(|p| words.starts_with(p))
+        || ["NOLINT", "noqa"].iter().any(|p| words.contains(p))
+        // `# x = 1  # why`, `# ## A heading`
+        || words.split_whitespace().any(|w| w.chars().all(|c| c == '#') || w == "//")
+}
+
+/// How much further in than `words` the line they run over onto goes, so that
+/// a list item stays one.
+fn hang(words: &str, tab: usize) -> usize {
+    let mark = words.split(' ').next().unwrap_or("");
+    let number = mark.trim_end_matches(['.', ')']);
+    let numbered = number.len() + 1 == mark.len() && number.parse::<u16>().is_ok();
+    match mark {
+        "-" | "*" | "+" => 2,
+        _ if numbered => mark.len() + 1,
+        // `:param x:`, whose text Sphinx wants indented under it.
+        _ if mark.len() > 1 && mark.starts_with(':') => tab,
+        _ => 0,
+    }
+}
 
 impl Code {
     pub(super) fn new(c: Vec<char>, lang: Lang, tab: usize, fill: usize) -> Code {
@@ -560,7 +615,10 @@ impl Code {
         let s = self.scan(0, at);
         match s.inside {
             In::Code => self.indent_at(&s, at),
-            In::Comment(c) => self.indent_at(&self.scan(0, c), c),
+            In::Comment(c) => {
+                let c = self.beside(c).unwrap_or(c);
+                self.indent_at(&self.scan(0, c), c)
+            }
             _ => self.indent(at),
         }
     }
@@ -572,7 +630,14 @@ impl Code {
         // you saying where it breaks.
         if self.skip(at) >= self.line_end(at) {
             let ls = self.line_start(at);
-            if self.width(ls, self.back(at, ls)) > self.fill {
+            // A comment typed beside its code ran over onto lines of its own.
+            // In Python those read as the next statement's, and a formatter
+            // moves them there, so once it is finished it goes above the code.
+            let first = self.skip(ls);
+            let beside = self.lang == Lang::Python
+                && self.at(first) == Some('#')
+                && self.beside(first).is_some();
+            if beside || self.width(ls, self.back(at, ls)) > self.fill {
                 if let Some((c, end)) = self.fit(at) {
                     let code = self.with(c);
                     let e = code.break_at(end);
@@ -679,9 +744,12 @@ impl Code {
         let (leader, body) = self.leader(start);
         let doc = matches!(leader.as_str(), "///" | "//!");
         let code = self.back(start, ls) > ls;
-        let indent = match code {
-            true => self.indent_at(&self.scan(0, start), start),
-            false => self.indent(ls),
+        let after = |c: usize| self.indent_at(&self.scan(0, c), c);
+        let indent = match self.beside(start) {
+            _ if code => after(start),
+            // The end of a comment beside code is the end of that code.
+            Some(c) if self.skip(at) >= le => after(c),
+            _ => self.indent(ls),
         };
         let lead_end = start + leader.chars().count();
         if at < lead_end {
@@ -806,6 +874,152 @@ impl Code {
         Edit { from: str.group, to: end, text: format!("{head}{})", self.text(at, end)), cursor }
     }
 
+    // --- a comment typed past the edge --------------------------------------
+    //
+    // `self` is the one line being typed on, from here to `run_over`: nothing
+    // off it is needed but what its beginning is inside of, and a letter must
+    // not cost a copy of the file.
+
+    /// What the line beginning at `ls` begins inside of: asked of the file, for
+    /// the methods below to be told.
+    fn within(&self, ls: usize) -> Within {
+        let s = self.scan(0, ls);
+        match s.inside {
+            In::Block(_) => Within::Block,
+            In::Str(str) if self.lang == Lang::Python && str.multiline => {
+                match str.group == s.stmt && s.open.is_empty() {
+                    true => Within::Doc(str.quote),
+                    false => Within::Data(str.quote),
+                }
+            }
+            In::Directive | In::Str(_) => Within::Other,
+            In::Code | In::Comment(_) => Within::Code { fresh: s.fresh && s.open.is_empty() },
+        }
+    }
+
+    /// What kind of text `at` is in, and where it began if that is on this
+    /// line. `None` in code, and in a string nobody but the program reads.
+    fn prose(&self, line: Within, at: usize) -> Option<(Prose, Option<usize>)> {
+        // Past whatever was open when the line began, if it closes before `at`.
+        let past = |close: &[char]| {
+            (0..at).find(|&k| self.c[k..at].starts_with(close)).map(|k| k + close.len())
+        };
+        let (from, fresh) = match line {
+            Within::Code { fresh } => (0, fresh),
+            Within::Block => match past(&['*', '/']) {
+                None => return Some((Prose::Block, None)),
+                Some(k) => (k, false),
+            },
+            Within::Doc(q) | Within::Data(q) => match past(&[q; 3]) {
+                None => return matches!(line, Within::Doc(_)).then_some((Prose::Doc, None)),
+                Some(k) => (k, false),
+            },
+            Within::Other => return None,
+        };
+        let s = self.scan(from, at);
+        match s.inside {
+            In::Comment(c) => Some((Prose::Comment, Some(c))),
+            In::Block(b) => Some((Prose::Block, Some(b))),
+            In::Str(str) if self.lang == Lang::Python && str.multiline => {
+                let doc = fresh && s.open.is_empty() && str.group == s.stmt;
+                doc.then_some((Prose::Doc, Some(str.open)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The start of the word `ch`, typed at `at`, would take past the fill
+    /// column. `None` when it takes nothing past, or nothing may be moved down.
+    fn overflow(&self, at: usize, ch: char) -> Option<usize> {
+        // The end of a comment comes down with the last of its words, so it has
+        // to fit as well.
+        let rest = self.text(at, self.c.len());
+        let closed = matches!(rest.trim(), "\"\"\"" | "'''" | "*/");
+        let tail = if closed { rest.trim_end().chars().count() } else { 0 };
+        if self.width(0, at) + 1 + tail <= self.fill {
+            return None;
+        }
+        let word = (0..at).rev().find(|&k| is_blank(self.c[k]))? + 1;
+        // Closing it, or typing over what closes it, is not more of its text.
+        let ends = [('*', ""), ('/', "*")].contains(&(ch, self.text(word, at).as_str()));
+        if ends || (closed && rest.starts_with(ch)) {
+            return None;
+        }
+        let head = self.back(word, 0);
+        if self.width(0, head) > self.fill {
+            // It was too long before this word was begun. Only when that is one
+            // word nothing could be done about, a URL, is this the place to go
+            // on below it; the rest is a line somebody else left like that.
+            let last = (0..head).rev().find(|&k| is_blank(self.c[k])).map_or(0, |k| k + 1);
+            if self.width(0, last) > self.fill || !(closed || rest.trim().is_empty()) {
+                return None;
+            }
+        }
+        Some(word)
+    }
+
+    /// The line broken before `word`, `inside` being what the cursor at `at` is
+    /// in and `opened` where that began, if it began on this line.
+    fn run_over(&self, at: usize, word: usize, inside: Prose, opened: Option<usize>) -> Option<Edit> {
+        let indent = self.indent(0);
+        let (lead, body) = match (inside, opened) {
+            (Prose::Comment, start) => {
+                let start = start?;
+                let (leader, body) = self.leader(start);
+                let gap = self.text(start + leader.chars().count(), body);
+                // Beside its code it goes on in the column it is in.
+                (format!("{}{leader}{gap}", self.under(start)), body)
+            }
+            (Prose::Block, Some(start)) => {
+                let mark = |k: &usize| matches!(self.c[*k], '*' | '!' | '<');
+                let body = (start + 1..self.c.len()).find(|k| !mark(k)).unwrap_or(start + 1);
+                (format!("{} * ", self.under(start)), self.skip(body))
+            }
+            (Prose::Block, None) => {
+                let first = self.skip(0);
+                match self.at(first) == Some('*') {
+                    true => {
+                        let body = self.skip(first + 1);
+                        (format!("{indent}{}", self.text(first, body)), body)
+                    }
+                    false => (indent, first),
+                }
+            }
+            (Prose::Doc, open) => (indent, self.skip(open.unwrap_or(0))),
+        };
+        let words = self.text(body, self.c.len());
+        let example =
+            inside == Prose::Doc && [">>>", "...", ".. "].iter().any(|p| words.starts_with(p));
+        if word <= body || example || for_a_tool(&words) {
+            return None;
+        }
+        let text = format!("\n{lead}{}", " ".repeat(hang(&words, self.tab)));
+        let from = self.back(word, 0);
+        let cursor = from + text.chars().count() + (at - word);
+        Some(Edit { from, to: word, text, cursor })
+    }
+
+    /// The comment beside code that the one at `start`, alone on its line, goes
+    /// on from: in the same column, with nothing but more of it in between.
+    fn beside(&self, start: usize) -> Option<usize> {
+        let mut ls = self.line_start(start);
+        let col = start - ls;
+        if col == 0 || self.back(start, ls) > ls {
+            return None;
+        }
+        loop {
+            let end = ls.checked_sub(1)?;
+            ls = self.line_start(end);
+            let at = ls + col;
+            if at >= end || self.token(at).0 != Tok::Comment {
+                return None;
+            }
+            if self.back(at, ls) > ls {
+                return (self.scan(0, end).inside == In::Comment(at)).then_some(at);
+            }
+        }
+    }
+
     // --- a line too long --------------------------------------------------
 
     /// The text with the line ending at `at` made to fit, and where that line's
@@ -824,34 +1038,39 @@ impl Code {
         };
         match s.inside {
             In::Comment(start) => {
-                let (leader, body) = self.leader(start);
-                let words = self.text(body, end);
-                // Instructions to a tool are read off the line they are on.
-                let pragma = ["noqa", "type:", "pylint:", "fmt:", "pragma", "NOLINT", "!"]
-                    .iter()
-                    .any(|p| words.starts_with(p));
-                if pragma {
+                let first = self.beside(start).unwrap_or(start);
+                let from = self.line_start(first);
+                let (leader, body) = self.leader(first);
+                let mut words = String::new();
+                let mut line = from;
+                while line < end {
+                    let head = if line == from { first } else { self.skip(line) };
+                    let eol = self.line_end(line);
+                    words += &format!("{} ", self.text(self.leader(head).1, eol.min(end)));
+                    line = eol + 1;
+                }
+                if for_a_tool(&words) {
                     return None;
                 }
-                let indent = self.indent(ls);
-                let lead = start + leader.chars().count();
+                let indent = self.indent(from);
+                let lead = first + leader.chars().count();
                 let prefix = format!("{indent}{leader}{}", self.text(lead, body));
                 let mut lines = fill(&words, &prefix, self.fill);
-                let code = self.back(start, ls);
-                if code > ls {
+                let code = self.back(first, from);
+                if code > from {
                     // A comment beside its code that does not fit goes above
                     // it — unless above is the middle of the same statement.
-                    if self.line_start(self.scan(0, code).stmt) != ls {
+                    if self.line_start(self.scan(0, code).stmt) != from {
                         return None;
                     }
-                    lines.push(self.text(ls, code));
+                    lines.push(self.text(from, code));
                 } else if lines.len() < 2 {
                     return None;
                 }
-                let (c, at) = replace(ls, lines.join("\n").chars().collect());
+                let (c, at) = replace(from, lines.join("\n").chars().collect());
                 let moved = self.with(c);
                 let long = moved.width(moved.line_start(at), at) > self.fill;
-                match long && code > ls {
+                match long && code > from {
                     true => moved.fit(at).or(Some((moved.c, at))),
                     false => Some((moved.c, at)),
                 }
@@ -1290,20 +1509,57 @@ pub(super) fn fill(words: &str, prefix: &str, width: usize) -> Vec<String> {
 }
 
 impl Editor {
-    /// The live buffer read as code, when `smart-keys` is on for a language
-    /// this file knows. Not while `R` overwrites or a block insert is under
-    /// way: both copy what was typed, and a closing bracket was not.
+    /// The live buffer's language, when `smart-keys` is on and this file knows
+    /// it. Not while `R` overwrites or a block insert is under way: both copy
+    /// what was typed, and a closing bracket was not.
+    fn smart(&self) -> Option<Lang> {
+        let plain = !self.settings.smart_keys || self.vim.replacing || self.vim.block.is_some();
+        Lang::of(self.buffer.language.as_deref()).filter(|_| !plain)
+    }
+
+    /// The live buffer read as code.
     pub(super) fn code(&self) -> Option<Code> {
-        let lang = Lang::of(self.buffer.language.as_deref())?;
-        if !self.settings.smart_keys || self.vim.replacing || self.vim.block.is_some() {
-            return None;
-        }
+        let lang = self.smart()?;
         let c = self.buffer.text.chars().collect();
         Some(Code::new(c, lang, self.settings.tab_width, self.settings.fill_column))
     }
 
+    /// A letter that takes a comment or a docstring past the fill column: the
+    /// word it is part of goes down to a comment line of its own, with the
+    /// cursor on it. `None`, for nearly every letter there is, on the length of
+    /// the line alone.
+    fn wrap_key(&mut self, ch: char) -> Option<Vec<EditorCommand>> {
+        let lang = self.smart()?;
+        let buf = &self.buffer;
+        let row = buf.line_of(buf.cursor);
+        let ls = buf.line_start(row);
+        let at = buf.cursor - ls;
+        let (tab, fill) = (self.settings.tab_width.max(1), self.settings.fill_column);
+        // Nothing is wider than a tab, and `"""` may still be to come.
+        if ch.is_whitespace() || (at + 1) * tab + 3 <= fill {
+            return None;
+        }
+        let text = buf.slice_string(ls, buf.line_end(row));
+        let line = Code::new(text.chars().collect(), lang, tab, fill);
+        let word = line.overflow(at, ch)?;
+        let within = self.buffer.line_within(ls, |above| {
+            Code::new(above.chars().collect(), lang, tab, fill).within(ls)
+        });
+        let (inside, opened) = line.prose(within, at)?;
+        let e = line.run_over(at, word, inside, opened)?;
+        let e = Edit { from: ls + e.from, to: ls + e.to, cursor: ls + e.cursor, ..e };
+        let mut cmds = e.commands();
+        cmds.push(EditorCommand::InsertChar(ch));
+        Some(cmds)
+    }
+
     /// The smart half of an Insert-mode key, or `None` for the plain one.
-    pub(super) fn code_key(&self, key: Key) -> Option<Vec<EditorCommand>> {
+    pub(super) fn code_key(&mut self, key: Key) -> Option<Vec<EditorCommand>> {
+        if let Key::Char(c) = key {
+            if let Some(cmds) = self.wrap_key(c) {
+                return Some(cmds);
+            }
+        }
         let special = match key {
             Key::Char(c) => "()[]{}\"':".contains(c),
             Key::Enter | Key::ShiftEnter | Key::Backspace | Key::Tab | Key::BackTab => true,

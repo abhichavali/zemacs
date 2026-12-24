@@ -69,6 +69,7 @@ mod tests;
 
 pub use actions::BUILTIN_COMMANDS;
 pub use cursors::Cursors;
+pub(crate) use code::Within;
 pub(crate) use cursors::{Caret, Fan};
 use search::compile;
 

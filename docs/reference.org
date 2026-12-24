@@ -2617,6 +2617,16 @@ Three layers, and only the last is Lisp you would edit.
 =fill-column=. It reads the text itself and not the tree-sitter parse, which is a
 frame behind and wrong inside a half-typed line.
 
+A letter that takes a comment, a =/* */= block or a docstring past =fill-column= takes
+its word down to a new line with the same marker, gap and indent; a list item goes
+on under its text. A comment beside code goes on in its own column, and in Python
+=Enter= at the end of it puts it above the code, where a formatter would. Left on one
+line: code, any other string, a URL, =#include= and =#define= lines, doctests, tables,
+commented-out code with a comment on it, and what a tool reads (=# noqa=, =# type:=,
+=#!=, =NOLINT=, =clang-format off= …). A line that was already too long is not rewrapped
+by typing in it; =g q= does that. It costs 3–5 ms once per long line at 400 KB down a
+file, and microseconds at every other letter.
+
 *Language features* are the [[*Language servers][language server]]'s: =pylsp= for =python-mode=, =clangd= for
 =c-mode= and =cpp-mode=. =.h= files are C++. =pylsp= is sent =ruff= settings (rules
 =E W F I N UP B=, the fill column), which =python-lsp-ruff= reads; a project's own ruff

@@ -219,16 +219,27 @@ impl Buffer {
     /// the parse takes.
     fn adjust_highlights(&mut self, start: usize, removed: usize, inserted: usize, text: &str) {
         let end = start + removed;
-        // Sorted and disjoint, so everything the edit moves is one tail.
+        // Sorted and disjoint, so what the edit moves is one tail, and only the
+        // front of that needs any thought. The rest is a run of additions: this
+        // is on every keystroke, over every colour after the cursor.
         let first = self.highlights.partition_point(|s| s.end < start);
-        if first == self.highlights.len() {
+        let (touched, after) = {
+            let moved = &mut self.highlights[first..];
+            let n = moved.partition_point(|s| s.start < end);
+            moved.split_at_mut(n)
+        };
+        for s in after {
+            s.start = s.start - removed + inserted;
+            s.end = s.end - removed + inserted;
+        }
+        if touched.is_empty() {
             return;
         }
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let same_word = start > 0 && word(self.text.char(start - 1)) && text.chars().all(word);
         let same_line = !text.contains('\n');
         let mut emptied = false;
-        for s in &mut self.highlights[first..] {
+        for s in touched {
             if s.end == start {
                 let to_line_end = matches!(
                     s.kind,
@@ -239,11 +250,9 @@ impl Buffer {
                 }
                 continue;
             }
-            s.start = match s.start {
-                at if at < start => at,
-                at if at < end => start + inserted,
-                at => at - removed + inserted,
-            };
+            if s.start >= start {
+                s.start = start + inserted;
+            }
             s.end = if s.end < end { start } else { s.end - removed + inserted };
             emptied |= s.end <= s.start;
         }

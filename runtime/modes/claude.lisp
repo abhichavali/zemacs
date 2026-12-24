@@ -60,7 +60,7 @@ program of that name (Apache's build tool is one) comes first on your $PATH.")
 ;;; forget what you picked.
 (defvar *claude-model*
   (let ((named (ext:getenv "ZEMACS_CLAUDE_MODEL")))
-    (if (plusp (length named)) named "claude-opus-5-5"))
+    (if (plusp (length named)) named "claude-opus-5-6"))
   "The model `SPC a c', the chat window and `ai-reformat' ask, from the next
 question on. `M-x claude-model' picks one from a list.")
 

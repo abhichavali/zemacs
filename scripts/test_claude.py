@@ -210,7 +210,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check("(set-tab-width 8)" not in txt, "a declined edit is not applied")
         check(os.path.exists(CONFIG + ".before-claude"), "the config before the first edit is kept")
 
-        check(all(b.get("model") == "claude-opus-5-5" and (b.get("output_config") or {}).get("effort") == "low"
+        check(all(b.get("model") == "claude-opus-5-6" and (b.get("output_config") or {}).get("effort") == "low"
                   for b in requests), "every request asks for the default model at low effort: %r" % (
                       {(b.get("model"), json.dumps(b.get("output_config")), json.dumps(b.get("thinking"))) for b in requests},))
         check(any(not e and "3" in t for e, t in results("toolu_1")), "the eval result reached the model")
@@ -282,7 +282,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         until(z, '(and (search "❯ and why" (buffer-string)) t)', timeout=10)
         z.keys("M-<ret>")
         # What it is doing stands over the line you write on, which stays yours.
-        check(until(z, '(and (search "⋯ claude-opus-5-5 · thinking…" (buffer-string)) t)', timeout=10),
+        check(until(z, '(and (search "⋯ claude-opus-5-6 · thinking…" (buffer-string)) t)', timeout=10),
               "the window names the model and says it is thinking")
         z.keys("n e x t")
         shot(z, "working.png")
@@ -292,7 +292,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check(until(z, '(and (not *claude-busy*) (search "return 2" (buffer-string)) t)'),
               "a question sent from the window is answered in it")
         window = z.eval_value("(buffer-string)")
-        check("⋯ claude-opus-5-5\n\n❯ next one" in window,
+        check("⋯ claude-opus-5-6\n\n❯ next one" in window,
               "the progress is gone, and what was typed meanwhile is all there: %r" % window[-60:])
         check(any("runtime/modes/claude.lisp" in t for _, t in results("toolu_12")), "the grep reached the model")
         check(until(z, "(and *claude-bands* t)", timeout=10), "the questions have a band behind them")
@@ -309,13 +309,13 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         z.keys("<esc> SPC m m")
         check(until(z, "(plusp (hash-table-count *prompt-continuations*))", timeout=10), "SPC m m lists the models")
         shot(z, "models.png")
-        z.keys("o p u s - 5 - 6 <ret>")
-        check(until(z, '(and (search "⋯ claude-opus-5-6" (buffer-string)) t)', timeout=10),
+        z.keys("o p u s - 5 - 5 <ret>")
+        check(until(z, '(and (search "⋯ claude-opus-5-5" (buffer-string)) t)', timeout=10),
               "the window names the model picked")
         z.eval('(progn (goto-char (point-max)) (set-evil-state "insert"))')
         z.keys("g o SPC o n SPC f o r SPC e v e r <esc> <ret>")
         check(until(z, '(and (search "On and on. On" (buffer-string)) t)', timeout=10), "RET in Normal sends too")
-        check(requests[-1]["model"] == "claude-opus-5-6" and len(requests[-1]["messages"]) > 10,
+        check(requests[-1]["model"] == "claude-opus-5-5" and len(requests[-1]["messages"]) > 10,
               "the conversation goes on with it")
         shot(z, "streaming-window.png")
         z.keys("<esc> SPC m s")
@@ -330,7 +330,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check(until(z, '(string= (buffer-string) (format nil "- milk~%- eggs~%"))', timeout=30), "SPC a = reformats the buffer")
         body = json.dumps(formats[0]["messages"]) if formats else ""
         check(" milk," in body and STALE not in body, "only the text is sent")
-        check(formats and not formats[0].get("tools") and formats[0]["model"] == "claude-opus-5-6",
+        check(formats and not formats[0].get("tools") and formats[0]["model"] == "claude-opus-5-5",
               "with no tools, to the model picked")
         z.keys("SPC a =")
         said = z.wait_for_message(lambda t: t.startswith("reformat: "))["text"]

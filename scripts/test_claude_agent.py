@@ -31,7 +31,7 @@ sys.path.insert(0, HERE)
 from fake_claude import (ANT, FakeClaude, breaks, compaction, fails, fallback, stops, text, thinking, tool)  # noqa: E402
 
 AGENT = os.path.join(HERE, "..", "runtime", "claude_agent.py")
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 
 
 class Child:

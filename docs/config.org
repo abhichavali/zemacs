@@ -210,7 +210,7 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*project-directory*=     | Where =project-clone= puts checkouts.                            |
 | =*org-agenda-files*=      | Files the org agenda scans; unset means the current buffer.    |
 | =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
-| =*claude-model*=          | The model =SPC a c=, the chat window and =ai-reformat= ask, by its API name, such as ="claude-opus-5-5"= (the default, unless =$ZEMACS_CLAUDE_MODEL= names another). =M-x claude-model= picks one for the session. Set *below* =(load-runtime-modules)=. |
+| =*claude-model*=          | The model =SPC a c=, the chat window and =ai-reformat= ask, by its API name, such as ="claude-opus-5-6"= (the default, unless =$ZEMACS_CLAUDE_MODEL= names another). =M-x claude-model= picks one for the session. Set *below* =(load-runtime-modules)=. |
 | =*claude-ant*=            | Anthropic's =ant= command, which =SPC a c= runs on: a name looked for on =PATH= and where its installers put it, or a whole path. Default ="ant"=. Same placement. |
 | =*claude-python*=         | The Python that runs =claude_agent.py=; any 3.9+, standard library only. Default ="python3"=. Same placement. |
 | =*ai-reformat-limit*=     | The most characters =ai-reformat= (~SPC a =~) sends at once, default 60000. Same placement. |

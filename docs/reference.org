@@ -2182,7 +2182,7 @@ the buffer, mode, theme and font you are in. Everything else it looks up.
 Do not ask it to act on the contents of a file you would not run.
 
 *Settings.* =*claude-model*= is the model, from the next question on: what
-=$ZEMACS_CLAUDE_MODEL= says, else =claude-opus-5-5=. Effort is =low=, fixed in the agent.
+=$ZEMACS_CLAUDE_MODEL= says, else =claude-opus-5-6=. Effort is =low=, fixed in the agent.
 =*claude-ant*= and =*claude-python*= say which programs to run. =$ANTHROPIC_BASE_URL= and
 =$ANTHROPIC_CONFIG_DIR= are =ant='s own, and how =scripts/test_claude.py= reaches a fake.
 

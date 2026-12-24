@@ -97,6 +97,13 @@ subtrees plus the fraction of the space the first one gets. =(window-list)=
 flattens the focused frame's windows to =(ID NAME)= pairs; =(window-id)= is the
 focused one; =select-window= takes an id.
 
+A window can instead *float*: it is out of the tree, over it, at a place kept as
+shares of the frame so that it survives a resize. Floating is where a window is
+and not what it is, so it has a buffer, a cursor and a modeline like any other, is
+in =(window-list)=, and is saved with the session. Dropping it at a side or corner
+puts it into the tree, and =C-w f= takes it out again. The tree always keeps a window,
+so floating the only one leaves a pane on the same buffer behind it.
+
 The live buffer belongs to the *focused* window. Changing focus parks the live
 cursor and scroll onto the window being left and adopts the new one's — which is
 why =other-window= can change which buffer =(buffer-name)= answers about.

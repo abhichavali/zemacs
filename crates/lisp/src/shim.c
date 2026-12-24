@@ -859,7 +859,7 @@ static const char *QUERIES_FORM =
     "              \"register\"" /* clipboard */
     "              \"major-mode\""
     "              \"minor-modes\" \"evil-state\" \"evil-keymaps\""
-    "              \"region\" \"region-ranges\" \"cursors\""
+    "              \"region\" \"region-ranges\" \"cursors\" \"window-floating-p\""
     "              \"window-scroll\" \"window-height\" \"frame-count\""
     "              \"window-list\" \"window-id\" \"frame-index\""
     "              \"key-bindings\" \"command-list\" \"status\" \"face-list\""
@@ -1671,6 +1671,8 @@ static const char *PROMPT_FORM =
     " (defparameter zemacs::*prompt-previews* (make-hash-table)"
     "   \"Prompt id -> the closure shown each candidate as the highlight moves.\")"
     " (defparameter zemacs::*prompt-next-id* 0)"
+    " (defvar zemacs::*prompt-meta* nil"
+    "   \"True while a prompt's callback runs because it was answered with M-<ret>.\")"
     " (defun zemacs::%prompt-park (k)"
     "   (setf (gethash (incf zemacs::*prompt-next-id*)"
     "                  zemacs::*prompt-continuations*) k)"

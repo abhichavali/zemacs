@@ -5,6 +5,23 @@ Tracked against the real =~/.emacs.d=, so "missing" means missing *relative to
 what is actually used every day*, not relative to Emacs in the abstract.
 Ordered by what unblocks the most, not by what is easiest.
 
+* DONE Python and C++ as in an IDE, floating windows, a Claude you can keep
+- *Typing* (=crates/core/src/evil/code.rs=): =Enter= splits a line that is too long,
+  carries comments and strings on, and indents; brackets and quotes close; =g c=.
+- *=ide.lisp=*: reformat, fixes and refactorings, signatures, run, test, header and
+  source, and the project's own line length. =M-x python-setup= installs ruff.
+- *Floating windows* (=crates/core/src/frame.rs=): a window over the tree, dragged,
+  sized, and snapped into it at a side or corner. =C-w f=. Dragging one costs about
+  1.6 ms a frame, at the display's rate.
+- *=⌘⏎=*: the conversation with Claude as a buffer in one of those.
+- *Links* underlined in every buffer; =g x= and ⌘-click.
+- *AI reformat* (~SPC a =~): Claude lays the buffer or selection out better. What it
+  answers is checked to say the same before it goes in unasked.
+
+Left out: a ruler at the fill column; reformat on save; tearing a pane out of the
+tree with the mouse (=C-w f= does it from the keyboard); run configurations beyond
+"this file" (=SPC p c= builds a project); a debugger.
+
 * DONE LeetCode in the editor
 =SPC L=: problems from a server that speaks the editor protocol
 (=https://leetcode.abhichavali.com/protocol=), as Python files with the statement,
@@ -846,6 +863,7 @@ while =(point)= counts characters, and a scan back that stops at the first byte
 right on any line without decoding anything. A word containing =ï= gets a shorter
 prefix, never a wrong offset.
 
+(=signatureHelp= is since built, as one line in the status area: =ide.lisp=.)
 Left open, and named rather than built: =hover= and =signatureHelp=, which are the
 same round trip and want a *transient paragraph* near point — neither the echo
 area nor a box you navigate. The *paragraph* now exists: =Editor::tooltip= is

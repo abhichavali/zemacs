@@ -16,6 +16,7 @@ pub mod evil;
 pub mod frame;
 pub mod fuzzy;
 pub mod git_marks;
+pub mod links;
 pub mod marker;
 pub mod minibuffer;
 pub mod modeline;
@@ -955,6 +956,10 @@ pub enum EditorCommand {
     ZoomWindow(i32),
     /// Split the focused window; the new one shows the same buffer.
     SplitWindow(frame::Split),
+    /// A new window over the others, on the buffer the current one shows.
+    OpenFloat,
+    /// Float the current window, or put it back into the tree.
+    ToggleFloat,
     CloseWindow,
     FocusNextWindow,
     FocusWindow(frame::WindowId),
@@ -1473,6 +1478,7 @@ impl Default for ContextMenu {
                 ("New Window", "new-frame"),
                 ("Split Right", "split-window-right"),
                 ("Split Below", "split-window-below"),
+                ("Float Window", "float-window"),
                 ("Close Window", "delete-window"),
             ],
             hover: None,
@@ -1710,6 +1716,11 @@ pub struct Settings {
     pub git_gutter: bool,
     /// Say who last changed the cursor's line, after its end.
     pub inline_blame: bool,
+    /// The longest a line of code may be. Not [`Settings::text_width`], which
+    /// is a measure the text is *drawn* at, and wins for `gq` when it is set.
+    pub fill_column: usize,
+    /// The typing in `evil/code.rs`, in the languages it knows.
+    pub smart_keys: bool,
 }
 
 impl Default for Settings {
@@ -1741,6 +1752,8 @@ impl Default for Settings {
             scroll_animation: 100,
             git_gutter: true,
             inline_blame: false,
+            fill_column: 79, // PEP 8's
+            smart_keys: true,
         }
     }
 }
@@ -1752,6 +1765,8 @@ pub const FUNDAMENTAL: &str = "fundamental-mode";
 /// `"rust"` -> `"rust-mode"`. `None` means [`FUNDAMENTAL`].
 pub fn major_mode_for(language: Option<&str>) -> String {
     match language {
+        // Prose with a grammar: what it wants of an editor is `text-mode`.
+        Some("markdown") => "text-mode".into(),
         Some(l) => format!("{l}-mode"),
         None => FUNDAMENTAL.to_string(),
     }
@@ -3464,16 +3479,16 @@ impl Editor {
         }
         Self::checkpoint_buffer(buf);
         buf.splice(start, end - start, text);
-        if buf.cursor >= start {
-            let inserted = text.chars().count();
-            buf.cursor = if buf.cursor < end {
-                start + (buf.cursor - start).min(inserted)
-            } else {
-                start + inserted + (buf.cursor - end)
-            };
-        }
+        let inserted = text.chars().count();
+        let moved = |at: usize| match at {
+            _ if at < start => at,
+            _ if at < end => start + (at - start).min(inserted),
+            _ => start + inserted + (at - end),
+        };
+        buf.cursor = moved(buf.cursor);
         buf.redo.clear();
-        buf.highlights.clear();
+        // The old spans stay until the new ones come, as they do for a letter
+        // typed: clearing them made a buffer being streamed into blink.
         if buf.overlays.take_dropped() {
             self.prune_images();
         }
@@ -3483,9 +3498,51 @@ impl Editor {
         } else {
             self.pending_highlight.push(id);
         }
+        // Windows showing it that do not have focus keep a cursor of their own,
+        // and one that was past the edit goes on seeing the end of the text: an
+        // answer arriving under a draft scrolls the way a terminal does.
+        let (focused, live) = (self.focus_frame, self.frame().current);
+        for f in 0..self.frames.len() {
+            for i in 0..self.frames[f].windows.len() {
+                let w = &self.frames[f].windows[i];
+                if w.buffer != id || (f == focused && w.id == live) {
+                    continue;
+                }
+                let at = moved(w.cursor);
+                let scroll = match w.cursor >= end {
+                    true => self.tail_scroll(w, at).max(w.scroll),
+                    false => w.scroll,
+                };
+                let w = &mut self.frames[f].windows[i];
+                (w.cursor, w.scroll) = (at, scroll);
+            }
+        }
         self.revision += 1;
         self.touch();
         true
+    }
+
+    /// The first line to show for the one `at` is on to be the last in `w`.
+    fn tail_scroll(&self, w: &frame::Window, at: usize) -> usize {
+        let Some(buf) = self.buffer_by_id(w.buffer) else { return w.scroll };
+        let p = w.pane;
+        if p.cell_w == 0 {
+            return w.scroll; // never drawn
+        }
+        let m = rows::Metrics { editor: self, cell_w: p.cell_w, line_h: p.line_h, ascent: p.ascent };
+        let wrap = wraps(buf, &self.settings);
+        let mut line = buf.line_of(at.min(buf.len_chars()));
+        let mut used = 0;
+        loop {
+            used += rows::line_rows(m, buf, line, p.text_w, wrap, self.settings.tab_width);
+            if used > p.rows {
+                return line + 1;
+            }
+            match line {
+                0 => return 0,
+                _ => line -= 1,
+            }
+        }
     }
 
     /// Park the live cursor and scroll onto the focused window so every window
@@ -3770,6 +3827,24 @@ impl Editor {
             self.status = "no such buffer".into();
             return;
         }
+        // A float was opened for what it shows, so it goes with it. A pane has
+        // to show something else instead.
+        let doomed = if index == 0 { self.buffer.id } else { self.others[index - 1].id };
+        self.sync_window();
+        let mut closed = false;
+        for frame in &mut self.frames {
+            let showing = |f: &frame::Float| {
+                frame.windows.iter().any(|w| w.id == f.window && w.buffer == doomed)
+            };
+            let gone: Vec<_> = frame.floats.iter().filter(|f| showing(f)).map(|f| f.window).collect();
+            for id in gone {
+                closed |= frame.close(id);
+            }
+        }
+        if closed {
+            self.adopt_window();
+        }
+        let index = self.buffers().position(|b| b.id == doomed).unwrap_or(index);
         let gone = if index == 0 {
             // Killing the live one: the most recently visited other takes its
             // place — unless another pane is already showing it. That buffer is
@@ -4056,6 +4131,19 @@ impl Editor {
                 self.sync_window();
                 let id = self.frames[self.focus_frame].split(dir);
                 self.status = format!("split window {id}");
+            }
+            EditorCommand::OpenFloat => {
+                self.sync_window();
+                self.frame_mut().open_float();
+            }
+            EditorCommand::ToggleFloat => {
+                self.sync_window();
+                let frame = self.frame_mut();
+                let id = frame.current;
+                match frame.is_floating(id) {
+                    true => frame.snap(id, (1, 0)),
+                    false => frame.float(id),
+                }
             }
             EditorCommand::CloseWindow => {
                 self.sync_window();

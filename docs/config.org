@@ -63,6 +63,8 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | …except in           | =(set-no-gutter-modes '("org-mode"))=  | —                         | Major modes with no gutter. Replaces the list. |
 | Relative numbers     | =(set-relative-line-numbers t)=        | =(relative-line-numbers-p)= | Count from the cursor, in visual rows; default =nil=. |
 | Tab width            | =(set-tab-width 4)=                    | =(tab-width)=               | 1–16, default =4=.                      |
+| Fill column          | =(set-fill-column 79)=                 | =(fill-column)=             | 20–400, default =79=. Where =Enter= splits a line of code and =g q= wraps a paragraph. Python and C++ buffers take their project's own (=ruff.toml=, =pyproject.toml=, =.clang-format=). |
+| Smart typing         | =(set-smart-keys t)=                   | =(smart-keys-p)=            | On or off; default =t=. Python, C and C++: =Enter= indents, splits and continues comments, brackets and quotes close themselves. |
 | Text column          | =(set-text-width 0)=                   | =(text-width)=              | Columns, centred in the pane; 0, the default, is full width. |
 | Long lines           | =(set-line-overflow "wrap")=           | =(line-overflow)=           | ="wrap"= (the default) or ="truncate"=.       |
 | Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       | On or off; default =t=. Generated buffers ignore it. |
@@ -210,6 +212,7 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
 | =*claude-key-file*=       | Anthropic key for =SPC a c=. Set *below* =(load-runtime-modules)=. |
 | =*claude-venv*=           | Python venv holding =claude-agent-sdk=, which =SPC a c= runs on; =M-x claude-setup= makes it. Same placement. |
+| =*ai-reformat-limit*=     | The most characters =ai-reformat= (~SPC a =~) sends at once, default 60000. Same placement. |
 | =*claude-confirm-edits*=  | With =T= (default), =SPC a c= previews edits to your source buffer and init file and applies them on =yes=. =NIL= applies them without asking. Same placement. |
 | =*ai-harnesses*=          | The coding agents =SPC a a= offers; =(ai-add-harness NAME PROGRAM)=. |
 | =*leetcode-url*=          | The LeetCode server =SPC L= talks to, ="https://leetcode.abhichavali.com"=; must be =https=, or =http= on =localhost=. Set *below* =(load-runtime-modules)=, as are the rest of these. |

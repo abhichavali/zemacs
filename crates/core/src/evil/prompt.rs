@@ -8,6 +8,18 @@ impl Editor {
     // --- prompt line -----------------------------------------------------
 
     pub(super) fn prompt_key(&mut self, key: Key) -> Vec<EditorCommand> {
+        // ⌘⏎ answers a prompt of Lisp's with `*prompt-meta*` true, for a caller
+        // that has two things to do with the answer.
+        if key == Key::MetaEnter {
+            let lisp = matches!(self.prompt.as_ref().map(|p| p.kind), Some(PromptKind::Lisp { .. }));
+            let mut cmds = if lisp { self.prompt_key(Key::Enter) } else { vec![] };
+            for cmd in &mut cmds {
+                if let EditorCommand::CallLisp(src) = cmd {
+                    *src = format!("(let ((*prompt-meta* t)) {src})");
+                }
+            }
+            return cmds;
+        }
         // Read before the prompt is borrowed, and only for the one key that
         // wants it: a `String` clone per keystroke would be a copy of the
         // clipboard on every letter typed into a prompt.

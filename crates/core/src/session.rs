@@ -24,6 +24,7 @@
 //! path LEN / name LEN / major LEN / text LEN / visited LEN   (bodies, optional)
 //! frame CURRENT-WINDOW
 //! window ID OLD-BUFFER CURSOR SCROLL SCROLL-ROW ZOOM
+//! float ID X Y W H   (shares of the frame, lowest first)
 //! layout leaf ID | split columns|rows RATIO <first> <second>
 //! focus FRAME
 //! history KIND LEN
@@ -147,6 +148,10 @@ pub fn snapshot(ed: &Editor) -> String {
             };
             let _ = writeln!(out, "window {} {buffer} {cursor} {scroll} {row} {}", w.id, w.zoom);
         }
+        for f in &fr.floats {
+            let [x, y, w, h] = f.at;
+            let _ = writeln!(out, "float {} {x} {y} {w} {h}", f.window);
+        }
         out.push_str("layout");
         write_layout(&mut out, &fr.layout);
         out.push('\n');
@@ -178,6 +183,7 @@ struct SavedBuffer {
 struct SavedFrame {
     current: WindowId,
     windows: Vec<(WindowId, BufferId, usize, usize, usize, u16)>,
+    floats: Vec<frame::Float>,
     layout: Option<Layout>,
 }
 
@@ -287,6 +293,7 @@ fn parse(text: &str) -> Result<Saved, String> {
             "frame" => saved.frames.push(SavedFrame {
                 current: num(f.next(), "current window")?,
                 windows: Vec::new(),
+                floats: Vec::new(),
                 layout: None,
             }),
             "window" => {
@@ -300,10 +307,20 @@ fn parse(text: &str) -> Result<Saved, String> {
                 );
                 saved.frames.last_mut().ok_or("session: a window before any frame")?.windows.push(w);
             }
+            "float" => {
+                let window = num(f.next(), "float window")?;
+                let mut at = [0.0; 4];
+                for v in &mut at {
+                    *v = num::<f32>(f.next(), "float place")?.clamp(0.0, 1.0);
+                }
+                let fr = saved.frames.last_mut().ok_or("session: a float before any frame")?;
+                fr.floats.push(frame::Float { window, at });
+            }
             "layout" => {
                 let layout = read_layout(&mut f)?;
                 let fr = saved.frames.last_mut().ok_or("session: a layout before any frame")?;
                 let mut leaves = frame::leaves(&layout);
+                leaves.extend(fr.floats.iter().map(|f| f.window));
                 let mut ids: Vec<WindowId> = fr.windows.iter().map(|w| w.0).collect();
                 leaves.sort_unstable();
                 ids.sort_unstable();
@@ -460,7 +477,7 @@ pub fn restore(
                 } else {
                     frame::leaves(&layout)[0]
                 };
-                Frame::from_parts(windows, layout, current)
+                Frame::from_parts(windows, layout, f.floats, current)
             })
             .collect();
         ed.frames = frames;
@@ -567,6 +584,7 @@ mod tests {
         ed.apply(EditorCommand::SplitWindow(Split::Columns));
         ed.frame_mut().set_ratio(&[], 0.3125);
         ed.apply(EditorCommand::ZoomWindow(1));
+        ed.apply(EditorCommand::OpenFloat);
         ed.apply(EditorCommand::FocusNextWindow);
         let a_id = ed.buffers().find(|x| x.path.as_deref() == Some(a.as_path())).unwrap().id;
         ed.switch_buffer_id(a_id);
@@ -593,10 +611,11 @@ mod tests {
         assert!(!aa.modified);
 
         let fr = fresh.frame();
-        assert_eq!(fr.windows.len(), 2);
+        assert_eq!(fr.windows.len(), 3);
+        assert_eq!(fr.floats, ed.frame().floats);
         let Layout::Split { dir: split, ratio, .. } = &fr.layout else { panic!("no split") };
         assert_eq!((*split, *ratio), (Split::Columns, 0.3125));
-        let zoomed = fr.windows.iter().find(|w| w.id != fr.current).unwrap();
+        let zoomed = fr.windows.iter().find(|w| w.id != fr.current && !fr.is_floating(w.id)).unwrap();
         assert_eq!(zoomed.zoom, 125);
         assert_eq!(zoomed.buffer, bb.id);
         assert_eq!(zoomed.cursor, 4);

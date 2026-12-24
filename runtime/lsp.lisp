@@ -240,7 +240,8 @@ showing it (TEXT-FN buffer-text) — which must keep every line where it is."
                  (list "Program: " :string nil))))
 
 (defvar *lsp-language-ids*
-  '(("python-mode" . "python") ("c-mode" . "c") ("rust-mode" . "rust")
+  '(("python-mode" . "python") ("c-mode" . "c") ("cpp-mode" . "cpp")
+    ("rust-mode" . "rust")
     ("javascript-mode" . "javascript") ("json-mode" . "json")
     ("toml-mode" . "toml") ("lisp-mode" . "commonlisp"))
   "Major mode name -> the `languageId' a server expects. A mode that is not
@@ -448,8 +449,21 @@ along with the rest of a session's state.")
                           "insertReplaceSupport" :false
                           "documentationFormat" (jarr "plaintext" "markdown"))
                     "contextSupport" t)
-              "publishDiagnostics" (jobj "relatedInformation" :false))
-        "workspace" (jobj "workspaceFolders" :false
+              "signatureHelp" (jobj "signatureInformation"
+                                    (jobj "activeParameterSupport" t))
+              "formatting" (jobj "dynamicRegistration" :false)
+              ;; Literals, or a server sends commands only and every fix costs
+              ;; a round trip through `workspace/applyEdit'.
+              "codeAction"
+              (jobj "codeActionLiteralSupport"
+                    (jobj "codeActionKind"
+                          (jobj "valueSet" (jarr "quickfix" "refactor" "source"))))
+              ;; `dataSupport': a diagnostic's `data' is the fix it carries, and
+              ;; `*lsp-raw-diagnostics*' hands it back.
+              "publishDiagnostics" (jobj "relatedInformation" :false
+                                         "dataSupport" t))
+        "workspace" (jobj "applyEdit" t
+                          "workspaceFolders" :false
                           "configuration" :false)))
 
 ;;; ---------------------------------------------------------------------------
@@ -578,10 +592,10 @@ session KEY, or NIL if the program could not be started."
   "The reply to `initialize'. Nothing may be sent to a server before
 `initialized' goes out, which is why everything until now was queued.
 
-RESULT is read for exactly two things — whether the server completes at all, and
-what shape of `didChange' it will accept. Everything else it advertises we either
-already assumed or do not implement, and a client that inspected capabilities it
-never acts on would be writing down its own wishes."
+RESULT is read here for two things — whether the server completes at all, and
+what shape of `didChange' it will accept. The whole of what it advertises is kept
+as `:capabilities', for a request that goes out unasked (`ide.lisp''s signature
+help) and must not go to a server without it."
   (let ((conn (%lsp-get key :conn)))
     (cond
       (error
@@ -609,6 +623,7 @@ never acts on would be writing down its own wishes."
        ;; MethodNotFound, and a popup that produced an error message on every
        ;; word typed would be worse than one that never appears.
        (%lsp-set key :completion (and (jget result "capabilities" "completionProvider") t))
+       (%lsp-set key :capabilities (jget result "capabilities"))
        ;; `textDocumentSync' is either the number itself or an object with a
        ;; `change' in it, and both spellings are shipped — `jget' on an integer
        ;; answers NIL, so asking for the field is safe either way. 2 is
@@ -954,6 +969,10 @@ new wrong one; zeroing it would be worse than both."
       (%lsp-char-column (if (< line (length lines)) (aref lines line) "") character)
       character))
 
+(defvar *lsp-raw-diagnostics* (make-hash-table :test #'equal)
+  "Path -> its diagnostics as the server sent them, which is how it wants them
+back when it is asked for a fix.")
+
 (defun %lsp-publish-diagnostics (params)
   (let* ((path (lsp-uri-path (jget params "uri")))
          (lines (%lsp-shadow-lines path))
@@ -968,8 +987,10 @@ new wrong one; zeroing it would be worse than both."
                                    (or (jget d "source") "")))))
     (when path
       (if rows
-          (setf (gethash path *lsp-diagnostics*) rows)
-          (remhash path *lsp-diagnostics*))
+          (setf (gethash path *lsp-diagnostics*) rows
+                (gethash path *lsp-raw-diagnostics*) (jget params "diagnostics"))
+          (progn (remhash path *lsp-diagnostics*)
+                 (remhash path *lsp-raw-diagnostics*)))
       (when (equal path (buffer-file-name)) (%lsp-echo-summary rows))
       (dolist (f *lsp-diagnostics-functions*) (ignore-errors (funcall f path))))))
 
@@ -987,11 +1008,16 @@ signalling must cost it the repaint and not the rest of the shutdown."
   (dolist (f *lsp-diagnostics-functions*) (ignore-errors (funcall f path)))
   nil)
 
+(defvar *lsp-signature-shown* nil
+  "True while the signature of a call being typed is on the status line
+(`ide.lisp'), which half a call's worth of errors must not cover.")
+
 (defun %lsp-echo-summary (rows)
   (let ((errors (count 1 rows :key #'third))
         (warnings (count 2 rows :key #'third)))
-    (message (cond ((null rows) "lsp: no diagnostics")
-                   (t (format nil "lsp: ~d error~:p, ~d warning~:p" errors warnings))))))
+    (unless (and *lsp-signature-shown* (string= (evil-state) "insert"))
+      (message (cond ((null rows) "lsp: no diagnostics")
+                     (t (format nil "lsp: ~d error~:p, ~d warning~:p" errors warnings)))))))
 
 (defun %lsp-diagnostic-text (d)
   "One diagnostic as a line of prose: severity, message, and the server that said
@@ -1226,6 +1252,11 @@ ones that arrive are the ones a server sends regardless — and every one of the
 has to be answered or the server waits forever."
   (cond ((string= method "window/workDoneProgress/create") (rpc-respond conn id nil))
         ((string= method "client/registerCapability") (rpc-respond conn id nil))
+        ;; The second half of a code action that is a command: the server works
+        ;; the edit out and asks for it to be made.
+        ((string= method "workspace/applyEdit")
+         (%lsp-apply-workspace-edit (jget params "edit"))
+         (rpc-respond conn id (jobj "applied" t)))
         ((string= method "workspace/configuration")
          ;; One answer per requested item, in the order asked. A server names
          ;; the *section* it wants — `pylsp', `gopls' — and gets that key out of
@@ -1834,58 +1865,106 @@ property being bought."
 ;;; copies back. Upgrade path: a command that reads a whole numbered generation
 ;;; out of that directory at once, which nothing has wanted yet.
 
-(defun %lsp-offset-in (text line character)
-  "The character offset of an LSP position in TEXT, a whole document.
+(defun %lsp-offset-in (text line character &optional starts)
+  "The character offset of an LSP position in TEXT, a whole document. STARTS, a
+vector of where its lines begin, saves counting newlines from the top.
 
 The inverse of `%lsp-position-in', and separate from `%lsp-offset-at' because
 that one asks the *live buffer* — here the document is a string that was read
 from disk and may not be open at all."
   (let ((at 0) (n (length text)))
-    (dotimes (i line)
-      (declare (ignore i))
-      (let ((nl (position #\Newline text :start at)))
-        (if nl (setf at (1+ nl)) (return))))
+    (if starts
+        (setf at (if (< line (length starts)) (aref starts line) n))
+        (dotimes (i line)
+          (declare (ignore i))
+          (let ((nl (position #\Newline text :start at)))
+            (if nl (setf at (1+ nl)) (return)))))
     (let ((eol (or (position #\Newline text :start at) n)))
       (min n (+ at (%lsp-char-column (subseq text at eol) character))))))
+
+(defun %lsp-edited (text edits)
+  "TEXT with a list of `TextEdit' made to it.
+
+Every range is expressed against the document as it was, so this copies forwards
+from the original, taking each edit where its range begins. Nothing moves under
+an edit that has not been made yet, and a formatter's thousand edits cost one
+pass. Two inserts at one place keep the order they were sent in, which is what
+the protocol asks for."
+  (let ((starts (coerce (cons 0 (loop for i = (position #\Newline text)
+                                        then (position #\Newline text :start (1+ i))
+                                      while i collect (1+ i)))
+                        'vector))
+        (at 0))
+    (flet ((offset (edit side)
+             (%lsp-offset-in text (or (jget edit "range" side "line") 0)
+                             (or (jget edit "range" side "character") 0) starts)))
+      (with-output-to-string (out)
+        (dolist (r (stable-sort (mapcar (lambda (e)
+                                          (list (offset e "start") (offset e "end")
+                                                (or (jget e "newText") "")))
+                                        edits)
+                                #'< :key #'first))
+          (write-string text out :start at :end (max at (first r)))
+          (write-string (third r) out)
+          (setf at (max at (second r))))
+        (write-string text out :start at)))))
+
+(defun %lsp-same-place (old at new)
+  "Where in NEW the character at AT in OLD went, by counting letters and digits:
+formatting moves those about and adds none, where it does add commas, quotes and
+bullets. On anything else, the same mark after the same letter if it is there."
+  (let* ((c (and (< at (length old)) (char old at)))
+         (on (and c (alphanumericp c)))
+         (left (+ (count-if #'alphanumericp old :end at) (if on 1 0)))
+         (place (if (zerop left)
+                    0
+                    (loop for i from 0 below (length new)
+                          do (when (and (alphanumericp (char new i)) (zerop (decf left)))
+                               (return (if on i (1+ i))))
+                          finally (return (length new))))))
+    (if (or on (null c))
+        place
+        (or (position c new :start place
+                            :end (position-if #'alphanumericp new :start place))
+            place))))
+
+(defun %lsp-edit-buffer (new)
+  "Make the live buffer read NEW, as one undo, with point on the text it was on."
+  (let* ((old (buffer-string)) (at (point)) (head (string/= old new)))
+    (when head
+      (let* ((lo (length old)) (ln (length new))
+             (tail (min (- (min lo ln) head)
+                        (- lo (or (mismatch old new :from-end t) 0))))
+             (info (%query "buffer-text-info" 0 0)))
+        (when (and info (%replace-buffer-range (first info) (second info) head (- lo tail)
+                                               (subseq new head (- ln tail))))
+          (goto-char (%lsp-same-place old at new)))))))
 
 (defun %lsp-apply-edits (path edits)
   "Apply a list of `TextEdit' to PATH. Answers how many, or NIL if unreadable.
 
-*Back to front.* Every range is expressed against the document as it was, so
-applying the earliest first moves every offset after it; sorting descending
-makes each edit land on text no previous edit has touched. That is the standard
-way to apply a `WorkspaceEdit' and it is the whole of why this is not a loop
-over `replace-region'."
-  (let ((text (ignore-errors
-                (with-open-file (in path :direction :input :external-format :utf-8)
-                  (let ((s (make-string (file-length in))))
-                    (subseq s 0 (read-sequence s in)))))))
-    (when text
-      (let ((ranged (sort (mapcar (lambda (e)
-                                    (list (%lsp-offset-in text
-                                                          (or (jget e "range" "start" "line") 0)
-                                                          (or (jget e "range" "start" "character") 0))
-                                          (%lsp-offset-in text
-                                                          (or (jget e "range" "end" "line") 0)
-                                                          (or (jget e "range" "end" "character") 0))
-                                          (or (jget e "newText") "")))
-                                  edits)
-                          #'> :key #'first)))
-        (dolist (r ranged)
-          (setf text (concatenate 'string
-                                  (subseq text 0 (first r))
-                                  (third r)
-                                  (subseq text (min (length text) (second r))))))
-        ;; Zero when the write was refused — a file that could not be backed up
-        ;; is a file this did not change, which is exactly what the count means
-        ;; and is why `%lsp-apply-workspace-edit' needs no branch for it. The
-        ;; refusal has already said so on the status line.
-        (if (and ranged (not (%write-file-safely path text)))
-            0
-            (length ranged))))))
+The buffer on screen is edited as a buffer: its text is what the server measured
+against, saved or not, and the change is one `u' away. Any other file is edited
+on disk."
+  (if (and (equal path (buffer-file-name)) (not (gethash (major-mode) *lsp-views*)))
+      (progn (%lsp-edit-buffer (%lsp-edited (buffer-string) edits))
+             (length edits))
+      (let ((text (ignore-errors
+                    (with-open-file (in path :direction :input :external-format :utf-8)
+                      (let ((s (make-string (file-length in))))
+                        (subseq s 0 (read-sequence s in)))))))
+        (when text
+          ;; Zero when the write was refused — a file that could not be backed up
+          ;; is a file this did not change, which is exactly what the count means
+          ;; and is why `%lsp-apply-workspace-edit' needs no branch for it. The
+          ;; refusal has already said so on the status line.
+          (if (and edits (not (%write-file-safely path (%lsp-edited text edits))))
+              0
+              (length edits))))))
 
 (defun %lsp-apply-workspace-edit (edit)
-  "Apply a `WorkspaceEdit', in either of its two shapes, and report.
+  "Apply a `WorkspaceEdit', in either of its two shapes. Answers how many edits
+were made and in how many files.
 
 `changes' is a uri -> edits map and `documentChanges' is an array of
 `TextDocumentEdit'. Servers ship both; a client that advertises neither
@@ -1908,7 +1987,7 @@ capability gets `changes', which is why it is tried first."
             (dolist (pair changes) (apply-to (car pair) (cdr pair)))
             (dolist (d (jget edit "documentChanges"))
               (apply-to (jget d "textDocument" "uri") (jget d "edits"))))))
-    (message (format nil "renamed ~a occurrence~:p in ~a file~:p" count files))))
+    (values count files)))
 
 (defun lsp-rename ()
   "Rename the symbol under the cursor, everywhere. Bound to `SPC l n'."
@@ -1931,7 +2010,9 @@ capability gets `changes', which is why it is tried first."
                  (lambda (result error)
                    (cond (error (message (format nil "lsp: ~a" (jget error "message"))))
                          ((null result) (message "lsp: nothing to rename"))
-                         (t (%lsp-apply-workspace-edit result)))))))))))
+                         (t (multiple-value-bind (count files) (%lsp-apply-workspace-edit result)
+                              (message (format nil "renamed ~a occurrence~:p in ~a file~:p"
+                                               count files)))))))))))))
   nil)
 
 ;;; ---------------------------------------------------------------------------
@@ -2588,12 +2669,10 @@ have. NIL means there is nothing to accept."
         (t (lsp-complete-maybe t)))
   nil)
 
-;;; ponytail: `hover' and `signatureHelp' are the obvious next two and are
-;;; deliberately not here. Both are the same round trip with a different method
-;;; name, and both want a surface this editor does not have — a *transient
-;;; paragraph* near point, which is neither the one-line echo area nor a box you
-;;; navigate. Building them on `completion-show' would give you a popup whose
-;;; rows are wrapped prose, which is the wrong shape twice.
+;;; ponytail: a signature (`ide.lisp') is one line in the echo area, and hover is
+;;; a buffer. What both want is a surface this editor does not have, a *transient
+;;; paragraph* near point. Building them on `completion-show' would give you a
+;;; popup whose rows are wrapped prose, which is the wrong shape twice.
 
 ;;; ---------------------------------------------------------------------------
 ;;; What ships
@@ -2614,20 +2693,25 @@ have. NIL means there is nothing to accept."
 ;;; server in the project, so what you have is a global `pylsp' and a local
 ;;; `.venv'. `jedi.environment' is the field that joins them.
 ;;;
-;;; NIL when there is no virtualenv, which sends no settings and leaves a
-;;; system-Python project behaving exactly as it did.
+;;; `ruff' is `python-lsp-ruff', which `M-x python-setup' installs: PEP 8 and its
+;;; fixes, unused and unsorted imports, naming, and the formatter. A server
+;;; without the plugin ignores the section, and a project with ruff settings of
+;;; its own has those used instead of these.
 (setf (gethash "python-mode" *lsp-settings*)
       (lambda (root)
         (let ((venv (%lsp-venv root)))
-          (when venv
-            (jobj "pylsp"
-                  (jobj "plugins"
-                        (jobj "jedi" (jobj "environment" venv)
-                              ;; The same path again under `pylint', which reads
-                              ;; its own key and is off by default — harmless
-                              ;; when it is, and right when a config turns it on.
-                              "pylint" (jobj "enabled" nil))))))))
+          (jobj "pylsp"
+                (jobj "plugins"
+                      (jobj "jedi" (if venv (jobj "environment" venv) :empty-object)
+                            "ruff" (jobj "enabled" t "formatEnabled" t
+                                         "lineLength" (%query "fill-column" 0 0)
+                                         "select" (jarr "E" "W" "F" "I" "N" "UP" "B"))
+                            ;; The same path again under `pylint', which reads
+                            ;; its own key and is off by default — harmless
+                            ;; when it is, and right when a config turns it on.
+                            "pylint" (jobj "enabled" nil)))))))
 (lsp-register-server 'c-mode "clangd" "--background-index")
+(lsp-register-server 'cpp-mode "clangd" "--background-index")
 
 ;;; Readers and internals are not commands: running `lsp-diagnostics' by hand
 ;;; builds a list nobody sees. `*hidden-commands*' is the init file's lever, and

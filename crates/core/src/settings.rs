@@ -130,6 +130,24 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "fill-column",
+        doc: "The longest a line of code may be: where Enter splits a line, and where gq wraps.",
+        kind: Kind::Integer {
+            min: 20,
+            max: 400,
+            get: |s| s.fill_column as i64,
+            set: |s, v| s.fill_column = v as usize,
+        },
+    },
+    Setting {
+        name: "smart-keys",
+        doc: "In Python and C++: Enter splits a long line, a comment or a string properly, and brackets and quotes close themselves.",
+        kind: Kind::Boolean {
+            get: |s| s.smart_keys,
+            set: |s, v| s.smart_keys = v,
+        },
+    },
+    Setting {
         name: "scroll-past-end",
         doc: "Let the view scroll past the last line into empty rows; generated buffers keep the full-pane clamp.",
         kind: Kind::Boolean {

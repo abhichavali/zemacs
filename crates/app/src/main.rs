@@ -63,7 +63,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::{Keycode, Mod};
 use sdl3::mouse::{Cursor, MouseButton, MouseWheelDirection, SystemCursor};
 
-use zemacs_core::frame::{Divider, Split};
+use zemacs_core::frame::{Divider, Grip, Split};
 use zemacs_core::{
     BufferId, BufferKind, Change, Editor, EditorCommand, Frame, Key, PromptKind, Rect, WindowId,
 };

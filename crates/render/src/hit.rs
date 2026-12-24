@@ -32,7 +32,7 @@ impl Renderer {
         let area = area_rect(area_of(self.content_area()));
         let status_h = modeline_h(self.line_h, &editor.settings);
         let frame = editor.frames.get(frame_index)?;
-        let p = frame.panes(area).into_iter().find(|p| p.rect.contains(x, y))?;
+        let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
         let buf = editor.buffer_by_id(win.buffer)?;
         if matches!(buf.kind, BufferKind::Dashboard | BufferKind::Terminal) {
@@ -86,7 +86,7 @@ impl Renderer {
         let area = area_rect(area_of(self.content_area()));
         let status_h = modeline_h(self.line_h, &editor.settings);
         let frame = editor.frames.get(frame_index)?;
-        let p = frame.panes(area).into_iter().find(|p| p.rect.contains(x, y))?;
+        let p = frame.pane_at(area, x, y)?;
         let rect = modeline_rect(area_of(p.rect), status_h);
         if y < rect.y || y >= rect.y + rect.h {
             return None;
@@ -148,7 +148,7 @@ impl Renderer {
         let area = area_rect(area_of(self.content_area()));
         let status_h = modeline_h(self.line_h, &editor.settings);
         let frame = editor.frames.get(frame_index)?;
-        let p = frame.panes(area).into_iter().find(|p| p.rect.contains(x, y))?;
+        let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
         let buf = editor.buffer_by_id(win.buffer)?;
 

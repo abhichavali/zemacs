@@ -91,10 +91,18 @@ fn file_drop_keeps_its_window_position_and_native_path() {
 
 // --- mouse ---------------------------------------------------------------
 
-/// A divider being dragged, and the frame it belongs to.
+/// What the pointer has hold of.
+enum Held {
+    Divider(Divider),
+    /// A float, by its title bar or an edge: where it was when it was taken
+    /// hold of, in which area, and at which pixel.
+    Float { window: WindowId, grip: Grip, from: Rect, area: Rect, at: (i32, i32) },
+}
+
+/// Something being dragged, and the frame it belongs to.
 struct Drag {
     frame: usize,
-    divider: Divider,
+    held: Held,
 }
 
 /// The mouse state machine. A struct rather than a couple of locals in the
@@ -111,7 +119,7 @@ pub(crate) struct Mouse {
 }
 
 impl Mouse {
-    /// The frame whose divider is being dragged, if any.
+    /// The frame something is being dragged in, if any.
     pub(crate) fn dragging(&self) -> Option<usize> {
         self.drag.as_ref().map(|d| d.frame)
     }
@@ -123,17 +131,22 @@ impl Mouse {
     pub(crate) fn press(&mut self, frame: &Frame, index: usize, area: Rect, x: i32, y: i32) -> Option<WindowId> {
         match frame.divider_at(area, x, y) {
             Some(divider) => {
-                self.drag = Some(Drag {
-                    frame: index,
-                    divider,
-                });
+                self.drag = Some(Drag { frame: index, held: Held::Divider(divider) });
                 None
             }
             None => frame.window_at(area, x, y),
         }
     }
 
-    /// Motion only means something while a divider is held; with no button down
+    /// Take hold of a float in frame `index`.
+    pub(crate) fn grab(&mut self, frame: &Frame, index: usize, area: Rect, window: WindowId, grip: Grip, at: (i32, i32)) {
+        if let Some(f) = frame.floats.iter().find(|f| f.window == window) {
+            let from = frame.float_rect(f, area);
+            self.drag = Some(Drag { frame: index, held: Held::Float { window, grip, from, area, at } });
+        }
+    }
+
+    /// Motion only means something while a divider or a float is held; with no button down
     /// there is nothing to move.
     ///
     /// The coordinates are deliberately *not* range-checked. A drag has to
@@ -143,7 +156,12 @@ impl Mouse {
     pub(crate) fn motion(&self, frames: &mut [Frame], x: i32, y: i32) {
         let Some(drag) = &self.drag else { return };
         if let Some(frame) = frames.get_mut(drag.frame) {
-            frame.drag_divider(&drag.divider, x, y);
+            match &drag.held {
+                Held::Divider(divider) => frame.drag_divider(divider, x, y),
+                &Held::Float { window, grip, from, area, at } => {
+                    frame.drag_float(window, grip, from, area, at, (x, y))
+                }
+            }
         }
     }
 
@@ -159,10 +177,8 @@ impl Mouse {
 /// Pointer shapes. Swapping in a resize arrow over a divider is the only hint
 /// that it can be dragged at all.
 pub(crate) struct Cursors {
-    arrow: Cursor,
-    we: Cursor,
-    ns: Cursor,
-    shown: Option<Split>,
+    shapes: Vec<(SystemCursor, Cursor)>,
+    shown: SystemCursor,
 }
 
 impl Cursors {
@@ -170,26 +186,40 @@ impl Cursors {
     /// used for headless runs is one. Pointer feedback is a nicety, and losing
     /// it must not be able to stop the editor from starting.
     pub(crate) fn new() -> Option<Self> {
-        Some(Self {
-            arrow: Cursor::from_system(SystemCursor::Arrow).ok()?,
-            we: Cursor::from_system(SystemCursor::SizeWE).ok()?,
-            ns: Cursor::from_system(SystemCursor::SizeNS).ok()?,
-            shown: None,
-        })
+        use SystemCursor::*;
+        let shapes = [Arrow, SizeWE, SizeNS, SizeNWSE, SizeNESW, Hand]
+            .into_iter()
+            .map(|s| Some((s, Cursor::from_system(s).ok()?)))
+            .collect::<Option<_>>()?;
+        Some(Self { shapes, shown: Arrow })
     }
 
-    /// `over` is the divider under the pointer, if any. Guarded on the current
-    /// shape because this runs on every motion event.
-    fn hover(&mut self, over: Option<Split>) {
+    /// The shape for what is under the pointer. Guarded on the current one
+    /// because this runs on every motion event.
+    fn hover(&mut self, over: SystemCursor) {
         if self.shown == over {
             return;
         }
         self.shown = over;
-        match over {
-            Some(Split::Columns) => self.we.set(),
-            Some(Split::Rows) => self.ns.set(),
-            None => self.arrow.set(),
+        if let Some((_, c)) = self.shapes.iter().find(|(s, _)| *s == over) {
+            c.set();
         }
+    }
+}
+
+/// What the pointer looks like at `(x, y)`: which way the thing under it moves.
+fn pointer_shape(frame: &Frame, area: Rect, x: i32, y: i32) -> SystemCursor {
+    match frame.grip_at(area, x, y) {
+        Some((_, Grip::Resize(_, 0))) => SystemCursor::SizeWE,
+        Some((_, Grip::Resize(0, _))) => SystemCursor::SizeNS,
+        Some((_, Grip::Resize(h, v))) if h == v => SystemCursor::SizeNWSE,
+        Some((_, Grip::Resize(..))) => SystemCursor::SizeNESW,
+        Some(_) => SystemCursor::Arrow,
+        None => match frame.divider_at(area, x, y).map(|d| d.dir) {
+            Some(Split::Columns) => SystemCursor::SizeWE,
+            Some(Split::Rows) => SystemCursor::SizeNS,
+            None => SystemCursor::Arrow,
+        },
     }
 }
 
@@ -350,6 +380,21 @@ impl App {
             col,
             row,
         })
+    }
+
+    /// Whether ⌘ is down now, for a click on a link.
+    fn meta_held(&self) -> bool {
+        self.sdl.keyboard().mod_state().intersects(Mod::LGUIMOD | Mod::RGUIMOD)
+    }
+
+    /// The link under the pointer, while ⌘ says it is one that is meant.
+    fn link_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<String> {
+        if !self.meta_held() {
+            return None;
+        }
+        let (window, at) = self.renderers[i].click_target(editor, i, x, y)?;
+        let buffer = editor.frames[i].window(window)?.buffer;
+        editor.buffer_by_id(buffer)?.link_at(at)
     }
 
     /// Whether ⌥ is down now. Asked of SDL because its mouse events do not carry
@@ -549,6 +594,19 @@ impl App {
                 // doing it here means the `FocusWindow` below addresses
                 // the frame that was actually clicked.
                 self.dispatch(editor, EditorCommand::FocusFrame(i));
+                // A float's title bar and edges, before anything under them.
+                if let Some((window, grip)) = editor.frames[i].grip_at(area, x, y) {
+                    self.dispatch(editor, EditorCommand::FocusWindow(window));
+                    match grip {
+                        Grip::Close => self.dispatch(editor, EditorCommand::CloseWindow),
+                        _ => self.mouse.grab(&editor.frames[i], i, area, window, grip, (x, y)),
+                    }
+                    return ControlFlow::Continue(());
+                }
+                if let Some(url) = self.link_under(editor, i, x, y) {
+                    self.call_lisp("BROWSE-URL", &zemacs_rpc::lisp::string(&url));
+                    return ControlFlow::Continue(());
+                }
                 let pressed = self.mouse.press(&editor.frames[i], i, area, x, y);
                 if let Some(window) = pressed {
                     self.dispatch(editor, EditorCommand::FocusWindow(window));
@@ -687,6 +745,11 @@ impl App {
                 y,
                 ..
             } => {
+                if let Some(frame) = self.mouse.dragging().and_then(|i| editor.frames.get_mut(i)) {
+                    frame.drop_float();
+                    self.mouse.release();
+                    return ControlFlow::Continue(());
+                }
                 let selecting = self.mouse.release();
                 // A press with no release is half a gesture. SGR reporting
                 // makes the two separate events, so a program that only
@@ -739,8 +802,12 @@ impl App {
                 None => {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
+                        let on_a_link = self.link_under(editor, i, x, y).is_some();
                         if let Some(cursors) = &mut self.cursors {
-                            cursors.hover(editor.frames[i].divider_at(area, x, y).map(|d| d.dir));
+                            cursors.hover(match on_a_link {
+                                true => SystemCursor::Hand,
+                                false => pointer_shape(&editor.frames[i], area, x, y),
+                            });
                         }
                         // A menu row lights up under the pointer, which is
                         // the only thing that makes it read as clickable.

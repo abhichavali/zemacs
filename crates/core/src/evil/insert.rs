@@ -75,6 +75,10 @@ impl Editor {
                 _ => {}
             }
         }
+        // In a language this can read, the keys an IDE answers cleverly.
+        if let Some(cmds) = self.code_key(key) {
+            return cmds;
+        }
         match key {
             Key::Esc | Key::Ctrl('c') => self.leave_insert(),
             // `R`: the character under point goes, this one takes its place.

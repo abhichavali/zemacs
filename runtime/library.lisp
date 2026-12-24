@@ -726,7 +726,7 @@ its source form at that moment and expects the answer there and then."
 ;;; whole fix, and it is what takes the name back off the hidden list.
 
 (defparameter *languages*
-  '("rust" "lisp" "python" "json" "toml" "c" "javascript" "org")
+  '("rust" "lisp" "python" "json" "toml" "c" "cpp" "javascript" "org" "markdown")
   "What tree-sitter can colour, for completion only.
 
 ponytail: a hand-kept copy of `LANGS' in `crates/syntax/src/lib.rs'. Core has no
@@ -1563,6 +1563,9 @@ here makes the binding work, `define-key' does that."
 ;;; ending in `/') moves the file into it.
 (define-leader "SPC f R" "dired-rename")
 
+;;; `C-w f', beside `SPC w w', and here for the same reason.
+(define-leader "SPC w f" "float-window")
+
 ;;; `M-x help', above, on the key Doom gives it: beside `SPC h t', the tutorial,
 ;;; and here for the same reason as `SPC f R'.
 (define-leader "SPC h h" "help")
@@ -1820,6 +1823,14 @@ copy."
                                :wait nil :input nil :output nil :error nil))
              (message (format nil "opened ~a" url)))
       (message (format nil "no opener for ~a" url))))
+
+(defun link-at-point ()
+  "The URL of the link the cursor is in, or NIL.
+
+A link in a buffer is found by the editor itself: it is underlined, `g x' opens
+it and so does a click with ⌘ held. The tables below are the terminal's."
+  (%query "link-at" (point) 0))
+(push "link-at-point" *hidden-commands*)
 
 (defparameter *url-schemes* '("http://" "https://" "file://" "mailto:")
   "Prefixes that make a run of text worth clicking. The policy hook: add one and
@@ -2129,8 +2140,9 @@ buffer."
 ;;;                   (`claude_sdk_agent.py', on the Claude Agent SDK in
 ;;;                   `*claude-venv*') spoken to over `rpc.lisp'. This module
 ;;;                   handles source edits, live eval, config reload, approval
-;;;                   and display. After `ai.lisp', whose `SPC a'
-;;;                   group it adds two keys to.
+;;;                   and display, and `⌘⏎', the conversation as a floating
+;;;                   window; and `ai-reformat'. After `ai.lisp', whose `SPC a'
+;;;                   group it adds to, and `org-structure.lisp', whose `M-<ret>' it wraps.
 ;;;   tutor.lisp      `SPC h t' — the tutorial, as a buffer that marks your
 ;;;                   homework rather than a page of prose that trusts you.
 ;;;                   After `repl.lisp' (`%eval-source') and `ai.lisp'
@@ -2152,6 +2164,10 @@ buffer."
 ;;;                   the child that speaks HTTP and holds the token. After
 ;;;                   `org-frozen.lisp', whose page measures and code listing it
 ;;;                   uses, `rpc.lisp', and `math-code.lisp' for its hook.
+;;;   ide.lisp        what makes Python and C++ buffers an IDE's: reformat, fixes,
+;;;                   signatures, run and test, and the project's own line length.
+;;;                   After `lsp.lisp', which it asks, and `math-code.lisp' for
+;;;                   `*python-mode-functions*'.
 
 (defparameter *runtime-modules*
   '("plugins/project.lisp"
@@ -2181,7 +2197,7 @@ buffer."
     "modes/math.lisp" "modes/ai.lisp" "modes/claude.lisp" "modes/tutor.lisp"
     "modes/math-code.lisp" "modes/math-written.lisp"
     ;; After `math-code.lisp', whose `*python-mode-functions*' it joins.
-    "modes/leetcode.lisp")
+    "modes/leetcode.lisp" "modes/ide.lisp")
   "The shipped runtime, in load order. `modes/modes.lisp' is not here: it comes
 up at the top of this file, because everything in it is needed before anything
 else can be declared.")

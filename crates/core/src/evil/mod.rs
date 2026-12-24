@@ -21,6 +21,8 @@
 //!   and the limits they are held to.
 //! - `dispatch.rs` — `handle_key`, recording a change for `.`, `run_keys`, the
 //!   per-mode switch, keymap lookup, and the terminal and dashboard layers.
+//! - `code.rs` — what Enter, brackets, quotes, `:` and Backspace do in Python
+//!   and C++, and commenting lines out.
 //! - `insert.rs` — Insert mode (and `R`), block insert, the next line's indent.
 //! - `normal.rs` — Normal and Visual: `normal_key` and `builtin`, the table of
 //!   every built-in key sequence.
@@ -51,6 +53,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 mod actions;
+mod code;
 mod cursors;
 mod dispatch;
 mod ex;
@@ -83,6 +86,8 @@ pub(crate) enum Op {
     /// `gq` and `gw` — re-wrap to the fill column. True leaves point where it
     /// was, which is the whole of the difference between the two.
     Format(bool),
+    /// `gc` — comment lines out, or back in. Linewise, for `>`'s reason.
+    Comment,
 }
 
 /// What `gu`, `gU` and `g~` do to a run of text.
@@ -109,6 +114,7 @@ impl Op {
             Op::Case(Case::Toggle) => '~',
             Op::Format(false) => 'q',
             Op::Format(true) => 'w',
+            Op::Comment => 'c',
         }
     }
 
@@ -125,6 +131,7 @@ impl Op {
             Op::Case(Case::Toggle) => "g~",
             Op::Format(false) => "gq",
             Op::Format(true) => "gw",
+            Op::Comment => "gc",
         }
     }
 }
@@ -213,11 +220,6 @@ const JUMP_LIMIT: usize = 100;
 const JUMPS: &[&str] = &[
     "G", "g g", "{", "}", "(", ")", "H", "M", "L", "%", "[ [", "] ]", "n", "N",
 ];
-
-/// Where `gq` wraps when nothing has said otherwise. `text_width` is a
-/// *centring* width and is 0 far more often than not, so this is the fallback
-/// rather than the setting.
-const FILL_COLUMN: usize = 79;
 
 /// The vim state that outlives a keystroke: registers, macros, marks.
 ///

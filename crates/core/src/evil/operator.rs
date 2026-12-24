@@ -15,7 +15,7 @@ impl Editor {
         // the motion said: `>w` and `>j` both shift lines, which is the only
         // reading either could have. Re-wrapping is the same argument.
         let span = match op {
-            Op::Shift(_) | Op::Format(_) => Span::Linewise,
+            Op::Shift(_) | Op::Format(_) | Op::Comment => Span::Linewise,
             _ => m.span,
         };
         let m = Motion { span, ..m };
@@ -121,7 +121,7 @@ impl Editor {
         }
         // Neither `>` nor `gu` nor `gq` touches a register, so the mark is
         // still worth setting for them and the yank is not.
-        let yank = match black || matches!(op, Op::Shift(_) | Op::Case(_) | Op::Format(_)) {
+        let yank = match black || matches!(op, Op::Shift(_) | Op::Case(_) | Op::Format(_) | Op::Comment) {
             true => Vec::new(),
             false => vec![EditorCommand::Yank {
                 start,
@@ -208,6 +208,7 @@ impl Editor {
             }
             Op::Shift(right) => self.shift_lines(right, start, end),
             Op::Format(keep) => self.format_lines(start, end, keep),
+            Op::Comment => self.comment_lines(start, end),
         }
     }
 
@@ -220,45 +221,53 @@ impl Editor {
     ///
     /// Paragraphs are what get wrapped, not the range: a blank line inside the
     /// range separates two of them, and each keeps the indent of its own first
-    /// line — which is what makes `gqip` work on an indented comment.
-    ///
-    /// ponytail: no comment-leader continuation, so `gq` over a block of `//`
-    /// lines pulls the slashes into the middle of the prose. vim needs
-    /// `formatoptions` and a `comments` table for that; this needs a language
-    /// and has none.
+    /// line. A comment is a paragraph of its own words, and its marker goes on
+    /// every line it is wrapped to.
     fn format_lines(&self, start: usize, end: usize, keep: bool) -> Vec<EditorCommand> {
         let buf = &self.buffer;
         let width = match self.settings.text_width {
-            0 => FILL_COLUMN,
+            0 => self.settings.fill_column,
             w => w,
         };
         let first = buf.line_of(start);
         let last = buf.line_of(end.saturating_sub(1));
         let (from, to) = (buf.line_start(first), buf.line_end(last));
+        let leader = code::comment_leader(buf.language.as_deref());
+        // A line as what it is wrapped under, whether that is a comment's, and
+        // its words.
+        let parts = |l: &str| {
+            let body = l.trim_start();
+            let mark = leader.filter(|m| body.starts_with(m));
+            let words = mark.map_or(body, |m| {
+                let rest = body.trim_start_matches(&m[..1]);
+                rest.strip_prefix('!').unwrap_or(rest)
+            });
+            let words = words.trim_start();
+            (l[..l.len() - words.len()].to_string(), mark.is_some(), words.trim_end().to_string())
+        };
         let mut out: Vec<String> = Vec::new();
-        for para in buf.slice_string(from, to).split('\n').collect::<Vec<_>>().split(|l| l.trim().is_empty()) {
-            if para.is_empty() {
-                out.push(String::new());
+        let mut para: Option<(String, bool, String)> = None;
+        let flush = |para: &mut Option<(String, bool, String)>, out: &mut Vec<String>| {
+            if let Some((prefix, _, words)) = para.take() {
+                out.extend(code::fill(&words, &prefix, width));
+            }
+        };
+        for l in buf.slice_string(from, to).split('\n') {
+            let (prefix, comment, words) = parts(l);
+            if words.is_empty() {
+                flush(&mut para, &mut out);
+                out.push(l.trim_end().to_string());
                 continue;
             }
-            let indent: String = para[0].chars().take_while(|c| c.is_whitespace()).collect();
-            let mut line = indent.clone();
-            for word in para.iter().flat_map(|l| l.split_whitespace()) {
-                let room = line.trim_end().chars().count() + 1 + word.chars().count();
-                if line.trim().is_empty() {
-                    line.push_str(word);
-                } else if room <= width {
-                    line.push(' ');
-                    line.push_str(word);
-                } else {
-                    out.push(std::mem::replace(&mut line, format!("{indent}{word}")));
-                }
+            if para.as_ref().is_some_and(|p| p.1 != comment) {
+                flush(&mut para, &mut out);
             }
-            out.push(line);
-            out.push(String::new());
+            match &mut para {
+                Some(p) => p.2 = format!("{} {words}", p.2),
+                None => para = Some((prefix, comment, words)),
+            }
         }
-        // `split` yields an empty trailing piece for the blank line each
-        // paragraph pushed; the last one has nothing after it to separate.
+        flush(&mut para, &mut out);
         while out.last().is_some_and(String::is_empty) {
             out.pop();
         }

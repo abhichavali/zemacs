@@ -307,7 +307,7 @@ width a fact about the column rather than about its cells.")
     ("cl" . "lisp") ("scheme" . "lisp") ("racket" . "lisp")
     ("js" . "javascript") ("jsx" . "javascript") ("node" . "javascript")
     ("py" . "python") ("python3" . "python")
-    ("jsonc" . "json") ("h" . "c") ("cpp" . "c") ("c++" . "c"))
+    ("jsonc" . "json") ("h" . "cpp") ("cc" . "cpp") ("c++" . "cpp"))
   "`#+begin_src NAME' -> the language id `highlight' knows it by.
 
 Org's babel names and tree-sitter's language ids are two vocabularies that

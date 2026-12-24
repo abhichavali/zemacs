@@ -798,7 +798,8 @@ fn an_org_session_survives_its_own_features_meeting() {
     assert_eq!(bound(&shared, &lisp, "<tab>"), "org-table-tab");
     assert_eq!(bound(&shared, &lisp, "<backtab>"), "org-table-backtab");
     assert_eq!(bound(&shared, &lisp, "<ret>"), "org-table-return");
-    assert_eq!(bound(&shared, &lisp, "M-<ret>"), "org-meta-return");
+    // `claude.lisp`'s, which calls `org-meta-return` in org text.
+    assert_eq!(bound(&shared, &lisp, "M-<ret>"), "claude-meta-return");
     // ...and the insert-state half, which is the load-bearing one: a mode keymap
     // is never consulted from Insert, so `M-RET' bound for `org-mode' alone would
     // be dead exactly while you are typing the list.
@@ -811,7 +812,7 @@ fn an_org_session_survives_its_own_features_meeting() {
                            when (and (string= mode \"insert\") (string= keys \"M-<ret>\")) \
                              collect (format nil \"~a\" cmd)) #'string<))"
         ),
-        "org-meta-return"
+        "claude-meta-return"
     );
 
     // Each dispatcher falls through when point is not in a table, which is the

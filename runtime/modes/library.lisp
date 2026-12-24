@@ -90,6 +90,7 @@
 (define-derived-mode lisp-mode prog-mode)
 (define-derived-mode python-mode prog-mode)
 (define-derived-mode c-mode prog-mode)
+(define-derived-mode cpp-mode c-mode)
 (define-derived-mode javascript-mode prog-mode)
 (define-derived-mode json-mode prog-mode)
 (define-derived-mode toml-mode prog-mode)

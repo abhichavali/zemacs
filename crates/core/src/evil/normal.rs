@@ -358,7 +358,7 @@ impl Editor {
         let (line, _) = self.buffer.cursor_line_col();
         let cmds = match seq {
             // --- operators ---
-            "d" | "c" | "y" | ">" | "<" | "g u" | "g U" | "g ~" | "g q" | "g w" if !visual => {
+            "d" | "c" | "y" | ">" | "<" | "g u" | "g U" | "g ~" | "g q" | "g w" | "g c" if !visual => {
                 self.pending.op = Some(match seq {
                     "d" => Op::Delete,
                     "c" => Op::Change,
@@ -369,6 +369,7 @@ impl Editor {
                     "g U" => Op::Case(Case::Upper),
                     "g q" => Op::Format(false),
                     "g w" => Op::Format(true),
+                    "g c" => Op::Comment,
                     _ => Op::Case(Case::Toggle),
                 });
                 self.pending.keys.clear(); // `count` survives: `2dw` == `d2w`
@@ -386,6 +387,8 @@ impl Editor {
             "U" | "g U" if visual => self.op_selection(Op::Case(Case::Upper)),
             "~" | "g ~" if visual => self.op_selection(Op::Case(Case::Toggle)),
             "g q" | "g w" if visual => self.op_selection(Op::Format(seq == "g w")),
+            "g c" if visual => self.op_selection(Op::Comment),
+            "M-/" => self.run_action("comment-line"),
             // `I` and `A` over a block are the column edit everybody reaches
             // `C-v` for; over any other selection they mean what they mean in
             // Normal mode, which is where they fall through to.
@@ -455,11 +458,14 @@ impl Editor {
             // is below the fold and therefore visible.
             "o" => {
                 let at = self.buffer.line_end(self.open_below_line(line));
-                let indent = self.buffer.indent_after(
-                    line,
-                    &self.settings.indent_openers,
-                    self.settings.tab_width,
-                );
+                let indent = match self.code() {
+                    Some(code) => code.below(self.buffer.line_end(line)),
+                    None => self.buffer.indent_after(
+                        line,
+                        &self.settings.indent_openers,
+                        self.settings.tab_width,
+                    ),
+                };
                 vec![
                     EditorCommand::Checkpoint,
                     EditorCommand::SetMode(Mode::Insert),
@@ -717,12 +723,14 @@ impl Editor {
             "C-w v" | "C-w C-v" => vec![EditorCommand::SplitWindow(frame::Split::Columns)],
             "C-w s" | "C-w S" | "C-w C-s" => vec![EditorCommand::SplitWindow(frame::Split::Rows)],
             "C-w c" | "C-w q" | "C-w C-c" => vec![EditorCommand::CloseWindow],
+            "C-w f" | "C-w C-f" => vec![EditorCommand::ToggleFloat],
             "C-w =" => vec![EditorCommand::ZoomWindow(0)],
             "C-w +" => vec![EditorCommand::ZoomWindow(1)],
             "C-w -" => vec![EditorCommand::ZoomWindow(-1)],
             "Z Z" => vec![EditorCommand::Quit],
             "Z Q" => vec![EditorCommand::Quit],
             "g h" => vec![EditorCommand::ShowDashboard],
+            "g x" => self.run_action("open-link"),
 
             _ => {
                 let _ = key;

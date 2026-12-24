@@ -240,6 +240,12 @@ class Zemacs:
         """
         return self._send("mouse", x=x, y=y)
 
+    def drag(self, *points, hold=False, meta=False):
+        """Press the left button at the first (x, y), move through the rest and
+        let go at the last (not with `hold`). One point is a click. Pixels of the
+        focused frame, as for `mouse`; `meta` holds ⌘ down."""
+        return self._send("drag", points=[list(p) for p in points], hold=hold, meta=meta)
+
     def wheel(self, y):
         """Turn the wheel `y` notches over the focused frame (positive: down).
 

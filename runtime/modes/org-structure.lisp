@@ -914,7 +914,8 @@ order however they were added."
 ;;; *major mode* keymap; `insert_key' consults only the `insert' one — so a
 ;;; binding made for `org-mode' alone would be dead while you were typing the
 ;;; list, which is the whole time you want it. The command answers NIL outside an
-;;; org buffer, so the `insert' binding is a dead key everywhere else.
+;;; org buffer. `claude.lisp', loading later, takes both over with a command that
+;;; calls this one in org text and opens the Claude window elsewhere.
 (define-key "org-mode" "M-<ret>" "org-meta-return")
 (define-key "insert" "M-<ret>" "org-meta-return")
 ;;; ...and its twin, twice for the same reason: a task is a thing you think of

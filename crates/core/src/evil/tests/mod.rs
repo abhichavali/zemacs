@@ -6,6 +6,7 @@
 //!   the listings that layer over Normal, the redraw generation.
 //! - `editing.rs` — operators, motions, Insert and Visual, undo, scrolling,
 //!   folds and wrapped lines, read-only buffers, registers, macros and marks.
+//! - `code.rs` — typing Python and C++, and commenting lines out.
 //! - `cursors.rs` — several cursors: choosing them, every editing key at each,
 //!   cursors that meet, undo, `.` and macros, and what goes back to one.
 //! - `search_ex.rs` — search and its highlighting, the regex dialect, `:s`
@@ -17,6 +18,7 @@
 //! - `vim_grammar.rs` and `window_zoom.rs` — modules of their own before the
 //!   split, kept whole.
 
+mod code;
 mod commands;
 mod cursors;
 mod dispatch;

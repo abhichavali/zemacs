@@ -95,7 +95,8 @@ string as the buffer it is looked for in.
 counts the empty line after a trailing newline: =(line-count)= on ="a\nb\n"= is 3
 and =(buffer-lines)= is =("a" "b")=. Anything iterating over lines wants the second.
 
-For asynchronous edits, =(%query "buffer-text-info" id 0)= returns
+=(%query "buffer-place" id 0)= answers =(PATH MODE LINE LINES)= for a buffer that
+need not be live. For asynchronous edits, =(%query "buffer-text-info" id 0)= returns
 =(ID VERSION NAME)= for a writable buffer. Pass =0= to capture the current
 buffer. =(%query-string "buffer-text" id 0)= reads that buffer by ID.
 =(%replace-buffer-range id version start end text)= applies one undoable edit
@@ -1161,12 +1162,21 @@ reader is right there.
 | =(delete-window)=            | H  | Close the focused one. The last one cannot be closed. |
 | =(other-window)=             | H  | Focus the next in tree order, wrapping.              |
 | =(select-window id)=         | H  | Focus by id.                                         |
+| =(window-floating-p)=        | R  | Whether the focused one floats. =(%query "window-floating-p" id 0)= asks of another. |
+| =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back among the panes. |
 | =(scroll-lines n)=           | H  | Scroll the view N *screen rows* (buffer lines before the first frame is drawn); negative is toward the top. Point is dragged only as far as keeps it on screen. |
 | =(frame-count)=              | R  | Number of OS windows.                                |
 | =(frame-index)=              | R  | Which one has focus, 0-based.                        |
 | =(new-frame)=                | H  | Open one, showing the dashboard.                     |
 | =(select-frame i)=           | H  | Focus by index.                                      |
 | =(delete-frame)=             | HA | Close the focused frame; the last one quits.         |
+
+A window is in the frame's tree or floats over it, and nothing else about it
+changes: the same buffer, cursor and keys. =(%do "open-float" nil 0 0)= opens
+one on the live buffer and focuses it, so switch buffers in it afterwards, as
+after a split. The mouse does the rest (=crates/core/src/frame.rs=): a title bar
+drags, an edge resizes, a side or corner of the frame takes it into the tree.
+Splitting a float splits what is under it.
 
 The split names describe the *result*, not the divider, because "horizontal
 split" means opposite things in vim and Emacs.
@@ -1443,6 +1453,7 @@ function takes an argument — which is the same split Emacs has.
 | =(open-prompt kind)=                         | P | Put one of the *editor's* pickers up. |
 | =(read-string label callback)=               | H | Ask a question. =callback= gets the answer, later. |
 | =(completing-read label candidates callback)= | H | The same, with a candidate list.  |
+| =*prompt-meta*=                              |   | True while =callback= runs because the answer was given with =M-<ret>= and not =RET=, for a prompt with two things to do with one. |
 
 Every prompt is one line of text (drawn wrapped when it is long) with the same
 editing keys: =⌘V= (=M-v=) or =C-y= pastes the clipboard at the cursor, with
@@ -1684,6 +1695,8 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200, default =100=; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) are stretched over it instead, so a bordered TUI still joins. |
 | =(set-ligatures on)=                    | =(ligatures-p)=               | Draw a run of 2–16 ASCII operators (=->=, =!==, =::=, =<!--=) the way the font joins them; default =t=. A run covers the cells its characters did, so nothing moves. It breaks at a change of colour, weight or slant and at a wrapped row's edge, and comes apart while a cursor is in it. Documents only: terminals, the modeline, popups and scenes draw every character on its own. A font without ligatures looks the same either way. |
 | =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own search. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. Where the family was found is remembered in =~/.zemacs.d/font-cache.lisp=, so later launches set it at once without the scan. |
+| =(set-fill-column n)=                   | =(fill-column)=               | Clamped 20–400; default =79=. Where =Enter= splits a line of code that is too long, and where =g q= wraps. =ide.lisp= claims it for a mode from the project's formatter settings. |
+| =(set-smart-keys on)=                   | =(smart-keys-p)=              | On or off; default =t=. What =Enter=, =Tab=, =Backspace=, brackets, quotes and =:= do in Python, C and C++; off, they type themselves. See [[*The Python and C++ modes][The Python and C++ modes]]. |
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On*: default =t=. Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
 | =(set-theme-animation on)=              | =(theme-animation-p)=         | Whether the dashboard plays the loaded theme's ASCII picture in place of the logo; default =t=. It moves only while a focused window shows the dashboard, and holds still after five minutes without input. |
 | =(set-scroll-animation ms)=             | =(scroll-animation)=          | Milliseconds the view slides for when anything but the wheel moves it: =C-d=, =z z=, =n=, =j= at the edge, =scroll-lines=. Clamped 0–2000; default =100=, and =0= jumps. Drawing only: =(window-scroll)=, point and clicks are where the view is going from the first frame. A move of more than a screenful, or to another buffer, does not slide. |
@@ -2065,7 +2078,10 @@ editor, and save lasting settings in your init file.
 | Form / command         | Key     | Effect                                                    |
 |------------------------+---------+-----------------------------------------------------------|
 | =claude-ask=             | =SPC a c= | Prompt for a request and send it.                         |
-| =(claude-send prompt)=   | —       | The same with the text in hand, for commands of your own. |
+| =(claude-send prompt &optional keep)= | — | The same with the text in hand, for commands of your own. With =keep=, answered in the window. |
+| =claude-window=          | =⌘⏎=     | The conversation in a floating window, with a line to write the next question on. |
+| =claude-window-send=     | =⌘⏎=, =RET= | In that window: send what is written.                   |
+| =ai-reformat=            | ~SPC a =~ | Have Claude lay out the buffer, or the selected lines, better; one undo. |
 | =claude-log=             | =SPC a l= | The session's exchange in =*claude-log*=, every evaluated form and proposed edit included. |
 | =claude-new=             | —       | Forget the conversation.                                  |
 | =claude-stop=            | —       | Stop mid-answer. The conversation is kept.                |
@@ -2079,6 +2095,24 @@ status line through =status-message=, so it never enters the message log.
 =Esc= dismisses the panel, and it stays down for the rest of that answer.
 Follow-ups continue the same conversation until =claude-new=, because the
 history is the agent process's memory.
+
+*The window.* =*ask-claude*= is a =text-mode= buffer with the minor mode
+=claude-chat=, coloured as markdown, and opened with ="open-float"=. The text is its
+whole state: lines beginning with =❯= are questions, the last of them is the one
+being written, and an answer goes between that and the question above it, through
+=%replace-buffer-range=, whether or not the buffer is on screen. While it is on
+screen the panel stays down. A question sent from it is about the last editable
+buffer you were in, which is what =read_source= and =edit_source= then work on.
+=⌘⏎= is =claude-meta-return= in every state; in org text it is org's own =M-<ret>=
+unless the panel is up.
+
+*Reformat.* =ai-reformat= sends the text in a call of its own: no tools, and no part
+of the conversation. The answer is compared with what was sent, by its words, and in
+a =prog-mode= buffer by every mark that is not blank. The same goes in through
+=%replace-buffer-range=, so not over anything typed since; a difference is shown in
+the notice and asked about. Moved whitespace is not a difference, so in Python an
+indent that changes the meaning would pass: read the result, or use =SPC m f=.
+=*ai-reformat-limit*= (60000 characters) is the most sent at once.
 
 *The agent.* =runtime/claude_sdk_agent.py=, run by the Python in =*claude-venv*=
 (=~/.zemacs.d/claude-venv=): the SDK runs the tool loop, so the answer streams,
@@ -2105,6 +2139,7 @@ answer so far, whole, a few times a second).
 |-----------------+---------------------------------+------------------------------------------------|
 | editor → agent | =ask {prompt, context}=           | ={text}=, the final answer                       |
 | editor → agent | =interrupt= (notification)        | —                                              |
+| editor → agent | =reformat {text, mode, width}=    | ={text}=, or an error if it did not come back whole |
 | agent → editor | =eval {code}=                     | what was printed and the value, or =ERROR: …=    |
 | agent → editor | =load-config {}=                  | ="ok"= or =ERROR: …=                              |
 | agent → editor | =confirm-edit {file, old, new}=   | ="yes"= applies the edit; anything else refuses it |
@@ -2574,6 +2609,52 @@ that decides whether to do any. A buffer rescan here is felt. It carries no
 has to remember it, which is what =org-latex-maybe-preview= in =modes/org-latex.lisp= does
 with one integer.
 
+* The Python and C++ modes
+
+Three layers, and only the last is Lisp you would edit.
+
+*Typing* is =crates/core/src/evil/code.rs=, per keystroke, under =smart-keys= and
+=fill-column=. It reads the text itself and not the tree-sitter parse, which is a
+frame behind and wrong inside a half-typed line.
+
+*Language features* are the [[*Language servers][language server]]'s: =pylsp= for =python-mode=, =clangd= for
+=c-mode= and =cpp-mode=. =.h= files are C++. =pylsp= is sent =ruff= settings (rules
+=E W F I N UP B=, the fill column), which =python-lsp-ruff= reads; a project's own ruff
+configuration replaces them.
+
+*The rest* is =runtime/modes/ide.lisp=:
+
+| Command             | Key       | Effect                                                      |
+|---------------------+-----------+-------------------------------------------------------------|
+| =ide-format=          | =SPC m f=   | =textDocument/formatting= into the buffer as one undo, point kept on its text. C++ without a =.clang-format= is offered one first. |
+| =ide-actions=         | =SPC m a=   | =textDocument/codeAction= for the line or selection; =workspace/applyEdit= is answered. |
+| =ide-run=             | =SPC m r=   | Save, then run in an output pane: the project's =.venv= Python, or =c++ -std=c++20= / =cc= and the program. |
+| =ide-test=            | =SPC m t=   | Python: =pytest= at the project root.                         |
+| =ide-other-file=      | =SPC m s=   | C++: header or source, by =clangd=.                           |
+| =python-setup=        | —         | Install =python-lsp-ruff= beside =pylsp=, or both with =uv=.     |
+
+After =(= or =,= in a call the signature goes to the status line, the argument you
+are on in «». =ide-project-style= runs when a buffer comes on screen and claims
+=fill-column= (and =tab-width= for C++) from the nearest =ruff.toml=, =pyproject.toml=
+or =.clang-format=; a project with none gets the mode's own claims back.
+
+To run something when these modes start, push onto =*python-mode-functions*= or
+=*c-mode-functions*= (C and C++) rather than defining the mode again:
+
+#+begin_src lisp
+(add-hook '*c-mode-functions* (lambda () (enable-minor-mode 'visual-line)))
+#+end_src
+
+* Links
+
+=(link-at-point)= is the address in the text point is on, or =NIL=: =https=, =http=,
+=ftp=, =file= and =mailto=, or a markdown =[text](address)=, whose words count as the
+link. Found per line as it is drawn (=crates/core/src/links.rs=), in every buffer,
+and painted with the =link= face. =open-link= (=g x=, or ⌘-click) opens it with
+=browse-url=.
+
+ponytail: a line over 4000 characters has no links.
+
 * The escape hatch
 
 Both halves of the bridge are one C entry point each, and both are exported. If
@@ -2602,6 +2683,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="restart"=                                  | —     | —          | —   |
 | ="split-window-right"= ="split-window-below"=  | —     | —          | —   |
 | ="delete-window"= ="other-window"=             | —     | —          | —   |
+| ="open-float"= ="float-window"=                | —     | —          | —   |
 | ="select-window"=                            | —     | window id  | —   |
 | ="new-frame"= ="delete-frame"=                 | —     | —          | —   |
 | ="select-frame"=                             | —     | frame index | —  |

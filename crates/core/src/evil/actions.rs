@@ -20,6 +20,7 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     "split-window-below",
     "other-window",
     "delete-window",
+    "float-window",
     "zoom-in",
     "zoom-out",
     "zoom-reset",
@@ -80,6 +81,8 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     "cursors-above",
     "cursors-lines",
     "cursors-clear",
+    "comment-line",
+    "open-link",
     "terminal",
     "terminal-normal",
     "terminal-close",
@@ -112,6 +115,29 @@ impl Editor {
         match action {
             "quit" => vec![EditorCommand::Quit],
             "scratch" => vec![EditorCommand::SetMode(Mode::Normal)],
+            // `g x`: the link under the cursor, or else the next one on its line.
+            "open-link" => {
+                let (line, col) = self.buffer.cursor_line_col();
+                let base = self.buffer.line_start(line);
+                let next = self.buffer.links_on(line).into_iter().find(|l| l.end > col);
+                match next.and_then(|l| self.buffer.link_at(base + l.start)) {
+                    Some(url) => vec![EditorCommand::CallLisp(format!(
+                        "(browse-url {})",
+                        crate::query::lisp_string(&url)
+                    ))],
+                    None => vec![EditorCommand::Message("no link here".into())],
+                }
+            }
+            // ⌘/, which steps down a line so that holding it does several.
+            "comment-line" => match self.selection() {
+                Some(_) if self.mode.is_visual() => self.op_selection(Op::Comment),
+                _ => {
+                    let at = self.buffer.cursor;
+                    let mut cmds = self.comment_lines(at, at);
+                    cmds.push(EditorCommand::MoveCursor(Direction::Down));
+                    cmds
+                }
+            },
             "find-file" => {
                 self.open_prompt(PromptKind::File);
                 vec![]
@@ -130,6 +156,7 @@ impl Editor {
             "split-window-right" => vec![EditorCommand::SplitWindow(frame::Split::Columns)],
             "split-window-below" => vec![EditorCommand::SplitWindow(frame::Split::Rows)],
             "delete-window" => vec![EditorCommand::CloseWindow],
+            "float-window" => vec![EditorCommand::ToggleFloat],
             // Magnify this pane and no other. Built-in verbs rather than Lisp,
             // because the thing being changed is a `Window` and core owns those
             // — the Lisp side has no handle on one to name.

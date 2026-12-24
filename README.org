@@ -133,6 +133,11 @@ all work as you'd expect.
 | Normal | =]c= / =[c=        | next / previous line git has differently |
 | Normal | =SPC g a= / =g r= / =g p= / =g b= | stage, revert, preview the change under the cursor / blame its line |
 | Normal | =SPC a c=          | ask Claude to edit the source buffer or change editor settings |
+| any    | =⌘⏎=              | keep that conversation in a floating window, and send follow-ups from it |
+| Normal | ~SPC a =~          | AI reformat: Claude tidies the buffer or the selection, one =u= from undone |
+| Normal | =SPC m f= / =SPC m a= / =SPC m r= | Python and C++: reformat / fixes and refactorings / run |
+| Normal | =g c= / =⌘/=        | comment out, or back in                 |
+| Normal | =g x= / ⌘-click    | open the link there                     |
 | Normal | =SPC L L=          | pick a LeetCode problem from your own server; =C-c C-c= tests it, =C-c C-s= submits |
 | Normal | =C-c C-c= / =S-<ret>= in a notebook | run the cell / run it and go to the next |
 | Normal | =SPC m k= in a notebook | connect it to a kernel: local, a server URL, or =ssh HOST= |
@@ -140,6 +145,7 @@ all work as you'd expect.
 | any    | =C-<ret>=          | split side by side                      |
 | any    | =C-M-<ret>=        | split stacked                           |
 | Normal | =C-w C-w=          | other window (=C-w= is vim's window prefix) |
+| Normal | =C-w f=            | float this window; drag it to a side or corner to make it a pane |
 | Normal | =⌘D= / =⌘⇧D=         | another cursor on the next place that says the same / on all of them (=⌘N= skips one) |
 | Normal | =⌘J= / =⌘K= / =⌥-click= | another cursor on the line below / above / there; =Esc= goes back to one |
 | Visual | =⌘⇧L=              | a cursor on each selected line          |

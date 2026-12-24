@@ -7,8 +7,9 @@
 //! queries are the grammar's own; `lisp.scm`, `python.scm` and `json.scm` are
 //! ours, and each says in its header why.
 //!
-//! The exception is org, which has no grammar we can use (see [`org`]) and is
-//! scanned by hand, a line at a time, straight into char offsets.
+//! The exceptions are org, which has no grammar we can use (see [`org`]), and
+//! markdown: both are scanned by hand, a line at a time, straight into char
+//! offsets.
 //!
 //! Design rules:
 //!
@@ -35,6 +36,7 @@
 //! order, the last capture on a node wins, and a capture nested inside another
 //! covers it for as long as it lasts.
 
+mod markdown;
 mod org;
 
 pub use org::{bullets, latex_fragment_at, latex_fragments, Bullet, BulletKind, LatexFragment};
@@ -93,17 +95,22 @@ const CAPTURES: &[(&str, HlKind)] = &[
 ///
 /// All the Lisps share one id: the Common Lisp grammar is happy enough with
 /// Elisp and Scheme for the purpose of coloring atoms, and one grammar is a lot
-/// less to carry than three. `org` is the odd one out: it has no grammar at all,
-/// [`highlight`] routes it to the hand-rolled scanner in [`org`].
+/// less to carry than three. `org` and `markdown` are the odd ones out: they have
+/// no grammar at all, and [`highlight`] routes them to their scanners.
+///
+/// A `.h` is C++. Which of the two a header is, its name cannot say, and the C++
+/// grammar reads a C one right where the C grammar does not read a class.
 const LANGS: &[(&str, &[&str])] = &[
     ("rust", &["rs"]),
     ("lisp", &["lisp", "cl", "lsp", "asd", "el", "scm", "ss", "sexp"]),
     ("python", &["py", "pyi"]),
     ("json", &["json"]),
     ("toml", &["toml"]),
-    ("c", &["c", "h"]),
+    ("c", &["c"]),
+    ("cpp", &["cpp", "cc", "cxx", "c++", "h", "hpp", "hh", "hxx", "h++", "ipp", "tpp", "inl"]),
     ("javascript", &["js", "mjs", "cjs", "jsx"]),
     ("org", &["org"]),
+    ("markdown", &["md", "markdown"]),
 ];
 
 /// Language id for a path, from its extension. `None` = plain text.
@@ -470,6 +477,12 @@ fn build_configs() -> HashMap<&'static str, Config> {
         tree_sitter_c::LANGUAGE.into(),
         tree_sitter_c::HIGHLIGHT_QUERY,
     );
+    // Its grammar extends C's and its query only says what it adds.
+    add(
+        "cpp",
+        tree_sitter_cpp::LANGUAGE.into(),
+        &[tree_sitter_c::HIGHLIGHT_QUERY, tree_sitter_cpp::HIGHLIGHT_QUERY].concat(),
+    );
     add(
         "javascript",
         tree_sitter_javascript::LANGUAGE.into(),
@@ -577,6 +590,9 @@ impl Session {
             .map(|i| self.parsed.remove(i));
         if lang == "org" {
             return org::highlight(text); // hand-rolled scanner, no tree to keep
+        }
+        if lang == "markdown" {
+            return markdown::highlight(text); // likewise
         }
         let Some(config) = config(lang) else {
             return Vec::new();
@@ -1093,7 +1109,7 @@ mod tests {
         assert_eq!(languages().len(), LANGS.len());
         for lang in languages() {
             // org is the hand-rolled scanner, not a grammar; it has no config.
-            assert!(config(lang).is_some() || *lang == "org", "{lang} failed to build");
+            assert!(config(lang).is_some() || ["org", "markdown"].contains(lang), "{lang} failed to build");
         }
     }
 
@@ -1299,7 +1315,7 @@ mod tests {
     #[test]
     fn spans_are_sorted_and_disjoint() {
         let src = include_str!("lib.rs");
-        for lang in ["rust", "lisp", "python", "json", "toml", "c", "javascript", "org"] {
+        for lang in ["rust", "lisp", "python", "json", "toml", "c", "cpp", "javascript", "org", "markdown"] {
             let spans = highlight(lang, src);
             for pair in spans.windows(2) {
                 assert!(pair[0].start < pair[0].end, "{lang}: empty span");
@@ -1434,7 +1450,7 @@ mod tests {
         // The other grammars, including the shapes where the whole top level is
         // a single item and there is nothing to narrow to: this file read as
         // JSON is one enormous error node.
-        for lang in ["lisp", "python", "json", "toml", "c", "javascript"] {
+        for lang in ["lisp", "python", "json", "toml", "c", "cpp", "javascript"] {
             let mut session = Session::new();
             let mut src = include_str!("lib.rs").to_string();
             session.highlight(Some(1), lang, &src, None);
@@ -1490,7 +1506,7 @@ mod tests {
             seed ^= seed << 17;
             seed as usize
         };
-        for lang in ["rust", "python", "lisp", "json", "toml", "c", "javascript"] {
+        for lang in ["rust", "python", "lisp", "json", "toml", "c", "cpp", "javascript"] {
             for round in 0..24 {
                 let mut session = Session::new();
                 let n = 200 + rng() % 2000;

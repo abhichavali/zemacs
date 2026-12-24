@@ -922,6 +922,8 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "split-window-right" => EditorCommand::SplitWindow(Split::Columns),
         "split-window-below" => EditorCommand::SplitWindow(Split::Rows),
         "delete-window" => EditorCommand::CloseWindow,
+        "float-window" => EditorCommand::ToggleFloat,
+        "open-float" => EditorCommand::OpenFloat,
         "other-window" => EditorCommand::FocusNextWindow,
         "select-window" => EditorCommand::FocusWindow(n),
         "new-frame" => EditorCommand::NewFrame,

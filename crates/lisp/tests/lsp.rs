@@ -413,13 +413,14 @@ fn the_lsp_client_talks_to_a_server() {
         ),
         &format!("{}/.venv/", venv.display()),
     );
-    // No virtualenv, no settings — rather than a settings object naming one that
-    // is not there.
+    // No virtualenv, no interpreter — rather than one that is not there. The
+    // linter's settings go out either way.
     says(
         &shared,
         &lisp,
-        "(if (funcall (gethash \"python-mode\" *lsp-settings*) \"/tmp/\") \"some\" \"none\")",
-        "none",
+        "(let ((plugins (jget (funcall (gethash \"python-mode\" *lsp-settings*) \"/tmp/\") \"pylsp\" \"plugins\")))
+           (list (jget plugins \"jedi\" \"environment\") (jget plugins \"ruff\" \"lineLength\")))",
+        "(NIL 79)",
     );
     let _ = std::fs::remove_dir_all(&venv);
 

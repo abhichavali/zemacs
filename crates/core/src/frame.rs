@@ -14,6 +14,12 @@
 //! hit-testing in the app must agree exactly on where a divider is, and the only
 //! way to guarantee that is for both to call the same function.
 //!
+//! A window is in the tree, or it **floats**: lifted out of it and drawn over
+//! what is there, with a title bar to drag it by and edges to resize it by. It
+//! is the same window on the same buffer either way — [`Frame::float`] and
+//! [`Frame::snap`] move one between the two — so nothing that works in a split
+//! has to be taught about floats.
+//!
 //! The split directions are named after the *result* rather than the divider,
 //! because "horizontal split" means opposite things in vim and Emacs:
 //! [`Split::Columns`] puts windows side by side, [`Split::Rows`] stacks them.
@@ -97,6 +103,34 @@ pub struct Divider {
     pub area: Rect,
 }
 
+/// A window lifted out of the tree. `at` is x, y, width and height as shares of
+/// the frame, so one put in a corner is still in it when the frame is resized.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Float {
+    pub window: WindowId,
+    pub at: [f32; 4],
+}
+
+/// Where a float opens the first time: over the right half, clear of the edges.
+const FLOAT_AT: [f32; 4] = [0.48, 0.1, 0.48, 0.78];
+/// How near a float's edge the pointer has to be to take hold of it.
+const EDGE: i32 = 7;
+
+/// The part of a float under the pointer that does something when pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    /// The title bar.
+    Move,
+    /// Which edges come along: -1 is left or top, 1 is right or bottom.
+    Resize(i32, i32),
+    Close,
+}
+
+/// The side or corner of the frame a dragged float would tile itself into, as
+/// the direction it is in: `(-1, 0)` is the left side, `(1, -1)` the corner at
+/// the top right.
+pub type Snap = (i32, i32);
+
 /// A viewport onto a buffer.
 #[derive(Clone, Debug)]
 pub struct Window {
@@ -161,8 +195,19 @@ pub fn zoom_step(zoom: u16, by: i32) -> u16 {
 pub struct Frame {
     pub windows: Vec<Window>,
     pub layout: Layout,
+    /// The windows that are not in `layout`, lowest first.
+    pub floats: Vec<Float>,
     pub current: WindowId,
+    /// The window of the tree that had focus last: what a float is over, where
+    /// focus goes when it closes, and what a split made from one splits.
+    under: WindowId,
     next_id: WindowId,
+    /// Where the last float was put, and so where the next one opens.
+    last_float: [f32; 4],
+    /// Height of a float's title bar, written by the renderer each frame.
+    pub title_h: i32,
+    /// Where the float being dragged would go if it were let go of now.
+    pub snapping: Option<(WindowId, Snap)>,
 }
 
 impl Frame {
@@ -181,8 +226,13 @@ impl Frame {
                 zoom: 100,
             }],
             layout: Layout::Leaf(0),
+            floats: Vec::new(),
             current: 0,
+            under: 0,
             next_id: 1,
+            last_float: FLOAT_AT,
+            title_h: 24,
+            snapping: None,
         }
     }
 
@@ -190,11 +240,16 @@ impl Frame {
     /// restoring a session needs, since [`Frame::split`] can only grow a tree
     /// one half-and-half at a time and the saved one has its own ratios.
     ///
-    /// The caller promises every leaf names one of `windows`; the next id is
-    /// taken past the largest, so a later split cannot reuse one.
-    pub fn from_parts(windows: Vec<Window>, layout: Layout, current: WindowId) -> Self {
+    /// The caller promises every leaf and every float names one of `windows`;
+    /// the next id is taken past the largest, so a later split cannot reuse one.
+    pub fn from_parts(windows: Vec<Window>, layout: Layout, floats: Vec<Float>, current: WindowId) -> Self {
         let next_id = windows.iter().map(|w| w.id + 1).max().unwrap_or(0);
-        Self { windows, layout, current, next_id }
+        let under = match leaves(&layout).contains(&current) {
+            true => current,
+            false => first_leaf(&layout),
+        };
+        let last_float = floats.last().map_or(FLOAT_AT, |f| f.at);
+        Self { windows, layout, floats, current, under, next_id, last_float, title_h: 24, snapping: None }
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {
@@ -218,8 +273,22 @@ impl Frame {
     }
 
     /// Split the current window, the new one showing the same buffer at the
-    /// same position, and focus it — the vim behaviour.
+    /// same position, and focus it — the vim behaviour. From a float it is the
+    /// window underneath that is split.
     pub fn split(&mut self, dir: Split) -> WindowId {
+        let id = self.another();
+        replace_leaf(&mut self.layout, self.under, |leaf| Layout::Split {
+            dir,
+            ratio: 0.5,
+            first: Box::new(leaf),
+            second: Box::new(Layout::Leaf(id)),
+        });
+        self.focus(id);
+        id
+    }
+
+    /// A second window on what the current one shows, not yet put anywhere.
+    fn another(&mut self) -> WindowId {
         let current = self.current_window().clone();
         let id = self.next_id;
         self.next_id += 1;
@@ -237,41 +306,233 @@ impl Frame {
             // gives you two of that size rather than one of each.
             zoom: current.zoom,
         });
-        replace_leaf(&mut self.layout, current.id, |leaf| Layout::Split {
-            dir,
-            ratio: 0.5,
-            first: Box::new(leaf),
-            second: Box::new(Layout::Leaf(id)),
-        });
-        self.current = id;
         id
     }
 
     /// Close the current window; its sibling subtree takes the space. The last
     /// window in a frame cannot be closed — a frame always shows something.
     pub fn close_current(&mut self) -> bool {
-        if self.windows.len() < 2 {
-            return false;
-        }
-        let gone = self.current;
-        if !remove_leaf(&mut self.layout, gone) {
-            return false;
+        self.close(self.current)
+    }
+
+    pub fn close(&mut self, gone: WindowId) -> bool {
+        if self.is_floating(gone) {
+            self.floats.retain(|f| f.window != gone);
+        } else if !remove_leaf(&mut self.layout, gone) {
+            // The whole tree is this window. A float can have its place.
+            let Some(top) = self.floats.pop() else { return false };
+            self.layout = Layout::Leaf(top.window);
         }
         self.windows.retain(|w| w.id != gone);
-        self.current = first_leaf(&self.layout);
+        if self.window(self.under).is_none() {
+            self.under = first_leaf(&self.layout);
+        }
+        if self.current == gone {
+            self.current = self.under;
+        }
         true
+    }
+
+    /// Every window, the tree's in its order and then the floats. By id and not
+    /// by height: focusing a float raises it, and a cycle over an order that
+    /// each step changes misses some of them.
+    fn order(&self) -> Vec<WindowId> {
+        let mut floats: Vec<WindowId> = self.floats.iter().map(|f| f.window).collect();
+        floats.sort_unstable();
+        let mut order = leaves(&self.layout);
+        order.extend(floats);
+        order
     }
 
     /// Focus the next window in tree order, wrapping.
     pub fn focus_next(&mut self) {
-        let order = leaves(&self.layout);
+        let order = self.order();
         let at = order.iter().position(|&id| id == self.current).unwrap_or(0);
-        self.current = order[(at + 1) % order.len()];
+        self.focus(order[(at + 1) % order.len()]);
     }
 
+    /// Focus a window, raising it when it floats.
     pub fn focus(&mut self, id: WindowId) {
-        if self.window(id).is_some() {
-            self.current = id;
+        if self.window(id).is_none() {
+            return;
+        }
+        self.current = id;
+        match self.floats.iter().position(|f| f.window == id) {
+            Some(i) => self.floats[i..].rotate_left(1),
+            None => self.under = id,
+        }
+    }
+
+    // --- floats -----------------------------------------------------------
+
+    pub fn is_floating(&self, id: WindowId) -> bool {
+        self.floats.iter().any(|f| f.window == id)
+    }
+
+    /// Open a float on what the current window shows, and focus it.
+    pub fn open_float(&mut self) -> WindowId {
+        let id = self.another();
+        self.lift(id);
+        id
+    }
+
+    /// Take a window out of the tree and float it. The only one there is stays,
+    /// with a float on the same buffer over it.
+    pub fn float(&mut self, id: WindowId) {
+        if self.is_floating(id) || self.window(id).is_none() {
+            return;
+        }
+        if !remove_leaf(&mut self.layout, id) {
+            self.open_float();
+            return;
+        }
+        self.under = first_leaf(&self.layout);
+        self.lift(id);
+    }
+
+    fn lift(&mut self, window: WindowId) {
+        let mut at = self.last_float;
+        // Not exactly over another, or there would seem to be one.
+        while self.floats.iter().any(|f| f.at == at) {
+            at = [(at[0] + 0.03) % (1.0 - at[2]).max(0.03), (at[1] + 0.03) % (1.0 - at[3]).max(0.03), at[2], at[3]];
+        }
+        self.floats.push(Float { window, at });
+        self.current = window;
+    }
+
+    /// Put a float into the tree, on the side or in the corner `to` names. A
+    /// side is half of the frame. A corner shares the window that is there: the
+    /// half of it on that side while it is as wide as the frame, and after that
+    /// the quarter in the corner itself.
+    pub fn snap(&mut self, id: WindowId, to: Snap) {
+        if self.is_floating(id) {
+            self.floats.retain(|f| f.window != id);
+            self.layout = snapped(&self.layout, id, to);
+            self.focus(id);
+        }
+    }
+
+    /// The rectangle a float would have after [`Frame::snap`].
+    pub fn snap_rect(&self, id: WindowId, to: Snap, area: Rect) -> Rect {
+        let mut panes = Vec::new();
+        collect_panes(&snapped(&self.layout, id, to), area, &mut panes);
+        panes.iter().find(|p| p.window == id).map_or(area, |p| p.rect)
+    }
+
+    /// The side or corner of `area` the pointer is at.
+    pub fn snap_at(&self, area: Rect, x: i32, y: i32) -> Option<Snap> {
+        let near = |v: i32, lo: i32, len: i32, m: i32| {
+            i32::from(v >= lo + len - m) - i32::from(v < lo + m)
+        };
+        let (edge, corner) = (self.title_h, self.title_h * 4);
+        let at = |m| (near(x, area.x, area.w, m), near(y, area.y, area.h, m));
+        match (at(edge), at(corner)) {
+            ((0, 0), _) => None,
+            (_, c) if c.0 != 0 && c.1 != 0 => Some(c),
+            // The top on its own is where a title bar gets dragged by accident.
+            ((0, -1), _) if y >= area.y => None,
+            (side, _) => Some(side),
+        }
+    }
+
+    /// The whole of a float, title bar and border included.
+    pub fn float_rect(&self, f: &Float, area: Rect) -> Rect {
+        let px = |share: f32, of: i32| (share * of as f32).round() as i32;
+        let w = px(f.at[2], area.w).max(self.title_h * 8).min(area.w);
+        let h = px(f.at[3], area.h).max(self.title_h * 4).min(area.h);
+        Rect::new(
+            area.x + px(f.at[0], area.w).clamp(0, area.w - w),
+            area.y + px(f.at[1], area.h).clamp(0, area.h - h),
+            w,
+            h,
+        )
+    }
+
+    /// What is left of a float for its window.
+    fn float_pane(&self, f: &Float, area: Rect) -> Pane {
+        let r = self.float_rect(f, area);
+        Pane {
+            window: f.window,
+            rect: Rect::new(r.x + 1, r.y + self.title_h, r.w - 2, r.h - self.title_h - 1),
+        }
+    }
+
+    /// The float under a point, border included.
+    fn float_at(&self, area: Rect, x: i32, y: i32) -> Option<&Float> {
+        self.floats.iter().rev().find(|f| self.float_rect(f, area).contains(x, y))
+    }
+
+    /// The part of a float to take hold of under a point.
+    pub fn grip_at(&self, area: Rect, x: i32, y: i32) -> Option<(WindowId, Grip)> {
+        for f in self.floats.iter().rev() {
+            let r = self.float_rect(f, area);
+            if !Rect::new(r.x - EDGE, r.y - EDGE, r.w + 2 * EDGE, r.h + 2 * EDGE).contains(x, y) {
+                continue;
+            }
+            // A corner reaches further along both of its edges.
+            let side = |v: i32, lo: i32, len: i32, m: i32| i32::from(v >= lo + len - m) - i32::from(v < lo + m);
+            let near = (side(x, r.x, r.w, EDGE), side(y, r.y, r.h, EDGE));
+            let grip = match near {
+                (0, 0) if y >= r.y + self.title_h => return None,
+                (0, 0) if x >= r.x + r.w - self.title_h => Grip::Close,
+                (0, 0) => Grip::Move,
+                (0, v) => Grip::Resize(side(x, r.x, r.w, EDGE * 3), v),
+                (h, _) => Grip::Resize(h, side(y, r.y, r.h, EDGE * 3)),
+            };
+            return Some((f.window, grip));
+        }
+        None
+    }
+
+    /// Put a float at `r`, in pixels of `area`.
+    pub fn place_float(&mut self, id: WindowId, r: Rect, area: Rect) {
+        let share = |v: i32, of: i32| v as f32 / of.max(1) as f32;
+        let at = [
+            share(r.x - area.x, area.w),
+            share(r.y - area.y, area.h),
+            share(r.w, area.w),
+            share(r.h, area.h),
+        ];
+        if let Some(f) = self.floats.iter_mut().find(|f| f.window == id) {
+            f.at = at;
+            self.last_float = at;
+        }
+    }
+
+    /// A float that was at `from` when it was taken hold of at `(x0, y0)`, with
+    /// the pointer now at `(x, y)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn drag_float(&mut self, id: WindowId, grip: Grip, from: Rect, area: Rect, (x0, y0): (i32, i32), (x, y): (i32, i32)) {
+        let (dx, dy) = (x - x0, y - y0);
+        let mut r = from;
+        match grip {
+            Grip::Close => return,
+            Grip::Move => {
+                r.x = (from.x + dx).clamp(area.x, (area.x + area.w - r.w).max(area.x));
+                r.y = (from.y + dy).clamp(area.y, (area.y + area.h - r.h).max(area.y));
+                self.snapping = self.snap_at(area, x, y).map(|s| (id, s));
+            }
+            Grip::Resize(h, v) => {
+                // The far edge stays where it is, whichever one is moving.
+                let edge = |at: i32, len: i32, d: i32, side: i32, least: i32, lo: i32, hi: i32| match side {
+                    1 => (at, (len + d).clamp(least, (hi - at).max(least))),
+                    -1 => {
+                        let to = (at + d).clamp(lo, (at + len - least).max(lo));
+                        (to, at + len - to)
+                    }
+                    _ => (at, len),
+                };
+                (r.x, r.w) = edge(from.x, from.w, dx, h, self.title_h * 8, area.x, area.x + area.w);
+                (r.y, r.h) = edge(from.y, from.h, dy, v, self.title_h * 4, area.y, area.y + area.h);
+            }
+        }
+        self.place_float(id, r, area);
+    }
+
+    /// The button came up: a float over a snap zone goes into it.
+    pub fn drop_float(&mut self) {
+        if let Some((id, to)) = self.snapping.take() {
+            self.snap(id, to);
         }
     }
 
@@ -281,18 +542,28 @@ impl Frame {
     /// are, and digits are counts everywhere else in this editor.
     pub fn ace_labels(&self) -> Vec<(char, WindowId)> {
         const KEYS: &[char] = &['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
-        leaves(&self.layout)
+        self.order()
             .into_iter()
             .zip(KEYS.iter().copied())
             .map(|(id, key)| (key, id))
             .collect()
     }
 
-    /// Every window's rectangle within `area`.
+    /// Every window's rectangle within `area`: the tree's, and then the floats
+    /// over them from the lowest up, so drawing them in order is right.
     pub fn panes(&self, area: Rect) -> Vec<Pane> {
         let mut out = Vec::new();
         collect_panes(&self.layout, area, &mut out);
+        out.extend(self.floats.iter().map(|f| self.float_pane(f, area)));
         out
+    }
+
+    /// The pane under a point: the topmost, and none on a float's title bar.
+    pub fn pane_at(&self, area: Rect, x: i32, y: i32) -> Option<Pane> {
+        if let Some(f) = self.float_at(area, x, y) {
+            return Some(self.float_pane(f, area)).filter(|p| p.rect.contains(x, y));
+        }
+        self.panes(area).into_iter().find(|p| p.rect.contains(x, y))
     }
 
     /// Every divider within `area`, for drawing and for mouse hit-testing.
@@ -304,14 +575,14 @@ impl Frame {
 
     /// The window under a point, if any.
     pub fn window_at(&self, area: Rect, x: i32, y: i32) -> Option<WindowId> {
-        self.panes(area)
-            .into_iter()
-            .find(|p| p.rect.contains(x, y))
-            .map(|p| p.window)
+        self.pane_at(area, x, y).map(|p| p.window)
     }
 
     /// The divider under a point, within [`DIVIDER`] pixels.
     pub fn divider_at(&self, area: Rect, x: i32, y: i32) -> Option<Divider> {
+        if self.float_at(area, x, y).is_some() {
+            return None;
+        }
         self.dividers(area).into_iter().find(|d| {
             let grab = match d.dir {
                 Split::Columns => Rect::new(d.rect.x - DIVIDER, d.rect.y, d.rect.w + DIVIDER * 2, d.rect.h),
@@ -384,6 +655,37 @@ fn replace_leaf(node: &mut Layout, id: WindowId, make: impl FnOnce(Layout) -> La
             } else {
                 replace_leaf(second, id, make);
             }
+        }
+    }
+}
+
+/// `node` with a leaf for `id` added on the side or in the corner `to` names.
+fn snapped(node: &Layout, id: WindowId, to: Snap) -> Layout {
+    let split = |dir, before: bool, other: Layout| {
+        let (first, second) = match before {
+            true => (Layout::Leaf(id), other),
+            false => (other, Layout::Leaf(id)),
+        };
+        Layout::Split { dir, ratio: 0.5, first: Box::new(first), second: Box::new(second) }
+    };
+    match to {
+        (0, y) => split(Split::Rows, y < 0, node.clone()),
+        (x, 0) => split(Split::Columns, x < 0, node.clone()),
+        (x, y) => {
+            // The pane in that corner. Any area big enough to tell them apart.
+            let area = Rect::new(0, 0, 10_000, 10_000);
+            let mut panes = Vec::new();
+            collect_panes(node, area, &mut panes);
+            let corner = (if x < 0 { 0 } else { area.w - 1 }, if y < 0 { 0 } else { area.h - 1 });
+            let mut out = node.clone();
+            if let Some(p) = panes.iter().find(|p| p.rect.contains(corner.0, corner.1)) {
+                let (dir, before) = match p.rect.w == area.w {
+                    true => (Split::Columns, x < 0),
+                    false => (Split::Rows, y < 0),
+                };
+                replace_leaf(&mut out, p.window, |leaf| split(dir, before, leaf));
+            }
+            out
         }
     }
 }
@@ -641,6 +943,102 @@ mod tests {
         let right = f.split(Split::Columns);
         assert_eq!(f.window_at(AREA, 10, 10), Some(left));
         assert_eq!(f.window_at(AREA, 990, 10), Some(right));
+    }
+
+    #[test]
+    fn a_float_is_over_the_tree_and_leaves_it_alone() {
+        let mut f = Frame::new(7);
+        let id = f.open_float();
+        assert_eq!((f.current, f.window(id).unwrap().buffer), (id, 7));
+        let panes = f.panes(AREA);
+        assert_eq!(panes[0].rect, AREA, "what is under it keeps its space");
+        let r = panes[1].rect;
+        assert_eq!(f.window_at(AREA, r.x + 5, r.y + 5), Some(id));
+        assert_eq!(f.window_at(AREA, 10, 10), Some(0));
+        assert_eq!(f.window_at(AREA, r.x + 5, r.y - 5), None, "its title bar is no window's text");
+        // Round the cycle, and closed again.
+        f.focus_next();
+        assert_eq!(f.current, 0);
+        f.focus_next();
+        assert_eq!(f.current, id);
+        assert!(f.close_current());
+        assert_eq!((f.current, f.floats.len(), f.windows.len()), (0, 0, 1));
+        assert!(!f.close_current());
+    }
+
+    #[test]
+    fn a_float_is_dragged_by_its_title_and_resized_by_its_edges() {
+        let mut f = Frame::new(0);
+        let id = f.open_float();
+        let rect = |f: &Frame| f.float_rect(&f.floats[0], AREA);
+        let r = rect(&f);
+        let title = (r.x + 50, r.y + 12);
+        assert_eq!(f.grip_at(AREA, title.0, title.1), Some((id, Grip::Move)));
+        f.drag_float(id, Grip::Move, r, AREA, title, (title.0 - 100, title.1 + 20));
+        assert_eq!(rect(&f), Rect::new(r.x - 100, r.y + 20, r.w, r.h));
+        f.drag_float(id, Grip::Move, r, AREA, title, (-900, title.1));
+        assert_eq!(rect(&f).x, 0, "it stays on the frame");
+
+        f.place_float(id, r, AREA);
+        let corner = (r.x + r.w, r.y + r.h);
+        assert_eq!(f.grip_at(AREA, corner.0, corner.1), Some((id, Grip::Resize(1, 1))));
+        f.drag_float(id, Grip::Resize(1, 1), r, AREA, corner, (corner.0 - 60, corner.1 - 40));
+        assert_eq!(rect(&f), Rect::new(r.x, r.y, r.w - 60, r.h - 40));
+        f.drag_float(id, Grip::Resize(-1, 0), r, AREA, (r.x, 200), (r.x + 30, 200));
+        assert_eq!(rect(&f), Rect::new(r.x + 30, r.y, r.w - 30, r.h), "the far edge stays put");
+        f.drag_float(id, Grip::Resize(-1, 0), r, AREA, (r.x, 200), (5000, 200));
+        assert!(rect(&f).w >= 8 * f.title_h);
+        assert_eq!(f.grip_at(AREA, r.x + r.w / 2, r.y + r.h / 2), None, "its text is not a handle");
+    }
+
+    #[test]
+    fn a_float_dropped_at_a_side_or_a_corner_joins_the_tree() {
+        let drop = |f: &mut Frame, id, x, y| {
+            let r = f.float_rect(&f.floats[0], AREA);
+            f.drag_float(id, Grip::Move, r, AREA, (r.x + 50, r.y + 5), (x, y));
+            let shown = f.snapping.map(|(id, to)| f.snap_rect(id, to, AREA));
+            f.drop_float();
+            let got = f.panes(AREA).iter().find(|p| p.window == id).unwrap().rect;
+            assert!(shown.is_none_or(|s| s == got), "the preview is where it goes");
+            got
+        };
+        // One window: any corner on the right is the right half.
+        let mut f = Frame::new(0);
+        let a = f.open_float();
+        let got = drop(&mut f, a, 995, 5);
+        assert_eq!((got.x + got.w, got.y, got.h), (1000, 0, 600));
+        assert!(f.floats.is_empty());
+        // Two columns: the corner is the corner.
+        let b = f.open_float();
+        let got = drop(&mut f, b, 999, 599);
+        assert_eq!((got.x + got.w, got.y + got.h), (1000, 600));
+        assert!(got.w < 501 && got.h < 301, "{got:?}");
+        // A side is half of everything.
+        let c = f.open_float();
+        let got = drop(&mut f, c, 2, 300);
+        assert_eq!((got.x, got.y, got.h), (0, 0, 600));
+        // Anywhere else it goes on floating.
+        let d = f.open_float();
+        drop(&mut f, d, 500, 300);
+        assert!(f.is_floating(d));
+        // And back out of the tree.
+        f.float(a);
+        assert!(f.is_floating(a));
+        assert_eq!(f.panes(AREA).len(), 5);
+    }
+
+    #[test]
+    fn a_split_made_from_a_float_splits_what_is_under_it() {
+        let mut f = Frame::new(0);
+        f.open_float();
+        let id = f.split(Split::Columns);
+        assert!(!f.is_floating(id));
+        assert_eq!(leaves(&f.layout), vec![0, id]);
+        // The last window of the tree gives its place to a float.
+        let mut f = Frame::new(0);
+        let id = f.open_float();
+        assert!(f.close(0));
+        assert_eq!((f.layout.clone(), f.current), (Layout::Leaf(id), id));
     }
 
     #[test]

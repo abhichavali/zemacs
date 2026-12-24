@@ -83,6 +83,9 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
             }
         }
         "buffer-size" => n.to_string(),
+        // The URL of the link the character at `a` is in, by the finder that
+        // underlines them.
+        "link-at" => buf.link_at(a.max(0) as usize).map_or("nil".into(), |u| string(&u)),
         "buffer-name" => string(&buf.name()),
         // The half-typed key sequence, space-separated as which-key is handed it.
         "pending-keys" => string(&ed.pending.keys.join(" ")),
@@ -97,6 +100,18 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
                 None => "nil".into(),
             }
         }
+        // The rest of what the live readers say, for a buffer that is not live:
+        // `(PATH MODE LINE LINES)`.
+        "buffer-place" => match usize::try_from(a).ok().and_then(|id| ed.buffer_by_id(id)) {
+            Some(b) => format!(
+                "({} {} {} {})",
+                b.path.as_ref().map_or("nil".into(), |p| string(&p.to_string_lossy())),
+                string(&b.major_mode),
+                b.cursor_line_col().0 + 1,
+                b.len_lines(),
+            ),
+            None => "nil".into(),
+        },
         "buffer-file-name" => match &buf.path {
             Some(p) => string(&p.to_string_lossy()),
             None => "nil".into(),
@@ -265,6 +280,11 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
                 let name = ed.buffer_by_id(w.buffer).map(|b| b.name()).unwrap_or_default();
                 format!("({} {})", w.id, string(&name))
             }))
+        }
+        // Whether window `a` floats, and `(window-floating-p)` the current one.
+        "window-floating-p" => {
+            let id = if a > 0 { a as usize } else { ed.frame().current };
+            if ed.frame().is_floating(id) { "t" } else { "nil" }.into()
         }
         "window-id" => ed.frame().current.to_string(),
         "frame-index" => ed.focus_frame.to_string(),

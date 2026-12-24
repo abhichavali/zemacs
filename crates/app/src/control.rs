@@ -603,6 +603,54 @@ impl Control {
                     "tooltip": editor.tooltip.as_ref().map(|t| t.text.clone()),
                 }))
             }
+            // The left button: down at the first of `points`, moved through the
+            // rest, and up at the last unless `hold`. In pixels, like `mouse`,
+            // and through `route_event` like the real one.
+            "drag" => {
+                let points: Vec<(f32, f32)> = req
+                    .get("points")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| Some((p.get(0)?.as_f64()? as f32, p.get(1)?.as_f64()? as f32)))
+                    .collect();
+                let (&first, &last) = points.first().zip(points.last()).ok_or("no \"points\"")?;
+                let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
+                let r = app.renderers.get(i).ok_or("no window to point at")?;
+                let (window_id, px) = (r.window_id(), r.to_pixels(1000, 0).0 as f32 / 1000.0);
+                let keyboard = app.sdl.keyboard();
+                let mods = keyboard.mod_state();
+                if req.get("meta").and_then(Value::as_bool) == Some(true) {
+                    keyboard.set_mod_state(mods | sdl3::keyboard::Mod::LGUIMOD);
+                }
+                let left = sdl3::mouse::MouseButton::Left;
+                let button = |(x, y): (f32, f32), down| {
+                    let (x, y) = (x / px, y / px);
+                    match down {
+                        true => Event::MouseButtonDown { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks: 1, x, y },
+                        false => Event::MouseButtonUp { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks: 1, x, y },
+                    }
+                };
+                let mut events = vec![button(first, true)];
+                events.extend(points[1..].iter().map(|&(x, y)| Event::MouseMotion {
+                    timestamp: 0,
+                    window_id,
+                    which: 0,
+                    mousestate: sdl3::mouse::MouseState::from_sdl_state(1),
+                    x: x / px,
+                    y: y / px,
+                    xrel: 0.0,
+                    yrel: 0.0,
+                }));
+                if req.get("hold").and_then(Value::as_bool) != Some(true) {
+                    events.push(button(last, false));
+                }
+                for event in events {
+                    let _ = app.route_event(editor, crate::events::InputEvent::Sdl(event), batch);
+                }
+                app.sdl.keyboard().set_mod_state(mods);
+                ok(json!({"ok": true}))
+            }
             // A wheel turn over the middle of the focused frame, through
             // `route_event` like the real one, so the glide it starts is the
             // glide a mouse starts. `y` is in notches as SDL reports them

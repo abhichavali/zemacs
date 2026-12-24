@@ -171,6 +171,7 @@ impl Renderer {
             si = next;
 
             let ov_runs = overlays_for_line(overlays, start, end);
+            let links = buf.links_on(line);
             // What the overlays say about the *line*, resolved before its cells
             // because the cell width it decides is the unit everything below is
             // measured in. `pct` is the type size; 100 is the body, and on a
@@ -516,7 +517,9 @@ impl Renderer {
                     while ri < runs.len() && runs[ri].1 <= src {
                         ri += 1;
                     }
+                    let linked = links.iter().any(|l| (l.start..l.end).contains(&src));
                     let kind = match runs.get(ri) {
+                        _ if linked => HlKind::Link,
                         Some(&(s, _, k)) if s <= src => k,
                         _ => HlKind::Default,
                     };
@@ -550,6 +553,9 @@ impl Renderer {
                     // arithmetic. A proportional face here would put them in two
                     // different places on every line with a wide letter in it.
                     let cut = Cut { pct: draw_pct, bold, italic, family: Family::Mono };
+                    if linked {
+                        self.fill(x, y + row_h - 2, lb.cw, 1, color);
+                    }
                     if ligatures && ops.hold(&cells[rs..rs + shown], col, block_cursor, on_cursor) {
                         ops.gather(ch, x, (color, cut), |run, x, ink| {
                             self.draw_operators(run, x, ty, lb.cw, ink)

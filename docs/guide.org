@@ -47,8 +47,8 @@ panel lists what comes next (which-key), and every prefix below does the same.
 Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
 saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
-Writing Lisp · Coding agents and Claude · LeetCode problems · Themes, fonts and zoom ·
-Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
+Python and C++ · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
+zoom · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
 * Editing like vim
@@ -92,6 +92,11 @@ every line of a block.
 | =:sp=, =:vs=, =:close=                     | Split, split side by side, close                  |
 | =:b NAME=, =:bn=, =:bp=, =:bd=              | A buffer by name or number; next; previous; kill  |
 | =:noh=, =:lisp FORM=                     | Stop highlighting the search, as =<esc>= does; evaluate Lisp |
+
+=g c= with a motion (=g c c= for one line, or a selection) comments code out and
+back in, and =⌘/= does this line and steps down. =g q= wraps text at the fill
+column, comments included. A web address is underlined wherever it is written:
+⌘-click it, or =g x= on it, to open it.
 
 Holding a key repeats it. The mouse wheel scrolls without moving the cursor
 further than it must. =C-a= is the agent menu and =C-x= a prefix
@@ -190,8 +195,14 @@ buffers.
 | =C-w C-w=, =C-w w=                    | The next window                               |
 | =M-o=, =SPC w w=                      | Pick a window by its label                    |
 | =C-q=, =C-w c=, =C-x w=, =:close=        | Close this window                             |
+| =C-w f=, =SPC w f=                    | Float this window over the others; put it back |
 | ~C-w +~, ~C-w -~, ~C-w =~                | Text larger, smaller, back, in this window only |
 | =M-x new-frame=, =M-x delete-frame=   | Another OS window, on the dashboard; close it |
+
+A floating window is an ordinary window lying over the panes. Drag its title bar
+to move it, or an edge or corner to size it, and click =×= to close it. Drag it to the left,
+right or bottom of the frame and it becomes a pane there; in a corner it takes the
+corner. The place it will take lights up before you let go.
 
 Each frame's title names the project it shows. =:q= closes a window first and
 quits only from the last one.
@@ -375,6 +386,41 @@ which needs no server. A notebook's code cells get the server of the kernel's
 language (=pylsp= for Python); markdown and outputs are hidden from it. Rename
 does not edit notebooks.
 
+* Python and C++
+
+Python, C and C++ files are edited as in an IDE. Most of it is just typing:
+
+| You type                               | You get                                       |
+|----------------------------------------+-----------------------------------------------|
+| =Enter= at the end of a line that is too long | The line split at the right place, brackets and indent as PEP 8 or clang-format want |
+| =Enter= inside brackets                  | The next line under the first argument, or indented |
+| =Enter= in the middle of a comment       | Another comment line with the rest             |
+| =Enter= in the middle of a string (Python) | The string closed and opened again           |
+| =Enter= between ={}=                      | A line of its own between them                 |
+| =(=, =[=, ={=, a quote                      | Its other half, typed over when you reach it   |
+| =:= after =else=, =}= on its own line       | The line moved back to where it belongs        |
+| =Tab=, =⇧Tab=, =Backspace= in the indent    | One step in, one step out                      |
+
+| Keys (Normal)       | Does                                                 |
+|---------------------+------------------------------------------------------|
+| =SPC m f=             | Reformat the file (ruff, clang-format); =u= undoes it  |
+| =SPC m a=             | Fixes and refactorings here: remove an unused import, sort them, add a missing =;= |
+| =SPC m r=             | Save and run this file; =q= closes the output          |
+| =SPC m t=             | Python: run the project's tests with pytest          |
+| =SPC m s=             | C++: the header, or the source                       |
+| =SPC m ?=             | This page                                            |
+| =g c c=, =⌘/=           | Comment a line out, or back in                       |
+
+Definitions, references, rename, documentation, completion and errors in the
+gutter are in Code intelligence. Typing =(= or =,= in a call shows what it takes in
+the status line.
+
+*The first time*, =M-x python-setup= installs the PEP 8 checker and formatter
+(ruff) beside =pylsp=, then =SPC l r= restarts the server. C++ needs =clangd=, which
+comes with Xcode's tools. The line length is 79 unless your project says otherwise
+in =pyproject.toml=, =ruff.toml= or =.clang-format=; =(set-fill-column 100)= in your
+init changes it, and =(set-smart-keys nil)= turns the typing half off.
+
 * Writing Lisp
 
 The configuration and most features are Common Lisp, and you can evaluate any
@@ -405,11 +451,42 @@ different thing: Claude working on the editor itself.
 | =SPC a f=                | Open the path under the cursor, at its line           |
 | =SPC a n=, =SPC a p=       | Next, previous session                                |
 | =SPC a c=                | Ask Claude to edit this buffer or change the editor's settings |
+| =⌘⏎=                    | The conversation with Claude in a window (see Ask Claude) |
+| ~SPC a =~                | AI reformat: have Claude tidy this buffer, or the selection |
 | =SPC a l=                | The exchange with Claude so far                       |
 
 =SPC a c= needs =M-x claude-setup= once and an API key (=M-x claude-set-key=, or
 =ANTHROPIC_API_KEY=). It shows edits before making them. Files an agent changes
 are reloaded in their buffers. =M-x help=, AI mode and Claude, for the rest.
+
+* Ask Claude
+
+=SPC a c= asks Claude something: about the file you are in, or to change it or the
+editor. The answer comes up in a panel at the bottom right, and =Esc= puts it away.
+
+=⌘⏎= keeps it. Press it in place of =RET= when you ask, over the answer, or at any other
+time, and the conversation opens in a floating window with a line at the bottom to
+write the next question on. Code in the answers is coloured. It is a buffer like
+any other: search it, copy from it, drag it by its title bar, or drag it to a side
+or corner to make it a pane.
+
+| Keys in the window  | Does                                                   |
+|---------------------+--------------------------------------------------------|
+| =⌘⏎=, or =RET= in Normal | Send what you wrote                                  |
+| =q=                   | Close it; =⌘⏎= brings it back as it was                  |
+| =SPC m s=             | Stop the answer                                        |
+| =SPC m n=             | A new conversation                                     |
+| =SPC m l=             | Everything Claude did, each evaluated form included    |
+| =SPC m ?=             | This page                                              |
+
+*AI reformat*, ~SPC a =~, has Claude tidy the layout of the buffer, or of the lines you
+selected: notes, a pasted table, a log, a config file. It keeps the words as they
+are. If any changed, you see which and are asked before anything happens. =u= undoes
+it. For Python and C++ use =SPC m f=, which is quicker and exact.
+
+You can write the next question while an answer is still arriving. Follow-ups are
+about the file you were last in. In org text =⌘⏎= makes a heading or item as before,
+unless an answer is up.
 
 * LeetCode problems
 

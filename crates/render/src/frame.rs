@@ -297,9 +297,11 @@ impl Renderer {
 
         // Layout once, then two passes: the first needs `&mut editor` to park
         // the row counts, the second only `&`.
-        let Some(frame) = editor.frames.get(frame_index) else {
+        let title_h = self.line_h + 2 * PADV;
+        let Some(frame) = editor.frames.get_mut(frame_index) else {
             return Ok(());
         };
+        frame.title_h = title_h;
         let current = frame.current;
         let panes = frame.panes(area_rect(area));
         let dividers = frame.dividers(area_rect(area));
@@ -370,62 +372,10 @@ impl Renderer {
 
         let editor = &*editor;
         let mut slides = std::mem::take(&mut self.slides);
-        for p in &panes {
-            let pane = area_of(p.rect);
-            if pane.w <= 0 || pane.h <= 0 {
-                continue; // a frame dragged to nothing; SDL dislikes empty clips
-            }
-            let Some(win) = editor.frames[frame_index].window(p.window) else {
-                continue;
-            };
-            let Some(buf) = editor.buffer_by_id(win.buffer) else {
-                continue;
-            };
-            let active = focused && p.window == current;
-            // Everything inside a pane is clipped to it, so a long line, a
-            // selection or an overhanging glyph cannot paint into its
-            // neighbour. Cheaper than teaching every primitive about the pane.
-            self.set_clip(pane);
-            // A scene is asked for; a buffer's *kind* is merely what it is. So
-            // the page wins over both special-cased renderers below, and the
-            // dashboard in particular: it is the one buffer live at startup, so
-            // a config that installs a page from `init.lisp` installs it there,
-            // and matching on kind first meant that page was stored and silently
-            // never drawn. A scene on a terminal is the same argument — you
-            // asked for it over the grid.
-            if let Some(scene) = &buf.scene {
-                self.draw_pane_scene(editor, scene, doc_rect(pane, status_h, 0));
-            } else {
-                // This pane's *own* grid, by buffer id — not "the" terminal.
-                let grid = terminals
-                    .iter()
-                    .find(|(id, _)| *id == buf.id)
-                    .map(|(_, screen)| screen);
-                match (buf.kind, grid) {
-                    // Neither of these takes the measure. The dashboard centres
-                    // its own art in whatever it is given, and a terminal's
-                    // width is a fact the child process has already been told —
-                    // narrowing either would be the setting reaching past the
-                    // documents it is about.
-                    (BufferKind::Dashboard, _) => {
-                        self.draw_dashboard(editor, doc_rect(pane, status_h, 0))
-                    }
-                    // A terminal is drawn from its live grid rather than from
-                    // the rope, because per-cell colour and the block cursor are
-                    // both gone by the time the grid has been flattened into
-                    // text. The rope is still what the buffer switcher reads.
-                    (BufferKind::Terminal, Some(screen)) => {
-                        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-                        self.draw_terminal(screen, doc_rect(pane, status_h, 0), rgb(bg), rgb(fg));
-                    }
-                    _ => {
-                        let slide = slides.remove(&p.window);
-                        self.draw_sliding(editor, buf, win, slide, pane, status_h, active)
-                    }
-                }
-            }
-            self.draw_modeline(editor, buf, modeline_rect(pane, status_h), active);
-            self.clear_clip();
+        let frame = &editor.frames[frame_index];
+        let (tiled, floating) = panes.split_at(panes.len() - frame.floats.len());
+        for p in tiled {
+            self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
         }
 
         let div_c = rgb(divider_shade(editor));
@@ -438,6 +388,25 @@ impl Renderer {
                 self.fill(r.x + r.w / 2, r.y, 1, r.h, div_c);
             } else {
                 self.fill(r.x, r.y + r.h / 2, r.w, 1, div_c);
+            }
+        }
+
+        // Over the seams and lowest first, each with the whole of its own ground:
+        // a pane paints only its text, and what is under a float must not show
+        // through it.
+        for (f, p) in frame.floats.iter().zip(floating) {
+            let r = frame.float_rect(f, area_rect(area));
+            self.draw_float(editor, frame, r, p, focused);
+            self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
+            self.stroke(r.x, r.y, r.w, r.h, self.float_edge(editor, focused && p.window == current));
+        }
+        // Where the one in hand would go.
+        if let Some((id, to)) = frame.snapping {
+            let r = frame.snap_rect(id, to, area_rect(area));
+            let c = rgb(accent(editor));
+            self.fill(r.x, r.y, r.w, r.h, Color::RGBA(c.r, c.g, c.b, 56));
+            for i in 0..2 {
+                self.stroke(r.x + i, r.y + i, r.w - 2 * i, r.h - 2 * i, c);
             }
         }
 
@@ -489,6 +458,107 @@ impl Renderer {
         self.draw_tooltip(editor, frame_index, area.w, area.h);
 
         Ok(())
+    }
+
+    /// One window's contents and its modeline, inside its own rectangle.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pane(
+        &mut self,
+        editor: &Editor,
+        frame: &zemacs_core::frame::Frame,
+        p: &zemacs_core::frame::Pane,
+        terminals: &[(BufferId, Screen)],
+        status_h: i32,
+        focused: bool,
+        slides: &mut HashMap<zemacs_core::frame::WindowId, slide::Slide>,
+    ) {
+        let pane = area_of(p.rect);
+        if pane.w <= 0 || pane.h <= 0 {
+            return; // a frame dragged to nothing; SDL dislikes empty clips
+        }
+        let Some(win) = frame.window(p.window) else {
+            return;
+        };
+        let Some(buf) = editor.buffer_by_id(win.buffer) else {
+            return;
+        };
+        let active = focused && p.window == frame.current;
+        // Everything inside a pane is clipped to it, so a long line, a
+        // selection or an overhanging glyph cannot paint into its
+        // neighbour. Cheaper than teaching every primitive about the pane.
+        self.set_clip(pane);
+        // A scene is asked for; a buffer's *kind* is merely what it is. So
+        // the page wins over both special-cased renderers below, and the
+        // dashboard in particular: it is the one buffer live at startup, so
+        // a config that installs a page from `init.lisp` installs it there,
+        // and matching on kind first meant that page was stored and silently
+        // never drawn. A scene on a terminal is the same argument — you
+        // asked for it over the grid.
+        if let Some(scene) = &buf.scene {
+            self.draw_pane_scene(editor, scene, doc_rect(pane, status_h, 0));
+        } else {
+            // This pane's *own* grid, by buffer id — not "the" terminal.
+            let grid = terminals
+                .iter()
+                .find(|(id, _)| *id == buf.id)
+                .map(|(_, screen)| screen);
+            match (buf.kind, grid) {
+                // Neither of these takes the measure. The dashboard centres
+                // its own art in whatever it is given, and a terminal's
+                // width is a fact the child process has already been told —
+                // narrowing either would be the setting reaching past the
+                // documents it is about.
+                (BufferKind::Dashboard, _) => {
+                    self.draw_dashboard(editor, doc_rect(pane, status_h, 0))
+                }
+                // A terminal is drawn from its live grid rather than from
+                // the rope, because per-cell colour and the block cursor are
+                // both gone by the time the grid has been flattened into
+                // text. The rope is still what the buffer switcher reads.
+                (BufferKind::Terminal, Some(screen)) => {
+                    let (bg, fg) = (editor.settings.background, editor.settings.foreground);
+                    self.draw_terminal(screen, doc_rect(pane, status_h, 0), rgb(bg), rgb(fg));
+                }
+                _ => {
+                    let slide = slides.remove(&p.window);
+                    self.draw_sliding(editor, buf, win, slide, pane, status_h, active)
+                }
+            }
+        }
+        self.draw_modeline(editor, buf, modeline_rect(pane, status_h), active);
+        self.clear_clip();
+    }
+
+    /// The outline of a float: the accent while it has the keyboard.
+    fn float_edge(&self, editor: &Editor, active: bool) -> Color {
+        match active {
+            true => rgb(mix(editor.settings.background, accent(editor), 0.75)),
+            false => rgb(popup_border(editor, 0.45)),
+        }
+    }
+
+    /// What a float is drawn on: its shadow, its ground, and the title bar it
+    /// is dragged by, with the button that closes it.
+    fn draw_float(
+        &mut self,
+        editor: &Editor,
+        frame: &zemacs_core::frame::Frame,
+        r: zemacs_core::Rect,
+        p: &zemacs_core::frame::Pane,
+        focused: bool,
+    ) {
+        let active = focused && p.window == frame.current;
+        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
+        self.drop_shadow(r.x, r.y, r.w, r.h);
+        self.fill(r.x, r.y, r.w, r.h, rgb(bg));
+        self.fill(r.x, r.y, r.w, frame.title_h, rgb(popup_bg(editor, if active { 0.10 } else { 0.04 })));
+        let name = frame.window(p.window).and_then(|w| editor.buffer_by_id(w.buffer)).map(|b| b.name());
+        let cols = ((r.w - 2 * PAD - frame.title_h) / self.cell_w.max(1)).max(0) as usize;
+        let color = if active { accent(editor) } else { mix(bg, fg, 0.55) };
+        let name = truncate(&name.unwrap_or_default(), cols);
+        self.draw_weighted(&name, r.x + PAD, r.y + PADV, rgb(color), active);
+        let x = r.x + r.w - (frame.title_h + self.cell_w) / 2;
+        self.draw_char('×', x, r.y + PADV, rgb(mix(bg, fg, 0.6)));
     }
 
     /// Put the drawn frame on screen. Blocks until the next vertical blank, so

@@ -311,7 +311,8 @@ fn meta_return_continues_a_list_and_leaves_prose_alone() {
     //
     // `M-RET` is in both keymaps, and the `insert` one is the load-bearing half:
     // it is the mode you are in while writing the list. A binding is looked up
-    // by the token `Key::MetaEnter` spells, so this also pins the spelling.
+    // by the token `Key::MetaEnter` spells, so this also pins the spelling. The
+    // command is `claude.lisp`'s, which hands org text to `org-meta-return`.
     let bound = probe(
         &lisp,
         &shared,
@@ -322,7 +323,10 @@ fn meta_return_continues_a_list_and_leaves_prose_alone() {
                            collect (format nil "~a=~a" mode cmd))
                    #'string<))"#,
     );
-    assert_eq!(bound, "insert=org-meta-return org-mode=org-meta-return");
+    assert!(
+        bound.contains("insert=claude-meta-return") && bound.contains("org-mode=claude-meta-return"),
+        "{bound}"
+    );
 
     // Every non-leader key org-mode claims for itself, which is worth pinning
     // whole rather than one addition at a time: these are bound in the *mode*
@@ -356,7 +360,7 @@ fn meta_return_continues_a_list_and_leaves_prose_alone() {
         "<backtab>=org-table-backtab <ret>=org-table-return <tab>=org-table-tab \
          C-c C-c=org-ctrl-c-ctrl-c C-c C-l=org-insert-link C-c C-t=org-todo \
          C-c R=org-latex-preview-clear C-c l=org-store-link C-c r=org-latex-preview \
-         M-<left>=org-do-promote M-<ret>=org-meta-return M-<right>=org-do-demote \
+         M-<left>=org-do-promote M-<right>=org-do-demote \
          M-S-<left>=org-promote-subtree M-S-<ret>=org-insert-todo-heading \
          M-S-<right>=org-demote-subtree M-v=org-paste-image",
     );

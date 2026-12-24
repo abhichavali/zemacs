@@ -62,6 +62,7 @@ ANSWER = ("Switched to rose-pine and saved it to your config. "
 QUIET = "Set tabs to two without asking, as you turned confirmation off for this session."
 EDITED = "Updated the source buffer."
 STALE = "The buffer changed before the edit was applied."
+WHY = "It says:\n\n```python\nreturn 2\n```"
 
 
 def tool(i, name, args):
@@ -98,6 +99,7 @@ TURNS = {
         [tool(10, EDIT_SOURCE, {"old": "value = 1", "new": "value = 2"})],
         [text(EDITED)],
     ],
+    "and why": [[text(WHY, delay=0.02)]],
     "attempt a stale edit": [
         [tool(11, EDIT_SOURCE, {"old": "value = 1", "new": "value = 3"})],
         [text(STALE)],
@@ -105,6 +107,7 @@ TURNS = {
 }
 served = {q: 0 for q in TURNS}
 requests = []  # every main-loop request body, in order
+formats = []  # and every one of `ai-reformat`'s
 
 
 def question(body):
@@ -160,6 +163,9 @@ class Fake(BaseHTTPRequestHandler):
             requests.append(body)
             blocks = TURNS[q][served[q]]
             served[q] += 1
+        elif "You lay text out" in json.dumps(body.get("system")):
+            formats.append(body)
+            blocks = [text("<formatted>\n- milk\n- eggs\n</formatted>" if len(formats) == 1 else "<formatted>\n- mi")]
         else:  # a side request of the CLI's own (a title, a summary)
             blocks = [text("ok")]
         self.reply("text/event-stream", sse(blocks, body.get("model")))
@@ -330,6 +336,8 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         z.eval('(insert-at 0 "# unsaved λ\n")')
         z.eval('(setf *claude-confirm-edits* t)')
         z.keys("SPC a c")
+        # Lisp puts the prompt up; letters sent before it would be vim's.
+        until(z, "(plusp (hash-table-count *prompt-continuations*))")
         z.keys("e d i t SPC t h e SPC s o u r c e <ret>")
         check(until(z, "(and *claude-confirm* t)"), "the source edit awaits approval")
         z.eval('(progn (create-buffer "other buffer") (insert "other text"))')
@@ -355,6 +363,36 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check(any(e and "buffer changed" in t for e, t in results("toolu_11")), "the model is told the edit is stale")
         check(ask(z, '(string= (format nil "# newer~%# unsaved λ~%value = 1") (buffer-string))') == "T",
               "the stale edit preserves the newer typing")
+
+        # ⌘⏎ over the answer keeps it, in a window that takes the next question.
+        z.keys("M-<ret>")
+        check(until(z, '(and (window-floating-p) (string= (buffer-name) *claude-buffer-name*))', timeout=10),
+              "⌘⏎ opens the conversation in a floating window")
+        z.keys("a n d SPC w h y")
+        until(z, '(and (search "❯ and why" (buffer-string)) t)', timeout=10)
+        z.keys("M-<ret>")
+        check(until(z, '(and (not *claude-busy*) (search "return 2" (buffer-string)) t)'),
+              "a question sent from the window is answered in it")
+        window = ask(z, "(buffer-string)")
+        check(STALE in window and WHY in window, "the whole conversation is there")
+        check(window.rstrip('"').endswith("❯ "), "with a line for the next question")
+        check(ask(z, "(notice-shown-p)") == "NIL", "the panel stays down while the window is up")
+        sent = json.dumps(requests[-1]["messages"]).rpartition("reply shown in: window")
+        check(sent[1] and "buffer: example.py" in sent[2],
+              "the model is told of the window, and of the buffer it was opened over")
+        shot(z, "window.png")
+
+        # AI reformat: a call of its own, with no tools and none of the conversation.
+        z.eval('(progn (claude-window-close) (create-buffer "list") (insert (format nil " milk,~%    eggs~%")))')
+        check(until(z, '(string= (buffer-name) "list")', timeout=10), "a list to tidy")
+        z.keys("<esc> SPC a =")
+        check(until(z, '(string= (buffer-string) (format nil "- milk~%- eggs~%"))', timeout=30), "SPC a = reformats the buffer")
+        body = json.dumps(formats[0]["messages"]) if formats else ""
+        check(" milk," in body and STALE not in body, "only the text is sent")
+        check(formats and not formats[0].get("tools"), "and no tools are offered")
+        z.keys("SPC a =")
+        said = z.wait_for_message(lambda t: t.startswith("reformat: "))["text"]
+        check("whole text" in said and ask(z, "(length (buffer-string))") == "14", "an answer cut short is refused: %r" % said)
 
         log = z.messages()["messages"]
         check(not [m for m in log if m.startswith(("claude: thinking", "claude: eval", "claude: read",

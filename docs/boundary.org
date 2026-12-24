@@ -574,8 +574,10 @@ That is now a line of Lisp rather than a hole in the boundary.
   =delete-overlay= and =remove-overlays= prune what they remove, but an overlay the
   *editor* deleted — because an edit swallowed its text — leaves a few conses
   behind. The comment above =OVERLAY_FORM= has the one-line sweep.
-- =crates/core/src/overlay.rs=: the live set is a =Vec= scanned linearly, and the
-  renderer walks the whole of it *per drawn line* — five times, for the display
+- =crates/core/src/overlay.rs=: writing to an overlay is cheap — its id is found by
+  binary search, and the view is brought back to point once per frame rather than
+  per write. *Reading by position* is not: the live set is a =Vec= scanned
+  linearly, and the renderer walks the whole of it *per drawn line* — five times, for the display
   substitutions, the line style, the runs and the two fold questions. **Measured**
   at 45 drawn lines: one scan costs =0.03 ms= per frame at 24 overlays, =0.09 ms= at
   1024, =0.33 ms= at 4096 and =1.19 ms= at 16384 — flat noise until about a

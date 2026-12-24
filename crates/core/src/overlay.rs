@@ -377,7 +377,15 @@ pub struct Overlays {
 
 impl Overlays {
     pub fn add(&mut self, id: OverlayId, start: usize, end: usize) {
-        self.live.push(Overlay::new(id, start, end));
+        self.add_with(id, start, end, |_| {});
+    }
+
+    /// Where overlay `id` is in the list. A binary search, because creation
+    /// order *is* id order: ids come from one counter that only goes up, and
+    /// nothing here reorders. Org markup writes three or four attributes on each
+    /// of thousands of overlays, and a scan per write made that quadratic.
+    fn find(&self, id: OverlayId) -> Option<usize> {
+        self.live.binary_search_by_key(&id, |o| o.id).ok()
     }
 
     /// [`Overlays::add`] with the payload filled in before it lands.
@@ -396,6 +404,7 @@ impl Overlays {
         end: usize,
         f: impl FnOnce(&mut Overlay),
     ) {
+        debug_assert!(self.live.last().map_or(true, |o| o.id < id), "ids only go up");
         let mut o = Overlay::new(id, start, end);
         f(&mut o);
         self.live.push(o);
@@ -408,7 +417,7 @@ impl Overlays {
     }
 
     pub fn span(&self, id: OverlayId) -> Option<(usize, usize)> {
-        self.live.iter().find(|o| o.id == id).map(|o| (o.start, o.end))
+        self.find(id).map(|i| (self.live[i].start, self.live[i].end))
     }
 
     /// Everything overlapping `[start, end)`, in creation order.
@@ -453,7 +462,9 @@ impl Overlays {
     pub fn edit(&mut self, edit: OverlayEdit) {
         let id = match edit {
             OverlayEdit::Delete(id) => {
-                self.retain_freeing(|o| o.id != id);
+                if let Some(i) = self.find(id) {
+                    self.dropped |= self.live.remove(i).image.is_some();
+                }
                 return;
             }
             OverlayEdit::RemoveIn(start, end) => {
@@ -462,9 +473,10 @@ impl Overlays {
             }
             _ => edit.id().expect("every other edit names one"),
         };
-        let Some(o) = self.live.iter_mut().find(|o| o.id == id) else {
+        let Some(i) = self.find(id) else {
             return;
         };
+        let o = &mut self.live[i];
         // Set after the borrow of `o` ends, which is the only reason it is a
         // local rather than a write straight to the field.
         let mut freed = false;

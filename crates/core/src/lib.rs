@@ -3020,6 +3020,9 @@ pub struct Editor {
     /// for, so whatever else moves the view voids it without having to know it
     /// exists. Read it through [`rows::sub_row_px`].
     pub scroll_px: (usize, usize, i32),
+    /// An overlay changed since the view was last made to hold point. See
+    /// [`Editor::settle_view`].
+    view_stale: bool,
     /// The focused pane as the renderer last measured it. See [`rows::Pane`].
     pub pane: rows::Pane,
     pub viewport_lines: usize,
@@ -3198,6 +3201,7 @@ impl Editor {
             scroll: 0,
             scroll_row: 0,
             scroll_px: (0, 0, 0),
+            view_stale: false,
             pane: rows::Pane::default(),
             viewport_lines: 24,
             wrap_cols: 0,
@@ -3553,6 +3557,7 @@ impl Editor {
     /// The renderer would otherwise need to special-case the focused pane, so
     /// the app calls this once per frame before drawing.
     pub fn sync_focused_window(&mut self) {
+        self.settle_view();
         self.sync_window();
     }
 
@@ -3920,6 +3925,49 @@ impl Editor {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    /// One overlay changed: off [`Editor::apply`]'s own path, because a mode
+    /// writes these by the thousand and the end of `apply` measures two
+    /// screenfuls of rows. Nothing here moves point (only a fold can hide it), and
+    /// whether the view still holds it is asked once, by [`Editor::settle_view`].
+    ///
+    /// Ids are the editor's, not the buffer's, so an edit naming one the live
+    /// buffer does not hold goes to the buffer that does. Without that, a mode
+    /// that kept an overlay and touched it after a switch (show-paren's lit pair,
+    /// org-modern's revealed markup) reached nothing, and the overlay stayed as it
+    /// was in the buffer left behind. The live buffer is asked first, so the
+    /// common case is one lookup.
+    ///
+    /// The sweep for bitmaps runs only when the overlay says it let go of one
+    /// ([`overlay::Overlays::edit`]): it walks every buffer, and doing that on
+    /// every delete made clearing a mode's overlays quadratic in the whole editor.
+    fn apply_overlay(&mut self, edit: OverlayEdit) {
+        let folds = matches!(edit, OverlayEdit::Fold(..));
+        let elsewhere = edit
+            .id()
+            .filter(|&id| self.buffer.overlays.span(id).is_none())
+            .and_then(|id| self.others.iter_mut().find(|b| b.overlays.span(id).is_some()));
+        let live = elsewhere.is_none();
+        let buffer = elsewhere.unwrap_or(&mut self.buffer);
+        buffer.overlays.edit(edit);
+        if buffer.overlays.take_dropped() {
+            self.prune_images();
+        }
+        if live && folds {
+            self.clamp_cursor();
+        }
+        self.view_stale |= live;
+    }
+
+    /// Bring the view back to point if an overlay changed since that was last
+    /// checked: a heading that grew or a figure that arrived moves rows without
+    /// anyone moving the cursor. Runs before the next command and before a frame
+    /// is drawn, which is every time the answer could be seen.
+    fn settle_view(&mut self) {
+        if std::mem::take(&mut self.view_stale) && self.fan.is_none() {
+            self.ensure_cursor_visible();
+        }
+    }
+
     /// The one and only document mutator.
     pub fn apply(&mut self, cmd: EditorCommand) {
         // Before the read-only refusal below and before every early return in
@@ -3927,6 +3975,10 @@ impl Editor {
         // status line, and a command that did nothing at all costs one frame
         // rather than a wrong one. See [`Editor::generation`].
         self.touch();
+        if let EditorCommand::Overlay(edit) = cmd {
+            return self.apply_overlay(edit);
+        }
+        self.settle_view();
         // Generated buffers are views, not documents: *dashboard* and *magit*
         // are re-rendered from state, so an edit would be silently discarded on
         // the next refresh and `:w` would write a screenshot of a status list.
@@ -4248,42 +4300,7 @@ impl Editor {
                     }
                 }
             }
-            // No sweep here. Whether this edit let go of an `ImageId` is a
-            // question only the overlay itself can answer — see
-            // [`overlay::Overlays::edit`], which asks it on the way past and
-            // arms the same `dropped` flag an edit to the *text* arms. The one
-            // drain at the end of `apply` turns either into a prune.
-            //
-            // It used to sweep inline, unconditionally, on every delete: an
-            // image nobody points at is a few hundred KB and a texture the
-            // renderer will never draw again, so the sweep has to happen — but
-            // a delete of an overlay carrying no image cannot orphan one, and
-            // paying a walk over every buffer to discover that is what made
-            // clearing a mode's overlays quadratic in the whole editor.
-            //
-            // Ids are the editor's, not the buffer's, so an edit naming one the
-            // live buffer does not hold goes to the buffer that does. Without
-            // that, a mode that kept an overlay and touched it after a switch
-            // (show-paren's lit pair, org-modern's revealed markup) reached
-            // nothing, and the overlay stayed as it was in the buffer left
-            // behind. The live buffer is asked first, so the common case is
-            // the one lookup it always was.
-            EditorCommand::Overlay(edit) => {
-                let elsewhere = edit
-                    .id()
-                    .filter(|&id| self.buffer.overlays.span(id).is_none())
-                    .and_then(|id| self.others.iter_mut().find(|b| b.overlays.span(id).is_some()));
-                match elsewhere {
-                    Some(b) => {
-                        b.overlays.edit(edit);
-                        // The drain at the end of `apply` asks the live buffer only.
-                        if b.overlays.take_dropped() {
-                            self.prune_images();
-                        }
-                    }
-                    None => self.buffer.overlays.edit(edit),
-                }
-            }
+            EditorCommand::Overlay(_) => unreachable!("answered above"),
 
             // --- lisp-api ----------------------------------------------------
             EditorCommand::CreateBuffer(name) => self.create_buffer(name),
@@ -5876,6 +5893,30 @@ mod tests {
         assert!(ed.dashboard_visible() && ed.mode == Mode::Dashboard);
         // ...and the file is still open, where it was.
         assert!(ed.buffers().any(|b| b.name() == "*notes*"));
+    }
+
+    /// Overlay edits skip the end of `apply`, so the view they push point out of
+    /// is put right by the next command, or by the frame that would show it.
+    #[test]
+    fn a_line_that_grows_above_point_still_scrolls_the_view_to_it() {
+        let grown = || {
+            let mut ed = Editor::new();
+            ed.mode = Mode::Normal;
+            ed.buffer = Buffer::from_str(&"a line\n".repeat(40));
+            ed.pane = rows::Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+            let at = ed.buffer.line_start(9);
+            ed.apply(EditorCommand::MoveTo(at));
+            assert_eq!(ed.scroll, 0, "the last line that fits");
+            let first = ed.make_overlay(0, 1);
+            ed.apply(EditorCommand::Overlay(OverlayEdit::Scale(first, Some(300))));
+            ed
+        };
+        let mut by_frame = grown();
+        by_frame.sync_focused_window();
+        assert!(by_frame.scroll + by_frame.scroll_row > 0, "before a frame is drawn");
+        let mut by_command = grown();
+        by_command.apply(EditorCommand::Message("anything".into()));
+        assert_eq!((by_command.scroll, by_command.scroll_row), (by_frame.scroll, by_frame.scroll_row));
     }
 
     /// An overlay id is the editor's, so an edit naming one reaches it from

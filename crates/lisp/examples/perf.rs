@@ -175,7 +175,7 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let init = std::env::args().nth(2).map(PathBuf::from).unwrap_or(root.join("runtime/init.lisp"));
     let shared: Shared = Arc::new(Mutex::new(Editor::default()));
-    shared.lock().unwrap().pane =
+    shared.lock().unwrap().view.pane =
         zemacs_core::rows::Pane { rows: 45, text_w: 1000, cell_w: 10, line_h: 20, ascent: 15 };
     let (tx, rx) = crossbeam_channel::unbounded::<EditorCommand>();
     std::thread::spawn(move || for _ in rx {});

@@ -32,7 +32,7 @@
 //! [`zemacs_core::LineOverflow`] picks which way it is contained: `Truncate`
 //! cuts it and puts a marker glyph in the last column, `Wrap` continues it on
 //! the rows below. Core owns the scroll position, a buffer line plus the
-//! rows of it above the top edge (`Window::scroll_row`), and counts rows with
+//! rows of it above the top edge (`Viewport::scroll_row`), and counts rows with
 //! the same `zemacs_core::rows` functions this crate draws by — so a wrapped
 //! line taller than the pane, a heading or a figure can be scrolled through row
 //! by row, the top line drawn higher and clipped at the pane's edge.
@@ -102,7 +102,7 @@ use zemacs_core::rows::{
 use zemacs_core::{
     dashboard::Row as Dash, fold_hiding, fold_starts_in, Buffer, BufferId, BufferKind,
     CompletionStyle, Editor, FaceStyle, HlKind, Image, ImageId, LineOverflow, Mode, Overlay,
-    Completion, ContextMenu, Settings, Span, Theme, Window,
+    Completion, ContextMenu, Settings, Span, Theme, Viewport, Window,
 };
 // `zemacs_gui::Rect` is deliberately not imported: `Rect` in this file is
 // SDL's, and three rectangle types in one namespace is how a blit ends up in

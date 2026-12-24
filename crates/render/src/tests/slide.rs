@@ -157,8 +157,8 @@ fn a_slide_is_drawn_from_the_text_as_it_is_now() {
     let ed = Editor::new();
     let win = ed.frames[0].current_window();
     let drawn = p.slide.window(win).expect("ten rows is a slide");
-    assert!((9_991..=10_000).contains(&drawn.scroll), "{}", drawn.scroll);
-    assert_eq!((drawn.scroll, drawn.scroll_row), (drawn.scroll_px.0, drawn.scroll_px.1));
+    assert!((9_991..=10_000).contains(&drawn.view.scroll), "{}", drawn.view.scroll);
+    assert_eq!((drawn.view.scroll, drawn.view.scroll_row), (drawn.view.scroll_px.0, drawn.view.scroll_px.1));
 
     // Most of the text above goes while the view slides down into it: what is
     // left is drawn from its first row, not from a row that is not there.

@@ -536,9 +536,9 @@ impl Control {
                     // Where the view starts, as line, row of it and pixel of
                     // that, and how many pixels short of there it was drawn.
                     "top": [
-                        editor.scroll,
-                        editor.scroll_row,
-                        zemacs_core::rows::sub_row_px(editor.scroll, editor.scroll_row, editor.scroll_px),
+                        editor.view.scroll,
+                        editor.view.scroll_row,
+                        zemacs_core::rows::sub_row_px(editor.view.scroll, editor.view.scroll_row, editor.view.scroll_px),
                     ],
                     "slide": slide,
                 }))
@@ -968,12 +968,12 @@ fn screen(editor: &mut Editor) -> String {
         }
         for window in &frame.windows {
             let buf = editor.buffer_by_id(window.buffer).unwrap_or(&editor.buffer);
-            let height = match window.viewport_lines {
+            let height = match window.view.viewport_lines {
                 0 => ASSUMED_VIEWPORT,
                 n => n,
             };
             let lines = buf.len_lines();
-            let top = window.scroll.min(lines.saturating_sub(1));
+            let top = window.view.scroll.min(lines.saturating_sub(1));
             let bottom = (top + height).min(lines);
             let cursor = buf.text.char_to_line(window.cursor.min(buf.len_chars()));
             let _ = writeln!(

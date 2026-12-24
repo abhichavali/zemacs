@@ -256,8 +256,8 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "notice-shown-p" => boolean(ed.notice.is_some()),
         "server-socket" => ed.server_socket.as_deref().map_or("nil".into(), string),
 
-        "window-scroll" => ed.scroll.to_string(),
-        "window-height" => ed.viewport_lines.to_string(),
+        "window-scroll" => ed.view.scroll.to_string(),
+        "window-height" => ed.view.viewport_lines.to_string(),
         // The page area of the focused pane in device pixels, `(W H)` — what a
         // scene is laid out in, so what a figure fitted to the window needs.
         "window-pixel-size" => format!("({} {})", ed.viewport_px.0, ed.viewport_px.1),

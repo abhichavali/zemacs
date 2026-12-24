@@ -24,7 +24,7 @@ impl Editor {
     /// and this whole path is the identity; `wrap_cols == 0` means nothing has
     /// drawn yet, which is every headless test.
     pub(crate) fn visual_lines(&self) -> bool {
-        wraps(&self.buffer, &self.settings) && self.wrap_cols > 0
+        wraps(&self.buffer, &self.settings) && self.view.wrap_cols > 0
     }
 
     /// The cells of buffer line `line`, exactly as the renderer lays it out —
@@ -63,7 +63,7 @@ impl Editor {
         // `max(1)` for the same reason [`Editor::visual_target`] does it: the
         // two have to agree about where the rows are, and `g j` is reachable
         // with nothing drawn yet (`wrap_cols == 0`).
-        let breaks = display::wrap_breaks(&cells, self.wrap_cols.max(1));
+        let breaks = display::wrap_breaks(&cells, self.view.wrap_cols.max(1));
         vc - breaks[display::wrap_row_of(&breaks, vc)]
     }
 
@@ -74,7 +74,7 @@ impl Editor {
     /// height depends on its own contents and there is no closed form. `n` is a
     /// count and counts are small; the walk touches one line per row crossed.
     pub(crate) fn visual_target(&self, down: bool, n: usize, vcol: usize) -> usize {
-        let cols = self.wrap_cols.max(1);
+        let cols = self.view.wrap_cols.max(1);
         let buf = &self.buffer;
         let (mut line, col) = buf.cursor_line_col();
         let mut cells = self.line_cells(line);
@@ -145,13 +145,13 @@ impl Editor {
         if self.rows_known() {
             return self.scroll_rows(delta as i64);
         }
-        let h = self.viewport_lines.max(1);
+        let h = self.view.viewport_lines.max(1);
         let max = self.max_scroll() as i64;
-        self.scroll = (self.scroll as i64 + delta as i64).clamp(0, max.max(0)) as usize;
+        self.view.scroll = (self.view.scroll as i64 + delta as i64).clamp(0, max.max(0)) as usize;
 
         let (line, col) = self.buffer.cursor_line_col();
-        let bottom = (self.scroll + h).saturating_sub(1);
-        let target = line.clamp(self.scroll, bottom);
+        let bottom = (self.view.scroll + h).saturating_sub(1);
+        let target = line.clamp(self.view.scroll, bottom);
         if target != line {
             self.buffer.move_to_line_col(target, col);
         }
@@ -172,17 +172,17 @@ impl Editor {
             return self.ensure_cursor_rows_visible();
         }
         let (line, _) = self.buffer.cursor_line_col();
-        let h = self.viewport_lines.max(1);
-        if line < self.scroll {
-            self.scroll = line;
-        } else if line >= self.scroll + h {
-            self.scroll = line + 1 - h;
+        let h = self.view.viewport_lines.max(1);
+        if line < self.view.scroll {
+            self.view.scroll = line;
+        } else if line >= self.view.scroll + h {
+            self.view.scroll = line + 1 - h;
         }
         // `C-d` and `z t` add to `scroll` unconditionally, so without this a
         // file shorter than the viewport walks straight off the top of the
         // screen. The number is [`Editor::max_scroll`] and is the *only* thing
         // `scroll-past-end` changes.
-        self.scroll = self.scroll.min(self.max_scroll());
+        self.view.scroll = self.view.scroll.min(self.max_scroll());
     }
 
     /// The furthest `scroll` may go, in buffer lines — asked by every writer of
@@ -227,7 +227,7 @@ impl Editor {
     /// the same upgrade both the fold and the image work named: a scroll
     /// position of (line, row) on `Window`.
     fn max_scroll(&self) -> usize {
-        let h = self.viewport_lines.max(1);
+        let h = self.view.viewport_lines.max(1);
         let full = self.buffer.len_lines().saturating_sub(h);
         if !self.settings.scroll_past_end || self.buffer.kind.is_generated() {
             return full;
@@ -237,10 +237,10 @@ impl Editor {
 
     /// The first line to show for the one `at` is on to be the last in `w`.
     pub(crate) fn tail_scroll(&self, w: &frame::Window, at: usize) -> usize {
-        let Some(buf) = self.buffer_by_id(w.buffer) else { return w.scroll };
-        let p = w.pane;
+        let Some(buf) = self.buffer_by_id(w.buffer) else { return w.view.scroll };
+        let p = w.view.pane;
         if p.cell_w == 0 {
-            return w.scroll; // never drawn
+            return w.view.scroll; // never drawn
         }
         let m = rows::Metrics { editor: self, cell_w: p.cell_w, line_h: p.line_h, ascent: p.ascent };
         let wrap = wraps(buf, &self.settings);
@@ -272,20 +272,20 @@ mod tests {
             let mut ed = Editor::new();
             ed.mode = Mode::Normal;
             ed.buffer = Buffer::from_str(&"a line\n".repeat(40));
-            ed.pane = rows::Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+            ed.view.pane = rows::Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
             let at = ed.buffer.line_start(9);
             ed.apply(EditorCommand::MoveTo(at));
-            assert_eq!(ed.scroll, 0, "the last line that fits");
+            assert_eq!(ed.view.scroll, 0, "the last line that fits");
             let first = ed.make_overlay(0, 1);
             ed.apply(EditorCommand::Overlay(OverlayEdit::Scale(first, Some(300))));
             ed
         };
         let mut by_frame = grown();
         by_frame.sync_focused_window();
-        assert!(by_frame.scroll + by_frame.scroll_row > 0, "before a frame is drawn");
+        assert!(by_frame.view.scroll + by_frame.view.scroll_row > 0, "before a frame is drawn");
         let mut by_command = grown();
         by_command.apply(EditorCommand::Message("anything".into()));
-        assert_eq!((by_command.scroll, by_command.scroll_row), (by_frame.scroll, by_frame.scroll_row));
+        assert_eq!((by_command.view.scroll, by_command.view.scroll_row), (by_frame.view.scroll, by_frame.view.scroll_row));
     }
 
     /// The blank-line half of the claim [`Editor::line_cells`] exists for: what

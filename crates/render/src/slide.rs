@@ -35,7 +35,7 @@ pub(crate) struct View {
 
 impl View {
     pub(crate) fn of(win: &Window) -> Self {
-        View { buffer: win.buffer, pane: win.pane, top: (win.scroll, win.scroll_row), px: win.scroll_px }
+        View { buffer: win.buffer, pane: win.view.pane, top: (win.view.scroll, win.view.scroll_row), px: win.view.scroll_px }
     }
 
     fn sub(&self) -> i32 {
@@ -139,8 +139,14 @@ impl Slide {
 
     /// `win` with the top that is drawn this frame, or `None` at rest.
     pub(crate) fn window(&self, win: &Window) -> Option<Window> {
-        self.drawn.map(|at| Window { scroll: at.0, scroll_row: at.1, scroll_px: at, ..win.clone() })
+        self.drawn.map(|at| showing(win, at))
     }
+}
+
+/// `win` with `at` for its top: a line, a row of it and a pixel of that.
+fn showing(win: &Window, at: (usize, usize, i32)) -> Window {
+    let view = Viewport { scroll: at.0, scroll_row: at.1, scroll_px: at, ..win.view };
+    Window { view, ..win.clone() }
 }
 
 impl Renderer {
@@ -174,7 +180,7 @@ impl Renderer {
         status_h: i32,
         active: bool,
     ) {
-        let (set, p, now) = (&editor.settings, win.pane, Instant::now());
+        let (set, p, now) = (&editor.settings, win.view.pane, Instant::now());
         let m = Metrics { editor, cell_w: p.cell_w, line_h: p.line_h, ascent: p.ascent };
         let wrap = zemacs_core::wraps(buf, set);
         let rows_of = |l| line_rows(m, buf, l, p.text_w, wrap, set.tab_width);
@@ -209,16 +215,16 @@ impl Renderer {
         status_h: i32,
         rows_of: impl Fn(usize) -> usize,
     ) {
-        let h = win.pane.line_h;
+        let h = win.view.pane.line_h;
         // The live buffer's, which the active pane's is.
         let (line, r0, r1) = editor.cursor_rows();
         let tall = (r1 - r0 + 1) as i32 * h;
-        let floor = win.pane.rows as i32 * h - tall;
+        let floor = win.view.pane.rows as i32 * h - tall;
         let y = |w: &Window| {
             let v = View::of(w);
             // Two screens: the slide's reach, and point's within the view. And to
             // the line after a final newline, where Insert may be.
-            rows_between(&rows_of, buf.len_lines() - 1, v.top, (line, r0), 2 * win.pane.rows)
+            rows_between(&rows_of, buf.len_lines() - 1, v.top, (line, r0), 2 * win.view.pane.rows)
                 .map(|n| n as i32 * h - v.sub())
         };
         let (Some(rest), Some(y)) = (y(win), y(drawn)) else { return };
@@ -242,7 +248,7 @@ impl Renderer {
         // The line from its first row, placed so the row wanted lands at `top`.
         let above = r0 as i32 * h;
         let band = Area { x: pane.x, y: top - above - PAD, w: pane.w, h: PAD + above + tall + status_h };
-        let at = Window { scroll: line, scroll_row: 0, scroll_px: (line, 0, 0), ..win.clone() };
+        let at = showing(win, (line, 0, 0));
         self.draw_document(editor, buf, &at, band, status_h, true);
         self.set_clip(pane);
     }

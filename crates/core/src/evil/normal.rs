@@ -712,21 +712,16 @@ impl Editor {
             // in the Lisp keymap because `C-w` alone used to *be* "next
             // window", and a prefix that only sometimes waits is worse than
             // either. `C-w C-w` is the old gesture, one key longer.
-            //
-            // ponytail: `h`/`j`/`k`/`l` all mean "the next window". Aiming at a
-            // *direction* needs the panes' rectangles, and `Frame::panes` wants
-            // the drawing area — which the renderer has and core does not. Park
-            // the area beside `viewport_lines` on the day this matters.
-            "C-w w" | "C-w C-w" | "C-w h" | "C-w j" | "C-w k" | "C-w l" => {
-                vec![EditorCommand::FocusNextWindow]
-            }
+            // Small letters move the focus, capitals the window: see `arranged`.
+            "C-w w" | "C-w C-w" => vec![EditorCommand::FocusNextWindow],
             "C-w v" | "C-w C-v" => vec![EditorCommand::SplitWindow(frame::Split::Columns)],
             "C-w s" | "C-w S" | "C-w C-s" => vec![EditorCommand::SplitWindow(frame::Split::Rows)],
             "C-w c" | "C-w q" | "C-w C-c" => vec![EditorCommand::CloseWindow],
             "C-w f" | "C-w C-f" => vec![EditorCommand::ToggleFloat],
-            "C-w =" => vec![EditorCommand::ZoomWindow(0)],
-            "C-w +" => vec![EditorCommand::ZoomWindow(1)],
-            "C-w -" => vec![EditorCommand::ZoomWindow(-1)],
+            "C-w b" => self.run_action("float-buffer"),
+            _ if seq.starts_with("C-w ") => {
+                arranged(&seq[4..], n.min(1000) as i32).map(EditorCommand::Arrange).into_iter().collect()
+            }
             "Z Z" => vec![EditorCommand::Quit],
             "Z Q" => vec![EditorCommand::Quit],
             "g h" => vec![EditorCommand::ShowDashboard],
@@ -739,4 +734,37 @@ impl Editor {
         };
         Some(cmds)
     }
+}
+
+/// What `C-w KEY` does to where the window is, `n` being the count before it.
+/// `y` `u` `b` `n` are the corners, which is where they lie on the keyboard.
+fn arranged(key: &str, n: i32) -> Option<frame::Arrange> {
+    use frame::Arrange::*;
+    Some(match key {
+        "h" | "C-h" | "<left>" => Focus((-1, 0)),
+        "j" | "C-j" | "<down>" => Focus((0, 1)),
+        "k" | "C-k" | "<up>" => Focus((0, -1)),
+        "l" | "C-l" | "<right>" => Focus((1, 0)),
+        "H" => Dock((-1, 0)),
+        "J" => Dock((0, 1)),
+        "K" => Dock((0, -1)),
+        "L" => Dock((1, 0)),
+        "Y" => Dock((-1, -1)),
+        "U" => Dock((1, -1)),
+        "B" => Dock((-1, 1)),
+        "N" => Dock((1, 1)),
+        "S-<left>" => Nudge(-n, 0),
+        "S-<down>" => Nudge(0, n),
+        "S-<up>" => Nudge(0, -n),
+        "S-<right>" => Nudge(n, 0),
+        "<" => Size(-n, 0),
+        ">" => Size(n, 0),
+        "-" => Size(0, -n),
+        "+" => Size(0, n),
+        "=" => Balance,
+        "m" => Full,
+        "x" | "C-x" => Swap,
+        "<tab>" => NextFloat,
+        _ => return None,
+    })
 }

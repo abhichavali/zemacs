@@ -211,9 +211,11 @@ const OPERATORS: &str = "+-*/%&|^<>=!@";
 /// code: something read off the one line it is on, which no line break may go
 /// through.
 fn for_a_tool(words: &str) -> bool {
-    const FIRST: [&str; 18] = [
+    const FIRST: &[&str] = &[
         "noqa", "type:", "pylint:", "pyright:", "mypy:", "ruff:", "fmt:", "isort:", "pragma",
         "nosec", "NOLINT", "clang-format", "IWYU", "SPDX-", "!", "-*-", "%%", "|",
+        "vim:", "coding:", "coding=", "cython:", "cspell:", "yapf:", "ty:",
+        "basedpyright:",
     ];
     FIRST.iter().any(|p| words.starts_with(p))
         || ["NOLINT", "noqa"].iter().any(|p| words.contains(p))

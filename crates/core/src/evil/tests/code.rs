@@ -323,6 +323,8 @@ fn what_a_tool_reads_off_its_line_and_code_are_never_broken() {
         ("python", "# type: |"),
         ("python", "#!/usr/bin/env |"),
         ("python", "# -*- coding: |"),
+        ("python", "# vim: |"),
+        ("python", "# basedpyright: |"),
         ("python", "# x = 1  # |"),
         ("python", "x = 1 + |"),
         ("python", "x = '# |"),

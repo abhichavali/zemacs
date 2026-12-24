@@ -150,6 +150,10 @@ impl Buffer {
     /// line does not have to find it out again at every letter. The change log
     /// is what says there was none: whatever moves the text writes to it, undo
     /// included.
+    ///
+    /// ponytail: one line is remembered. Several cursors all past the edge each
+    /// read the text above them at every letter, about 5 ms a cursor where that is
+    /// 400 KB. The way up is one reading of the file that stops at each of them.
     pub(crate) fn line_within(
         &mut self,
         ls: usize,

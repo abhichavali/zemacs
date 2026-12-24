@@ -49,6 +49,7 @@ const WRITES: &[(&str, &str)] = &[
     ("REPLACE-REGION", "(replace-region 0 1 \"zz\")"),
     // The version is wrong on purpose: refused, and still on the safe side.
     ("%REPLACE-BUFFER-RANGE", "(%replace-buffer-range 1 0 0 1 \"y\")"),
+    ("%DRAW-PAGE", "(%draw-page 9999 '((1 \"a\")) nil)"),
     ("%MAKE-MARKER", "(%make-marker 1 0)"),
     ("SET-MARKER", "(set-marker 1 2)"),
     ("DELETE-MARKER", "(delete-marker 1)"),

@@ -1,21 +1,33 @@
 //! The dired half that needs the filesystem, mirroring [`crate::magit`].
 //!
 //! `zemacs-core` knows the verbs and the buffer kind; `zemacs-dired` knows
-//! `std::fs`. This is the seam: it runs the verb, then hands the rendered
-//! listing back to the editor as buffer text.
+//! `std::fs`. This is the seam: which files there are, which are marked, what a
+//! verb does to them, and whether the user has to be asked first.
 //!
-//! Marks live here rather than in the listing, because they are UI state: they
-//! survive a refresh (a re-`list` after staging a rename should not forget what
-//! you had selected), and they are keyed by *name* rather than by index for the
-//! same reason — an index means something different after a sort or a delete.
+//! **What a listing looks like is not here.** `runtime/modes/dired.lisp` draws
+//! it: this parks the files on [`Editor::listing`], asks for a drawing, and
+//! reads back only the *key* of the row the cursor is on, which is a file's
+//! number. Until that Lisp has loaded, and in an image that never loads it, a
+//! plain page of names is drawn from here ([`Dired::plain`]), so `zemacs .` has
+//! something in it at once and dired works without a config.
+//!
+//! Marks live here rather than on the page, because they outlive it: they are
+//! by path, so they survive a re-list, a sort and a page drawn another way. But
+//! a verb acts only on marks that are *on the page* ([`Dired::shown`]). A file a
+//! filter has hidden must not be deleted by a `D` that cannot be seen to mean it.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::time::SystemTime;
 
 use anyhow::Context;
 use zemacs_dired as dired;
-use zemacs_core::{BufferKind, Editor, EditorCommand, HlKind, PromptKind};
+use zemacs_core::{
+    BufferId, BufferKind, Editor, EditorCommand, FileRow, HlKind, Listing, PageCell, PageCursor, PageRow, PromptKind,
+};
+use zemacs_git as git;
 use zemacs_tramp as tramp;
 
 #[derive(Default)]
@@ -25,20 +37,55 @@ pub struct Dired {
     /// kept in step by [`Dired::go`] and nowhere else, so every read of `dir`
     /// below is still "the directory on screen" and only the *listing* forks.
     remote: Option<tramp::RemotePath>,
-    /// The last listing that came back over ssh, unfiltered and unsorted.
+    /// What came back over ssh, by the directory it is of: the one on screen, and
+    /// any that was opened in place under it.
     ///
-    /// Kept because marking a file, inverting the marks, toggling dotfiles and
-    /// changing the sort all go through `refresh`, and over a network each of
-    /// those must not be a round trip. A *fetch* is a separate, explicit step —
-    /// `open`, `enter`, `up` and the `refresh` verb — and everything else
-    /// re-renders from here.
-    remote_entries: Vec<tramp::RemoteEntry>,
-    listing: Option<dired::Listing>,
-    lines: Vec<dired::Line>,
-    /// Marks by file name, so they survive a re-list.
-    marks: HashMap<OsString, char>,
+    /// Kept because marking a file, inverting the marks and toggling dotfiles
+    /// all draw the page again, and over a network each of those must not be a
+    /// round trip. A *fetch* is a separate, explicit step — `open`, `enter`, `up`
+    /// and the `refresh` verb — and everything else is drawn from here.
+    remote_entries: HashMap<String, Vec<tramp::RemoteEntry>>,
+    /// The buffer the listing is in; 0, the dashboard's, before there is one.
+    buffer: BufferId,
+    /// Every file there is to draw: the directory's, and after each directory
+    /// opened in place, that one's.
+    files: Vec<File>,
+    /// How many dotfiles were left out.
+    concealed: usize,
+    /// The number each path goes by on a page.
+    ///
+    /// ponytail: never emptied, so a session keeps a path per file it has ever
+    /// listed. That is what makes a number safe to act on: it is never given to
+    /// another file. A hundred thousand files are about ten megabytes; numbers
+    /// per listing, and a page that says which listing it is of, is the upgrade.
+    ids: HashMap<PathBuf, i64>,
+    /// Directories whose files are listed below them.
+    open: HashSet<PathBuf>,
+    /// Marks by path, so they survive a re-list.
+    marks: HashMap<PathBuf, char>,
     show_hidden: bool,
-    sort: dired::Sort,
+    version: u64,
+    /// Lisp has said that it draws listings.
+    lisp: bool,
+    /// Set when there is something new to draw; the app drains it and calls
+    /// Lisp, which is what owns the image.
+    pub want_draw: bool,
+    /// The page in the buffer is of another directory, or there is none.
+    moved: bool,
+    /// Where the next page puts the cursor.
+    cursor: PageCursor,
+    /// ...and the file it is to be on, when that is known by name only: the
+    /// directory `up` came out of, a file just made.
+    focus: Option<PathBuf>,
+    /// Extensions a config opens in a way of its own, `.mp4`.
+    openers: HashSet<String>,
+    /// Set when `RET` lands on one of those.
+    pub open_with: Option<PathBuf>,
+    /// Each directory read from this disk, and when it said it last changed.
+    stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    /// The listing had the keyboard last frame.
+    attended: bool,
+    git: Git,
     /// A rename/copy/mkdir waiting on the prompt the user is typing into.
     pending: Option<Pending>,
     /// Set when `RET` lands on a file; the app drains it and opens the file,
@@ -46,7 +93,7 @@ pub struct Dired {
     pub open_file: Option<PathBuf>,
     /// Set when a remote directory needs fetching. Same shape as `open_file`
     /// and for the same reason: dired owns no ssh worker, so it asks.
-    pub want_list: Option<tramp::RemotePath>,
+    pub want_list: Vec<tramp::RemotePath>,
     /// Remote *writes* waiting to be sent, oldest first — the same ask as
     /// [`Dired::want_list`], for everything that is not a listing.
     ///
@@ -63,6 +110,63 @@ pub struct Dired {
     /// land a frame apart, so the count has to outlive it — and "deleted 3,
     /// failed 1" stays one sentence rather than becoming four.
     deleting: Option<Deleting>,
+}
+
+/// One file: what the disk says, the number it goes by, and the number of the
+/// directory it was opened in place under, 0 at the top.
+struct File {
+    id: i64,
+    parent: i64,
+    entry: dired::Entry,
+}
+
+/// What git says about the listing's files, asked on a thread of its own: a
+/// status is some milliseconds in a small repository and a second in a big one.
+#[derive(Default)]
+struct Git {
+    /// The directory the rest is about.
+    dir: PathBuf,
+    said: git::Under,
+    answer: Option<Receiver<Option<git::Under>>>,
+    /// Asked for again while one was running, so the answer to that is stale.
+    again: bool,
+}
+
+impl Git {
+    fn ask(&mut self, dir: &Path) {
+        if self.dir != dir {
+            (self.dir, self.said) = (dir.to_path_buf(), git::Under::default());
+        }
+        if self.answer.is_some() {
+            self.again = true;
+            return;
+        }
+        let (tell, answer) = std::sync::mpsc::channel();
+        let dir = dir.to_path_buf();
+        let spawned = std::thread::Builder::new().name("zemacs-dired-git".into()).spawn(move || {
+            let _ = tell.send(git::under(&dir));
+            zemacs_core::wake_quietly();
+        });
+        self.again = false;
+        self.answer = spawned.is_ok().then_some(answer);
+    }
+
+    /// True when an answer came that says something new about `dir`.
+    fn poll(&mut self) -> bool {
+        let Some(said) = self.answer.as_ref().and_then(|a| a.try_recv().ok()) else {
+            return false;
+        };
+        self.answer = None;
+        if self.again {
+            let dir = self.dir.clone();
+            self.ask(&dir);
+            return false;
+        }
+        let said = said.unwrap_or_default();
+        let new = said != self.said;
+        self.said = said;
+        new
+    }
 }
 
 /// How a delete is going. One per [`Dired::remove_all`], local or remote.
@@ -147,10 +251,7 @@ impl Dired {
     ///
     /// There is one `Dired` and, since a listing is a buffer per directory,
     /// possibly several dired buffers — one per frame is the usual way to get
-    /// two. The state follows whichever one the verb was typed into.
-    ///
-    /// ponytail: marks live on the state, not the buffer, so bouncing between
-    /// two listings drops them. Per-buffer marks if that bites.
+    /// two. The state follows whichever one has the keyboard.
     fn follow(&mut self, editor: &mut Editor) {
         if editor.buffer.kind != BufferKind::Dired {
             return;
@@ -158,10 +259,63 @@ impl Dired {
         let Some(dir) = editor.buffer.path.clone() else {
             return;
         };
-        if self.dir.as_deref() != Some(dir.as_path()) {
-            if let Err(e) = self.go(editor, dir) {
-                editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
+        if self.dir.as_deref() == Some(dir.as_path()) && self.buffer == editor.buffer.id {
+            return;
+        }
+        self.remote = machine(&dir);
+        self.dir = Some(dir);
+        self.want_list.extend(self.remote.clone());
+        // A page restored with a session has text and no rows, so nothing on it
+        // could be acted on until it has been drawn again.
+        self.moved = editor.buffer.row_keys().all(|key| key == 0);
+        if let Err(e) = self.refresh(editor) {
+            editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
+        }
+    }
+
+    /// Once a frame: keep up with the disk, with git, and with which listing the
+    /// keyboard is in.
+    pub fn attend(&mut self, editor: &mut Editor) {
+        let live = editor.buffer.kind == BufferKind::Dired;
+        let came = live && !std::mem::replace(&mut self.attended, live);
+        // Over ssh, coming back to a listing is not worth a round trip: `g r`.
+        if live && editor.buffer.id != self.buffer && editor.buffer.path.as_deref().is_some_and(|p| machine(p).is_none()) {
+            self.follow(editor);
+            return;
+        }
+        if self.dir.is_none() || editor.buffer_by_id(self.buffer).is_none_or(|b| b.kind != BufferKind::Dired) {
+            return;
+        }
+        let mut stale = came && self.remote.is_none();
+        for (dir, stamp) in &mut self.stamps {
+            let now = std::fs::metadata(&*dir).and_then(|m| m.modified()).ok();
+            stale |= now != *stamp;
+            // Noted before it is read, so a directory that has gone is said once.
+            *stamp = now;
+        }
+        if stale {
+            match self.read() {
+                Ok(()) => {
+                    self.ask_git();
+                    self.draw(editor);
+                }
+                Err(e) => editor.apply(EditorCommand::Message(format!("dired: {e:#}"))),
             }
+        }
+        if self.git.poll() {
+            self.draw(editor);
+        }
+    }
+
+    /// The directories to be told about when they change.
+    pub fn watched(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.stamps.iter().map(|(dir, _)| dir.clone())
+    }
+
+    fn ask_git(&mut self) {
+        // Nothing but Lisp's page has anywhere to show it.
+        if let (true, None, Some(dir)) = (self.lisp, &self.remote, &self.dir) {
+            self.git.ask(dir);
         }
     }
 
@@ -203,8 +357,8 @@ impl Dired {
     /// habit of dismissing confirmations.
     fn confirm_question(&self, editor: &Editor, verb: &str) -> Option<String> {
         let doomed = match verb {
-            "delete" => self.selected(editor).ok()?,
-            "execute" => self.flagged().ok()?,
+            "delete" => self.selected(editor),
+            "execute" => self.flagged(editor),
             _ => return None,
         };
         match doomed.as_slice() {
@@ -268,17 +422,13 @@ impl Dired {
                 Some(remote) => self
                     .want_op
                     .push(tramp::Op::Mkdir(remote.join(one_name(answer)?))),
-                None => {
-                    dired::create_dir(&dir, answer)?;
-                }
+                None => self.focus = Some(dired::create_dir(&dir, answer)?),
             },
             Pending::CreateFile => match self.remote.clone() {
                 Some(remote) => self
                     .want_op
                     .push(tramp::Op::CreateFile(remote.join(one_name(answer)?))),
-                None => {
-                    dired::create_file(&dir, answer)?;
-                }
+                None => self.focus = Some(dired::create_file(&dir, answer)?),
             },
         }
         self.reread();
@@ -325,9 +475,7 @@ impl Dired {
                     }
                 }
             }
-            if let Some(name) = from.file_name() {
-                self.marks.remove(name);
-            }
+            self.marks.remove(from);
         }
         let what = match sources {
             [one] => one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -351,7 +499,8 @@ impl Dired {
     /// the writes left it. The listing on screen is the pre-verb one until then
     /// — a few frames of a stale row, against a minute of a frozen editor.
     fn reread(&mut self) {
-        self.want_list = self.remote.clone();
+        self.want_list.extend(self.remote.clone());
+        self.want_list.extend(self.open.iter().filter_map(|dir| machine(dir)));
     }
 
     /// Where a `rename`/`copy` answer points.
@@ -377,9 +526,7 @@ impl Dired {
             // internally is a mark or a sort, and those re-render from the
             // entries already in hand — see `remote_entries`.
             "refresh" => {
-                if let Some(remote) = self.remote.clone() {
-                    self.want_list = Some(remote);
-                }
+                self.reread();
                 self.refresh(editor)
             }
             "toggle-hidden" => {
@@ -415,6 +562,12 @@ impl Dired {
                     };
                     self.go(editor, target)
                 } else {
+                    // Unless a config opens this kind some other way, which only
+                    // a file on this machine can be: see `add-dired-opener`.
+                    if self.remote.is_none() && self.openers.contains(&dotted(&entry.path)) {
+                        self.open_with = Some(entry.path.clone());
+                        return Ok(());
+                    }
                     // A file leaves dired entirely — the app opens it.
                     editor.apply(EditorCommand::Message(format!(
                         "opening {}",
@@ -432,41 +585,36 @@ impl Dired {
                 };
                 if let Some(entry) = self.entry_at_cursor(editor) {
                     if !entry.is_dot() {
-                        self.marks.insert(entry.name.clone(), mark);
+                        self.marks.insert(entry.path.clone(), mark);
                     }
                 }
-                self.refresh_keeping_line(editor, 1)
+                self.draw(editor);
+                next_row(editor);
+                Ok(())
             }
             "unmark" => {
-                let name = self.entry_at_cursor(editor).map(|e| e.name.clone());
-                if let Some(name) = name {
-                    self.marks.remove(&name);
+                let path = self.entry_at_cursor(editor).map(|e| e.path.clone());
+                if let Some(path) = path {
+                    self.marks.remove(&path);
                 }
-                self.refresh_keeping_line(editor, 1)
+                self.draw(editor);
+                next_row(editor);
+                Ok(())
             }
             "toggle-marks" => {
-                let names: Vec<OsString> = self
-                    .listing()?
-                    .entries
-                    .iter()
-                    .filter(|e| !e.is_dot())
-                    .map(|e| e.name.clone())
-                    .collect();
-                for name in names {
-                    match self.marks.remove(&name) {
-                        Some(_) => {}
-                        None => {
-                            self.marks.insert(name, dired::MARK_SELECT);
-                        }
+                for path in self.shown(editor) {
+                    if self.marks.remove(&path).is_none() {
+                        self.marks.insert(path, dired::MARK_SELECT);
                     }
                 }
-                self.refresh(editor)
+                self.draw(editor);
+                Ok(())
             }
             "execute" => self.execute(editor),
             // Emacs' `D`: delete now, rather than flagging and expunging. The
             // guard is in `run`, so nothing reaches here unasked.
             "delete" => {
-                let doomed = self.selected(editor)?;
+                let doomed = self.selected(editor);
                 if doomed.is_empty() {
                     anyhow::bail!("no file on this line");
                 }
@@ -476,16 +624,17 @@ impl Dired {
             // "I have lost track of what is marked" gesture, which is this.
             "unmark-all" => {
                 self.marks.clear();
-                self.refresh(editor)
+                self.draw(editor);
+                Ok(())
             }
             // Emacs' `w`. The *name*, not the path, because that is what Emacs
             // copies and what you want when the next thing you type is a shell
             // command in this directory.
-            "copy-filename" => {
-                let name = self
-                    .entry_at_cursor(editor)
-                    .filter(|e| !e.is_dot())
-                    .map(|e| e.name.to_string_lossy().into_owned());
+            "copy-filename" | "copy-path" => {
+                let name = self.entry_at_cursor(editor).filter(|e| !e.is_dot()).map(|e| match verb {
+                    "copy-path" => e.path.to_string_lossy().into_owned(),
+                    _ => e.name.to_string_lossy().into_owned(),
+                });
                 let Some(name) = name else {
                     anyhow::bail!("no file on this line");
                 };
@@ -502,7 +651,7 @@ impl Dired {
             "rename" => {
                 let listing = editor.buffer.kind == BufferKind::Dired;
                 let sources = match listing {
-                    true => self.selected(editor)?,
+                    true => self.selected(editor),
                     false => editor.buffer.path.clone().into_iter().collect(),
                 };
                 let text = match (sources.as_slice(), listing) {
@@ -511,7 +660,7 @@ impl Dired {
                     // A bare name in a listing, where the directory is on
                     // screen; the whole path from a file, where editing the
                     // directory part is how it moves.
-                    ([one], true) => one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    ([one], true) => self.from_here(one),
                     ([one], false) => one.to_string_lossy().into_owned(),
                     // Several can only go *into* somewhere: start in this one.
                     (_, _) => format!("{}/", self.dir()?.display()),
@@ -540,7 +689,7 @@ impl Dired {
                 if entry.is_dot() {
                     anyhow::bail!("cannot {verb} {}", entry.name.to_string_lossy());
                 }
-                let name = entry.name.to_string_lossy().into_owned();
+                let name = self.from_here(&entry.path);
                 self.pending = Some(Pending::Copy(entry.path.clone()));
                 editor.open_prompt(PromptKind::File);
                 if let Some(p) = editor.prompt.as_mut() {
@@ -584,6 +733,66 @@ impl Dired {
                 }
                 Ok(())
             }
+            // A directory's files, listed below it, and away again. On a file
+            // inside one it is the one it is in that closes, which is the key
+            // pressed twice from anywhere in it.
+            "toggle-open" => {
+                let Some(file) = self.file_at_cursor(editor) else {
+                    return Ok(());
+                };
+                let (id, dir) = match file.entry.is_dir && !file.entry.is_dot() {
+                    true => (file.id, file.entry.path.clone()),
+                    false => match self.files.iter().find(|f| f.id == file.parent) {
+                        Some(over) => (over.id, over.entry.path.clone()),
+                        None => return Ok(()),
+                    },
+                };
+                if !self.open.remove(&dir) {
+                    self.want_list.extend(machine(&dir));
+                    self.open.insert(dir);
+                }
+                if let Some(line) = editor.buffer.row_of(id) {
+                    editor.apply(EditorCommand::MoveTo(editor.buffer.row_start(line)));
+                }
+                self.refresh(editor)
+            }
+            // --- what `runtime/modes/dired.lisp` says rather than a key ---
+            //
+            // It is loaded and draws listings from here on.
+            "lisp-draws" => {
+                self.lisp = true;
+                self.ask_git();
+                self.redraw(editor);
+                Ok(())
+            }
+            // Something the page depends on is different: a column, the order.
+            "redraw" => {
+                self.redraw(editor);
+                Ok(())
+            }
+            other if other.starts_with("opener .") => {
+                self.openers.insert(other["opener ".len()..].to_lowercase());
+                Ok(())
+            }
+            // `mark-ids * 3 4 5`, with `-` to take a mark off.
+            other if other.starts_with("mark-ids ") => {
+                let mut words = other.split_whitespace().skip(1);
+                let mark = match words.next() {
+                    Some("*") => Some(dired::MARK_SELECT),
+                    Some("D") => Some(dired::MARK_DELETE),
+                    Some("-") => None,
+                    _ => anyhow::bail!("a mark is `*', `D' or `-'"),
+                };
+                let ids: HashSet<i64> = words.filter_map(|w| w.parse().ok()).collect();
+                for file in self.files.iter().filter(|f| ids.contains(&f.id) && !f.entry.is_dot()) {
+                    match mark {
+                        Some(mark) => self.marks.insert(file.entry.path.clone(), mark),
+                        None => self.marks.remove(&file.entry.path),
+                    };
+                }
+                self.draw(editor);
+                Ok(())
+            }
             // Not a verb: a directory to list, which is the whole of `(dired
             // "/tmp")` from Lisp — the command carries one string, and there was
             // no other spelling that could name a directory. Told apart by
@@ -610,15 +819,29 @@ impl Dired {
         }
     }
 
-    /// What `x` acts on: everything flagged `D`.
-    fn flagged(&self) -> anyhow::Result<Vec<PathBuf>> {
-        Ok(self
-            .listing()?
-            .entries
+    /// The files on the page, which are the only ones a verb may act on: a
+    /// listing drawn through a filter is a listing of what the filter let by.
+    fn shown(&self, editor: &Editor) -> Vec<PathBuf> {
+        let keys: HashSet<i64> = editor.buffer_by_id(self.buffer).into_iter().flat_map(|b| b.row_keys()).collect();
+        self.files
             .iter()
-            .filter(|e| self.marks.get(&e.name) == Some(&dired::MARK_DELETE))
-            .map(|e| e.path.clone())
-            .collect())
+            .filter(|f| keys.contains(&f.id) && !f.entry.is_dot())
+            .map(|f| f.entry.path.clone())
+            .collect()
+    }
+
+    fn marked(&self, editor: &Editor, mark: char) -> Vec<PathBuf> {
+        let mut shown = self.shown(editor);
+        shown.retain(|path| self.marks.get(path) == Some(&mark));
+        // Not a directory and something in it as well: the one takes the other.
+        let all = shown.clone();
+        shown.retain(|path| !path.ancestors().skip(1).any(|over| all.iter().any(|p| p == over)));
+        shown
+    }
+
+    /// What `x` acts on: everything flagged `D`.
+    fn flagged(&self, editor: &Editor) -> Vec<PathBuf> {
+        self.marked(editor, dired::MARK_DELETE)
     }
 
     /// What `D` acts on: everything marked `*`, or the entry under the cursor
@@ -628,22 +851,29 @@ impl Dired {
     /// common case is deleting the one file you are looking at, and making that
     /// a two-key ceremony is how people stop using the marks for the case that
     /// needs them. `.` and `..` are never it.
-    fn selected(&self, editor: &Editor) -> anyhow::Result<Vec<PathBuf>> {
-        let marked: Vec<PathBuf> = self
-            .listing()?
-            .entries
-            .iter()
-            .filter(|e| self.marks.get(&e.name) == Some(&dired::MARK_SELECT))
-            .map(|e| e.path.clone())
-            .collect();
+    fn selected(&self, editor: &Editor) -> Vec<PathBuf> {
+        let marked = self.marked(editor, dired::MARK_SELECT);
         if !marked.is_empty() {
-            return Ok(marked);
+            return marked;
         }
-        Ok(self
-            .entry_at_cursor(editor)
+        self.entry_at_cursor(editor)
             .filter(|e| !e.is_dot())
             .map(|e| vec![e.path.clone()])
-            .unwrap_or_default())
+            .unwrap_or_default()
+    }
+
+    /// `path` as a prompt about it should start: from this directory, so a file
+    /// two directories down is offered where it is and not where the listing is.
+    /// In full when it cannot be said from here: a login's home, `/ssh:host:`, is
+    /// not a prefix of the names in it, and a bare name would move the file up.
+    fn from_here(&self, path: &Path) -> String {
+        let here = self.dir.as_deref().and_then(|dir| path.strip_prefix(dir).ok());
+        let nested = self.files.iter().any(|f| f.parent != 0 && f.entry.path == path);
+        match (here, nested) {
+            (Some(here), _) => here.to_string_lossy().into_owned(),
+            (None, true) => path.to_string_lossy().into_owned(),
+            (None, false) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        }
     }
 
     /// Delete `doomed`, and say how it went.
@@ -681,9 +911,7 @@ impl Dired {
                 None => match dired::delete(path) {
                     Ok(()) => {
                         tally.gone += 1;
-                        if let Some(name) = path.file_name() {
-                            self.marks.remove(name);
-                        }
+                        self.marks.remove(path);
                     }
                     Err(e) => tally.failed.push(format!("{}: {e}", path.display())),
                 },
@@ -736,14 +964,9 @@ impl Dired {
         match reply {
             Ok(_) => {
                 tally.gone += 1;
-                // Marks are keyed by *name* — see the field — and a remote
-                // name's last component is the entry's, exactly as it is
-                // locally. A file that is still there keeps its mark, so `D`
-                // again retries the ones that stuck and only those.
-                let full = path.to_string();
-                if let Some(name) = Path::new(&full).file_name().map(OsString::from) {
-                    self.marks.remove(&name);
-                }
+                // A file that is still there keeps its mark, so `D` again
+                // retries the ones that stuck and only those.
+                self.marks.remove(Path::new(&path.to_string()));
             }
             Err(e) => tally.failed.push(format!("{path}: {e}")),
         }
@@ -757,7 +980,7 @@ impl Dired {
     /// Delete everything flagged `D`. Guarded by [`Self::confirm_question`], so
     /// by the time this runs the count has been shown and agreed to.
     fn execute(&mut self, editor: &mut Editor) -> anyhow::Result<()> {
-        let doomed = self.flagged()?;
+        let doomed = self.flagged(editor);
         if doomed.is_empty() {
             editor.apply(EditorCommand::Message("nothing flagged for deletion".into()));
             return Ok(());
@@ -765,8 +988,7 @@ impl Dired {
         self.remove_all(editor, &doomed)
     }
 
-    /// Show `dir`, wherever it is. The single place `dir` and `remote` are set,
-    /// so the two can never disagree about which machine the listing is from.
+    /// Show `dir`, wherever it is.
     ///
     /// A remote directory renders only `..` for now: the entries arrive when
     /// the reply lands, and the alternative is an ssh round trip on the main
@@ -775,32 +997,41 @@ impl Dired {
     /// the state is on — [`Dired::follow`] reads the buffer, and a buffer left
     /// on the old directory would send it straight back there.
     fn go(&mut self, editor: &mut Editor, dir: PathBuf) -> anyhow::Result<()> {
+        // Read before anything moves, so a directory that cannot be leaves you
+        // in the one you were in, rather than in a listing named after it.
+        let from = (self.dir.replace(dir.clone()), std::mem::replace(&mut self.remote, machine(&dir)));
+        let open = std::mem::take(&mut self.open);
+        // Not kept across the move: the entries describe the directory we are
+        // leaving.
+        let entries = std::mem::take(&mut self.remote_entries);
+        if let Err(e) = self.read() {
+            ((self.dir, self.remote), self.open, self.remote_entries) = (from, open, entries);
+            return Err(e);
+        }
         // Moving from a listing moves the listing, rather than stacking another
         // beside it: Emacs' `dired-kill-when-opening-new-dired-buffer`. A buffer
         // per directory walked through was a switcher full of listings after
-        // browsing one tree, and the one you left is a `^` away. Renamed so the
-        // `show_named` in `refresh` finds it live; the scroll goes back to the
-        // top, as a new buffer's would. Not when another buffer already lists
-        // `dir` — that one is shown, since two buffers must not answer to one
-        // name.
+        // browsing one tree, and the one you left is a `^` away. Renamed so that
+        // `show` finds it live. Not when another buffer already lists `dir` —
+        // that one is shown, since two buffers must not answer to one name.
         let name = dir.to_string_lossy().into_owned();
         let named = |b: &zemacs_core::Buffer| b.kind == BufferKind::Dired && b.given_name.as_deref() == Some(&name);
         if editor.buffer.kind == BufferKind::Dired && !named(&editor.buffer) && !editor.others.iter().any(named) {
             editor.buffer.given_name = Some(name);
-            editor.view.show_from(0);
         }
-        self.remote = tramp::parse(&dir.to_string_lossy());
-        self.dir = Some(dir);
         self.marks.clear();
+        self.moved = true;
+        self.cursor = PageCursor::First;
+        // Out of a directory is onto it, which is where you were.
+        self.focus = from.0.filter(|was| was.parent() == Some(dir.as_path()));
         if let Some(remote) = self.remote.clone() {
-            // Not kept across the move: the entries describe the directory we
-            // are leaving, and rendering them under the new name would show one
-            // directory's files with another's heading.
-            self.remote_entries.clear();
             editor.apply(EditorCommand::Message(format!("listing {remote}…")));
-            self.want_list = Some(remote);
+            self.want_list.push(remote);
         }
-        self.refresh(editor)
+        self.show(editor);
+        self.ask_git();
+        self.draw(editor);
+        Ok(())
     }
 
     /// A remote listing came back. Renders it, unless the user has walked
@@ -812,13 +1043,23 @@ impl Dired {
         dir: &tramp::RemotePath,
         entries: Vec<tramp::RemoteEntry>,
     ) {
-        if self.remote.as_ref() != Some(dir) {
+        let name = dir.to_string();
+        let here = self.remote.as_ref() == Some(dir);
+        if !here && !self.open.contains(Path::new(&name)) {
             return;
         }
-        self.remote_entries = entries;
-        if let Err(e) = self.refresh(editor) {
-            editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
+        // The first answer about a directory: there was no file to be on.
+        if self.remote_entries.insert(name, entries).is_none() && here {
+            self.cursor = PageCursor::First;
         }
+        if let Err(e) = self.read() {
+            editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
+            return;
+        }
+        if editor.buffer_by_id(self.buffer).is_none_or(|b| b.kind != BufferKind::Dired) {
+            self.show(editor);
+        }
+        self.draw(editor);
     }
 
     /// Point dired at a remote directory somebody else decided on — `find-file`
@@ -828,74 +1069,234 @@ impl Dired {
         self.remote = Some(dir.clone());
         self.dir = Some(PathBuf::from(dir.to_string()));
         self.remote_entries.clear();
+        self.open.clear();
         self.marks.clear();
+        // No buffer yet: `listed` makes it, when there is something to put in it.
+        self.buffer = 0;
     }
 
+    /// Read the directory again and draw it, in a buffer that is on screen.
     fn refresh(&mut self, editor: &mut Editor) -> anyhow::Result<()> {
-        self.refresh_keeping_line(editor, 0)
-    }
-
-    /// Re-list and redraw, optionally advancing the cursor — marking a file
-    /// moves down to the next one, the way dired does.
-    fn refresh_keeping_line(&mut self, editor: &mut Editor, advance: usize) -> anyhow::Result<()> {
-        let dir = self.dir()?.to_path_buf();
-        // The only fork in this file. Everything below — marks, rendering, the
-        // cursor — works on a `dired::Listing` and does not care which machine
-        // built it, which is the whole reason the remote half is a converter
-        // rather than a second dired.
-        let listing = match self.remote.clone() {
-            Some(remote) => self.remote_listing(&remote),
-            None => dired::list(&dir, self.show_hidden, self.sort)?,
-        };
-        let marks: Vec<Option<char>> = listing
-            .entries
-            .iter()
-            .map(|e| self.marks.get(&e.name).copied())
-            .collect();
-        let (text, lines, spans) = dired::render(&listing, &marks);
-        let line = editor.buffer.cursor_line_col().0;
-        self.listing = Some(listing);
-        self.lines = lines;
-        // One buffer *per directory*, named after it: `show_special` would
-        // find any dired buffer and overwrite it, which is how listing a second
-        // directory in a second frame replaced the first frame's listing.
-        editor.show_named(BufferKind::Dired, Some(&dir.to_string_lossy()), &text);
-        // A listing has no language for the syntax thread to parse, so it hands
-        // over its own spans. Same faces as everything else, so a theme reaches
-        // dired without knowing dired exists.
-        editor.buffer.highlights = spans.into_iter().map(face_span).collect();
-        editor.buffer.path = Some(dir);
-        let target = (line + advance).min(self.lines.len().saturating_sub(1));
-        editor.buffer.move_to_line_col(target, 0);
+        self.read()?;
+        self.show(editor);
+        self.ask_git();
+        self.draw(editor);
         Ok(())
     }
 
-    /// The remote entries in hand, as the listing `dired::render` wants.
+    /// Draw the listing again from what is already known, if there is one.
+    fn redraw(&mut self, editor: &mut Editor) {
+        if editor.buffer_by_id(self.buffer).is_some_and(|b| b.kind == BufferKind::Dired) {
+            self.draw(editor);
+        }
+    }
+
+    /// The files there are, from this disk or from what ssh last brought.
+    fn read(&mut self) -> anyhow::Result<()> {
+        let dir = self.dir()?.to_path_buf();
+        let (stamps, concealed) = (std::mem::take(&mut self.stamps), std::mem::take(&mut self.concealed));
+        let mut files = Vec::new();
+        match self.read_into(&dir, 0, &mut files) {
+            Ok(()) => {
+                self.files = files;
+                Ok(())
+            }
+            Err(e) => {
+                (self.stamps, self.concealed) = (stamps, concealed);
+                Err(e)
+            }
+        }
+    }
+
+    fn read_into(&mut self, dir: &Path, parent: i64, out: &mut Vec<File>) -> anyhow::Result<()> {
+        // The only fork in this file. Everything after it works on
+        // `dired::Entry` and does not care which machine it is a file of.
+        let entries = match machine(dir) {
+            Some(remote) => self.remote_files(&remote),
+            None => {
+                let stamp = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+                let listing = dired::list(dir, true)?;
+                self.stamps.push((dir.to_path_buf(), stamp));
+                listing.entries
+            }
+        };
+        for entry in entries {
+            // The way up is a row of the page, not of a directory opened on it.
+            let wanted = match entry.is_dot() {
+                true => parent == 0 && (self.show_hidden || entry.name == ".."),
+                false => self.show_hidden || !entry.is_hidden(),
+            };
+            if !wanted {
+                self.concealed += usize::from(entry.is_hidden() && parent == 0);
+                continue;
+            }
+            let path = entry.path.clone();
+            let next = self.ids.len() as i64 + 1;
+            let id = *self.ids.entry(path.clone()).or_insert(next);
+            out.push(File { id, parent, entry });
+            // One that can no longer be read is closed, rather than taking the
+            // rest of the page with it.
+            if self.open.contains(&path) && self.read_into(&path, id, out).is_err() {
+                self.open.remove(&path);
+            }
+        }
+        Ok(())
+    }
+
+    /// Have the listing's own buffer on screen, making it if there is none.
     ///
-    /// Deliberately the same shape as [`dired::list`]: `..` always, `.` only
-    /// with hidden files, dotfiles filtered here rather than by the remote (the
-    /// listing already crossed the network, so filtering it again costs
-    /// nothing and toggling `.` costs no round trip), and the same
-    /// [`dired::sort_entries`] so a directory does not read differently
-    /// depending on which machine it is on.
-    fn remote_listing(&self, remote: &tramp::RemotePath) -> dired::Listing {
-        let mut entries = vec![dot_entry(remote, "..")];
-        if self.show_hidden {
-            entries.push(dot_entry(remote, "."));
+    /// One buffer *per directory*, named after it: `show_special` would find any
+    /// dired buffer and overwrite it, which is how listing a second directory in
+    /// a second frame replaced the first frame's listing.
+    fn show(&mut self, editor: &mut Editor) {
+        let Some(dir) = self.dir.clone() else { return };
+        let name = dir.to_string_lossy().into_owned();
+        let found = editor
+            .buffers()
+            .find(|b| b.kind == BufferKind::Dired && b.given_name.as_deref() == Some(&name))
+            .map(|b| (b.id, b.row_keys().any(|key| key != 0)));
+        match found {
+            Some((id, _)) if id == editor.buffer.id => {}
+            Some((id, drawn)) => {
+                editor.switch_buffer_id(id);
+                // It is where it was left, so its cursor is too.
+                self.moved = !drawn;
+                if drawn {
+                    self.cursor = PageCursor::Keep;
+                }
+            }
+            None => {
+                editor.show_named(BufferKind::Dired, Some(&name), "");
+                (self.moved, self.cursor) = (true, PageCursor::First);
+            }
         }
-        entries.extend(
-            self.remote_entries
-                .iter()
-                .filter(|e| self.show_hidden || !e.name.starts_with('.'))
-                .map(|e| remote_entry(remote, e)),
-        );
-        dired::sort_entries(&mut entries, self.sort);
-        dired::Listing {
-            dir: PathBuf::from(remote.to_string()),
-            entries,
-            show_hidden: self.show_hidden,
-            sort: self.sort,
+        self.buffer = editor.buffer.id;
+        self.attended = true;
+        editor.buffer.path = Some(dir);
+        if editor.buffer.major_mode != MAJOR_MODE {
+            editor.buffer.major_mode = MAJOR_MODE.into();
+            editor.pending_hooks.push(format!("{MAJOR_MODE}-hook"));
         }
+    }
+
+    /// Park the files where Lisp reads them. See [`zemacs_core::listing`].
+    fn publish(&mut self, editor: &mut Editor) {
+        self.version += 1;
+        // Where the last page was asked to put the cursor, if it was never drawn.
+        let owed = match editor.listing.buffer == self.buffer {
+            true => editor.listing.cursor,
+            false => PageCursor::Keep,
+        };
+        let mut cursor = std::mem::take(&mut self.cursor);
+        if cursor == PageCursor::Keep {
+            cursor = owed;
+        }
+        if let Some(at) = self.focus.take_if(|path| self.files.iter().any(|f| f.entry.path == *path)) {
+            cursor = PageCursor::On(self.ids[&at]);
+        }
+        let mut files: Vec<FileRow> = self.files.iter().map(|f| self.row(f)).collect();
+        // By name and nothing else: directories first is a taste, and Lisp's.
+        files.sort_by_cached_key(|f| dired::by_name(&f.name));
+        editor.listing = Listing {
+            buffer: self.buffer,
+            version: self.version,
+            dir: self.dir.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned(),
+            remote: self.remote.is_some(),
+            hidden: self.show_hidden,
+            concealed: self.concealed,
+            cursor,
+            branch: self.git.said.branch.clone().filter(|_| self.dir.as_ref() == Some(&self.git.dir)),
+            files,
+        };
+    }
+
+    fn row(&self, f: &File) -> FileRow {
+        let e = &f.entry;
+        let since = |t: SystemTime| match t.duration_since(SystemTime::UNIX_EPOCH) {
+            Ok(d) => d.as_secs() as i64,
+            Err(before) => -(before.duration().as_secs() as i64),
+        };
+        FileRow {
+            id: f.id,
+            parent: f.parent,
+            name: e.name.to_string_lossy().into_owned(),
+            path: e.path.to_string_lossy().into_owned(),
+            is_dir: e.is_dir,
+            is_symlink: e.is_symlink,
+            target: e.link_target.as_ref().map(|t| t.to_string_lossy().into_owned()),
+            len: e.len,
+            modified: e.modified.map(since),
+            mode: e.mode,
+            mark: self.marks.get(&e.path).copied(),
+            git: (!e.is_dot()).then(|| self.git.said.letter(&e.path)).flatten(),
+            open: self.open.contains(&e.path),
+        }
+    }
+
+    /// Put the listing on its page: ask Lisp to, or draw it plainly.
+    fn draw(&mut self, editor: &mut Editor) {
+        self.publish(editor);
+        self.want_draw = self.lisp;
+        if self.lisp && !std::mem::take(&mut self.moved) {
+            return;
+        }
+        let cursor = editor.listing.cursor;
+        editor.draw_page(self.buffer, self.plain(), cursor);
+        if self.lisp {
+            // The page of another directory cannot stay up until Lisp has drawn
+            // this one: a key typed at it would mean a file that is not here. So
+            // the names go up at once, where Lisp's page has them too, and the
+            // frame waits the moment it takes for the rest.
+            editor.listing.cursor = cursor;
+            zemacs_core::lisp_wrote();
+        }
+    }
+
+    /// The page dired draws by itself: the directory, how much is in it, and
+    /// the names, in the columns the shipped look has them.
+    fn plain(&self) -> Vec<PageRow> {
+        let cell = |text: String, face| PageCell { text, face: Some(face), ..Default::default() };
+        let line = |text: String, face| PageRow { key: 0, cells: vec![cell(format!("  {text}"), face)] };
+        let count = self.files.iter().filter(|f| f.parent == 0 && !f.entry.is_dot()).count();
+        let mut rows = vec![
+            line(self.dir.as_deref().unwrap_or(Path::new("")).display().to_string(), HlKind::Heading1),
+            line(format!("{count} {}", if count == 1 { "entry" } else { "entries" }), HlKind::Comment),
+            PageRow::default(),
+        ];
+        rows.extend(self.files.iter().map(|f| {
+            let mark = self.marks.get(&f.entry.path);
+            let depth = std::iter::successors(Some(f), |f| self.files.iter().find(|over| over.id == f.parent)).count();
+            let (slash, face) = match f.entry.is_dir {
+                true => ("/", HlKind::Type),
+                false => ("", HlKind::Default),
+            };
+            PageRow {
+                key: f.id,
+                cells: vec![
+                    cell(mark.unwrap_or(&' ').to_string(), HlKind::Constant),
+                    cell(" ".repeat(4 + 2 * (depth - 1)), HlKind::Default),
+                    PageCell {
+                        home: true,
+                        ..cell(format!("{}{slash}", f.entry.name.to_string_lossy()), face)
+                    },
+                ],
+            }
+        }));
+        rows
+    }
+
+    /// The remote entries in hand, as the ones `dired::list` would have read.
+    ///
+    /// Deliberately the same shape: `..` and `.` always, everything in it, and
+    /// the same [`dired::sort_entries`], so a directory does not read
+    /// differently depending on which machine it is on. What to leave out is
+    /// decided by [`Self::read_into`], here as there.
+    fn remote_files(&self, remote: &tramp::RemotePath) -> Vec<dired::Entry> {
+        let mut entries = vec![dot_entry(remote, ".."), dot_entry(remote, ".")];
+        let known = self.remote_entries.get(&remote.to_string());
+        entries.extend(known.into_iter().flatten().map(|e| remote_entry(remote, e)));
+        dired::sort_entries(&mut entries);
+        entries
     }
 
     fn dir(&self) -> anyhow::Result<&Path> {
@@ -904,18 +1305,16 @@ impl Dired {
             .ok_or_else(|| anyhow::anyhow!("no directory — run dired first"))
     }
 
-    fn listing(&self) -> anyhow::Result<&dired::Listing> {
-        self.listing
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("no listing — run dired first"))
+    fn file_at_cursor(&self, editor: &Editor) -> Option<&File> {
+        if editor.buffer.id != self.buffer {
+            return None;
+        }
+        let key = editor.buffer.row_key(editor.buffer.cursor_line_col().0);
+        self.files.iter().find(|f| f.id == key)
     }
 
     fn entry_at_cursor(&self, editor: &Editor) -> Option<&dired::Entry> {
-        let (line, _) = editor.buffer.cursor_line_col();
-        match self.lines.get(line)? {
-            dired::Line::Entry(i) => self.listing.as_ref()?.entries.get(*i),
-            _ => None,
-        }
+        self.file_at_cursor(editor).map(|f| &f.entry)
     }
 
     /// The directory to show: the one holding the current file, else the
@@ -932,25 +1331,20 @@ impl Dired {
 
 }
 
-/// dired names its faces, core owns the enum. Mechanical, and the only place
-/// the two vocabularies meet.
-fn face_span(span: dired::Span) -> zemacs_core::Span {
-    use dired::Face;
-    zemacs_core::Span {
-        start: span.start,
-        end: span.end,
-        kind: match span.kind {
-            Face::Heading1 => HlKind::Heading1,
-            Face::Type => HlKind::Type,
-            Face::Function => HlKind::Function,
-            Face::Link => HlKind::Link,
-            Face::Number => HlKind::Number,
-            Face::Comment => HlKind::Comment,
-            Face::Constant => HlKind::Constant,
-            Face::Error => HlKind::Error,
-            Face::Punctuation => HlKind::Punctuation,
-        },
+/// The mode a listing is in, which `runtime/modes/dired.lisp` defines.
+const MAJOR_MODE: &str = "dired-mode";
+
+/// Down to the next row that is a file, as marking one does.
+fn next_row(editor: &mut Editor) {
+    let line = editor.buffer.cursor_line_col().0;
+    if let Some(next) = (line + 1..editor.buffer.len_lines()).find(|&l| editor.buffer.row_key(l) != 0) {
+        editor.apply(EditorCommand::MoveTo(editor.buffer.row_start(next)));
     }
+}
+
+/// `.mp4`, in small letters, or nothing: how a config names a kind of file.
+fn dotted(path: &Path) -> String {
+    path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default()
 }
 
 /// One remote entry as a dired line.
@@ -995,7 +1389,7 @@ fn dot_entry(dir: &tramp::RemotePath, name: &str) -> dired::Entry {
         link_target: None,
         len: 0,
         // Nothing was stat'd, and a round trip for two rows that render as
-        // navigation is not worth it. `dired::render` prints a blank date.
+        // navigation is not worth it, so there is no date to show.
         modified: None,
         readonly: false,
         mode: 0,
@@ -1112,16 +1506,13 @@ mod tests {
     /// Park the cursor on the first real entry — past `.` and `..`, which every
     /// verb refuses and which would otherwise make a fixture assert nothing.
     fn onto_a_file(dired: &Dired, editor: &mut Editor) {
-        let entries = &dired.listing.as_ref().unwrap().entries;
-        let line = dired
-            .lines
-            .iter()
-            .position(|l| match l {
-                dired::Line::Entry(i) => !entries[*i].is_dot(),
-                _ => false,
-            })
-            .expect("the listing has a real entry");
-        editor.buffer.cursor = editor.buffer.line_start(line);
+        let shown = dired.shown(editor);
+        onto(dired, editor, &shown.first().expect("the listing has a real entry").clone());
+    }
+
+    fn onto(dired: &Dired, editor: &mut Editor, path: &Path) {
+        let line = editor.buffer.row_of(dired.ids[path]).unwrap_or_else(|| panic!("{path:?} is not on the page"));
+        editor.apply(EditorCommand::MoveTo(editor.buffer.row_start(line)));
     }
 
     #[test]
@@ -1214,7 +1605,7 @@ mod tests {
         let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_delete_one");
 
         // Nothing marked: the entry under the cursor, alone.
-        let one = dired.selected(&editor).unwrap();
+        let one = dired.selected(&editor);
         assert_eq!(one.len(), 1, "unmarked D takes only the current line");
         assert!(one[0].starts_with(&dir));
 
@@ -1225,9 +1616,9 @@ mod tests {
 
         // Marks win over the cursor, and take *all* of them.
         for f in ["a.txt", "c.txt"] {
-            dired.marks.insert(f.into(), dired::MARK_SELECT);
+            dired.marks.insert(dir.join(f), dired::MARK_SELECT);
         }
-        assert_eq!(dired.selected(&editor).unwrap().len(), 2);
+        assert_eq!(dired.selected(&editor).len(), 2);
         assert_eq!(
             dired.confirm_question(&editor, "delete").as_deref(),
             Some("Delete 2 files?"),
@@ -1235,7 +1626,7 @@ mod tests {
 
         // `x` is a different set: delete *flags*, not selection marks. Mixing
         // the two would make `D` expunge what `d` flagged, or the reverse.
-        assert!(dired.flagged().unwrap().is_empty());
+        assert!(dired.flagged(&editor).is_empty());
         assert_eq!(dired.confirm_question(&editor, "execute"), None);
 
         // Verbs that cannot lose work are never guarded — a confirmation for a
@@ -1317,7 +1708,7 @@ mod tests {
     /// which machine a verb chose, and whether it asked the user first.
     fn sent(dired: &mut Dired) -> Vec<tramp::Op> {
         let mut ops: Vec<tramp::Op> = dired.want_op.drain(..).collect();
-        ops.extend(dired.want_list.take().map(tramp::Op::List));
+        ops.extend(dired.want_list.drain(..).map(tramp::Op::List));
         ops
     }
 
@@ -1339,7 +1730,7 @@ mod tests {
         let mut dired = Dired {
             remote: Some(remote.clone()),
             dir: Some(PathBuf::from(remote.to_string())),
-            remote_entries: names
+            remote_entries: HashMap::from([(remote.to_string(), names
                 .iter()
                 .map(|(name, is_dir)| tramp::RemoteEntry {
                     name: (*name).into(),
@@ -1349,7 +1740,7 @@ mod tests {
                     mode: 0o644,
                     modified: None,
                 })
-                .collect(),
+                .collect())]),
             ..Default::default()
         };
         let mut editor = Editor::default();
@@ -1387,25 +1778,24 @@ mod tests {
         assert!(text.contains("ssl"), "{text}");
         assert!(!text.contains(".hidden"), "dotfiles are hidden by default:\n{text}");
 
-        let listing = dired.listing().unwrap();
+        let entries: Vec<&dired::Entry> = dired.files.iter().map(|f| &f.entry).collect();
         // `..` is synthesised here exactly as it is locally, and it is the
         // *remote* parent — `Path::parent` would have said `/ssh:user@host#22:`,
         // which tramp reads as the login's home directory.
-        assert_eq!(listing.entries[0].name, OsString::from(".."));
+        assert_eq!(entries[0].name, OsString::from(".."));
         assert_eq!(
-            listing.entries[0].path,
+            entries[0].path,
             Path::new("/ssh:user@host#22:/")
         );
         // Directories before files, then by name — `dired::sort_entries`, the
         // same one `dired::list` uses.
-        let order: Vec<String> = listing
-            .entries
+        let order: Vec<String> = entries
             .iter()
             .map(|e| e.name.to_string_lossy().into_owned())
             .collect();
         assert_eq!(order, ["..", "ssl", "nginx.conf"]);
 
-        for entry in &listing.entries {
+        for entry in &entries {
             let name = entry.path.to_string_lossy().into_owned();
             let back = tramp::parse(&name).unwrap_or_else(|| panic!("{name} went local"));
             assert_eq!(back.host, "host");
@@ -1413,7 +1803,7 @@ mod tests {
             assert_eq!(back.port, Some(22));
         }
         assert_eq!(
-            listing.entries[2].path,
+            entries[2].path,
             Path::new("/ssh:user@host#22:/etc/nginx.conf"),
             "what RET hands to find-file"
         );
@@ -1425,16 +1815,16 @@ mod tests {
     fn re_rendering_a_remote_listing_costs_no_round_trip() {
         let (mut dired, mut editor) =
             remote_dired("/ssh:host:/etc", &[("a.conf", false), (".hidden", false)]);
-        dired.want_list = None;
+        dired.want_list.clear();
 
         dired.run(&mut editor, "toggle-hidden");
         assert!(editor.buffer.text.to_string().contains(".hidden"));
         dired.run(&mut editor, "mark");
-        assert!(dired.want_list.is_none(), "a mark asked the host to list again");
+        assert!(dired.want_list.is_empty(), "a mark asked the host to list again");
 
         // `g` is the one verb that does re-read, because that is what it is for.
         dired.run(&mut editor, "refresh");
-        assert_eq!(dired.want_list.take().map(|p| p.to_string()).as_deref(), Some("/ssh:host:/etc"));
+        assert_eq!(dired.want_list.pop().map(|p| p.to_string()).as_deref(), Some("/ssh:host:/etc"));
     }
 
     /// Walking the remote tree, and the two places `Path` would get it wrong.
@@ -1445,7 +1835,7 @@ mod tests {
         // `..` from `/etc` is `/`, not the login's home directory — which is
         // what `Path::parent` on `/ssh:host:/etc` would have produced.
         dired.run(&mut editor, "up");
-        assert_eq!(dired.want_list.take().map(|p| p.to_string()).as_deref(), Some("/ssh:host:/"));
+        assert_eq!(dired.want_list.pop().map(|p| p.to_string()).as_deref(), Some("/ssh:host:/"));
         assert_eq!(dired.dir().unwrap(), Path::new("/ssh:host:/"));
         // ...and the entries of the directory we left do not render under it.
         assert!(dired.remote_entries.is_empty());
@@ -1454,7 +1844,7 @@ mod tests {
         let here = std::env::temp_dir();
         dired.run(&mut editor, here.to_str().unwrap());
         assert!(dired.remote.is_none(), "a local directory went remote");
-        assert!(dired.want_list.is_none(), "a local directory asked ssh to list it");
+        assert!(dired.want_list.is_empty(), "a local directory asked ssh to list it");
         assert!(
             editor.buffer.text.to_string().contains("entries"),
             "a local listing was rendered on the spot:\n{}",
@@ -1505,7 +1895,7 @@ mod tests {
         let (mut dired, mut editor) =
             remote_dired("/ssh:host:/etc", &[("a.conf", false), ("b.conf", false)]);
         for name in ["a.conf", "b.conf"] {
-            dired.marks.insert(name.into(), dired::MARK_DELETE);
+            dired.marks.insert(format!("/ssh:host:/etc/{name}").into(), dired::MARK_DELETE);
         }
 
         dired.run(&mut editor, "execute");
@@ -1542,7 +1932,7 @@ mod tests {
             &[("a.conf", false), ("b.conf", false), ("c.conf", false)],
         );
         for name in ["a.conf", "b.conf", "c.conf"] {
-            dired.marks.insert(name.into(), dired::MARK_SELECT);
+            dired.marks.insert(format!("/ssh:host:/etc/{name}").into(), dired::MARK_SELECT);
         }
 
         dired.run_confirmed(&mut editor, "delete");
@@ -1571,7 +1961,7 @@ mod tests {
         // ...and the one that stayed keeps its mark, so `D` again retries it
         // and only it.
         assert_eq!(dired.marks.len(), 1, "{:?}", dired.marks);
-        assert!(dired.marks.contains_key(&OsString::from("b.conf")));
+        assert!(dired.marks.contains_key(Path::new("/ssh:host:/etc/b.conf")));
     }
 
     /// The bug this whole route exists to close. Every write verb reaches dired
@@ -1599,7 +1989,7 @@ mod tests {
         remote.take_from(&mut dired);
 
         assert!(dired.want_op.is_empty(), "queued from `Confirmed` and never sent");
-        assert!(dired.want_list.is_none(), "the re-read behind it was never sent");
+        assert!(dired.want_list.is_empty(), "the re-read behind it was never sent");
         assert_eq!(remote.jobs.len(), 2, "the delete and the re-read");
         assert!(
             remote.jobs.values().any(|job| {
@@ -1661,7 +2051,7 @@ mod tests {
     fn rename_moves_the_marked_files_into_a_directory_and_a_buffer_follows_its_file() {
         let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_move");
         for name in ["a.txt", "b.txt"] {
-            dired.marks.insert(name.into(), dired::MARK_SELECT);
+            dired.marks.insert(dir.join(name), dired::MARK_SELECT);
         }
         dired.run(&mut editor, "rename");
         dired.supply(&mut editor, "sub/deeper/");
@@ -1670,9 +2060,9 @@ mod tests {
         assert!(!dir.join("a.txt").exists() && dir.join("c.txt").exists());
 
         // Several files and an answer that is not a directory: nothing moves.
-        dired.marks.insert("c.txt".into(), dired::MARK_SELECT);
+        dired.marks.insert(dir.join("c.txt"), dired::MARK_SELECT);
         std::fs::write(dir.join("d.txt"), "x").unwrap();
-        dired.marks.insert("d.txt".into(), dired::MARK_SELECT);
+        dired.marks.insert(dir.join("d.txt"), dired::MARK_SELECT);
         dired.refresh(&mut editor).unwrap();
         dired.run(&mut editor, "rename");
         dired.supply(&mut editor, "one-name");
@@ -1723,14 +2113,155 @@ mod tests {
     #[test]
     fn unmark_all_clears_both_kinds_of_mark() {
         let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_unmark_all");
-        dired.marks.insert("a.txt".into(), dired::MARK_SELECT);
-        dired.marks.insert("b.txt".into(), dired::MARK_DELETE);
+        dired.marks.insert(dir.join("a.txt"), dired::MARK_SELECT);
+        dired.marks.insert(dir.join("b.txt"), dired::MARK_DELETE);
 
         dired.run_confirmed(&mut editor, "unmark-all");
 
         assert!(dired.marks.is_empty());
-        assert!(dired.selected(&editor).unwrap().len() <= 1, "back to the line");
-        assert!(dired.flagged().unwrap().is_empty());
+        assert!(dired.selected(&editor).len() <= 1, "back to the line");
+        assert!(dired.flagged(&editor).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A name may hold a newline, and used to be able to make two lines of one
+    /// file, so that every row under it meant the file above it. Pressed on the
+    /// row after such a name, a key must mean the file that is drawn there.
+    #[test]
+    fn a_verb_means_the_file_drawn_on_the_row_whatever_the_names_hold() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_hostile");
+        if std::fs::write(dir.join("aa\nD a.txt"), "x").is_err() {
+            return; // a file system that will not have it
+        }
+        dired.refresh(&mut editor).unwrap();
+        assert_eq!(editor.buffer.len_lines(), 3 + 1 + 4, "{}", editor.buffer.text);
+        onto(&dired, &mut editor, &dir.join("b.txt"));
+        assert_eq!(dired.selected(&editor), [dir.join("b.txt")]);
+        dired.run_confirmed(&mut editor, "delete");
+        assert!(!dir.join("b.txt").exists());
+        assert!(dir.join("aa\nD a.txt").exists() && dir.join("a.txt").exists() && dir.join("c.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a config filters out of the page is out of reach of the page's keys:
+    /// `t` then `D` on a listing of one kind of file is about that kind.
+    #[test]
+    fn a_file_the_page_does_not_show_is_not_acted_on() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_filtered");
+        dired.marks.insert(dir.join("a.txt"), dired::MARK_SELECT);
+        dired.marks.insert(dir.join("b.txt"), dired::MARK_SELECT);
+        // Drawn by Lisp, say, with everything but `b` left out.
+        let row = |name: &str| PageRow {
+            key: dired.ids[&dir.join(name)],
+            cells: vec![PageCell { text: name.into(), ..Default::default() }],
+        };
+        let page = vec![row("b.txt")];
+        editor.draw_page(editor.buffer.id, page, PageCursor::First);
+        assert_eq!(dired.selected(&editor), [dir.join("b.txt")]);
+        dired.run(&mut editor, "toggle-marks");
+        assert!(dired.marks.contains_key(&dir.join("a.txt")), "a mark that cannot be seen was changed");
+        assert!(!dired.marks.contains_key(&dir.join("b.txt")));
+        assert!(!dired.marks.contains_key(&dir.join("c.txt")), "a file that cannot be seen was marked");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A directory opened in place: its files are on the page, a verb on one of
+    /// them is about it and not about its namesake above, and the same key from
+    /// inside closes it again.
+    #[test]
+    fn a_directory_opens_in_place_and_its_files_are_themselves() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_in_place");
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("a.txt"), "the other one").unwrap();
+        dired.refresh(&mut editor).unwrap();
+        onto(&dired, &mut editor, &sub);
+        dired.run(&mut editor, "toggle-open");
+        onto(&dired, &mut editor, &sub.join("a.txt"));
+        dired.run(&mut editor, "rename");
+        assert_eq!(editor.prompt.as_ref().unwrap().text, "sub/a.txt", "offered where it is");
+        dired.supply(&mut editor, "sub/b.txt");
+        assert!(sub.join("b.txt").exists() && dir.join("a.txt").exists(), "{}", editor.status);
+
+        onto(&dired, &mut editor, &sub.join("b.txt"));
+        dired.run(&mut editor, "toggle-open");
+        assert!(editor.buffer.row_of(dired.ids[&sub.join("b.txt")]).is_none(), "it stayed open");
+        assert_eq!(dired.selected(&editor), [sub.clone()], "on the directory it closed");
+
+        // Marked with something in it marked too, it goes once.
+        dired.run(&mut editor, "toggle-open");
+        dired.marks.insert(sub.clone(), dired::MARK_SELECT);
+        dired.marks.insert(sub.join("b.txt"), dired::MARK_SELECT);
+        dired.draw(&mut editor);
+        assert_eq!(dired.selected(&editor), [sub.clone()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Up is onto the directory you came out of, and a file made is where the
+    /// cursor goes.
+    #[test]
+    fn the_cursor_goes_to_what_the_verb_was_about() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_cursor");
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        dired.go(&mut editor, sub.clone()).unwrap();
+        dired.run(&mut editor, "up");
+        assert_eq!(dired.selected(&editor), [sub]);
+        dired.run(&mut editor, "create-file");
+        dired.supply(&mut editor, "b2.txt");
+        assert_eq!(dired.selected(&editor), [dir.join("b2.txt")]);
+        // A directory that cannot be read leaves you where you were.
+        let gone = dir.join("gone");
+        assert!(dired.go(&mut editor, gone).is_err());
+        assert_eq!(dired.dir().unwrap(), dir);
+        assert_eq!(editor.buffer.name(), dir.to_string_lossy());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Somebody else's change to the directory shows up without a key, behind
+    /// another buffer as well, and without taking the keyboard.
+    #[test]
+    fn a_change_on_disk_reaches_the_page_by_itself() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_watch");
+        let listing = editor.buffer.id;
+        let shown = |editor: &Editor| editor.buffer_by_id(listing).unwrap().text.to_string();
+        assert_eq!(dired.watched().collect::<Vec<_>>(), [dir.clone()]);
+        editor.apply(EditorCommand::CreateBuffer("*notes*".into()));
+        dired.attend(&mut editor);
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+        dired.attend(&mut editor);
+        assert!(shown(&editor).contains("new.txt"), "{}", shown(&editor));
+        assert_eq!(editor.buffer.name(), "*notes*");
+        std::fs::remove_dir_all(&dir).unwrap();
+        dired.attend(&mut editor);
+        assert!(editor.status.contains("dired:"), "{}", editor.status);
+    }
+
+    /// With Lisp drawing, a verb asks for a page and does not draw one, except
+    /// where the page in the buffer is of another directory.
+    #[test]
+    fn lisp_is_asked_to_draw_and_a_new_directory_does_not_wait_for_it() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_lisp");
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        dired.run(&mut editor, "lisp-draws");
+        assert!(std::mem::take(&mut dired.want_draw));
+        let before = editor.buffer.text.to_string();
+        dired.run(&mut editor, "mark");
+        assert!(std::mem::take(&mut dired.want_draw));
+        assert_eq!(editor.buffer.text.to_string(), before, "drawn twice, once plainly");
+        assert_eq!(editor.listing.files.iter().filter(|f| f.mark.is_some()).count(), 1);
+
+        dired.run(&mut editor, dir.join("sub").to_str().unwrap());
+        assert!(dired.want_draw);
+        assert!(!editor.buffer.text.to_string().contains("a.txt"), "the old page stayed up");
+        assert_eq!(editor.listing.cursor, PageCursor::First, "Lisp was not told where the cursor goes");
+
+        // A kind of file a config opens its own way.
+        dired.run(&mut editor, "opener .TXT");
+        dired.run(&mut editor, "up");
+        onto(&dired, &mut editor, &dir.canonicalize().unwrap().join("a.txt"));
+        dired.run(&mut editor, "enter");
+        assert!(dired.open_with.is_some() && dired.open_file.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

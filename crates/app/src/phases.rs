@@ -319,8 +319,15 @@ impl App {
         // verb, and a verb added later through a fourth door would have been
         // unsent again. Once a frame, unconditionally, is the shape that cannot
         // be arrived at from the wrong side. See [`Remote::take_from`].
+        self.dired.attend(editor);
         if let Some(path) = self.dired.open_file.take() {
             open_file(editor, &path, &self.init_path, &mut self.remote);
+        }
+        if let Some(path) = self.dired.open_with.take() {
+            self.call_lisp("%DIRED-OPEN", &zemacs_rpc::lisp::string(&path.to_string_lossy()));
+        }
+        if std::mem::take(&mut self.dired.want_draw) {
+            self.call_lisp("%DIRED-DRAW", "");
         }
         self.remote.take_from(&mut self.dired);
 
@@ -396,6 +403,7 @@ impl App {
         // should be on screen within a frame, not within a tick.
         if self.revert_watch.watch.take_fired() || self.last_revert.elapsed() >= self.revert_every() {
             self.revert_watch.also = self.gutter.indexes();
+            self.revert_watch.also.extend(self.dired.watched());
             self.revert_watch.poll(editor);
             self.gutter.check_indexes();
             self.last_revert = Instant::now();

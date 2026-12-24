@@ -296,6 +296,15 @@ pub struct Renderer {
     /// frame — and a box whose mask is missing draws square rather than not at
     /// all, which is the same failure contract [`Renderer::blit_image`] has.
     corners: HashMap<i32, Option<Texture<'static>>>,
+    /// One alpha mask per icon and size, white like a corner's and inked at blit
+    /// time, so a listing of a thousand folders is one texture. `None` records a
+    /// file that is not there or is not an SVG, so it is not read every frame.
+    ///
+    /// Dropped with the images by [`Renderer::sync`], since the size is the
+    /// type's. ponytail: and by nothing else, so an icon edited on disk shows
+    /// its old shape until the font size changes or the editor restarts. The
+    /// file's modification time in the key is the upgrade.
+    icons: HashMap<(std::sync::Arc<str>, u32), Option<Texture<'static>>>,
     /// The last scene laid out, and the fingerprint of what it was laid out
     /// *for* — see [`scene_key`], which is where the staleness question is
     /// actually decided.
@@ -407,6 +416,7 @@ impl Drop for Renderer {
         self.bold.runs.clear();
         self.faces.clear();
         self.images.clear();
+        self.icons.clear();
         // Read before the renderer goes: `window()` walks through the context we
         // are about to free.
         let window = self.canvas.window().raw();

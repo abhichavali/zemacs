@@ -77,6 +77,7 @@ impl Renderer {
             symbols: HashMap::new(),
             images: HashMap::new(),
             corners: HashMap::new(),
+            icons: HashMap::new(),
             scenes: None,
             font_path,
             prose_path,
@@ -167,6 +168,7 @@ impl Renderer {
         // whoever asked for them, so this only drops the uploads. The next
         // preview renders at the new size and the stale entries are unreachable.
         self.images.clear();
+        self.icons.clear();
         Ok(())
     }
 

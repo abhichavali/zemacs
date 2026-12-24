@@ -57,6 +57,8 @@ mod gutter;
 mod hunk;
 mod rebase;
 pub mod render;
+mod under;
+pub use under::{under, Under};
 
 pub use gutter::{blame_line, changes, indexed, locate, stage_change, Change, Tracked};
 pub use hunk::{

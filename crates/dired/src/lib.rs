@@ -1,37 +1,26 @@
 //! zemacs-dired — the filesystem half of the Dired clone.
 //!
-//! Two halves, deliberately kept apart, the same way `zemacs-git` splits talking
-//! to git from drawing the status buffer:
-//!
-//! * **Touching the filesystem** (this module): [`list`] turns a directory into
-//!   a [`Listing`], and [`rename`], [`copy`], [`delete`], [`create_dir`] and
-//!   [`create_file`] are the operations a dired buffer's keys are bound to.
-//!   Everything goes through [`std::fs`] — no `ls`, no shelling out. Unlike git,
-//!   there is no porcelain to parse here, and the platform call *is* the API.
-//! * **Presentation** ([`render`]): a pure function from a [`Listing`] plus the
-//!   user's marks to the buffer's *text*, one [`Line`] per line of that text,
-//!   and the [`Span`]s that colour it. The UI draws the string and, when the
-//!   cursor sits on line 12 and the user presses `d`, looks up `lines[12]` to
-//!   learn which file to flag. Text and map must therefore always have the same
-//!   length — see [`render()`]. The spans name faces ([`Face`]) rather than
-//!   colours, so a dired buffer picks up whatever theme is loaded for free.
+//! [`list`] turns a directory into a [`Listing`], and [`rename`], [`copy`],
+//! [`delete`], [`create_dir`] and [`create_file`] are the operations a dired
+//! buffer's keys are bound to. Everything goes through [`std::fs`] — no `ls`, no
+//! shelling out. Unlike git, there is no porcelain to parse here, and the
+//! platform call *is* the API. What a listing looks like is somebody else's:
+//! `runtime/modes/dired.lisp` draws it, from what `crates/app` hands it.
 //!
 //! Why an [`OsString`] name and a [`PathBuf`] path on every [`Entry`]: on unix a
 //! file name is bytes, not text, and `b"caf\xe9.rs"` (latin-1) is a perfectly
 //! legal name that no `String` can hold. Every operation therefore works on the
-//! real `Path`, and `to_string_lossy` appears only in [`render`], where the
-//! result is pixels rather than a syscall argument.
+//! real `Path`, and text made from one is for pixels, never a syscall argument.
 //!
 //! The dangerous function is [`delete`], which is recursive. It never follows a
 //! symlink: a link to a directory is unlinked, and the directory it pointed at
 //! is untouched. See that function for how, and `tests/dir.rs` for the proof.
 //!
-//! ponytail: no watcher and no caching. A [`Listing`] is a snapshot; the UI
-//! re-runs [`list`] after every operation, which is one `readdir` plus one
-//! `lstat` per entry, and is not worth optimising until a directory with tens of
-//! thousands of entries is a real complaint.
+//! ponytail: no caching. A [`Listing`] is a snapshot; the UI re-runs [`list`]
+//! after every operation and whenever the directory changes, which is one
+//! `readdir` plus one `lstat` per entry, and is not worth optimising until a
+//! directory with tens of thousands of entries is a real complaint.
 
-use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,8 +28,10 @@ use std::time::SystemTime;
 
 use anyhow::{bail, Context, Result};
 
-pub mod render;
-pub use render::{human_size, render, Face, Line, Span, MARK_DELETE, MARK_SELECT};
+/// Marked for an operation — dired's `m`.
+pub const MARK_SELECT: char = '*';
+/// Flagged for deletion — dired's `d`, executed by `x`.
+pub const MARK_DELETE: char = 'D';
 
 /// One directory entry, as one line of the dired buffer.
 ///
@@ -91,41 +82,6 @@ pub struct Listing {
     /// `..` first (always), then `.` when hidden files are shown, then
     /// directories, then files — see [`list`].
     pub entries: Vec<Entry>,
-    pub show_hidden: bool,
-    pub sort: Sort,
-}
-
-impl Listing {
-    /// Where a name ended up after a re-list, so the UI can keep the cursor on
-    /// the file the user was looking at across a rename or a sort change.
-    pub fn index_of(&self, name: &OsStr) -> Option<usize> {
-        self.entries.iter().position(|e| e.name == name)
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum Sort {
-    /// Case-insensitive, which is what a human reading a column expects.
-    #[default]
-    Name,
-    /// Largest first — the reason to sort by size is to find the big thing.
-    Size,
-    /// Newest first, for the same reason.
-    Modified,
-    /// Groups by extension, then by name within each group.
-    Extension,
-}
-
-impl Sort {
-    /// For the buffer header.
-    pub fn label(self) -> &'static str {
-        match self {
-            Sort::Name => "name",
-            Sort::Size => "size",
-            Sort::Modified => "date",
-            Sort::Extension => "extension",
-        }
-    }
 }
 
 // ---------------------------------------------------------------- listing
@@ -134,15 +90,13 @@ impl Sort {
 ///
 /// `..` is always included, hidden or not, so that going up is always visible
 /// and reachable; `.` is included only with `show_hidden`, since it says nothing
-/// the header does not. Both sort to the top. Directories sort before files
-/// within whichever [`Sort`] is chosen, the way `ls --group-directories-first`
-/// does, because in a file manager they are navigation rather than content.
+/// the header does not. Both sort to the top: see [`sort_entries`].
 ///
 /// Errors if the directory cannot be read at all (gone, not a directory, no
 /// permission). An individual entry that cannot be `lstat`ed — a broken symlink,
 /// or a file deleted while we were walking — degrades to zeroed metadata instead
 /// of failing the whole listing.
-pub fn list(dir: &Path, show_hidden: bool, sort: Sort) -> Result<Listing> {
+pub fn list(dir: &Path, show_hidden: bool) -> Result<Listing> {
     let read = fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?;
 
     let mut entries = vec![entry_of(dir.join(".."), OsString::from(".."))];
@@ -159,14 +113,8 @@ pub fn list(dir: &Path, show_hidden: bool, sort: Sort) -> Result<Listing> {
         }
         entries.push(entry_of(item.path(), name));
     }
-    sort_entries(&mut entries, sort);
-
-    Ok(Listing {
-        dir: dir.to_path_buf(),
-        entries,
-        show_hidden,
-        sort,
-    })
+    sort_entries(&mut entries);
+    Ok(Listing { dir: dir.to_path_buf(), entries })
 }
 
 fn entry_of(path: PathBuf, name: OsString) -> Entry {
@@ -212,29 +160,17 @@ fn mode_of(meta: &fs::Metadata) -> u32 {
     }
 }
 
-/// Order a listing the way [`list`] does: `.`, `..`, directories, files, then
-/// whichever [`Sort`] was asked for, then the name.
+/// Order a listing the way [`list`] does: `.`, `..`, directories, files, and
+/// each of those by [`by_name`].
 ///
 /// Public because a listing does not have to come from `std::fs` — a remote one
 /// arrives from `zemacs-tramp` already built, and it must sort by the same rule
 /// or the same directory would read differently depending on which machine it
 /// is on.
-pub fn sort_entries(entries: &mut [Entry], sort: Sort) {
-    entries.sort_by(|a, b| {
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| match sort {
-                Sort::Name => Ordering::Equal,
-                Sort::Size => b.len.cmp(&a.len),
-                // `None` sorts as older than any `Some`, reversed to the bottom.
-                Sort::Modified => b.modified.cmp(&a.modified),
-                Sort::Extension => extension(a).cmp(&extension(b)),
-            })
-            // Always the last word, so the order is total and a listing does not
-            // shuffle between two refreshes of an unchanged directory.
-            .then_with(|| folded(&a.name).cmp(&folded(&b.name)))
-            .then_with(|| a.name.cmp(&b.name))
-    });
+pub fn sort_entries(entries: &mut [Entry]) {
+    // The raw name last, so the order is total and a listing does not shuffle
+    // between two refreshes of an unchanged directory.
+    entries.sort_by_cached_key(|e| (rank(e), by_name(&e.name.to_string_lossy()), e.name.clone()));
 }
 
 fn rank(entry: &Entry) -> u8 {
@@ -246,18 +182,27 @@ fn rank(entry: &Entry) -> u8 {
     }
 }
 
-/// ponytail: allocates per comparison, so sorting is O(n log n) small `String`s.
-/// Fine for a directory a human is looking at; a listing big enough to notice
-/// wants a decorate-sort-undecorate pass instead.
-fn folded(name: &OsStr) -> String {
-    name.to_string_lossy().to_lowercase()
-}
-
-fn extension(entry: &Entry) -> String {
-    Path::new(&entry.name)
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default()
+/// What a name sorts as: without its case, and with its numbers as numbers, so
+/// `page 2` comes before `Page 10` the way a person would have it.
+pub fn by_name(name: &str) -> String {
+    let mut key = String::with_capacity(name.len() + 16);
+    let mut digits = String::new();
+    for c in name.chars().flat_map(char::to_lowercase).chain(['\0']) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        if !digits.is_empty() {
+            // How many digits, then the digits: longer is larger, which needs no
+            // number wide enough to hold a hash somebody named a file after.
+            let number = digits.trim_start_matches('0');
+            key.push(char::from_u32(0x30 + number.len().min(200) as u32).unwrap_or('0'));
+            key.push_str(number);
+            digits.clear();
+        }
+        key.push(c);
+    }
+    key
 }
 
 // ------------------------------------------------------------- operations

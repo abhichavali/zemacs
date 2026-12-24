@@ -212,6 +212,10 @@ pub struct Buffer {
     /// Only the live buffer can be edited, so a parked buffer's spans stay
     /// valid for as long as it is parked.
     pub highlights: Vec<Span>,
+    /// What each line is about, when the text is a page a mode drew. Empty for
+    /// every other buffer, and gone with the first edit that is not a redraw.
+    /// See [`page`].
+    pub(crate) page: Vec<PageLine>,
     /// What has happened to this text, for anything that has to keep a copy of
     /// it in step — the syntax thread's tree, the image, a language server.
     ///
@@ -304,6 +308,7 @@ impl Buffer {
             file_mode: None,
             visited: None,
             highlights: Vec::new(),
+            page: Vec::new(),
             changes: Changes::default(),
             undo: Vec::new(),
             redo: Vec::new(),

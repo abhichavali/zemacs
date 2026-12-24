@@ -570,6 +570,75 @@ static cl_object f_replace_buffer_range(cl_object id, cl_object version, cl_obje
   return applied ? ECL_T : ECL_NIL;
 }
 
+/* A whole page at once. ROWS is a list of (KEY . CELLS), KEY an integer or NIL,
+ * and a cell is a string or (STRING . PROPERTIES), the properties those of
+ * `overlay-put'. A primitive of its own because it is the one write that is a
+ * *structure*: `%do' carries one string, and a page printed into one would be
+ * read back a character at a time, with every file name in it escaped.
+ *
+ * Anything that is not the shape above is skipped rather than signalled, a cell
+ * at a time: a column somebody wrote that answers a number should cost its own
+ * cell and not the listing. */
+extern void rs_page_begin(void);
+extern void rs_page_row(long key);
+extern void rs_page_cell(const char *text);
+extern void rs_page_prop(const char *name, const char *text, long n);
+extern int rs_page_draw(long buffer, long cursor);
+
+static void page_cell(cl_object cell) {
+  cl_object text = ECL_CONSP(cell) ? ECL_CONS_CAR(cell) : cell;
+  if (text != ECL_NIL && !ECL_STRINGP(text))
+    return;
+  char *s = dup_utf8_or_empty(text);
+  rs_page_cell(s);
+  free(s);
+  if (!ECL_CONSP(cell))
+    return;
+  for (cl_object p = ECL_CONS_CDR(cell); ECL_CONSP(p) && ECL_CONSP(ECL_CONS_CDR(p));
+       p = ECL_CONS_CDR(ECL_CONS_CDR(p))) {
+    cl_object name = ECL_CONS_CAR(p), value = ECL_CONS_CAR(ECL_CONS_CDR(p));
+    /* NIL is "no opinion", which is what leaving the property out says. */
+    if (value == ECL_NIL || !ECL_SYMBOLP(name))
+      continue;
+    char *n = dup_utf8(cl_symbol_name(name));
+    char *v = NULL;
+    long number = 0;
+    if (ECL_STRINGP(value))
+      v = dup_utf8(value);
+    else if (value == ECL_T)
+      number = 1;
+    else if (ECL_SYMBOLP(value))
+      v = dup_utf8(cl_string_downcase(1, cl_symbol_name(value)));
+    else if (ECL_FIXNUMP(value))
+      number = (long)ecl_fixnum(value);
+    /* `:scale 1.5', in the hundredths `overlay-scale' carries. */
+    if (strcmp(n, "SCALE") == 0 && cl_realp(value) != ECL_NIL)
+      number = (long)(ecl_to_double(value) * 100 + 0.5);
+    rs_page_prop(n, v ? v : "", number);
+    free(v);
+    free(n);
+  }
+}
+
+/* CURSOR is NIL to keep it on the row it is on, T for the first row that has a
+ * key, or the key of the one it goes to. */
+static cl_object f_draw_page(cl_object buffer, cl_object rows, cl_object cursor) {
+  rs_page_begin();
+  for (; ECL_CONSP(rows); rows = ECL_CONS_CDR(rows)) {
+    cl_object row = ECL_CONS_CAR(rows);
+    if (!ECL_CONSP(row)) {
+      rs_page_row(0);
+      continue;
+    }
+    cl_object key = ECL_CONS_CAR(row);
+    rs_page_row(ECL_FIXNUMP(key) ? (long)ecl_fixnum(key) : 0);
+    for (cl_object c = ECL_CONS_CDR(row); ECL_CONSP(c); c = ECL_CONS_CDR(c))
+      page_cell(ECL_CONS_CAR(c));
+  }
+  long at = ECL_FIXNUMP(cursor) ? (long)ecl_fixnum(cursor) : (cursor == ECL_NIL ? 0 : -1);
+  return rs_page_draw((long)ecl_to_fixnum(buffer), at) ? ECL_T : ECL_NIL;
+}
+
 /* The handle is a fixnum, so a marker is a value the reader and PRINT already
  * agree on — no new Lisp type, and `marker-position` can come back through
  * %QUERY like every other reader. NIL insertion type is Emacs' default: the
@@ -1516,6 +1585,10 @@ static const char *OVERLAY_FORM =
      * the overlay's first one stop occupying rows at all. The renderer does
      * not draw them and `j' steps over them, which is code folding — and
      * everything about *what* to fold is up here, in Lisp. */
+    /* A shape from `icons/NAME.svg', yours or the shipped, inked in the text's
+     * own colour. The cells it covers keep their width. */
+    "       (:icon"
+    "        (zemacs::%do \"overlay-icon\" (and value (string value)) ov 0))"
     "       (:fold (zemacs::%do \"overlay-fold\" nil ov (if value 1 0)))))"
     "   value)"
     " (defun zemacs::overlay-get (ov prop)"
@@ -1840,6 +1913,7 @@ void zemacs_boot(void) {
   defprim("%UNDO-GROUP-END", (cl_objectfn_fixed)f_undo_group_end, 0);
   defprim("REPLACE-REGION", (cl_objectfn_fixed)f_replace_region, 3);
   defprim("%REPLACE-BUFFER-RANGE", (cl_objectfn_fixed)f_replace_buffer_range, 5);
+  defprim("%DRAW-PAGE", (cl_objectfn_fixed)f_draw_page, 3);
   defprim("%MAKE-MARKER", (cl_objectfn_fixed)f_make_marker, 2);
   defprim("SET-MARKER", (cl_objectfn_fixed)f_set_marker, 2);
   defprim("DELETE-MARKER", (cl_objectfn_fixed)f_delete_marker, 1);

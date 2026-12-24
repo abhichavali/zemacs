@@ -37,7 +37,7 @@ the renderer truncate would cut a key in half rather than admit there is more.")
     ("SPC o" . "open")   ("SPC p" . "project") ("SPC q" . "quit")
     ("SPC s" . "search") ("SPC t" . "toggle")  ("SPC w" . "window")
     ("C-c"   . "eval")   ("C-x"   . "eval")    ("SPC"   . "leader")
-    ("SPC L" . "leetcode"))
+    ("SPC L" . "leetcode") ("SPC d" . "debug"))
   "What to call a prefix that only leads to further prefixes. Emacs' which-key
 writes `+file'; an unnamed group comes out as `+...', which is still the useful
 half of the answer — that there is something under this key.")

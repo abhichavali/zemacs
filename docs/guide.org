@@ -26,6 +26,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 | =SPC j= | Jump to a buffer or a character on screen   |
 | =SPC g= | Git (magit)                                 |
 | =SPC l= | Language servers                            |
+| =SPC d= | Debug Python, C and C++                     |
 | =SPC a= | Coding agents and Claude                    |
 | =SPC o= | Open a terminal or the Lisp REPL            |
 | =SPC n= | Notes, and handwriting from a phone         |
@@ -47,7 +48,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
 saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
-Python and C++ · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
+Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
 zoom · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
@@ -420,6 +421,59 @@ the status line.
 comes with Xcode's tools. The line length is 79 unless your project says otherwise
 in =pyproject.toml=, =ruff.toml= or =.clang-format=; =(set-fill-column 100)= in your
 init changes it, and =(set-smart-keys nil)= turns the typing half off.
+
+* Debugging
+
+Stop a Python, C or C++ program where you want to look, see its variables, and go on
+a line at a time. =SPC d b= marks a line with a red dot, =SPC d d= saves the file and
+runs it, and it stops *before* that line is run. Beside the code come two windows:
+the panel, with the call stack and the variables, and the console, with what the
+program prints.
+
+| Keys                | Does                                                      |
+|---------------------+-----------------------------------------------------------|
+| =SPC d b=, =F9=         | Breakpoint on this line, on or off. It moves with the text and is kept for the next run |
+| =SPC d d=, =F5=         | Debug this file; when stopped, go on to the next breakpoint |
+| =F10=, =F11=, =F12=       | Step over this line, into the function it calls, out of this one (also =SPC d n=, =s=, =o=) |
+| =SPC d h=             | Run to the cursor                                         |
+| =SPC d p=             | Pause a program that is running                           |
+| =SPC d r=, =SPC d q=    | Start over; stop. =SPC d q= again closes the windows        |
+| =SPC d k=             | The value of the name under the cursor, or of the selection |
+| =SPC d e=, =SPC d w=    | Evaluate an expression; keep one in the panel             |
+| =SPC d K=, =SPC d J=    | Up to the caller and its variables; back down             |
+| =SPC d u=, =SPC d C=    | Show or hide the two windows; go to the console           |
+| =SPC d ?=             | This page                                                 |
+
+| Starting it         | Does                                                      |
+|---------------------+-----------------------------------------------------------|
+| =SPC d a=             | With arguments, kept for this file                        |
+| =SPC d i=             | In a terminal, for a program that reads what you type     |
+| =SPC d t=, =SPC d T=    | The pytest test the cursor is in; all of the project's    |
+| =SPC d P=             | A program already built: a C++ project's own              |
+
+| Breakpoints         | Does                                                      |
+|---------------------+-----------------------------------------------------------|
+| =SPC d B=             | Stop only when something is true: =i == 40=                 |
+| =SPC d l=             | Print and do not stop: =i is {i}=                           |
+| =SPC d x=             | Stop where an exception is raised even if it is caught, or no longer |
+| =SPC d X=             | Every breakpoint away                                     |
+
+An exception that nothing catches stops the program where it was raised and says what
+it is; so does a test that fails.
+
+*In the panel*, =RET= goes to a stack frame, opens a value or goes to a breakpoint; =a=
+watches an expression, =x= takes a watch or breakpoint away, =q= closes. A value the
+last step changed is lit up. *In the console*, type an expression after =❯= and =RET=:
+it is worked out where the program is stopped, and may change it (=total = 0=). =i= starts
+typing, =C-p= and =C-n= bring back earlier ones. In C++ a line that starts with =`= is a
+command for lldb.
+
+*The first time*, Python needs =debugpy=: =SPC d d= offers to install it, in
+=~/.zemacs.d/debugpy= and not in your project (=M-x debug-setup=). Your program runs with
+its project's =.venv=. C and C++ need Xcode's command line tools, and macOS asks for your
+password when lldb first debugs something; to be asked no more, run
+=sudo DevToolsSecurity -enable= once in a terminal. What there is to set is in
+[[file:config.org][config.org]].
 
 * Writing Lisp
 

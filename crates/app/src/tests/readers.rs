@@ -108,3 +108,32 @@ fn a_switch_between_two_buffers_at_the_same_offset_still_moves_point() {
     queue_point_moved(&mut editor, &mut last);
     assert!(editor.pending_hooks.is_empty(), "{:?}", editor.pending_hooks);
 }
+
+/// Typing asks for one frame, not one for the letter and one for the parse of
+/// it: the colours moved with the text, and the parse says the same. When it
+/// says something else it is drawn, which is the half that must not be lost.
+#[test]
+fn a_parse_that_agrees_with_the_screen_asks_for_no_frame() {
+    let mut ed = Editor::new();
+    ed.load("def name(a):\n    return a  # note\n", Some("/tmp/frames.py".into()), Some("python".into()));
+    // The answer to the text as it is now, and whether it asked for a frame.
+    let parse = |ed: &mut Editor| {
+        let was = ed.generation;
+        let spans = zemacs_syntax::highlight("python", &ed.buffer.text.to_string());
+        let (buffer, seen) = (ed.buffer.id, ed.buffer.change_count());
+        adopt_parse(ed, zemacs_syntax::Done { buffer, seen, lang: "python".into(), spans: spans.clone() });
+        assert_eq!(ed.buffer.highlights, spans);
+        ed.generation != was
+    };
+    assert!(parse(&mut ed), "the file arrives grey, and its colours are news");
+    let at = |ed: &Editor, what: &str| ed.buffer.text.to_string().find(what).unwrap();
+
+    // A letter in a name, a word in a comment, a blank line: all as drawn.
+    for (before, text) in [("me(a)", "x"), ("note", "a "), ("    return", "\n")] {
+        ed.apply(EditorCommand::InsertAt(at(&ed, before), text.into()));
+        assert!(!parse(&mut ed), "{text:?} before {before:?} was drawn right the first time");
+    }
+    // Commenting the line out is not: the keyword on it is a comment now.
+    ed.apply(EditorCommand::InsertAt(at(&ed, "return"), "# ".into()));
+    assert!(parse(&mut ed), "the line changed colour and nobody would have seen it");
+}

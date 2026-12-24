@@ -1,7 +1,7 @@
 //! How a buffer's text changes. Every edit, undo and redo included, is a
-//! `Buffer::splice`, which carries the markers, the overlays, git's marks and
-//! the waiting cursors along and writes the change log (`change.rs`); a buffer
-//! given a different document is a `Buffer::adopt`. The undo history is here
+//! `Buffer::splice`, which carries the markers, the overlays, the colours, git's
+//! marks and the waiting cursors along and writes the change log (`change.rs`);
+//! a buffer given a different document is a `Buffer::adopt`. The undo history is here
 //! too, and the edits that name their buffer, because it may not be the live
 //! one: a revert, and a range somebody else worked out.
 
@@ -185,6 +185,7 @@ impl Buffer {
         self.markers.adjust(start, removed, inserted);
         self.overlays.adjust(start, removed, inserted);
         self.git.adjust(start, removed, inserted);
+        self.adjust_highlights(start, removed, inserted, text);
         for c in &mut self.carets {
             c.adjust(start, removed, inserted);
         }
@@ -200,6 +201,55 @@ impl Buffer {
             new_end: start + inserted,
         });
         self.modified = true;
+    }
+
+    /// Carry the colours along with the text, after `[start, start + removed)`
+    /// became `text`, `inserted` characters long.
+    ///
+    /// The parse that says what they are now lands a frame later, or several in
+    /// a long file. Until this existed the frame in between coloured the text
+    /// with offsets into the text before: every colour after the cursor sat one
+    /// character to the left while a letter was typed, and jumped back. Moved,
+    /// they are nearly always what the parse then says, so it asks for no second
+    /// frame either (`adopt_highlights` in the app).
+    ///
+    /// What is typed inside a run is in it, and so is a letter typed at the end
+    /// of a word, and anything at the end of a comment or a heading, which go on
+    /// to the end of their line. That is a guess, and it stands for as long as
+    /// the parse takes.
+    fn adjust_highlights(&mut self, start: usize, removed: usize, inserted: usize, text: &str) {
+        let end = start + removed;
+        // Sorted and disjoint, so everything the edit moves is one tail.
+        let first = self.highlights.partition_point(|s| s.end < start);
+        if first == self.highlights.len() {
+            return;
+        }
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let same_word = start > 0 && word(self.text.char(start - 1)) && text.chars().all(word);
+        let same_line = !text.contains('\n');
+        let mut emptied = false;
+        for s in &mut self.highlights[first..] {
+            if s.end == start {
+                let to_line_end = matches!(
+                    s.kind,
+                    HlKind::Comment | HlKind::Heading1 | HlKind::Heading2 | HlKind::Heading3
+                );
+                if same_word || (same_line && to_line_end) {
+                    s.end += inserted;
+                }
+                continue;
+            }
+            s.start = match s.start {
+                at if at < start => at,
+                at if at < end => start + inserted,
+                at => at - removed + inserted,
+            };
+            s.end = if s.end < end { start } else { s.end - removed + inserted };
+            emptied |= s.end <= s.start;
+        }
+        if emptied {
+            self.highlights.retain(|s| s.start < s.end);
+        }
     }
 
     /// Swap the whole text out, recording the whole-document replacement it is.
@@ -509,6 +559,87 @@ impl Editor {
 mod tests {
     use super::*;
     use crate::tests::{feed, fresh, marked};
+
+    /// The colour of every character, which is what a frame shows.
+    fn colours(b: &Buffer) -> Vec<Option<HlKind>> {
+        let mut out = vec![None; b.len_chars()];
+        for s in &b.highlights {
+            assert!(s.start < s.end && s.end <= out.len(), "{:?} in {} characters", s, out.len());
+            out[s.start..s.end].fill(Some(s.kind));
+        }
+        assert!(b.highlights.windows(2).all(|w| w[0].end <= w[1].start), "sorted and disjoint: {:?}", b.highlights);
+        out
+    }
+
+    fn coloured(text: &str, spans: &[(usize, usize, HlKind)]) -> Buffer {
+        let mut b = Buffer::from_str(text);
+        b.highlights = spans.iter().map(|&(start, end, kind)| Span { start, end, kind }).collect();
+        b
+    }
+
+    /// The frame between a keystroke and its parse is drawn with these.
+    #[test]
+    fn colours_stay_on_their_words_until_the_parse_lands() {
+        use HlKind::*;
+        let was = [(0, 3, Keyword), (4, 8, Function), (13, 19, Comment)];
+        let text = "def name(a): # note\n";
+        let after = |edit: &dyn Fn(&mut Buffer)| {
+            let mut b = coloured(text, &was);
+            edit(&mut b);
+            colours(&b);
+            b.highlights.iter().map(|s| (b.slice_string(s.start, s.end), s.kind)).collect::<Vec<_>>()
+        };
+        let want = |a: &str, b: &str, c: &str| {
+            vec![(a.to_string(), Keyword), (b.to_string(), Function), (c.to_string(), Comment)]
+        };
+        // In front of everything, and in the gaps: what follows moves whole.
+        assert_eq!(after(&|b| b.splice(0, 0, "  ")), want("def", "name", "# note"));
+        assert_eq!(after(&|b| b.splice(9, 0, "b, ")), want("def", "name", "# note"));
+        // Inside a word, at its end, and out of its end.
+        assert_eq!(after(&|b| b.splice(6, 0, "x")), want("def", "naxme", "# note"));
+        assert_eq!(after(&|b| b.splice(8, 0, "s")), want("def", "names", "# note"));
+        assert_eq!(after(&|b| b.splice(7, 1, "")), want("def", "nam", "# note"));
+        // A space ends a word, and does not end a comment. A newline ends both.
+        assert_eq!(after(&|b| b.splice(8, 0, " ")), want("def", "name", "# note"));
+        assert_eq!(after(&|b| b.splice(19, 0, " a")), want("def", "name", "# note a"));
+        assert_eq!(after(&|b| b.splice(19, 0, "\n")), want("def", "name", "# note"));
+        // A deletion takes what it covers, and trims what it only touches.
+        assert_eq!(after(&|b| b.splice(2, 12, "")), vec![("de".into(), Keyword), (" note".into(), Comment)]);
+        assert_eq!(after(&|b| b.splice(0, 20, "")), vec![]);
+    }
+
+    /// Against the slow way of saying it, over edits nobody thought of: a
+    /// character that stays keeps its colour, and only what was typed is guessed.
+    #[test]
+    fn an_edit_changes_the_colour_of_nothing_but_what_was_typed() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut roll = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n.max(1) as u64) as usize
+        };
+        let kinds = [HlKind::Keyword, HlKind::Comment, HlKind::String];
+        for _ in 0..2000 {
+            let (mut spans, mut at) = (Vec::new(), 0);
+            while at < 40 {
+                let (a, b) = (at + roll(4), at + 4 + roll(5));
+                spans.push((a, b, kinds[roll(3)]));
+                at = b;
+            }
+            let text: String = (0..60).map(|i| if i % 5 == 4 { ' ' } else { 'a' }).collect();
+            let mut b = coloured(&text, &spans);
+            let mut want = colours(&b);
+            let (start, new) = (roll(61), ["", "x", "xyz", " ", "\n", "x y"][roll(6)]);
+            let removed = roll(3) * roll(8);
+            b.splice(start, removed, new);
+            let n = new.chars().count();
+            let got = colours(&b);
+            want.drain(start..(start + removed).min(60));
+            let kept: Vec<_> = got[..start].iter().chain(&got[start + n..]).copied().collect();
+            assert_eq!(kept, want, "{spans:?} with {removed} at {start} replaced by {new:?}");
+        }
+    }
 
     #[test]
     fn undo_reverses_one_insert_group() {

@@ -1527,6 +1527,11 @@ changed. Main is the main thread's time per key, CPU the whole process's.
   file. =org-modern-refresh-line=: 0.08 → 0.03 ms at 5 000 lines, 0.65 → 0.1 ms at
   50 000, and what is left there is =overlays-in=. Finding the blocks again, which
   is what RET costs: 8 → 3.5 ms and 79 → 34 ms.
+- *A letter typed in code was shown twice, the first time wrong.* The colours stayed
+  at their old offsets until the parse landed, so for one frame every colour after
+  the cursor sat a character too far left. They move with the text now, as markers
+  and overlays do (=Buffer::splice=), and a parse that says what is on the screen
+  already is not drawn. Frames shown per letter in Python: 2.2 → 1.2.
 ** DONE Reading overlays by position
 A frame of a long org file was slow for one reason: every line drawn or measured
 walked the buffer's whole overlay list, up to five times. A line is now asked for

@@ -92,6 +92,10 @@ every primitive that writes and =App::route_event= on every SDL event. Rust code
 that changes what is on screen from anywhere else must touch too, or the change
 sits undrawn.
 
+The colours are moved with the text by the edit itself (=Buffer::splice=), so the
+frame a letter is drawn in is already right, and the parse that lands after it asks
+for another only when it says something else (=adopt_parse= in =readers.rs=).
+
 A primitive that only looks asks for no frame and does not wake the loop:
 =read_editor= hands it =&Editor=, so the compiler refuses a reader that writes, and
 a new primitive written with =with_editor= is on the safe side whatever it does.

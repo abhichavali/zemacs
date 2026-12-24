@@ -175,9 +175,10 @@ whole text, which in ECL walks forward from its start.
   calling =wait= while holding one deadlocks (=std::sync::Mutex= is not
   re-entrant). Scope the guard in a block, as the tests do around =ed.load=;
   =feed= collects forms under the lock and evaluates them after releasing it.
-- *=control.rs= reads your config.* It spawns the binary with no =ZEMACS_INIT=,
-  so it loads =~/.zemacs.d/init.lisp= like the real app. It also has several
-  =#[test]=s — each is its own process, so the one-test rule does not apply.
+- *=control.rs= does not read your config.* The home directory it gives the binary
+  is empty, so what loads is the shipped =init.lisp=, copied there as on a first
+  run. It has several =#[test]=s: each starts a process of its own, so the
+  one-test rule does not apply.
 - *Temp paths collide* between concurrent runs unless they carry the process id,
   as the existing tests' =std::process::id()= suffixes do.
 - *Nor may one write to the home directory of whoever runs it.* The unit tests of

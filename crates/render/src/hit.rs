@@ -245,14 +245,14 @@ pub(crate) fn offset_at(
     // prefix has already eaten some of the front. Divided per line below.
     // Counted from the top line's own first row, hidden or not, so everything
     // below is the arithmetic it was before a view could start mid-line.
-    let hidden = hidden_rows(m, buf, win.scroll, text_w, wrap, set.tab_width, win.scroll_row);
+    let hidden = hidden_rows(m, buf, win.view.scroll, text_w, wrap, set.tab_width, win.view.scroll_row);
     let rows = rows + hidden;
     // ...and the pixels the glide has the pane drawn up by.
-    let px = sub_row_px(win.scroll, win.scroll_row, win.scroll_px);
+    let px = sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px);
     let want_row = ((y - doc.y).max(0) + px) as usize / line_h.max(1) as usize + hidden;
     let want_x = (x - doc.x - gutter).max(0);
 
-    let (mut row, mut line) = (0usize, win.scroll);
+    let (mut row, mut line) = (0usize, win.view.scroll);
     while row < rows && line < buf.len_lines() {
         if buf.fold_over(line).is_some() {
             line += 1; // spans a line, occupies no row — as in the draw loop

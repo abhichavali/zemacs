@@ -635,15 +635,15 @@ bottom of the count is not reached. =viewport_lines= then under-reports slightly
 which lets the view scroll one screen further than it strictly needs to. That is
 the safe direction; the other one would make the end of the file unreachable.
 
-=Window::scroll= is a buffer line plus =scroll_row=, the display rows of that
+=Viewport::scroll= is a buffer line plus =scroll_row=, the display rows of that
 line above the pane's top edge — so the view can start partway down a wrapped
 line, and search, =C-d=, =z z= and the wheel all count screen rows. The row
 count itself (=line_rows= and what it needs) lives in =crates/core/src/rows.rs=
 and the renderer asks it; the pane's pixel measurements reach core as
-=Window::pane=, parked each frame. Every row can be scrolled through, a
+=Viewport::pane=, parked each frame. Every row can be scrolled through, a
 heading's and a figure's included: the renderer draws the top line that many
 rows higher and clips it at the pane's edge, and point counts as on screen while
-any row of its line is. Below a row, =Window::scroll_px= holds pixels: the
+any row of its line is. Below a row, =Viewport::scroll_px= holds pixels: the
 wheel's distance is spent over a few frames (=App::glide=, =ScrollPixels=) and
 the renderer draws the pane up by the remainder, so the view slides rather than
 stepping. =C-e=, =C-d= and the rest still move by rows, at once; the renderer

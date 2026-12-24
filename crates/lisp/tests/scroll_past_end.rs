@@ -32,7 +32,7 @@ fn wait<T>(shared: &Shared, what: &str, f: impl Fn(&Editor) -> Option<T>) -> T {
             let seen = &ed.messages[ed.messages.len().saturating_sub(8)..];
             panic!(
                 "timed out waiting for {what}; scroll={} past-end={} major={:?} last={seen:#?}",
-                ed.scroll, ed.settings.scroll_past_end, ed.buffer.major_mode,
+                ed.view.scroll, ed.settings.scroll_past_end, ed.buffer.major_mode,
             );
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -64,7 +64,7 @@ fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>) {
 fn full_pane_scroll(ed: &Editor) -> usize {
     ed.buffer
         .len_lines()
-        .saturating_sub(ed.viewport_lines.max(1))
+        .saturating_sub(ed.view.viewport_lines.max(1))
 }
 
 #[test]
@@ -112,13 +112,13 @@ fn scroll_past_end_is_a_setting_the_image_can_read_write_and_claim() {
     {
         let mut ed = shared.lock().unwrap();
         ed.load(&text, Some(PathBuf::from("/tmp/zemacs_scroll_past_end.txt")), None);
-        ed.viewport_lines = 10;
+        ed.view.viewport_lines = 10;
     }
 
     // --- on by default, which is what the user asked for ---------------------
     lisp.eval("(scroll-lines 1000)".into());
     let last = wait(&shared, "the view to reach the end", |ed| {
-        (ed.scroll == ed.buffer.last_line()).then_some(ed.scroll)
+        (ed.view.scroll == ed.buffer.last_line()).then_some(ed.view.scroll)
     });
     assert!(last > full_pane_scroll(&shared.lock().unwrap()));
     lisp.eval("(report-past-end)".into());
@@ -132,14 +132,14 @@ fn scroll_past_end_is_a_setting_the_image_can_read_write_and_claim() {
     // the setting that allowed it turned off.
     lisp.eval("(set-scroll-past-end nil)".into());
     wait(&shared, "the view to come back", |ed| {
-        (!ed.settings.scroll_past_end && ed.scroll == full_pane_scroll(ed)).then_some(())
+        (!ed.settings.scroll_past_end && ed.view.scroll == full_pane_scroll(ed)).then_some(())
     });
     lisp.eval("(scroll-lines 1000)".into());
     lisp.eval("(report-past-end)".into());
     wait_message(&shared, "the reader again", |m| m == "past-end=NIL");
     {
         let ed = shared.lock().unwrap();
-        assert_eq!(ed.scroll, full_pane_scroll(&ed), "off is the old rule");
+        assert_eq!(ed.view.scroll, full_pane_scroll(&ed), "off is the old rule");
     }
 
     // --- and a mode may claim it back, over the config's own baseline ---------
@@ -149,7 +149,7 @@ fn scroll_past_end_is_a_setting_the_image_can_read_write_and_claim() {
     });
     lisp.eval("(scroll-lines 1000)".into());
     wait(&shared, "the claim to reach the clamp", |ed| {
-        (ed.scroll == ed.buffer.last_line()).then_some(())
+        (ed.view.scroll == ed.buffer.last_line()).then_some(())
     });
 
     // Leaving the mode reverts to the `nil` the config asked for, never to the
@@ -157,7 +157,7 @@ fn scroll_past_end_is_a_setting_the_image_can_read_write_and_claim() {
     // baseline rather than assuming one.
     lisp.eval("(fundamental-mode)".into());
     wait(&shared, "the claim to be released", |ed| {
-        (!ed.settings.scroll_past_end && ed.scroll == full_pane_scroll(ed)).then_some(())
+        (!ed.settings.scroll_past_end && ed.view.scroll == full_pane_scroll(ed)).then_some(())
     });
 
     let _ = std::fs::remove_file(&init);

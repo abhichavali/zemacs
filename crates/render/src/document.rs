@@ -65,8 +65,8 @@ impl Renderer {
         // off-by-one at the bottom edge.
         let hits: Vec<(usize, usize)> = editor.search_hits(
             buf,
-            win.scroll,
-            win.scroll + doc_lines(pane, status_h, line_h) + 1,
+            win.view.scroll,
+            win.view.scroll + doc_lines(pane, status_h, line_h) + 1,
         );
         // Every pane draws its own buffer's spans. Handing an empty slice to
         // anything but the live buffer is what used to make a split lose its
@@ -125,12 +125,12 @@ impl Renderer {
         // monotonic cursor walks them alongside the lines — no rescan per line.
         let mut si = 0usize;
         // Pixels the whole pane is drawn up by: the wheel's glide, between
-        // rows (`Editor::scroll_px`). One more row then peeks in at the bottom.
-        let px = sub_row_px(win.scroll, win.scroll_row, win.scroll_px).clamp(0, line_h - 1);
+        // rows (`Viewport::scroll_px`). One more row then peeks in at the bottom.
+        let px = sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px).clamp(0, line_h - 1);
         let rows = doc_lines(pane, status_h, line_h) + usize::from(px > 0);
         // A view that starts partway into a line, by rows or by pixels, draws
         // that line above the text area's top edge; keep it inside the band.
-        let cut = px > 0 || win.scroll_row > 0;
+        let cut = px > 0 || win.view.scroll_row > 0;
         if cut {
             self.set_clip(Area { x: pane.x, y: doc.y, w: pane.w, h: doc.h });
         }
@@ -143,7 +143,7 @@ impl Renderer {
 
         // `row` is a display row in the pane, `line` a buffer line: with
         // wrapping the two advance at different rates.
-        let (mut row, mut line) = (0usize, win.scroll);
+        let (mut row, mut line) = (0usize, win.view.scroll);
         while row < rows && line < buf.len_lines() {
             let start = buf.line_start(line);
             let len = buf.line_len(line);
@@ -322,8 +322,8 @@ impl Renderer {
             // visual rows are skipped, and the rest of them lift the line that
             // many rows higher, clipped at the top edge — half a heading, or the
             // lower half of a figure.
-            let hidden = match line == win.scroll {
-                true => hidden_rows(metrics, buf, line, text_w, wrap, set.tab_width, win.scroll_row),
+            let hidden = match line == win.view.scroll {
+                true => hidden_rows(metrics, buf, line, text_w, wrap, set.tab_width, win.view.scroll_row),
                 false => 0,
             };
             let skip = (hidden / lb.tall).min(text_rows - 1);

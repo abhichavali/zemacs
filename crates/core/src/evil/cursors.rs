@@ -207,7 +207,7 @@ impl Editor {
             // lead's doing.
             let shared = extra.then(|| {
                 (
-                    (self.scroll, self.scroll_row, self.scroll_px),
+                    (self.view.scroll, self.view.scroll_row, self.view.scroll_px),
                     self.status.clone(),
                     (self.last_search.clone(), self.search_backward),
                 )
@@ -224,7 +224,7 @@ impl Editor {
             (c.lead, c.done) = (!extra, false);
             match shared {
                 Some((view, status, search)) if extra => {
-                    (self.scroll, self.scroll_row, self.scroll_px) = view;
+                    (self.view.scroll, self.view.scroll_row, self.view.scroll_px) = view;
                     self.status = status;
                     (self.last_search, self.search_backward) = search;
                 }

@@ -221,9 +221,9 @@ fn dd_on_the_last_line_leaves_no_phantom() {
 fn scroll_never_walks_a_short_file_off_screen() {
     let mut ed = fresh("a\nb\nc\nd\ne");
     ed.settings.scroll_past_end = false;
-    ed.viewport_lines = 33;
+    ed.view.viewport_lines = 33;
     feed(&mut ed, &[Key::Ctrl('d')]);
-    assert_eq!(ed.scroll, 0);
+    assert_eq!(ed.view.scroll, 0);
 }
 
 /// And with it on, `C-d` may empty the pane — but only down to the last
@@ -232,9 +232,9 @@ fn scroll_never_walks_a_short_file_off_screen() {
 #[test]
 fn scroll_past_end_lets_c_d_walk_a_short_file_up_to_its_last_line() {
     let mut ed = fresh("a\nb\nc\nd\ne\n");
-    ed.viewport_lines = 33;
+    ed.view.viewport_lines = 33;
     feed(&mut ed, &[Key::Ctrl('d')]);
-    assert_eq!(ed.scroll, ed.buffer.last_line());
+    assert_eq!(ed.view.scroll, ed.buffer.last_line());
     assert_eq!(ed.buffer.cursor_line_col().0, ed.buffer.last_line());
 }
 
@@ -331,7 +331,7 @@ fn a_long_count_does_not_overflow() {
 fn mouse_scroll_moves_the_view_not_the_cursor() {
     let text: String = (0..100).map(|i| format!("line{i}\n")).collect();
     let mut ed = fresh(&text);
-    ed.viewport_lines = 10;
+    ed.view.viewport_lines = 10;
     // The old clamp, pinned deliberately: `scroll-past-end` moves only the
     // *limit*, and every other property of a wheel notch — the view moving,
     // the cursor being dragged no further than it must — has to be
@@ -340,28 +340,28 @@ fn mouse_scroll_moves_the_view_not_the_cursor() {
 
     // cursor stays put while it is still on screen
     ed.apply(EditorCommand::ScrollLines(3));
-    assert_eq!(ed.scroll, 3);
+    assert_eq!(ed.view.scroll, 3);
     assert_eq!(ed.buffer.cursor_line_col().0, 3);
 
     ed.apply(EditorCommand::ScrollLines(20));
-    assert_eq!(ed.scroll, 23);
+    assert_eq!(ed.view.scroll, 23);
     // dragged along only as far as staying on screen requires
     assert_eq!(ed.buffer.cursor_line_col().0, 23);
 
     // and it clamps at both ends
     ed.apply(EditorCommand::ScrollLines(-1000));
-    assert_eq!(ed.scroll, 0);
+    assert_eq!(ed.view.scroll, 0);
     ed.apply(EditorCommand::ScrollLines(10_000));
-    assert_eq!(ed.scroll, ed.buffer.len_lines() - 10);
+    assert_eq!(ed.view.scroll, ed.buffer.len_lines() - 10);
 }
 
 #[test]
 fn scrolling_a_file_shorter_than_the_window_does_nothing() {
     let mut ed = fresh("a\nb\nc");
     ed.settings.scroll_past_end = false;
-    ed.viewport_lines = 40;
+    ed.view.viewport_lines = 40;
     ed.apply(EditorCommand::ScrollLines(5));
-    assert_eq!(ed.scroll, 0);
+    assert_eq!(ed.view.scroll, 0);
 }
 
 /// The feature, in the units it is defined in: the wheel stops with the
@@ -376,13 +376,13 @@ fn scrolling_a_file_shorter_than_the_window_does_nothing() {
 fn scroll_past_end_stops_with_the_last_line_on_the_top_row() {
     let text: String = (0..100).map(|i| format!("line{i}\n")).collect();
     let mut ed = fresh(&text);
-    ed.viewport_lines = 10;
+    ed.view.viewport_lines = 10;
     ed.apply(EditorCommand::ScrollLines(10_000));
 
-    assert_eq!(ed.scroll, ed.buffer.last_line());
+    assert_eq!(ed.view.scroll, ed.buffer.last_line());
     // `len_lines() - 1` is the empty string after the trailing newline. The
     // clamp naming it would drag point onto a line `G` refuses to visit.
-    assert_eq!(ed.scroll, ed.buffer.len_lines() - 2);
+    assert_eq!(ed.view.scroll, ed.buffer.len_lines() - 2);
     assert_eq!(ed.buffer.cursor_line_col().0, ed.buffer.last_line());
     assert!(ed.buffer.cursor < ed.buffer.len_chars());
     assert_eq!(ed.buffer.text.to_string(), text);
@@ -395,14 +395,14 @@ fn scroll_past_end_stops_with_the_last_line_on_the_top_row() {
 fn turning_scroll_past_end_off_pulls_the_view_back() {
     let text: String = (0..100).map(|i| format!("line{i}\n")).collect();
     let mut ed = fresh(&text);
-    ed.viewport_lines = 10;
+    ed.view.viewport_lines = 10;
     ed.apply(EditorCommand::ScrollLines(10_000));
-    assert_eq!(ed.scroll, ed.buffer.last_line());
+    assert_eq!(ed.view.scroll, ed.buffer.last_line());
 
     ed.apply(EditorCommand::Set { name: "scroll-past-end".into(), value: "nil".into() });
-    assert_eq!(ed.scroll, ed.buffer.len_lines() - 10);
+    assert_eq!(ed.view.scroll, ed.buffer.len_lines() - 10);
     ed.apply(EditorCommand::ScrollLines(10_000));
-    assert_eq!(ed.scroll, ed.buffer.len_lines() - 10);
+    assert_eq!(ed.view.scroll, ed.buffer.len_lines() - 10);
 }
 
 /// A listing is not a document, so there is no past the end of one — the
@@ -412,9 +412,9 @@ fn a_generated_buffer_keeps_the_old_clamp() {
     let text: String = (0..100).map(|i| format!("line{i}\n")).collect();
     let mut ed = fresh(&text);
     ed.buffer.kind = BufferKind::Dired;
-    ed.viewport_lines = 10;
+    ed.view.viewport_lines = 10;
     ed.apply(EditorCommand::ScrollLines(10_000));
-    assert_eq!(ed.scroll, ed.buffer.len_lines() - 10);
+    assert_eq!(ed.view.scroll, ed.buffer.len_lines() - 10);
 }
 
 #[test]
@@ -553,7 +553,7 @@ fn a_fold_made_around_point_puts_it_on_the_head_line() {
 fn wrapped(text: &str, cols: usize) -> Editor {
     let mut ed = fresh(text);
     ed.settings.line_overflow = LineOverflow::Wrap;
-    ed.wrap_cols = cols;
+    ed.view.wrap_cols = cols;
     ed
 }
 
@@ -637,7 +637,7 @@ fn a_visual_run_holds_cells_rather_than_characters() {
 #[test]
 fn buffer_lines_are_still_the_rule_without_wrapping() {
     let mut off = fresh("0123456789abcdefghij\nzz");
-    off.wrap_cols = 10; // drawn...
+    off.view.wrap_cols = 10; // drawn...
     off.settings.line_overflow = LineOverflow::Truncate; // ...but truncating
     feed(&mut off, &keys("lllj"));
     assert_eq!(off.buffer.cursor_line_col(), (1, 1));

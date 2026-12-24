@@ -93,7 +93,7 @@ impl App {
         if self.glide.abs() < 0.5 {
             self.glide = 0.0;
         }
-        let view = |e: &Editor| (e.scroll, e.scroll_row, e.scroll_px);
+        let view = |e: &Editor| (e.view.scroll, e.view.scroll_row, e.view.scroll_px);
         let before = view(editor);
         self.dispatch(editor, EditorCommand::ScrollPixels(px));
         if view(editor) == before {

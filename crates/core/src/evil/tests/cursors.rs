@@ -498,15 +498,15 @@ fn a_completion_is_accepted_at_every_cursor_that_typed_the_word() {
 fn the_view_follows_the_lead_and_the_mode_line_counts_them() {
     let body = "x\n".repeat(100);
     let mut ed = fresh(&body);
-    ed.viewport_lines = 10;
+    ed.view.viewport_lines = 10;
     ed.apply(EditorCommand::Cursors(Cursors::Set(vec![0, 180])));
     press(&mut ed, "l");
-    assert_eq!(ed.scroll, 0);
+    assert_eq!(ed.view.scroll, 0);
     ed.apply(EditorCommand::Cursors(Cursors::Set(vec![180, 0])));
-    assert!(ed.scroll > 80, "{}", ed.scroll);
-    let before = ed.scroll;
+    assert!(ed.view.scroll > 80, "{}", ed.view.scroll);
+    let before = ed.view.scroll;
     press(&mut ed, "rz<C-e>");
-    assert_eq!(ed.scroll, before + 1, "the view moved once");
+    assert_eq!(ed.view.scroll, before + 1, "the view moved once");
     assert!(text(&ed).starts_with("z\n"));
     let mode = modeline::Spec {
         template: "%m".into(),

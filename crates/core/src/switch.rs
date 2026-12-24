@@ -55,8 +55,7 @@ impl Editor {
                     // file got a window scrolled 400 lines into a blank grid.
                     // `create_buffer` has always said this; this is the same
                     // line.
-                    self.scroll = 0;
-                    self.scroll_row = 0;
+                    self.view.show_from(0);
                 }
             }
         }
@@ -169,23 +168,9 @@ impl Editor {
     /// renderer draws every pane from and one still naming the buffer that left
     /// would swap it straight back in on the next focus change.
     pub(crate) fn sync_window(&mut self) {
-        let (row, px, pane) = (self.scroll_row, self.scroll_px, self.pane);
-        let (cursor, scroll, lines, cols, id) = (
-            self.buffer.cursor,
-            self.scroll,
-            self.viewport_lines,
-            self.wrap_cols,
-            self.buffer.id,
-        );
+        let (view, cursor, id) = (self.view, self.buffer.cursor, self.buffer.id);
         let w = self.frame_mut().current_window_mut();
-        w.cursor = cursor;
-        w.scroll = scroll;
-        w.scroll_row = row;
-        w.scroll_px = px;
-        w.pane = pane;
-        w.viewport_lines = lines;
-        w.wrap_cols = cols;
-        w.buffer = id;
+        (w.view, w.cursor, w.buffer) = (view, cursor, id);
     }
 
     /// Park the live buffer on the stack and make a fresh, empty one live.
@@ -201,7 +186,7 @@ impl Editor {
     /// buffer always gets its own.
     pub(crate) fn stack_buffer(&mut self) {
         self.buffer.carets.clear();
-        self.buffer.saved_scroll = self.scroll;
+        self.buffer.saved_scroll = self.view.scroll;
         let mut fresh = Buffer::from_str("");
         fresh.id = self.next_buffer_id;
         self.next_buffer_id += 1;
@@ -257,12 +242,7 @@ impl Editor {
             }
         }
         self.buffer.cursor = w.cursor.min(self.buffer.len_chars());
-        self.scroll = w.scroll;
-        self.scroll_row = w.scroll_row;
-        self.scroll_px = w.scroll_px;
-        self.pane = w.pane;
-        self.viewport_lines = w.viewport_lines;
-        self.wrap_cols = w.wrap_cols;
+        self.view = w.view;
         // Deliberately *not* clearing highlights: this is a buffer swap, not
         // an edit, and the incoming buffer's spans still describe its own
         // unchanged text. Clearing here is what made a split lose its colours
@@ -347,12 +327,11 @@ impl Editor {
         }
         self.sync_window();
         self.buffer.carets.clear();
-        self.buffer.saved_scroll = self.scroll;
+        self.buffer.saved_scroll = self.view.scroll;
         let mut incoming = self.others.remove(index - 1);
         std::mem::swap(&mut self.buffer, &mut incoming);
         self.others.insert(0, incoming);
-        self.scroll = self.buffer.saved_scroll;
-        self.scroll_row = 0;
+        self.view.show_from(self.buffer.saved_scroll);
         // Deliberately *not* clearing highlights: this is a buffer swap, not
         // an edit, and the incoming buffer's spans still describe its own
         // unchanged text. Clearing here is what made a split lose its colours
@@ -412,8 +391,7 @@ impl Editor {
         // is one line, and it is the line that says which mode it meant.
         self.buffer.major_mode = FUNDAMENTAL.into();
         self.buffer.minor_modes.clear();
-        self.scroll = 0;
-        self.scroll_row = 0;
+        self.view.show_from(0);
         self.revision += 1;
         self.mode = Mode::Normal;
         self.sync_window();
@@ -468,8 +446,7 @@ impl Editor {
             let i = self.others.iter().position(|b| !elsewhere.contains(&b.id)).unwrap_or(0);
             let incoming = self.others.remove(i);
             let outgoing = std::mem::replace(&mut self.buffer, incoming);
-            self.scroll = self.buffer.saved_scroll;
-            self.scroll_row = 0;
+            self.view.show_from(self.buffer.saved_scroll);
             self.mode = self.buffer.kind.mode();
             // Without it the buffer that took over kept the dead one's settings:
             // an org file's wrapping on the Rust file behind it.
@@ -481,7 +458,7 @@ impl Editor {
         // Every other pane that was showing it gets the same rule: the most
         // recent buffer not already on screen in its frame, the live one only
         // when there is nothing else to show.
-        let live = (self.buffer.id, self.buffer.cursor, self.scroll);
+        let live = (self.buffer.id, self.buffer.cursor, self.view.scroll);
         let focused = self.focus_frame;
         for (f, frame) in self.frames.iter_mut().enumerate() {
             for i in 0..frame.windows.len() {
@@ -498,8 +475,8 @@ impl Editor {
                         .unwrap_or(live)
                 };
                 let w = &mut frame.windows[i];
-                (w.buffer, w.cursor, w.scroll) = pick;
-                w.scroll_row = 0; // rows into a line of the buffer that is gone
+                (w.buffer, w.cursor) = (pick.0, pick.1);
+                w.view.show_from(pick.2);
             }
         }
         self.revision += 1;
@@ -558,8 +535,7 @@ impl Editor {
         self.buffer.minor_modes.clear();
         self.pending_hooks.push(format!("{major}-hook"));
         self.revision += 1;
-        self.scroll = 0;
-        self.scroll_row = 0;
+        self.view.show_from(0);
         self.mode = Mode::Normal;
         self.sync_window();
     }
@@ -753,14 +729,14 @@ mod tests {
         ed.apply(EditorCommand::SplitWindow(frame::Split::Columns));
         for frame in &mut ed.frames {
             for w in &mut frame.windows {
-                w.scroll_row = 3; // part-way down a wrapped line of *b*
+                w.view.scroll_row = 3; // part-way down a wrapped line of *b*
             }
         }
-        ed.scroll_row = 3;
+        ed.view.scroll_row = 3;
         ed.pending_hooks.clear();
         ed.apply(EditorCommand::KillBuffer(0));
         assert_eq!(ed.pending_hooks, ["buffer-switch-hook"], "Lisp is told, so its mode's settings follow");
-        assert!(ed.frames.iter().flat_map(|f| &f.windows).all(|w| w.scroll_row == 0));
+        assert!(ed.frames.iter().flat_map(|f| &f.windows).all(|w| w.view.scroll_row == 0));
         // Killing one that is not on screen changes nothing on it.
         ed.apply(EditorCommand::CreateBuffer("*c*".into()));
         ed.pending_hooks.clear();

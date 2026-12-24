@@ -503,14 +503,14 @@ impl Editor {
                 }
                 let at = moved(w.cursor);
                 let scroll = match w.cursor >= end {
-                    true => self.tail_scroll(w, at).max(w.scroll),
-                    false => w.scroll,
+                    true => self.tail_scroll(w, at).max(w.view.scroll),
+                    false => w.view.scroll,
                 };
                 let w = &mut self.frames[f].windows[i];
-                if scroll != w.scroll {
-                    w.scroll_row = 0; // rows into the line that was at the top
+                w.cursor = at;
+                if scroll != w.view.scroll {
+                    w.view.show_from(scroll);
                 }
-                (w.cursor, w.scroll) = (at, scroll);
             }
         }
         self.revision += 1;

@@ -94,7 +94,7 @@ pub use change::Change;
 pub use command::{CompletionEdit, EditorCommand};
 pub use dashboard::Dashboard;
 pub use evil::Cursors;
-pub use frame::{BufferId, Frame, Rect, Window, WindowId};
+pub use frame::{BufferId, Frame, Rect, Viewport, Window, WindowId};
 pub use git_marks::{hunk_at, GitHunk, GitMarks, HunkKind};
 pub use keys::{normalize_keys, Direction, Key, Mode};
 pub use marker::{Insertion, MarkerId};
@@ -357,34 +357,11 @@ pub struct Editor {
     /// updates — see `App::draw`.
     pub generation: u64,
 
-    /// First visible line, and how many lines fit (set by the renderer).
-    pub scroll: usize,
-    /// Display rows of line `scroll` above the pane's top edge: the view may
-    /// start partway down a wrapped line, a heading or a figure — the only way a
-    /// match deep in a line taller than the pane can be shown at all, and what
-    /// lets the wheel move through a picture smoothly. See `rows.rs`.
-    pub scroll_row: usize,
-    /// Pixels of the top row above the pane's edge, as `(scroll, scroll_row,
-    /// px)`: it counts only while the view is still at the position it was set
-    /// for, so whatever else moves the view voids it without having to know it
-    /// exists. Read it through [`rows::sub_row_px`].
-    pub scroll_px: (usize, usize, i32),
+    /// What the focused window shows of the live buffer.
+    pub view: Viewport,
     /// An overlay changed since the view was last made to hold point. See
     /// [`Editor::settle_view`].
     view_stale: bool,
-    /// The focused pane as the renderer last measured it. See [`rows::Pane`].
-    pub pane: rows::Pane,
-    pub viewport_lines: usize,
-    /// Cells of text the focused window has across — the renderer parks it here
-    /// every frame beside `viewport_lines`, and for the same reason: a *visual*
-    /// line is a row of cells, and how many cells fit is a fact about a font and
-    /// a pane that core cannot possibly know.
-    ///
-    /// This is the entire channel by which layout reaches the command loop. `0`
-    /// means nothing has drawn yet, which every reader takes as "no wrapping" —
-    /// so a headless `Editor` (every test, every Lisp-only path) moves by buffer
-    /// line exactly as it always did.
-    pub wrap_cols: usize,
 
     /// Evil pending state: counts, operators, multi-key prefixes.
     pub(crate) pending: evil::Pending,
@@ -536,13 +513,8 @@ impl Editor {
             should_quit: false,
             revision: 0,
             generation: 0,
-            scroll: 0,
-            scroll_row: 0,
-            scroll_px: (0, 0, 0),
+            view: Viewport::default(),
             view_stale: false,
-            pane: rows::Pane::default(),
-            viewport_lines: 24,
-            wrap_cols: 0,
             pending: evil::Pending::default(),
     term_held: Vec::new(),
             visual_anchor: None,

@@ -1920,17 +1920,17 @@ mod tests {
     #[test]
     fn a_new_session_does_not_inherit_the_previous_buffers_scroll() {
         let mut ed = Editor::new();
-        ed.viewport_lines = 10;
+        ed.view.viewport_lines = 10;
         let long: String = (0..400).map(|i| format!("line {i}\n")).collect();
         ed.load(&long, Some(PathBuf::from("/tmp/scrolled.txt")), None);
         ed.apply(EditorCommand::ScrollLines(300));
-        assert!(ed.scroll > 0, "the file has to be scrolled for this to test");
+        assert!(ed.view.scroll > 0, "the file has to be scrolled for this to test");
 
         let mut term = Term::default();
         term.run(&mut ed, "new");
-        assert_eq!(ed.scroll, 0);
+        assert_eq!(ed.view.scroll, 0);
         let frame = &ed.frames[0];
-        assert_eq!(frame.windows[frame.current].scroll, 0);
+        assert_eq!(frame.windows[frame.current].view.scroll, 0);
     }
 
     /// Closing one session must not disturb the other, and must take its buffer

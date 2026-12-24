@@ -156,8 +156,8 @@ pub struct Settings {
     /// logo back in its place; the tagline stays either way.
     pub theme_animation: bool,
     /// Milliseconds the drawn view takes to slide to where a key moved it, 0
-    /// for at once. The renderer's alone: [`Editor::scroll`] and everything
-    /// read off it always jump.
+    /// for at once. The renderer's alone: the editor's
+    /// [`Viewport`](crate::Viewport) and everything read off it always jump.
     pub scroll_animation: u32,
     /// Mark the lines git's index does not have, beside the text.
     pub git_gutter: bool,

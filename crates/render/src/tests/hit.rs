@@ -24,12 +24,7 @@ fn a_click_below_a_display_equation_lands_on_the_line_below_it() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 0,
+        view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
     let doc = doc_rect(pane, STATUS, 0);
@@ -92,12 +87,7 @@ fn the_rows_past_the_end_begin_under_the_last_drawn_row() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 0,
+        view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
     let doc = doc_rect(pane, STATUS, 0);
@@ -123,7 +113,7 @@ fn the_rows_past_the_end_begin_under_the_last_drawn_row() {
     // the last line on the top row, every row under it empty. Nothing here
     // knows about the setting — it is the same loop, given a scroll offset
     // that used to be unreachable.
-    let out = Window { scroll: buf.last_line(), ..win };
+    let out = Window { view: Viewport { scroll: buf.last_line(), ..win.view }, ..win };
     assert_eq!(line_of(hit(&out, 0)), 5, "tail, alone on the top row");
     for row in 1..=8 {
         assert_eq!(hit(&out, row), buf.len_chars(), "row {row} is past the end");
@@ -152,12 +142,7 @@ fn a_click_on_a_scaled_line_reads_its_own_grid() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 0,
+        view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
     let doc = doc_rect(pane, STATUS, 0);
@@ -193,12 +178,7 @@ fn a_click_lands_on_the_character_under_it() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 0,
+        view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
     let doc = doc_rect(pane, STATUS, 0);
@@ -240,7 +220,7 @@ fn a_click_lands_on_the_character_under_it() {
     assert_eq!(hit(2, 4), line2 + 2, "the space");
 
     // Scrolling moves what the top row shows, and nothing else.
-    let scrolled = Window { scroll: 2, ..win };
+    let scrolled = Window { view: Viewport { scroll: 2, ..win.view }, ..win };
     assert_eq!(
         offset_at(m, &buf, &scrolled, &set, pane, STATUS,
                   doc.x + gutter + CW / 2, doc.y + LH / 2),
@@ -268,12 +248,7 @@ fn a_click_on_a_wrapped_line_counts_rows_not_lines() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 10,
+        view: Viewport { viewport_lines: 8, wrap_cols: 10, ..Default::default() },
         zoom: 100,
     };
     let doc = doc_rect(pane, STATUS, 0);
@@ -311,12 +286,7 @@ fn a_click_on_a_word_wrapped_row_lands_on_the_word_under_it() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 10,
+        view: Viewport { viewport_lines: 8, wrap_cols: 10, ..Default::default() },
         zoom: 100,
     };
     let doc = doc_rect(pane, STATUS, 0);
@@ -364,12 +334,7 @@ fn a_click_lands_on_the_character_under_it_in_a_centred_measure() {
         id: 0,
         buffer: buf.id,
         cursor: 0,
-        scroll: 0,
-        viewport_lines: 8,
-        scroll_row: 0,
-        scroll_px: (0, 0, 0),
-        pane: Default::default(),
-        wrap_cols: 20,
+        view: Viewport { viewport_lines: 8, wrap_cols: 20, ..Default::default() },
         zoom: 100,
     };
 

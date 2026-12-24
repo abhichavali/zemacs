@@ -1452,6 +1452,26 @@ At 4.5 MB the residual is parse 2.9 ms / requery 6.6 ms / span copy and char
 conversion 8.5 ms — the O(file) bookkeeping now dominates, and its upgrade
 (hand the caller the changed run rather than the whole list) is a change to
 core's and the renderer's side of the boundary rather than to =crates/syntax=.
+** DONE Starting, and opening a long org file
+Measured with =crates/lisp/examples/perf.rs= (=docs/testing.org=, "Timing the
+Lisp side"), release, on an M-series Mac with 8 GB:
+
+| what                     | before  | after   |
+|--------------------------+---------+---------|
+| start to config loaded   | 1010 ms | 262 ms  |
+| open org, 200 lines      | 22 ms   | 9 ms    |
+| open org, 5 000 lines    | 5.7 s   | 0.18 s  |
+| open org, 20 000 lines   | minutes | 0.68 s  |
+
+- =refresh-commands= put each command's key beside it with =where-is=, which
+  reads every binding there is: 500 reads of 600 rows, three quarters of the
+  start. It reads them once now (=%command-keys=).
+- An overlay was found by scanning the list, twice per attribute, and every
+  attribute then ran the end of =Editor::apply=, which measures two screenfuls of
+  rows, each scanning the list again. An id is found by binary search (creation
+  order is id order), and the view is checked once per frame (=settle_view=).
+- =%org-latex-scale= looked for a line's start with =position :from-end=, which in
+  ECL walks from the top of the text. =lsp.lisp= had already found that out.
 ** TODO Present off-thread, or give up vsync
 With N *frames* the loop runs at 1/N of the refresh rate — each renderer is its
 own =present_vsync()= canvas and =present= parks the thread, so the waits are

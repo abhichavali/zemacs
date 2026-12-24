@@ -123,6 +123,20 @@ line per check, exits 1 on a failure, and skips with exit 0 when
 =~/.zemacs.d/claude-venv= is missing (=M-x claude-setup= makes it). About ten
 seconds; the first turn waits a few for the SDK's bundled CLI to start.
 
+* Timing the Lisp side
+
+=cargo run --release -p zemacs-lisp --example perf= times the start, opening a
+file, one typed character and each hook, at several file sizes, in under a
+minute. One word runs one part: =-- boot=, =-- open=, =-- type= or =-- hooks=. It
+reports CPU time beside the clock's, because the clock means nothing while
+something else is compiling. There is no window in it: what a frame costs is
+=ZEMACS_PERF=1= in the real editor.
+
+If opening or typing grows faster than the file does, something is quadratic. Two
+things have been, more than once: a =%query= per line where one =buffer-string=
+would do, and =position=, =search= or =position-if= with =:from-end t= over the
+whole text, which in ECL walks forward from its start.
+
 * Pitfalls
 
 - *=says= can pass vacuously.* =Editor::messages= accumulates for the whole

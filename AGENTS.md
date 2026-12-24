@@ -165,6 +165,8 @@ testing), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS
 - `SPC a c` end to end (agent, SDK, fake API, real editor):
   `python3 scripts/test_claude.py` — skips without `~/.zemacs.d/claude-venv`
 - The LeetCode child against a stand-in server: `python3 scripts/test_leetcode.py`
+- Where the time goes, without a window (start, opening, typing, hooks):
+  `cargo run --release -p zemacs-lisp --example perf`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run
   what the change touches.
 

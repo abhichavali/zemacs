@@ -1504,10 +1504,14 @@ fn ordered(a: c_long, b: c_long) -> (usize, usize) {
 /// `new-build-p` reader.
 static BOOT_EXE_STAMP: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
 
-/// True once the init file has loaded, and false again while a form runs: with
-/// an empty queue, what [`Lisp::settled`] reports.
+/// The init file has loaded.
 static BOOTED: AtomicBool = AtomicBool::new(false);
-static EVALUATING: AtomicBool = AtomicBool::new(false);
+
+/// Forms handed to the image and not yet finished. Counted by the sender, before
+/// it sends: a flag the Lisp thread raised once it had taken a form off the queue
+/// left a moment when the queue was empty, the flag was down, and a whole-buffer
+/// pass was about to run — and [`Lisp::settled`] said yes.
+static UNFINISHED: AtomicUsize = AtomicUsize::new(0);
 
 /// A handle on the running Common Lisp image.
 ///
@@ -1524,14 +1528,17 @@ impl Lisp {
     /// evaluation errors are reported as [`EditorCommand::Message`] on the
     /// command channel, never returned or panicked.
     pub fn eval(&self, form: String) {
-        let _ = self.tx.send(form);
+        UNFINISHED.fetch_add(1, Ordering::AcqRel);
+        if self.tx.send(form).is_err() {
+            UNFINISHED.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 
     /// The init file has loaded and the image has nothing queued or running.
     /// What a restart waits for before showing its windows: by then the theme
     /// is the config's and each restored buffer's mode has drawn itself.
     pub fn settled(&self) -> bool {
-        BOOTED.load(Ordering::Acquire) && !EVALUATING.load(Ordering::Acquire) && self.tx.is_empty()
+        BOOTED.load(Ordering::Acquire) && UNFINISHED.load(Ordering::Acquire) == 0
     }
 }
 
@@ -1567,10 +1574,9 @@ pub fn spawn(tx: Sender<EditorCommand>, editor: Shared, init_path: PathBuf) -> L
             // never have been read anyway, so dropping it is the whole recovery.
             for src in req_rx.iter() {
                 if let Ok(src) = CString::new(src) {
-                    EVALUATING.store(true, Ordering::Release);
                     zemacs_eval(src.as_ptr());
-                    EVALUATING.store(false, Ordering::Release);
                 }
+                UNFINISHED.fetch_sub(1, Ordering::AcqRel);
                 // Idle only once the queue is empty: a keystroke queues its
                 // hooks as separate forms (`after-change-hook', then
                 // `point-moved-hook'), and a frame between them would show the

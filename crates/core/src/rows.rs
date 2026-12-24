@@ -170,7 +170,16 @@ pub fn line_style<'a>(
     end: usize,
 ) -> LineStyle<'a> {
     let mut style = LineStyle::default();
-    for o in overlays.into_iter().filter(|o| on_line(o, start, end)) {
+    for o in overlays {
+        if !on_line(o, start, end) {
+            // On the newline and nothing else: how to put a mark or a note beside a
+            // line in a colour of its own, there being no text to give it to.
+            if o.start == end && o.end > end {
+                style.gutter = o.gutter.as_deref().map(|g| (g, o.ink())).or(style.gutter);
+                style.after = o.after.as_deref().map(|a| (a, o.ink())).or(style.after);
+            }
+            continue;
+        }
         if let Some(s) = o.scale {
             style.scale = style.scale.max(scale_step(s));
         }

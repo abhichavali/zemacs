@@ -56,6 +56,11 @@ reads as a fact about the project.")
     ;; python 2 or missing entirely.
     ("pyproject.toml" "python" "python3 -m build" "python3 -m pytest")
     ("go.mod"         "go"     "go build ./..."  "go test ./...")
+    ;; Ahead of the Makefile CMake may have written beside it. The compile commands
+    ;; are what clangd reads.
+    ("CMakeLists.txt" "cmake"
+     "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build"
+     "cmake --build build && ctest --test-dir build --output-on-failure")
     ;; No target for the build: a Makefile's default target *is* the build, and
     ;; it is the one thing every Makefile has.
     ("Makefile"       "make"   "make"            "make test"))

@@ -617,7 +617,7 @@ impl App {
                     return ControlFlow::Continue(());
                 }
                 if let Some(url) = self.link_under(editor, i, x, y) {
-                    self.call_lisp("BROWSE-URL", &zemacs_rpc::lisp::string(&url));
+                    self.call_lisp("FOLLOW-LINK", &zemacs_rpc::lisp::string(&url));
                     return ControlFlow::Continue(());
                 }
                 let pressed = self.mouse.press(&editor.frames[i], i, area, x, y);

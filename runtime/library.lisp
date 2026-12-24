@@ -2196,10 +2196,15 @@ buffer."
 ;;;                   the child that speaks HTTP and holds the token. After
 ;;;                   `org-frozen.lisp', whose page measures and code listing it
 ;;;                   uses, `rpc.lisp', and `math-code.lisp' for its hook.
+;;;   problems.lisp   `] d' to the next problem a server marked, `] e' to the next
+;;;                   place a build or a run complained about, and `RET' on one in
+;;;                   the output. After `lsp.lisp', whose diagnostics it walks.
 ;;;   ide.lisp        what makes Python and C++ buffers an IDE's: reformat, fixes,
-;;;                   signatures, run and test, and the project's own line length.
+;;;                   signatures, run and check, and the project's own line length.
 ;;;                   After `lsp.lisp', which it asks, and `math-code.lisp' for
 ;;;                   `*python-mode-functions*'.
+;;;   ide-test.lisp   `SPC m t': the test you are in, run by pytest or CTest, with ✓
+;;;                   or ✗ beside it afterwards. After `ide.lisp' for its panes.
 
 (defparameter *runtime-modules*
   '("plugins/project.lisp"
@@ -2229,7 +2234,8 @@ buffer."
     "modes/math.lisp" "modes/ai.lisp" "modes/claude.lisp" "modes/tutor.lisp"
     "modes/math-code.lisp" "modes/math-written.lisp"
     ;; After `math-code.lisp', whose `*python-mode-functions*' it joins.
-    "modes/leetcode.lisp" "modes/ide.lisp")
+    "modes/leetcode.lisp" "modes/problems.lisp" "modes/ide.lisp"
+    "modes/ide-test.lisp")
   "The shipped runtime, in load order. `modes/modes.lisp' is not here: it comes
 up at the top of this file, because everything in it is needed before anything
 else can be declared.")

@@ -8,7 +8,7 @@
 ;;;;
 ;;;; This file is the rest: reformat (`SPC m f', and on save), fixes and
 ;;;; refactorings (`SPC m a'), the signature of the call being typed, run
-;;;; (`SPC m r'), a header and its source (`SPC m s'), what the two languages need
+;;;; (`SPC m r') and check a whole project (`SPC m c'), a header and its source (`SPC m s'), what the two languages need
 ;;;; installed or written down first (`python-setup', `cpp-setup'), and the line
 ;;;; length and indent the project has.
 
@@ -351,12 +351,26 @@ whole file, and silencing a complaint last."
 (add-hook '*after-change-functions* 'ide-signature-maybe)
 
 ;;; ---------------------------------------------------------------------------
-;;; Run and test
+;;; Run and check
 
 (defun %ide-output (name directory &rest words)
   "Run WORDS in the output pane called NAME, from DIRECTORY."
   (terminal (format nil "cd:~a" directory))
   (terminal (format nil "output:~a:~{~s~^ ~}" name words)))
+
+(defun %ide-aside (name directory &rest words)
+  "`%ide-output' without going to the pane."
+  (terminal (format nil "cd:~a" directory))
+  (terminal (format nil "aside:~a:~{~s~^ ~}" name words)))
+
+(defun %ide-close-pane (name)
+  "Put away the pane showing NAME, `*tests*', unless you are in it."
+  (let ((pane (first (find name (window-list) :key #'second :test #'equal)))
+        (here (window-id)))
+    (when (and pane (not (eql pane here)) (rest (window-list)))
+      (select-window pane)
+      (delete-window)
+      (select-window here))))
 
 (defun %ide-python (path)
   "The project's interpreter, or the one on $PATH."
@@ -385,13 +399,27 @@ compiled first. For a whole project's build use `SPC p c'."
                 (t (message "run: Python, C and C++ only"))))))
   nil)
 
-(defun ide-test ()
-  "Save, and run the project's Python tests with pytest."
-  (let ((path (buffer-file-name)))
-    (when path
-      (save-file)
-      (%ide-output "pytest" (lsp-project-root path) (%ide-python path)
-                   "-m" "pytest" "-q")))
+(defun ide-check ()
+  "Check every Python file of the project, open or not: lint with ruff, types with
+the type checker. `] e' goes through what they find."
+  (let* ((path (buffer-file-name)) (root (and path (lsp-project-root path))))
+    (flet ((program (name) (if (%lsp-installed-p name root) (%lsp-program-for name root) "")))
+      (cond ((null path) (message "check: this buffer has no file"))
+            ((not (or (%lsp-installed-p "ruff" root) (%lsp-python-checker-p root)))
+             (message "check: nothing here checks Python. M-x python-setup installs it"))
+            (t
+             (when (buffer-modified-p) (save-file))
+             ;; `--level error' is what the editor's own level comes to: this
+             ;; program's default warns of every value it cannot put a type to.
+             (%ide-output "check" root "/bin/sh" "-c"
+                          "bad=0
+if [ -n \"$1\" ]; then \"$1\" check --output-format concise . || bad=1; fi
+if [ -n \"$2\" ]; then \"$2\" --level error --pythonpath \"$3\" . || bad=1; fi
+exit $bad"
+                          "sh" (program "ruff")
+                          (let ((own (program "basedpyright")))
+                            (if (string= own "") (program "pyright") own))
+                          (%ide-python path))))))
   nil)
 
 ;;; ---------------------------------------------------------------------------
@@ -407,7 +435,7 @@ types, completion, imports and jumps, and ruff for lint, fixes and layout. Once 
 the machine; again brings both up to date."
   (let ((uv (%lsp-program-for "uv" "/")))
     (if (or (find #\/ uv) (executable-find uv))
-        (%ide-output "python-setup" "/" "/bin/sh" "-c"
+        (%ide-aside "python-setup" "/" "/bin/sh" "-c"
                      "\"$1\" tool install --upgrade basedpyright && \"$1\" tool install --upgrade ruff"
                      "sh" uv)
         (message "python-setup needs uv. Install it with: brew install uv")))
@@ -423,7 +451,7 @@ the places it looks in."
   "Have CMake write down how ROOT is built."
   (let ((cmake (%lsp-program-for "cmake" root)))
     (if (or (find #\/ cmake) (executable-find cmake))
-        (%ide-output "cpp-setup" root cmake "-S" "." "-B" "build"
+        (%ide-aside "cpp-setup" root cmake "-S" "." "-B" "build"
                      "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
         (message "This needs CMake. Install it with: brew install cmake"))))
 
@@ -489,6 +517,7 @@ in."
                      ((equal name "*cpp-setup*") '("c-mode" "cpp-mode")))))
     (when modes
       (cond ((eql status 0)
+             (%ide-close-pane name)
              (mapc #'lsp-start-again modes)
              (message (format nil "~a is done" (string-trim "*" name))))
             (t (message (format nil "~a did not finish; its output says why"
@@ -580,7 +609,8 @@ again.")
   (loop for (key command) on '("f" "ide-format" "a" "ide-actions" "r" "ide-run" "?" "ide-help")
           by #'cddr
         do (define-mode-key mode (format nil "SPC m ~a" key) command)))
-(define-mode-key 'python-mode "SPC m t" "ide-test")
+(define-mode-key 'python-mode "SPC m c" "ide-check")
+(define-mode-key 'c-mode "SPC m c" "project-compile")
 (define-mode-key 'c-mode "SPC m s" "ide-other-file")
 
 (when (boundp '*hidden-commands*)
@@ -591,7 +621,7 @@ again.")
 (when (fboundp 'which-key-describe)
   (loop for (command label) on
         '("ide-format" "Reformat" "ide-actions" "Fixes and refactorings"
-          "ide-run" "Run this file" "ide-test" "Run the tests"
+          "ide-run" "Run this file" "ide-check" "Check the whole project"
           "ide-other-file" "Header or source" "ide-help" "Help")
         by #'cddr
         do (which-key-describe command label)))

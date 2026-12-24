@@ -116,6 +116,14 @@ pub(crate) fn open_at(
     open_file(editor, &file, init_path, remote);
     if let Ok(line) = line.parse::<usize>() {
         goto_hit_line(editor, line);
+        // `PATH:LINE:COL` and no text after it, as a compiler says it and a server's
+        // answer is put.
+        if let Some(col) = parts.next().and_then(|t| t.parse::<usize>().ok()) {
+            let b = &mut editor.buffer;
+            let (row, _) = b.cursor_line_col();
+            b.cursor = (b.line_start(row) + col.saturating_sub(1)).min(b.line_end(row));
+            return;
+        }
         let b = &mut editor.buffer;
         let (row, _) = b.cursor_line_col();
         let (start, end) = (b.line_start(row), b.line_end(row));

@@ -86,6 +86,15 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // The URL of the link the character at `a` is in, by the finder that
         // underlines them.
         "link-at" => buf.link_at(a.max(0) as usize).map_or("nil".into(), |u| string(&u)),
+        // What the output in the buffer numbered `a` complains about, or in this
+        // one: `(LINE "/path:LINE:COL" TEXT)` each, down it, TEXT being the line.
+        "output-places" => {
+            let target = usize::try_from(a).ok().filter(|&id| id > 0).map_or(Some(buf), |id| ed.buffer_by_id(id));
+            list(target.iter().flat_map(|b| b.places().into_iter().map(move |p| (b, p))).map(|(b, (l, p))| {
+                let text = b.slice_string(b.line_start(l), b.line_end(l));
+                format!("({} {} {})", l + 1, string(&p), string(&text))
+            }))
+        }
         "buffer-name" => string(&buf.name()),
         // The half-typed key sequence, space-separated as which-key is handed it.
         "pending-keys" => string(&ed.pending.keys.join(" ")),
@@ -148,10 +157,10 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // The switcher's list carries a `[+]` on a modified buffer, which is
         // right for a menu and wrong for anything that has to *match* a name.
         // This is the same buffers with their fields apart:
-        // `(NAME FILE MODIFIED-P MAJOR-MODE)`, live buffer first.
+        // `(NAME FILE MODIFIED-P MAJOR-MODE ID)`, live buffer first.
         "buffer-info" => list(ed.buffers().map(|b| {
             format!(
-                "({} {} {} {})",
+                "({} {} {} {} {})",
                 string(&b.name()),
                 match &b.path {
                     Some(p) => string(&p.to_string_lossy()),
@@ -159,6 +168,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
                 },
                 boolean(b.modified),
                 string(&b.major_mode),
+                b.id,
             )
         })),
 
@@ -285,14 +295,14 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         },
         "frame-count" => ed.frames.len().to_string(),
         // Windows of the *focused* frame — the only one a Lisp command can act
-        // on, since `select-window` addresses ids within it. `(ID NAME)` each,
-        // in the order the windows were created rather than in tree order:
+        // on, since `select-window` addresses ids within it. `(ID NAME BUFFER)`
+        // each, in the order the windows were created rather than in tree order:
         // `select-window` takes the id, so the order is a listing detail.
         "window-list" => {
             let frame = ed.frame();
             list(frame.windows.iter().map(|w| {
                 let name = ed.buffer_by_id(w.buffer).map(|b| b.name()).unwrap_or_default();
-                format!("({} {})", w.id, string(&name))
+                format!("({} {} {})", w.id, string(&name), w.buffer)
             }))
         }
         // Whether window `a` floats, and `(window-floating-p)` the current one.
@@ -687,7 +697,7 @@ mod tests {
         ed.load("y", Some(PathBuf::from("/tmp/notes.org")), Some("org".into()));
         let info = q(&ed, "buffer-info");
         assert!(
-            info.starts_with(r#"(("notes.org" "/tmp/notes.org" nil "org-mode")"#),
+            info.starts_with(r#"(("notes.org" "/tmp/notes.org" nil "org-mode" 3)"#),
             "live buffer first, with its file and mode; got {info}"
         );
         // ...and unlike `buffer-list`, the name carries no `[+]` to strip.

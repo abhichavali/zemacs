@@ -304,7 +304,7 @@ fn the_lsp_client_talks_to_a_server() {
     //
     // `find-file-at` is the only command that opens a file *and* lands on a
     // line; a `goto-char` after `find-file` would move the cursor in the buffer
-    // being left. LSP counts lines from 0 and the hit is 1-based.
+    // being left. LSP counts lines and columns from 0 and the hit from 1.
     lisp.eval(
         r#"(%lsp-goto-location
              (jobj "uri" "file:///tmp/zemacs_target.py"
@@ -313,7 +313,7 @@ fn the_lsp_client_talks_to_a_server() {
     );
     let mut seen = Vec::new();
     let deadline = Instant::now() + PATIENCE;
-    while !seen.contains(&EditorCommand::OpenAt("/tmp/zemacs_target.py:10:".into())) {
+    while !seen.contains(&EditorCommand::OpenAt("/tmp/zemacs_target.py:10:3".into())) {
         pump(&lisp);
         assert!(Instant::now() < deadline, "no jump; got {seen:#?}");
         if let Ok(c) = rx.recv_timeout(Duration::from_millis(50)) {
@@ -329,7 +329,7 @@ fn the_lsp_client_talks_to_a_server() {
             .into(),
     );
     let deadline = Instant::now() + PATIENCE;
-    while !seen.contains(&EditorCommand::OpenAt("/tmp/zemacs_target.py:1:".into())) {
+    while !seen.contains(&EditorCommand::OpenAt("/tmp/zemacs_target.py:1:1".into())) {
         pump(&lisp);
         assert!(Instant::now() < deadline, "no jump for a LocationLink; got {seen:#?}");
         if let Ok(c) = rx.recv_timeout(Duration::from_millis(50)) {

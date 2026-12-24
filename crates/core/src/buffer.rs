@@ -269,6 +269,9 @@ pub struct Buffer {
     /// Only the live buffer can be edited, so a parked buffer's spans stay
     /// valid for as long as it is parked.
     pub highlights: Vec<Span>,
+    /// Where the command was run whose output this is, for an output pane: what the
+    /// paths in it are relative to. `None` for every other buffer.
+    pub directory: Option<PathBuf>,
     /// The functions, classes and namespaces in it, outermost first and down the
     /// file, from the same parse as [`Buffer::highlights`] and moved by edits in
     /// the same way until the next one lands.
@@ -371,6 +374,7 @@ impl Buffer {
             file_mode: None,
             visited: None,
             highlights: Vec::new(),
+            directory: None,
             defs: Vec::new(),
             problems: (0, 0),
             changes: Changes::default(),

@@ -286,7 +286,16 @@ impl Term {
             // By the buffer's name and not by its session: the command that is
             // over has none, and its pane is the one to use again.
             let named = |id| editor.buffer_by_id(id).is_some_and(|b| b.given_name.as_deref() == Some(&buffer));
-            let pane = (editor.frame().windows.iter()).find(|w| named(w.buffer)).map(|w| w.id);
+            // Or else another command's, once that is over: one strip of output at
+            // the bottom and not one for each thing ever run.
+            let over = |id| {
+                let is = editor.buffer_by_id(id).is_some_and(|b| b.major_mode == "terminal-output-mode");
+                is && !self.sessions.iter().any(|s| s.buffer == id)
+            };
+            let windows = &editor.frame().windows;
+            let pane = (windows.iter().find(|w| named(w.buffer)))
+                .or_else(|| windows.iter().find(|w| over(w.buffer)))
+                .map(|w| w.id);
             match pane {
                 Some(id) => editor.apply(EditorCommand::FocusWindow(id)),
                 None => editor.apply(EditorCommand::SplitWindow(zemacs_core::frame::Split::Rows)),
@@ -307,6 +316,9 @@ impl Term {
                 }
                 let (_, placed) = placed(self.sessions[i].cwd.clone(), Some(command));
                 self.sessions[i].inner.set_command(placed.expect("a command stays a command"));
+                if self.sessions[i].output {
+                    editor.buffer.directory = self.sessions[i].cwd.clone();
+                }
                 self.restart(editor);
                 if start == Start::Aside {
                     editor.apply(EditorCommand::FocusWindow(from));
@@ -539,6 +551,7 @@ impl Term {
         let name = self.unique_name(&name);
         let buffer = editor.show_named(BufferKind::Terminal, Some(&name), "");
         let output = matches!(start, Start::Output | Start::Aside);
+        editor.buffer.directory = cwd.clone().filter(|_| output);
         self.sessions.push(Session {
             buffer,
             name,

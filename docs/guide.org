@@ -245,6 +245,7 @@ A project is the nearest directory above the file you are in holding =.git=,
 | =SPC p d=       | Dired at the root                                        |
 | =SPC p g=       | Ripgrep into a buffer you can walk                       |
 | =SPC p c=, =SPC p t=, =SPC p m= | Build, test, or run a Makefile target, in an output pane (=q= closes it) |
+| =] e=, =[ e= | Next, previous place in a file the output complained about: a compiler's error, a line of a traceback. =RET= or ⌘-click on one in the pane opens it |
 | =SPC p !=, =SPC p s= | One shell line at the root; a shell there           |
 | =SPC p r=       | Where the root is, and what identified it                |
 | =SPC p F=       | Forget the cached file list (after big changes on disk)  |
@@ -376,6 +377,7 @@ time a buffer in its mode is touched.
 | =K=                     | What the server knows about the thing here (=q= closes it) |
 | =SPC l n=               | Rename everywhere                             |
 | =SPC l o=, =SPC l w=      | A symbol in this file, in the project         |
+| =] d=, =[ d=              | Next, previous problem in this file |
 | =SPC l e=, =SPC l E=      | Problems on this line; in every file, errors first |
 | =C-M-i=, =SPC l c=        | Complete now; =C-n C-p= choose, =C-y= take, =C-e= dismiss |
 | =SPC l l=, =SPC l s=      | Start a server; what is running               |
@@ -409,7 +411,11 @@ Python, C and C++ files are edited as in an IDE. Most of it is just typing:
 | =SPC m f=             | Reformat the file and sort its imports (ruff, clang-format); =u= undoes it  |
 | =SPC m a=             | Fixes and refactorings here: remove an unused import, add a missing =;=, extract a function |
 | =SPC m r=             | Save and run this file; =q= closes the output          |
-| =SPC m t=             | Python: run the project's tests with pytest          |
+| =SPC m t=             | Run the test the cursor is in; from anywhere else, the last one again |
+| =SPC m T=             | Run all the project's tests                          |
+| =SPC m c=             | Check the whole project: ruff and the type checker, or build it with CMake |
+| =] d=, =[ d=            | Next, previous problem in this file                  |
+| =] e=, =[ e=            | Next, previous place in the output, whichever file it is in |
 | =SPC m s=             | C++: the header, or the source                       |
 | =SPC m ?=             | This page                                            |
 | =g c c=, =⌘/=           | Comment a line out, or back in                       |
@@ -425,6 +431,13 @@ by itself. C++ needs =clangd=, which comes with Xcode's tools, and to be told ho
 project is built: =M-x cpp-setup= runs CMake for that, and offers a =.clang-tidy= with
 more checks and a =.clang-format=. Without CMake, =bear -- make= writes the same
 =compile_commands.json=; without either, files are read as C++20.
+
+*Tests* are pytest's, or CTest's for C++, which is how CMake runs GoogleTest. They run
+in a pane below while you go on typing. Afterwards each test function has ✓ or ✗ beside
+it, the line that failed says why, and the pane goes away if all of them passed. So:
+press =SPC m t= in a test, mend the code it is about, and press it again there. A project
+without pytest borrows one from =uv=. C++ tests need the project built in =build/= first
+(=SPC m c=).
 
 *On save* a file is reformatted and its imports sorted where the project says which
 formatter it uses, with a =ruff.toml=, a =[tool.ruff]= in =pyproject.toml= or a

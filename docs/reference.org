@@ -263,7 +263,7 @@ range covers, and four are about the *lines* it touches, whole.
 | =scale=            | a number, =1.0= being body     | Type size — *for the whole line*. See below. |
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
-| =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. |
+| =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. On an overlay over only the newline this and =after= have a colour of their own, there being no text to share it with. |
 | =underline=        | a name from =(face-list)=      | A wavy line under the covered text, which keeps its own colour. |
 | =after=            | a string                     | Said after the end of the line the overlay starts on, faint in its =underline= or =face= colour. No text moves, and what does not fit is cut. One in the =error= or =warning= face is subject to =set-inline-diagnostics=. |
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
@@ -1042,7 +1042,7 @@ macros, the jump list and the clipboard.
 | =(buffer-modified-p)=                   | R | =T= / =NIL=.                                          |
 | =(buffer-read-only-p)=                  | R | =:generated=, =:claimed=, or =NIL=. Truthy means every edit is refused. |
 | =(buffer-list)=                         | R | Display names, live buffer first, modified ones carrying =" [+]"=. |
-| =(buffer-info)=                         | R | =(NAME FILE MODIFIED-P MAJOR-MODE)= per buffer, same order, names unmarked. |
+| =(buffer-info)=                         | R | =(NAME FILE MODIFIED-P MAJOR-MODE ID)= per buffer, same order, names unmarked. |
 | =(buffer-names)=                        | H | Just the names.                                   |
 | =(buffer-index name)=                   | H | Its position in that list, or =NIL=.                |
 | =(switch-to-buffer name)=               | H | Switch by name. =T=, or =NIL= and a message.          |
@@ -1155,7 +1155,7 @@ reader is right there.
 
 | Form                       |    | Effect / answer                                      |
 |----------------------------+----+------------------------------------------------------|
-| =(window-list)=              | R  | =(ID NAME)= per window of the focused frame.            |
+| =(window-list)=              | R  | =(ID NAME BUFFER)= per window of the focused frame, =BUFFER= being the buffer's number. |
 | =(window-id)=                | R  | Id of the focused window.                            |
 | =(window-scroll)=            | R  | First visible line, 0-based.                         |
 | =(window-height)=            | R  | Lines that fit in the viewport.                      |
@@ -2690,14 +2690,16 @@ a =[tool.pyright]=, =[tool.basedpyright]= or ruff configuration in the project i
 obeyed over all of this. A C++ file that no =compile_commands.json= mentions is read
 as C++20 with =-Wall -Wextra=.
 
-*The rest* is =runtime/modes/ide.lisp=:
+*The rest* is =runtime/modes/ide.lisp=, and [[*Problems and output][going from one problem to the next]]:
 
 | Command             | Key       | Effect                                                      |
 |---------------------+-----------+-------------------------------------------------------------|
 | =ide-format=          | =SPC m f=   | =textDocument/formatting= into the buffer as one undo; for Python the imports are sorted first, as part of the same one. Only what differs is edited (=rewrite-buffer=), so point, folds and marks stay on their text. C++ without a =.clang-format= is offered one first. |
 | =ide-actions=         | =SPC m a=   | =textDocument/codeAction= at point, or for what is wrong on the line, or the selection, from every server; =workspace/applyEdit= is answered. |
 | =ide-run=             | =SPC m r=   | Save, then run in an output pane: the project's =.venv= Python, or =c++ -std=c++20= / =cc= and the program. |
-| =ide-test=            | =SPC m t=   | Python: =pytest= at the project root.                         |
+| =ide-check=           | =SPC m c=   | Python: =ruff check= and the type checker over the project, in an output pane. In C and C++ the key is =project-compile=. |
+| =ide-test=            | =SPC m t=   | The test point is in; in a test class, the class; elsewhere in a =test_*.py=, the file; in any other file, what was run last. |
+| =ide-test-all=        | =SPC m T=   | Every test of the project.                                    |
 | =ide-other-file=      | =SPC m s=   | C++: header or source, by =clangd=.                           |
 | =python-setup=        | —         | =uv tool install= =basedpyright= and =ruff=, and start them.       |
 | =cpp-setup=           | —         | Offers what the project lacks: =compile_commands.json= by running CMake into =build/=, a =.clang-tidy= with =*ide-tidy-checks*=, a =.clang-format=. Opening a file of a CMake project that has no compile commands says so once. |
@@ -2708,6 +2710,16 @@ project has a =ruff.toml=, =.ruff.toml= or =[tool.ruff]= (and no =[tool.black]=)
 is dropped if the text has changed, you are not in Normal state or it took over three
 seconds, and is otherwise put in and written too. So a slow or dead server costs the
 reformat and never the save. After =:wq= there is no buffer left to reformat.
+
+*Tests* (=runtime/modes/ide-test.lisp=) are run by =pytest= with the project's Python, or
+where that has none by one =uv= lends it, and by =cmake --build build= and =ctest= for C++.
+Either writes its results as JUnit's XML to =~/.zemacs.d/run/tests.xml=, and the marks
+come from that: a =gutter= overlay on each function of =(definitions)= and an =after= note
+on the line that failed. A run of one test leaves the marks of the others. GoogleTest's
+=TEST=, =TEST_F= and =TEST_P= are known by =Suite.Case=, the names =gtest_discover_tests=
+gives CTest.
+
+ponytail: Catch2's and doctest's =TEST_CASE("name")= run with =SPC m T= and are not marked.
 
 After =(= or =,= in a call the signature goes to the status line, the argument you
 are on in «». =ide-project-style= runs when a buffer comes on screen and claims
@@ -2721,13 +2733,34 @@ To run something when these modes start, push onto =*python-mode-functions*= or
 (add-hook '*c-mode-functions* (lambda () (enable-minor-mode 'visual-line)))
 #+end_src
 
+* Problems and output
+
+=runtime/modes/problems.lisp=: two pairs of keys, for two lists of places.
+
+| Command                              | Key         | Effect                                        |
+|--------------------------------------+-------------+-----------------------------------------------|
+| =(next-problem)= =(previous-problem)=    | =] d= =[ d=     | To the next diagnostic of this buffer, round at the end, with its message in the status line. Not to one that is only faint, an unused import. |
+| =(next-error)= =(previous-error)=        | =] e= =[ e=     | To the next place the last command's output names, in a window that is not output. |
+| =(output-open)=                        | =RET= in output | To the place on this line.                    |
+| =(open-place "/a/b.py:12:5")=          | —           | Go there. From a window of output or a listing, in another one. |
+
+A place is =path:LINE= or =path:LINE:COL=, or Python's =File "path", line N=, in the output
+of =SPC p c=, =SPC m r= or anything else that runs in an output pane; a relative path is one
+from where the command ran (=Buffer::directory=). =(%query "output-places" ID 0)= is the
+list, =(LINE PLACE TEXT)= each, for the buffer numbered =ID= or, for 0, this one. =] e= leaves
+out files that do not exist, other people's code if there is any of yours, a place said
+twice running, and all of a traceback but its last frame.
+
+A command that fails has its pane put on the first of them. A finished command's pane is
+used again by the next command rather than splitting the window once more.
+
 * Links
 
 =(link-at-point)= is the address in the text point is on, or =NIL=: =https=, =http=,
 =ftp=, =file= and =mailto=, or a markdown =[text](address)=, whose words count as the
-link. Found per line as it is drawn (=crates/core/src/links.rs=), in every buffer,
+link. In an output pane also a place in a file, as =/path:LINE:COL=. Found per line as it is drawn (=crates/core/src/links.rs=), in every buffer,
 and painted with the =link= face. =open-link= (=g x=, or ⌘-click) opens it with
-=browse-url=.
+=(follow-link LINK)=: =open-place= for a place, =browse-url= for the rest.
 
 ponytail: a line over 4000 characters has no links.
 

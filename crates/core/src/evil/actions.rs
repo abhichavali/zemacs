@@ -122,7 +122,7 @@ impl Editor {
                 let next = self.buffer.links_on(line).into_iter().find(|l| l.end > col);
                 match next.and_then(|l| self.buffer.link_at(base + l.start)) {
                     Some(url) => vec![EditorCommand::CallLisp(format!(
-                        "(browse-url {})",
+                        "(follow-link {})",
                         crate::query::lisp_string(&url)
                     ))],
                     None => vec![EditorCommand::Message("no link here".into())],

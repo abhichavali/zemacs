@@ -1634,9 +1634,12 @@ cursor in the buffer being left."
          (range (or (jget loc "range") (jget loc "targetSelectionRange")
                     (jget loc "targetRange")))
          (path (lsp-uri-path uri))
-         (line (1+ (or (jget range "start" "line") 0))))
+         (line (1+ (or (jget range "start" "line") 0)))
+         ;; ponytail: in UTF-16 units, and the file is not open to count them in, so
+         ;; it is a little right of the name on a line with an emoji before it.
+         (column (1+ (or (jget range "start" "character") 0))))
     (if path
-        (find-file-at (format nil "~a:~a:" path line))
+        (find-file-at (format nil "~a:~a:~a" path line column))
         (message (format nil "lsp: cannot open ~a" uri)))))
 
 (defun lsp-goto-definition ()

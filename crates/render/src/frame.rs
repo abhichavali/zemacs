@@ -3,6 +3,7 @@
 //! whether anything changed since the last one.
 
 use super::*;
+use zemacs_core::frame::{Button, BUTTONS};
 
 impl Renderer {
     /// The SDL render backend actually in use — `"metal"` on macOS, `"opengl"`
@@ -302,6 +303,7 @@ impl Renderer {
             return Ok(());
         };
         frame.title_h = title_h;
+        frame.area = area_rect(area);
         let current = frame.current;
         let panes = frame.panes(area_rect(area));
         let dividers = frame.dividers(area_rect(area));
@@ -373,8 +375,8 @@ impl Renderer {
         let editor = &*editor;
         let mut slides = std::mem::take(&mut self.slides);
         let frame = &editor.frames[frame_index];
-        let (tiled, floating) = panes.split_at(panes.len() - frame.floats.len());
-        for p in tiled {
+        let (floating, tiled): (Vec<_>, Vec<_>) = panes.iter().partition(|p| frame.is_floating(p.window));
+        for p in &tiled {
             self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
         }
 
@@ -394,15 +396,15 @@ impl Renderer {
         // Over the seams and lowest first, each with the whole of its own ground:
         // a pane paints only its text, and what is under a float must not show
         // through it.
-        for (f, p) in frame.floats.iter().zip(floating) {
+        for p in &floating {
+            let Some(f) = frame.floats.iter().find(|f| f.window == p.window) else { continue };
             let r = frame.float_rect(f, area_rect(area));
             self.draw_float(editor, frame, r, p, focused);
             self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
             self.stroke(r.x, r.y, r.w, r.h, self.float_edge(editor, focused && p.window == current));
         }
         // Where the one in hand would go.
-        if let Some((id, to)) = frame.snapping {
-            let r = frame.snap_rect(id, to, area_rect(area));
+        if let Some((_, r)) = frame.docking {
             let c = rgb(accent(editor));
             self.fill(r.x, r.y, r.w, r.h, Color::RGBA(c.r, c.g, c.b, 56));
             for i in 0..2 {
@@ -538,7 +540,7 @@ impl Renderer {
     }
 
     /// What a float is drawn on: its shadow, its ground, and the title bar it
-    /// is dragged by, with the button that closes it.
+    /// is dragged by, with a dot when its file is not saved and the buttons.
     fn draw_float(
         &mut self,
         editor: &Editor,
@@ -552,13 +554,64 @@ impl Renderer {
         self.drop_shadow(r.x, r.y, r.w, r.h);
         self.fill(r.x, r.y, r.w, r.h, rgb(bg));
         self.fill(r.x, r.y, r.w, frame.title_h, rgb(popup_bg(editor, if active { 0.10 } else { 0.04 })));
-        let name = frame.window(p.window).and_then(|w| editor.buffer_by_id(w.buffer)).map(|b| b.name());
-        let cols = ((r.w - 2 * PAD - frame.title_h) / self.cell_w.max(1)).max(0) as usize;
-        let color = if active { accent(editor) } else { mix(bg, fg, 0.55) };
-        let name = truncate(&name.unwrap_or_default(), cols);
-        self.draw_weighted(&name, r.x + PAD, r.y + PADV, rgb(color), active);
-        let x = r.x + r.w - (frame.title_h + self.cell_w) / 2;
-        self.draw_char('×', x, r.y + PADV, rgb(mix(bg, fg, 0.6)));
+        let buf = frame.window(p.window).and_then(|w| editor.buffer_by_id(w.buffer));
+        let color = rgb(if active { accent(editor) } else { mix(bg, fg, 0.55) });
+        let mut x = r.x + PAD;
+        if buf.is_some_and(|b| b.modified && b.path.is_some()) {
+            x = self.draw_str("● ", x, r.y + PADV, color);
+        }
+        let end = r.x + r.w - BUTTONS.len() as i32 * frame.title_h;
+        let name = truncate(&buf.map(|b| b.name()).unwrap_or_default(), ((end - x) / self.cell_w.max(1)).max(0) as usize);
+        self.draw_weighted(&name, x, r.y + PADV, color, active);
+
+        for button in BUTTONS {
+            let b = frame.button_rect(r, button);
+            let over = frame.hover == Some((p.window, button));
+            let danger = editor.theme.color(HlKind::Error, [0.8, 0.25, 0.25]);
+            let (ground, ink) = match (over, button) {
+                (true, Button::Close) => (Some(danger), bg),
+                (true, _) => (Some(popup_bg(editor, 0.24)), fg),
+                (false, _) => (None, mix(bg, fg, 0.55)),
+            };
+            if let Some(ground) = ground {
+                self.fill(b.x, b.y, b.w, b.h, rgb(ground));
+            }
+            self.draw_button(button, frame.full == Some(p.window), b, rgb(ink));
+        }
+    }
+
+    /// The picture on a title bar's button: a cross, a window (two of them, when
+    /// the button gives a full one its own size back), and a window put into the
+    /// side of a frame. Drawn and not glyphs, which a font may lack or set off
+    /// centre.
+    fn draw_button(&mut self, button: Button, full: bool, b: zemacs_core::Rect, c: Color) {
+        let side = (b.h * 2 / 5).max(6);
+        let (x, y) = (b.x + (b.w - side) / 2, b.y + (b.h - side) / 2);
+        // A line's weight: a pixel, or two on a display with twice as many.
+        let line = (b.h / 24).max(1);
+        match button {
+            Button::Close => {
+                for i in 0..side {
+                    self.fill(x + i, y + i, line + 1, line, c);
+                    self.fill(x + side - 1 - i, y + i, line + 1, line, c);
+                }
+            }
+            Button::Full if full => {
+                let (d, s) = (side / 4, side - side / 4);
+                self.outline(x + d, y, s, line, c);
+                self.outline(x, y + d, s, line, c);
+            }
+            Button::Full => self.outline(x, y, side, line, c),
+            Button::Dock => {
+                self.outline(x, y, side, line, c);
+                self.fill(x + side / 2, y, side - side / 2, side, c);
+            }
+        }
+    }
+
+    /// A square of `side` pixels drawn `line` thick.
+    fn outline(&mut self, x: i32, y: i32, side: i32, line: i32, c: Color) {
+        (0..line).for_each(|i| self.stroke(x + i, y + i, side - 2 * i, side - 2 * i, c));
     }
 
     /// Put the drawn frame on screen. Blocks until the next vertical blank, so

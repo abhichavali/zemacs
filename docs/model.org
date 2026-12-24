@@ -100,9 +100,19 @@ focused one; =select-window= takes an id.
 A window can instead *float*: it is out of the tree, over it, at a place kept as
 shares of the frame so that it survives a resize. Floating is where a window is
 and not what it is, so it has a buffer, a cursor and a modeline like any other, is
-in =(window-list)=, and is saved with the session. Dropping it at a side or corner
-puts it into the tree, and =C-w f= takes it out again. The tree always keeps a window,
-so floating the only one leaves a pane on the same buffer behind it.
+in =(window-list)=, and is saved with the session. A float lifted out of the tree
+remembers the windows it was beside, so that putting it back needs no asking. The
+tree always keeps a window, so floating the only one leaves a pane on the same buffer
+behind it.
+
+One window, floating or not, can have the *whole frame*. That is a third thing about
+where it is and changes neither of the others: the rest are still there, hidden, and
+focusing one of them ends it.
+
+Both the pointer and the keyboard move windows through =crates/core/src/frame/moving.rs=,
+whose header has the rule for where a dragged one docks. A place is worked out once, as
+the whole arrangement it would make: the preview is a rectangle out of that and letting
+go installs it.
 
 The live buffer belongs to the *focused* window. Changing focus parks the live
 cursor and scroll onto the window being left and adopts the new one's — which is

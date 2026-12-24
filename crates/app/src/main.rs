@@ -63,7 +63,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::{Keycode, Mod};
 use sdl3::mouse::{Cursor, MouseButton, MouseWheelDirection, SystemCursor};
 
-use zemacs_core::frame::{Divider, Grip, Split};
+use zemacs_core::frame::{Arrange, Button, Divider, Grip, Hold, Placement, Split};
 use zemacs_core::{
     BufferId, BufferKind, Change, Editor, EditorCommand, Frame, Key, PromptKind, Rect, WindowId,
 };
@@ -616,6 +616,10 @@ fn main() -> anyhow::Result<()> {
         // only the key's.
         app.glide(&mut editor);
         for key in batch.keys.drain(..) {
+            if app.key_while_dragging(&mut editor, key) {
+                editor.touch();
+                continue;
+            }
             for cmd in editor.handle_key(key) {
                 app.dispatch(&mut editor, cmd);
             }

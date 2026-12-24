@@ -24,7 +24,10 @@
 //! path LEN / name LEN / major LEN / text LEN / visited LEN   (bodies, optional)
 //! frame CURRENT-WINDOW
 //! window ID OLD-BUFFER CURSOR SCROLL SCROLL-ROW ZOOM
-//! float ID X Y W H   (shares of the frame, lowest first)
+//! float ID X Y W H [columns|rows first|second RATIO BESIDE...]
+//!                    (shares of the frame, lowest first; then where in the tree
+//!                    it was lifted from, if it was: `frame::Home`)
+//! full ID            (the window over the whole frame, if one is)
 //! layout leaf ID | split columns|rows RATIO <first> <second>
 //! focus FRAME
 //! history KIND LEN
@@ -79,19 +82,30 @@ fn body(out: &mut String, tag: &str, text: &str) {
     out.push('\n');
 }
 
+fn split_name(dir: Split) -> &'static str {
+    match dir {
+        Split::Columns => "columns",
+        Split::Rows => "rows",
+    }
+}
+
+fn read_split(word: Option<&str>) -> Result<Split, String> {
+    match word {
+        Some("columns") => Ok(Split::Columns),
+        Some("rows") => Ok(Split::Rows),
+        _ => Err("session: bad split direction".into()),
+    }
+}
+
 fn write_layout(out: &mut String, node: &Layout) {
     match node {
         Layout::Leaf(id) => {
             let _ = write!(out, " leaf {id}");
         }
         Layout::Split { dir, ratio, first, second } => {
-            let dir = match dir {
-                Split::Columns => "columns",
-                Split::Rows => "rows",
-            };
             // `Display` for an f32 is the shortest text that parses back to the
             // same bits, so the divider lands on the pixel it was dragged to.
-            let _ = write!(out, " split {dir} {ratio}");
+            let _ = write!(out, " split {} {ratio}", split_name(*dir));
             write_layout(out, first);
             write_layout(out, second);
         }
@@ -150,7 +164,18 @@ pub fn snapshot(ed: &Editor) -> String {
         }
         for f in &fr.floats {
             let [x, y, w, h] = f.at;
-            let _ = writeln!(out, "float {} {x} {y} {w} {h}", f.window);
+            let _ = write!(out, "float {} {x} {y} {w} {h}", f.window);
+            if let Some(home) = &f.home {
+                let half = if home.first { "first" } else { "second" };
+                let _ = write!(out, " {} {half} {}", split_name(home.dir), home.ratio);
+                for w in &home.beside {
+                    let _ = write!(out, " {w}");
+                }
+            }
+            out.push('\n');
+        }
+        if let Some(id) = fr.full {
+            let _ = writeln!(out, "full {id}");
         }
         out.push_str("layout");
         write_layout(&mut out, &fr.layout);
@@ -184,6 +209,7 @@ struct SavedFrame {
     current: WindowId,
     windows: Vec<(WindowId, BufferId, usize, usize, usize, u16)>,
     floats: Vec<frame::Float>,
+    full: Option<WindowId>,
     layout: Option<Layout>,
 }
 
@@ -204,11 +230,7 @@ fn read_layout<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Result<Layout,
     match tokens.next() {
         Some("leaf") => Ok(Layout::Leaf(num(tokens.next(), "layout leaf")?)),
         Some("split") => {
-            let dir = match tokens.next() {
-                Some("columns") => Split::Columns,
-                Some("rows") => Split::Rows,
-                _ => return Err("session: bad split direction".into()),
-            };
+            let dir = read_split(tokens.next())?;
             let ratio: f32 = num(tokens.next(), "split ratio")?;
             let first = Box::new(read_layout(tokens)?);
             let second = Box::new(read_layout(tokens)?);
@@ -294,6 +316,7 @@ fn parse(text: &str) -> Result<Saved, String> {
                 current: num(f.next(), "current window")?,
                 windows: Vec::new(),
                 floats: Vec::new(),
+                full: None,
                 layout: None,
             }),
             "window" => {
@@ -313,8 +336,21 @@ fn parse(text: &str) -> Result<Saved, String> {
                 for v in &mut at {
                     *v = num::<f32>(f.next(), "float place")?.clamp(0.0, 1.0);
                 }
+                let home = match f.next() {
+                    None => None,
+                    dir => Some(frame::Home {
+                        dir: read_split(dir)?,
+                        first: f.next() == Some("first"),
+                        ratio: num(f.next(), "float home")?,
+                        beside: f.by_ref().map(|w| num(Some(w), "float home")).collect::<Result<_, _>>()?,
+                    }),
+                };
                 let fr = saved.frames.last_mut().ok_or("session: a float before any frame")?;
-                fr.floats.push(frame::Float { window, at });
+                fr.floats.push(frame::Float { window, at, home });
+            }
+            "full" => {
+                let id = num(f.next(), "full window")?;
+                saved.frames.last_mut().ok_or("session: a full window before any frame")?.full = Some(id);
             }
             "layout" => {
                 let layout = read_layout(&mut f)?;
@@ -475,7 +511,9 @@ pub fn restore(
                 } else {
                     frame::leaves(&layout)[0]
                 };
-                Frame::from_parts(windows, layout, f.floats, current)
+                let mut frame = Frame::from_parts(windows, layout, f.floats, current);
+                frame.full = f.full.filter(|id| frame.window(*id).is_some());
+                frame
             })
             .collect();
         ed.frames = frames;
@@ -619,6 +657,25 @@ mod tests {
         assert_eq!(zoomed.cursor, 4);
         assert_eq!(fr.current_window().buffer, fresh.buffer.id);
         assert_eq!(fresh.prompt_history, vec![(PromptKind::Ex, "w".to_string())]);
+        // A pane that was lifted out goes back to its place in the tree, and one
+        // over the whole frame still is.
+        let layout = fr.layout.clone();
+        fresh.frame_mut().float(0);
+        fresh.apply(EditorCommand::Arrange(frame::Arrange::Full));
+        let text = snapshot(&fresh);
+        let mut again = Editor::new();
+        restore(&mut again, &text, &mut opener).unwrap();
+        assert_eq!(again.frame().full, Some(0));
+        assert_eq!(again.frame().floats, fresh.frame().floats);
+        again.frame_mut().put_back(0);
+        assert_eq!((&again.frame().layout, again.frame().full), (&layout, None));
+        // A float saved before there was either has no place of its own.
+        let new = " columns first 0.3125 1\nfull 0\n";
+        assert!(text.contains(new), "{text}");
+        let old = text.replace(new, "\n");
+        restore(&mut again, &old, &mut opener).unwrap();
+        assert_eq!(again.frame().full, None);
+        assert!(again.frame().floats.iter().all(|f| f.home.is_none()));
         // The live buffer's switcher order: a first, then the one left before it.
         let names: Vec<String> = fresh.buffers().take(3).map(|x| x.name()).collect();
         assert_eq!(names, ["a.txt", "b.txt", "*notes*"]);

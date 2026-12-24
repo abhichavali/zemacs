@@ -185,6 +185,8 @@ pub struct Control {
     /// Whether any of them wants the view at rest, which is unless it said
     /// `"settle": false`.
     settle: bool,
+    /// Whether the last `drag` left the button down.
+    button_down: bool,
     ready: bool,
     init: PathBuf,
 }
@@ -277,6 +279,7 @@ impl Control {
             log: Vec::new(),
             shots: Vec::new(),
             settle: false,
+            button_down: false,
             ready: false,
             init,
         })
@@ -533,6 +536,8 @@ impl Control {
                     "frames": editor.frames.len(),
                     // Every pane in every frame, not the focused frame's.
                     "windows": editor.frames.iter().map(|f| f.windows.len()).sum::<usize>(),
+                    // Where the focused frame's are, in the pixels `drag` takes.
+                    "panes": panes(editor),
                     // Where the view starts, as line, row of it and pixel of
                     // that, and how many pixels short of there it was drawn.
                     "top": [
@@ -605,7 +610,8 @@ impl Control {
             }
             // The left button: down at the first of `points`, moved through the
             // rest, and up at the last unless `hold`. In pixels, like `mouse`,
-            // and through `route_event` like the real one.
+            // and through `route_event` like the real one. After one that was
+            // held, the button is still down, so the first point is a move too.
             "drag" => {
                 let points: Vec<(f32, f32)> = req
                     .get("points")
@@ -620,19 +626,23 @@ impl Control {
                 let (window_id, px) = (r.window_id(), r.to_pixels(1000, 0).0 as f32 / 1000.0);
                 let keyboard = app.sdl.keyboard();
                 let mods = keyboard.mod_state();
-                if req.get("meta").and_then(Value::as_bool) == Some(true) {
-                    keyboard.set_mod_state(mods | sdl3::keyboard::Mod::LGUIMOD);
-                }
+                let asked = |k: &str| req.get(k).and_then(Value::as_bool) == Some(true);
+                let mut down = mods;
+                down.set(sdl3::keyboard::Mod::LGUIMOD, asked("meta"));
+                down.set(sdl3::keyboard::Mod::LALTMOD, asked("alt"));
+                keyboard.set_mod_state(down);
+                let clicks = req.get("clicks").and_then(Value::as_u64).unwrap_or(1) as u8;
                 let left = sdl3::mouse::MouseButton::Left;
                 let button = |(x, y): (f32, f32), down| {
                     let (x, y) = (x / px, y / px);
                     match down {
-                        true => Event::MouseButtonDown { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks: 1, x, y },
-                        false => Event::MouseButtonUp { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks: 1, x, y },
+                        true => Event::MouseButtonDown { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks, x, y },
+                        false => Event::MouseButtonUp { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks, x, y },
                     }
                 };
-                let mut events = vec![button(first, true)];
-                events.extend(points[1..].iter().map(|&(x, y)| Event::MouseMotion {
+                let held = std::mem::replace(&mut self.button_down, asked("hold"));
+                let mut events: Vec<Event> = (!held).then(|| button(first, true)).into_iter().collect();
+                events.extend(points[usize::from(!held)..].iter().map(|&(x, y)| Event::MouseMotion {
                     timestamp: 0,
                     window_id,
                     which: 0,
@@ -642,7 +652,7 @@ impl Control {
                     xrel: 0.0,
                     yrel: 0.0,
                 }));
-                if req.get("hold").and_then(Value::as_bool) != Some(true) {
+                if !self.button_down {
                     events.push(button(last, false));
                 }
                 for event in events {
@@ -932,6 +942,27 @@ fn appended(seen: &[String], now: &[String]) -> usize {
     (n.saturating_sub(s)..=n)
         .find(|&k| seen[s - (n - k)..] == now[..n - k])
         .unwrap_or(n)
+}
+
+/// The windows on screen in the focused frame, in the order they are drawn: a
+/// later one is over an earlier. `y` is where the text starts, so a floating
+/// one's title bar is the row of pixels above it.
+fn panes(editor: &Editor) -> Vec<Value> {
+    let frame = editor.frame();
+    let name = |id| {
+        let w = frame.window(id)?;
+        editor.buffer_by_id(w.buffer).map(|b| b.name())
+    };
+    frame
+        .panes(frame.area)
+        .iter()
+        .map(|p| {
+            json!({
+                "window": p.window, "buffer": name(p.window), "floating": frame.is_floating(p.window),
+                "x": p.rect.x, "y": p.rect.y, "w": p.rect.w, "h": p.rect.h,
+            })
+        })
+        .collect()
 }
 
 /// The visible panes as text: what is on screen, for a reader with no screen.

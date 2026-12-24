@@ -149,6 +149,8 @@ pub enum EditorCommand {
     OpenFloat,
     /// Float the current window, or put it back into the tree.
     ToggleFloat,
+    /// Do one of [`frame::Arrange`] to it.
+    Arrange(frame::Arrange),
     CloseWindow,
     FocusNextWindow,
     FocusWindow(frame::WindowId),

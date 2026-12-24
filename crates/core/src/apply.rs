@@ -222,8 +222,10 @@ impl Editor {
             }
             EditorCommand::SplitWindow(dir) => {
                 self.sync_window();
-                let id = self.frames[self.focus_frame].split(dir);
-                self.status = format!("split window {id}");
+                self.status = match self.frame().can_split(dir) {
+                    true => format!("split window {}", self.frame_mut().split(dir)),
+                    false => "no room for another pane there".into(),
+                };
             }
             EditorCommand::OpenFloat => {
                 self.sync_window();
@@ -234,8 +236,18 @@ impl Editor {
                 let frame = self.frame_mut();
                 let id = frame.current;
                 match frame.is_floating(id) {
-                    true => frame.snap(id, (1, 0)),
+                    true => frame.put_back(id),
                     false => frame.float(id),
+                }
+            }
+            EditorCommand::Arrange(op) => {
+                self.sync_window();
+                let was = self.frame().current;
+                // Cleared by one that worked: a refusal left up beside the move
+                // that followed it reads as that move's.
+                self.status = self.frame_mut().arrange(op).err().unwrap_or_default().into();
+                if self.frame().current != was {
+                    self.adopt_window();
                 }
             }
             EditorCommand::CloseWindow => {

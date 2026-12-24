@@ -17,7 +17,7 @@ below. It is kept true by the rule in
 | Path | Package | Entry | Responsibility |
 |---|---|---|---|
 | `crates/app` | `zemacs-app` (bin `zemacs`) | `src/main.rs` | SDL3 loop; owns the `Editor`; `App::dispatch` (in `main.rs`) performs app-only effects (files, git, dired, terminals, projects); `--control` (`src/control.rs`); one file per concern (map of its files in `main.rs`) |
-| `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand`, `Editor::apply`; vim grammar in `src/evil/` (map of its files in `mod.rs`); Lisp readers in `src/query.rs` |
+| `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand` (`src/command.rs`), `Editor::apply` (`src/apply.rs`); vim grammar in `src/evil/` (map of its files in `mod.rs`); Lisp readers in `src/query.rs`; one file per concern (map of its files in `lib.rs`) |
 | `crates/render` | `zemacs-render` | `src/lib.rs` | Draws a frame with SDL3 + SDL3_ttf: glyphs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`) |
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
@@ -79,12 +79,12 @@ first rung that works:
    its name is pushed onto `*hidden-commands*`, as `runtime/gui.lisp` does
    (`*readers*` is copied into that list once, when `library.lisp` loads).
 3. **A writer** that needs no value back (`%do`: verb, optional string, two
-   integers): an `EditorCommand` variant with its arm in `Editor::apply`
-   (`crates/core/src/lib.rs`), one arm in `command_for`
+   integers): an `EditorCommand` variant (`crates/core/src/command.rs`) with its
+   arm in `Editor::apply` (`crates/core/src/apply.rs`), one arm in `command_for`
    (`crates/lisp/src/lib.rs`), and a `defun` over `(%do "verb" arg a b)` (in a
    runtime file, or `LIBRARY_FORM` in `shim.c`). If only the app can perform it,
-   also list it in `EditorCommand::needs_app` and handle it in `App::dispatch`
-   (`crates/app/src/main.rs`); it then lands a frame later.
+   also list it in `EditorCommand::needs_app` (beside the variant) and handle it
+   in `App::dispatch` (`crates/app/src/main.rs`); it then lands a frame later.
 4. **A dedicated C primitive** only for what must hand a handle back or cannot
    fit the envelopes: `rs_*` in `lib.rs`, `extern` + `f_*` + a `defprim` line in
    `zemacs_boot` in `shim.c`.
@@ -92,7 +92,8 @@ first rung that works:
 
 A **setting** that is one plain value (a number, a flag, one of some words) is
 none of these rungs: it is a row in `SETTINGS` in `crates/core/src/settings.rs`
-(name, kind, range, doc, accessors) plus its field and default on `Settings`.
+(name, kind, range, doc, accessors) plus its field and default on `Settings`, in
+the same file.
 The writer `set-NAME`, its reader, its `(settings)` row and its mode-local claim
 are generated from the row; its rows in the Appearance tables of
 `docs/config.org` and `docs/reference.org` are checked against it by

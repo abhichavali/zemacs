@@ -1113,7 +1113,7 @@ same answer back."
 ;;; it off, which is right for an *inline* message — the feature that note was
 ;;; actually describing, still unbuilt — and wrong for a hover, which belongs at
 ;;; the pointer and is gone the moment you look away. See `Tooltip' in
-;;; `crates/core/src/lib.rs' for the whole of that argument.
+;;; `crates/core/src/popup.rs' for the whole of that argument.
 ;;;
 ;;; Nothing about the hover is in this file beyond the string: the pointer is in
 ;;; Rust, the hit test is against the same gutter the mark was drawn in, and no

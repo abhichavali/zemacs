@@ -1,4 +1,5 @@
-//! The editor's settings as one table.
+//! The editor's settings: [`Settings`], the typed fields the renderer and the
+//! grammar read, and the table that says which of them Lisp can write by name.
 //!
 //! A setting used to be spelled in five places that nothing tied together: a
 //! field on [`Settings`], an `EditorCommand::SetX` and its clamp in
@@ -36,7 +37,173 @@
 //!   a path.
 
 use crate::query::lisp_string;
-use crate::{CompletionStyle, Settings};
+use crate::CompletionStyle;
+#[cfg(doc)]
+use crate::{Buffer, Editor};
+
+/// What a window does with a line wider than it is.
+///
+/// Emacs' `truncate-lines`, named for what you see rather than for a boolean
+/// nobody remembers the polarity of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LineOverflow {
+    /// Cut the line at the pane edge and mark it, so a hidden tail is visible
+    /// as a fact rather than as silence.
+    Truncate,
+    /// Continue the line on the next row. The default: text you cannot read is
+    /// worse than text that took two rows to show you, and the `→` marking the
+    /// tail tells you a line is long without telling you what is on it.
+    #[default]
+    Wrap,
+}
+
+impl LineOverflow {
+    pub fn from_name(s: &str) -> Option<LineOverflow> {
+        match s.to_ascii_lowercase().as_str() {
+            "truncate" | "truncated" | "off" | "nil" => Some(LineOverflow::Truncate),
+            "wrap" | "wrapped" | "on" | "t" => Some(LineOverflow::Wrap),
+            _ => None,
+        }
+    }
+
+    /// Drawn in the last column of a truncated line. `→` rather than Emacs'
+    /// `$` because it says "there is more that way" without looking like text.
+    pub const MARKER: char = '→';
+}
+
+// `Clone` but no longer `Copy`: `font_path` is a `String`, and every reader in
+// the tree already takes `&Settings` — so the bound was costing nothing and
+// keeping it would have meant putting the font somewhere other than the settings
+// it plainly is one of.
+//
+// Typed fields, read directly by the renderer. Which of them Lisp can write by
+// name, with what range, is [`settings::SETTINGS`]; a field there takes its
+// default from `impl Default` below, which is the only place one is written.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub font_size: f32,
+    /// The file the body text is set in, or `None` for the renderer's own
+    /// search. A *path* and not a family name, because that is what opening a
+    /// font takes and core has no font library to resolve a name with — see
+    /// `set-font` in `runtime/library.lisp`, which is where a name becomes one.
+    pub font_path: Option<String>,
+    pub background: [f32; 3],
+    pub foreground: [f32; 3],
+    pub line_numbers: bool,
+    pub tab_width: usize,
+    /// What, at the end of a line, means the next line is *inside* something —
+    /// so a newline after it indents one step further.
+    ///
+    /// `":"` for Python, `"{"` for the C family, `"("`, `"["`, `"do"`, `"then"`
+    /// for the shells. A **table rather than a parser**, and deliberately: this
+    /// runs on the Enter key, where a tree-sitter query would be a parse per
+    /// keystroke to answer a question a suffix test gets right almost always. It
+    /// is also the half a config has an opinion about, which is why it arrives
+    /// from Lisp — `runtime/modes/modes.lisp` claims it per major mode, exactly
+    /// as it claims the tab width beside it.
+    ///
+    /// Empty by default, which is *only* copy-the-previous-indent. A plain text
+    /// buffer where `Notes:` opened a block would be worse than one that does
+    /// nothing clever at all.
+    ///
+    /// Global rather than per buffer, unlike [`Buffer::text_width`], and the
+    /// difference is which question is being asked: a measure is *drawn* for
+    /// every pane at once, and this is only ever read for the buffer being typed
+    /// into, which is by construction the live one.
+    pub indent_openers: Vec<String>,
+    /// Where completing prompts (`M-x`, find-file, buffer switch) are drawn.
+    pub completion_style: CompletionStyle,
+    /// Modeline bevel, in pixels, following Emacs' `:box :line-width`:
+    /// positive raises, **negative sinks** (highlight and shadow swap), zero is
+    /// flat. The sign is the whole feature, so this is deliberately signed and
+    /// deliberately not clamped at zero.
+    pub modeline_relief: i32,
+    /// Padding inside the modeline, in pixels.
+    pub modeline_pad: i32,
+    /// Row height as a percentage of the font's own line spacing — CSS
+    /// `line-height`, Emacs' `line-spacing`. 100 is the font's metric and what
+    /// every terminal draws; 120–140 is what a modern editor ships, and is most
+    /// of the difference between a page that reads as cramped and one that does
+    /// not. The extra is split above and below the glyphs by the renderer.
+    pub line_spacing: i32,
+    /// Draw `!=` and `->` as the one glyph the font has for them, where it has
+    /// one. Pixels only: a ligature covers the cells its characters did.
+    pub ligatures: bool,
+    /// Truncate a too-wide line with a marker, or wrap it.
+    pub line_overflow: LineOverflow,
+    /// Count from the cursor rather than from the top of the file. Orthogonal
+    /// to `line_numbers`, which is whether the gutter is drawn at all.
+    pub relative_line_numbers: bool,
+    /// Columns the text column is held to, centred in its pane — Emacs'
+    /// `olivetti-mode`, and what makes a prose buffer read like a page rather
+    /// than like a terminal. **0 is off** and means the full width of the pane,
+    /// which is what every code buffer wants: indentation is structure, and
+    /// centring it puts the structure in the middle of nowhere.
+    ///
+    /// In columns rather than pixels because a measure is a count of
+    /// characters — "66 characters per line" is the typographic rule, and it
+    /// stays true when the font size changes.
+    pub text_width: usize,
+    /// Let the view keep going after the last line, into rows the document does
+    /// not reach — Emacs, vim's `~` filler, VSCode's `scrollBeyondLastLine`.
+    ///
+    /// **Nothing is inserted.** The buffer is untouched and the empty rows are
+    /// not a place: point cannot go there, the gutter does not number them, and
+    /// a click in them lands at `point-max`. The whole feature is one number,
+    /// [`Editor::max_scroll`], and this is the switch on it.
+    pub scroll_past_end: bool,
+    /// Play the loaded theme's ASCII animation on the dashboard. Off puts the
+    /// logo back in its place; the tagline stays either way.
+    pub theme_animation: bool,
+    /// Milliseconds the drawn view takes to slide to where a key moved it, 0
+    /// for at once. The renderer's alone: [`Editor::scroll`] and everything
+    /// read off it always jump.
+    pub scroll_animation: u32,
+    /// Mark the lines git's index does not have, beside the text.
+    pub git_gutter: bool,
+    /// Say who last changed the cursor's line, after its end.
+    pub inline_blame: bool,
+    /// The longest a line of code may be. Not [`Settings::text_width`], which
+    /// is a measure the text is *drawn* at, and wins for `gq` when it is set.
+    pub fill_column: usize,
+    /// The typing in `evil/code.rs`, in the languages it knows.
+    pub smart_keys: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            font_size: 18.0,
+            font_path: None,
+            background: [0.06, 0.06, 0.09],
+            foreground: [0.86, 0.90, 1.00],
+            line_numbers: true,
+            tab_width: 4,
+            indent_openers: Vec::new(),
+            completion_style: CompletionStyle::default(),
+            modeline_relief: 2,
+            modeline_pad: 8,
+            line_spacing: 100,
+            ligatures: true,
+            line_overflow: LineOverflow::default(),
+            relative_line_numbers: false,
+            text_width: 0,
+            // On, because both editors this one is measured against do it and
+            // neither offers a way not to: vim draws `~` past the end and Emacs
+            // lets the last line reach the top of the window. It is the switch
+            // to turn it *off* that is the feature here.
+            scroll_past_end: true,
+            theme_animation: true,
+            // Short enough that a held key's lag stays under a row, long enough
+            // for half a page to be seen going past.
+            scroll_animation: 100,
+            git_gutter: true,
+            inline_blame: false,
+            fill_column: 79, // PEP 8's
+            smart_keys: true,
+        }
+    }
+}
 
 /// What a setting holds, its bounds, and how it sits on [`Settings`].
 ///

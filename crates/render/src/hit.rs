@@ -254,13 +254,14 @@ pub(crate) fn offset_at(
 
     let (mut row, mut line) = (0usize, win.scroll);
     while row < rows && line < buf.len_lines() {
-        let start = buf.line_start(line);
-        if fold_hiding(buf.overlays(), start).is_some() {
+        if buf.fold_over(line).is_some() {
             line += 1; // spans a line, occupies no row — as in the draw loop
             continue;
         }
+        let start = buf.line_start(line);
+        let end = start + buf.line_len(line);
         let b = line_box(
-            &line_style(buf.overlays(), start, start + buf.line_len(line)),
+            &line_style(buf.overlays_on(start, end), start, end),
             text_w,
             cell_w,
         );

@@ -22,18 +22,33 @@ use zemacs_core::{EditorCommand, Shared};
 const PATIENCE: Duration = Duration::from_secs(20);
 
 const SOURCE: &str = "import os\n\n\ndef main():\n    return foo\n";
-const FILE: &str = "/tmp/zemacs_lsp_test.py";
-const LOG: &str = "/tmp/zemacs_lsp_test.log";
+
+/// `/tmp/zemacs_lsp_test-PID/`, where every file this makes is. By process, so that
+/// two checkouts can run the suite at once: under one name each was reading the
+/// other's log. In `/tmp` and not the temporary directory, whose real path on macOS
+/// is another than the one it is called by.
+fn dir() -> String {
+    format!("/tmp/zemacs_lsp_test-{}/", std::process::id())
+}
+
+fn file() -> String {
+    dir() + "a.py"
+}
+
+fn log() -> String {
+    dir() + "log"
+}
 
 /// A language server that never analyses anything: it answers the handshake,
 /// publishes one diagnostic, and records what it was sent.
 ///
 /// `${#1}` is the byte length of the body, which is what Content-Length means —
-/// everything here is ASCII, so counting characters happens to agree.
+/// everything here is ASCII, so counting characters happens to agree. `FILE` is
+/// replaced by [`file`].
 const FAKE_SERVER: &str = r#"#!/bin/sh
 send() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
 send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"textDocumentSync":1}}}'
-send '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///tmp/zemacs_lsp_test.py","diagnostics":[{"range":{"start":{"line":4,"character":11},"end":{"line":4,"character":14}},"severity":1,"source":"pyflakes","message":"undefined name foo"}]}}'
+send '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file://FILE","diagnostics":[{"range":{"start":{"line":4,"character":11},"end":{"line":4,"character":14}},"severity":1,"source":"pyflakes","message":"undefined name foo"}]}}'
 cat >> "$1"
 "#;
 
@@ -95,7 +110,7 @@ fn runtime(name: &str) -> PathBuf {
 
 fn log_contains(needle: &str) -> bool {
     let mut text = String::new();
-    std::fs::File::open(LOG)
+    std::fs::File::open(log())
         .and_then(|mut f| f.read_to_string(&mut text))
         .map(|_| text.contains(needle))
         .unwrap_or(false)
@@ -112,19 +127,19 @@ fn wait_for_log(lisp: &zemacs_lisp::Lisp, needle: &str) {
 
 #[test]
 fn the_lsp_client_talks_to_a_server() {
-    let server = std::env::temp_dir()
-        .join(format!("zemacs_fake_lsp-{}.sh", std::process::id()));
-    std::fs::write(&server, FAKE_SERVER).unwrap();
+    let (dir, file) = (dir(), file());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let server = PathBuf::from(&dir).join("server.sh");
+    std::fs::write(&server, FAKE_SERVER.replace("FILE", &file)).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let _ = std::fs::remove_file(LOG);
-    std::fs::write(FILE, SOURCE).unwrap();
+    std::fs::write(&file, SOURCE).unwrap();
 
-    let init = std::env::temp_dir()
-        .join(format!("zemacs_test_lsp_init-{}.lisp", std::process::id()));
+    let init = PathBuf::from(&dir).join("init.lisp");
     std::fs::write(
         &init,
         format!(
@@ -139,7 +154,7 @@ fn the_lsp_client_talks_to_a_server() {
              (load {:?} :verbose nil :print nil)\n\
              ;; Replaces the shipped pylsp entry — the point of the registry is\n\
              ;; that a server is a one-line change in Lisp and nothing else.\n\
-             (lsp-register-server 'python-mode {:?} {LOG:?})\n\
+             (lsp-register-server 'python-mode {:?} {:?})\n\
              ;; And no ruff beside it, on a machine that has one.\n\
              (remhash \"python-mode\" *lsp-companions*)\n\
              (message \"lsp test init loaded\")\n",
@@ -147,6 +162,7 @@ fn the_lsp_client_talks_to_a_server() {
             runtime("rpc.lisp"),
             runtime("lsp.lisp"),
             server.to_string_lossy(),
+            log(),
         ),
     )
     .unwrap();
@@ -170,7 +186,7 @@ fn the_lsp_client_talks_to_a_server() {
     // --- project root -------------------------------------------------------
     //
     // Where the server is started decides what project it thinks it is in.
-    says(&shared, &lisp, r#"(lsp-project-root "/tmp/zemacs_lsp_test.py")"#, "/tmp/");
+    says(&shared, &lisp, &format!("(lsp-project-root {file:?})"), &dir);
 
     // --- nothing happens in a buffer with no server -------------------------
     says(&shared, &lisp, "(lsp-session-for-buffer)", "NIL");
@@ -180,7 +196,7 @@ fn the_lsp_client_talks_to_a_server() {
     // --- open the file and let the hook do the rest -------------------------
     {
         let mut ed = shared.lock().unwrap();
-        ed.load(SOURCE, Some(PathBuf::from(FILE)), Some("python".into()));
+        ed.load(SOURCE, Some(PathBuf::from(&file)), Some("python".into()));
     }
     says(&shared, &lisp, "(major-mode)", "python-mode");
 
@@ -188,7 +204,7 @@ fn the_lsp_client_talks_to_a_server() {
     // client starts a server, opens the document and keeps it in step. No mode
     // hook, no explicit command.
     after_change(&lisp);
-    wait(&shared, &lisp, "the handshake", |m| m.starts_with("lsp: python-mode ready in /tmp/"));
+    wait(&shared, &lisp, "the handshake", |m| m.starts_with(&format!("lsp: python-mode ready in {dir}")));
     says(&shared, &lisp, "(if (lsp-session-for-buffer) t nil)", "T");
 
     // The didOpen was *queued* behind the handshake — nothing may be sent to a
@@ -250,14 +266,14 @@ fn the_lsp_client_talks_to_a_server() {
     );
     lisp.eval(
         r#"(%lsp-publish-diagnostics
-             (jobj "uri" "file:///tmp/zemacs_lsp_test.py"
+             (jobj "uri" "file://FILE"
                    "diagnostics" (jarr (jobj "range" (jobj "start" (jobj "line" 0 "character" 0))
                                              "severity" 2 "message" "unused import")))
              (lsp-session-for-buffer))"#
-            .into(),
+            .replace("FILE", &file),
     );
     wait(&shared, &lisp, "the overlay seam", |m| {
-        m == "overlay hook /tmp/zemacs_lsp_test.py 1"
+        m == format!("overlay hook {file} 1")
     });
 
     // Repainted rather than appended: the warning *replaces* the error, so the
@@ -274,7 +290,7 @@ fn the_lsp_client_talks_to_a_server() {
     let said = |line: usize, severity: usize, text: &str| format!(
         "(jobj \"range\" (jobj \"start\" (jobj \"line\" {line} \"character\" 0) \"end\" (jobj \"line\" {line} \"character\" 2)) \"severity\" {severity} \"message\" {text:?} \"tags\" (list 1))");
     let other = |rows: &str| format!(
-        "(%lsp-publish-diagnostics (jobj \"uri\" \"file:///tmp/zemacs_lsp_test.py\" \"diagnostics\" (list {rows})) \"other\")");
+        "(%lsp-publish-diagnostics (jobj \"uri\" \"file://{file}\" \"diagnostics\" (list {rows})) \"other\")");
     lisp.eval(other(&format!("{} {}", said(0, 2, "also"), said(2, 4, "not used"))));
     says(&shared, &lisp, "(mapcar #'fourth (lsp-diagnostics))", "(unused import also not used)");
     says(&shared, &lisp, &format!("(count \"comment\" (mapcar (lambda (o) (overlay-get (first o) 'face)) {one}) :test #'equal)"), "2");
@@ -414,8 +430,8 @@ fn the_lsp_client_talks_to_a_server() {
     lisp.eval("(lsp)".into());
     says(&shared, &lisp, "(list :asked (hash-table-count *lsp-failed*))", "(ASKED 1)");
     assert_eq!(tries(missing), 2, "`lsp' tries again");
-    let other = "/tmp/zemacs_lsp_test_2.py";
-    shared.lock().unwrap().load(SOURCE, Some(other.into()), Some("python".into()));
+    let other = dir.clone() + "b.py";
+    shared.lock().unwrap().load(SOURCE, Some(PathBuf::from(&other)), Some("python".into()));
     lisp.eval("(set-major-mode \"python-mode\")".into());
     after_change(&lisp);
     after_change(&lisp);
@@ -442,8 +458,7 @@ fn the_lsp_client_talks_to_a_server() {
     // nearly always the wrong one: a globally-installed `pylsp` resolves imports
     // against the interpreter it was installed under, so every dependency in a
     // `uv` project reads as missing.
-    let venv = std::path::Path::new(FILE).parent().unwrap().join("venvproj");
-    let _ = std::fs::remove_dir_all(&venv);
+    let venv = PathBuf::from(&dir).join("venvproj");
     std::fs::create_dir_all(venv.join(".venv/bin")).unwrap();
     std::fs::write(venv.join(".venv/bin/python"), "#!/bin/sh\n").unwrap();
     let root = format!("{}/", venv.display());
@@ -454,7 +469,7 @@ fn the_lsp_client_talks_to_a_server() {
     says(&shared, &lisp, &format!("(if (%lsp-venv {root:?}) \"found\" \"none\")"), "found");
     // A project with no virtualenv answers NIL, which is what leaves a
     // system-Python checkout behaving exactly as it did.
-    says(&shared, &lisp, "(%lsp-venv \"/tmp/\")", "NIL");
+    says(&shared, &lisp, &format!("(%lsp-venv {dir:?})"), "NIL");
 
     // With no server inside the venv the bare name is kept, and the settings
     // below are what point the global one at the right interpreter.
@@ -505,5 +520,5 @@ fn the_lsp_client_talks_to_a_server() {
     says(&shared, &lisp, "(buffer-name)", "*lsp*");
 
     zemacs_rpc::stop_all();
-    let _ = std::fs::remove_file(FILE);
+    let _ = std::fs::remove_dir_all(&dir);
 }

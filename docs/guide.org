@@ -395,6 +395,8 @@ itself when files come and go.
 
 - *Marks.* =R=, =C=, =D= and =o= act on the marked files, or on the one under the cursor
   when none is marked. A file that =f= has hidden is left alone even if it is marked.
+- *Deleting.* =yes= deletes the files the question was about, whatever has moved, gone or been
+  marked since it was asked.
 - *Matching.* Words can be anywhere in a name and all must be there. =*= stands for
   anything, so =*.rs= is every Rust file, and =!test= is every name without =test=.
 - *One buffer.* Moving between directories reuses the listing instead of opening another.

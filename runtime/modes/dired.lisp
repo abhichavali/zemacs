@@ -445,14 +445,24 @@ so a page function of your own starts by calling it."
     (dotimes (i 9 text)
       (when (logbitp (- 8 i) mode) (setf (char text i) (char "rwxrwxrwx" i))))))
 
+(defun %dired-fitting (text width from-end)
+  "How many characters at the start of TEXT, or FROM-END, fit in WIDTH columns: a
+Chinese one takes two."
+  (loop with length = (length text)
+        for i from 0 below length
+        sum (string-width (string (char text (if from-end (- length i 1) i)))) into wide
+        when (> wide width) return i
+        finally (return length)))
+
 (defun %dired-shorten (text width)
   "TEXT in WIDTH columns, its middle left out if it must be: the end of a name says
 what it is as much as the start does."
   (if (<= (string-width text) width)
       text
-      (let ((end (min 12 (floor (1- width) 3))))
-        (concatenate 'string (subseq text 0 (max 0 (- width end 1))) "…"
-                     (subseq text (- (length text) end))))))
+      (let* ((end (min 12 (floor (1- width) 3)))
+             (head (%dired-fitting text (max 0 (- width end 1)) nil))
+             (tail (min (%dired-fitting text end t) (- (length text) head))))
+        (concatenate 'string (subseq text 0 head) "…" (subseq text (- (length text) tail))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Columns
@@ -500,6 +510,7 @@ it."
          (room (max 8 (- *dired-name-room* (* 3 depth))))
          (short (%dired-shorten name room))
          (look (some (lambda (f) (funcall f file)) *dired-name-functions*))
+         (look (if (stringp look) (list :face look) look))
          (link (dired-file-link file))
          (left (- room (string-width short) 3)))
     (append (list (list* name :point t
@@ -657,18 +668,24 @@ now `(WIDTH . CELLS)', since how wide each is is asked again when it is padded."
                (look (cond ((eq face :dim) *dired-dim*) ((stringp face) (list :face face)) (t face))))
           (%dired-measured
            (cdr column)
-           ;; A column that fails is left out, and says so, rather than taking the
-           ;; page with it: it is somebody's config.
-           (handler-case
-               (loop for file in files
-                     for shown = (%dired-cells (funcall (car column) file))
-                     collect (if look
-                                 (loop for cell in shown
-                                       collect (cond ((stringp cell) (list* cell look))
-                                                     ((getf (cdr cell) :face) cell)
-                                                     (t (append cell look))))
-                                 shown))
-             (error (e) (message (format nil "dired: column ~s: ~a" name e)) nil)))))))
+           (flet ((cells (file)
+                    (let ((shown (%dired-cells (funcall (car column) file))))
+                      (if look
+                          (loop for cell in shown
+                                collect (cond ((stringp cell) (list* cell look))
+                                              ((getf (cdr cell) :face) cell)
+                                              (t (append cell look))))
+                          shown))))
+             ;; One that fails is somebody's config, and says so. It is asked again
+             ;; a file at a time, which is too slow to do at first, so that only the
+             ;; files it fails for go without; and none ever goes without a name.
+             (handler-case (mapcar #'cells files)
+               (error (e)
+                 (message (format nil "dired: column ~s: ~a" name e))
+                 (loop for file in files
+                       collect (handler-case (cells file)
+                                 (error () (when (eq name :name)
+                                             (list (list (dired-file-name file) :point t))))))))))))))
 
 (defun %dired-tree (column files icons)
   "The name's COLUMN with each file as far in as it is deep. An icon that is just

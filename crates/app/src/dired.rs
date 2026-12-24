@@ -89,7 +89,13 @@ pub struct Dired {
     attended: bool,
     git: Git,
     /// A rename/copy/mkdir waiting on the prompt the user is typing into.
-    pending: Option<Pending>,
+    pending: Option<Asked>,
+    /// The verb a delete was asked about, and the files the question named: what
+    /// a `yes` deletes, and all it deletes. Worked out again at the `yes`, they
+    /// would be whatever is marked or under the cursor by then, and the page
+    /// keeps up with the disk, with Lisp and with the mouse while a question is
+    /// open.
+    doomed: Option<(String, Vec<PathBuf>)>,
     /// Set when `RET` lands on a file; the app drains it and opens the file,
     /// since opening a buffer is its job rather than dired's.
     pub open_file: Option<PathBuf>,
@@ -204,6 +210,17 @@ impl Deleting {
     }
 }
 
+/// An operation and the prompt its name is being typed in.
+struct Asked {
+    what: Pending,
+    /// The directory a name typed there is in: the listing's as it was when the
+    /// question was asked, since the keyboard can be in another by the answer.
+    /// `None` from a file's own buffer, which has no listing.
+    dir: Option<PathBuf>,
+    /// The prompt's, which is how it is told from any other.
+    label: String,
+}
+
 /// An operation that needs a name before it can run.
 enum Pending {
     /// Every file `R` is about to move: the marks, the line, or — from a file
@@ -230,6 +247,11 @@ impl Dired {
     /// `crates/app/src/magit.rs` guards the same way for the same reason.
     pub fn run(&mut self, editor: &mut Editor, verb: &str) {
         self.follow(editor);
+        // Parked even when there is nothing, and so nothing to ask: what an earlier
+        // question named, and was told no about, must not be there to be found.
+        if let Some(named) = self.named(editor, verb) {
+            self.doomed = Some((verb.to_string(), named));
+        }
         if let Some(question) = self.confirm_question(editor, verb) {
             editor.confirm(
                 &question,
@@ -265,11 +287,17 @@ impl Dired {
             return;
         }
         self.remote = machine(&dir);
-        self.dir = Some(dir);
         self.want_list.extend(self.remote.clone());
         // A page restored with a session has text and no rows, so nothing on it
         // could be acted on until it has been drawn again.
         self.moved = editor.buffer.row_keys().all(|key| key == 0);
+        // The other listing's files are let go of before this one's are read. If
+        // they cannot be, there is nothing here to act on, and what is marked
+        // over there is not it.
+        self.buffer = editor.buffer.id;
+        self.files.clear();
+        self.stamps = Vec::from_iter(self.remote.is_none().then(|| (dir.clone(), None)));
+        self.dir = Some(dir);
         if let Err(e) = self.refresh(editor) {
             editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
         }
@@ -279,6 +307,10 @@ impl Dired {
     /// and, when it is time to `sweep`, with the disk. Not every frame, since
     /// the disk may be across a network and take as long as it likes.
     pub fn attend(&mut self, editor: &mut Editor, sweep: bool) {
+        // A prompt left with Escape, or that another took the place of, is one
+        // nobody will answer: the next file opened is not a new name for this.
+        let open = editor.prompt.as_ref().map(|p| p.label.as_str());
+        self.pending.take_if(|asked| open != Some(asked.label.as_str()));
         let live = editor.buffer.kind == BufferKind::Dired;
         let came = live && !std::mem::replace(&mut self.attended, live);
         // Over ssh, coming back to a listing is not worth a round trip: `g r`.
@@ -362,12 +394,7 @@ impl Dired {
     /// "no file on this line" itself — a confirmation for a no-op teaches the
     /// habit of dismissing confirmations.
     fn confirm_question(&self, editor: &Editor, verb: &str) -> Option<String> {
-        let doomed = match verb {
-            "delete" => self.selected(editor),
-            "execute" => self.flagged(editor),
-            _ => return None,
-        };
-        match doomed.as_slice() {
+        match self.named(editor, verb)?.as_slice() {
             [] => None,
             [one] => Some(format!(
                 "Delete {}?",
@@ -377,12 +404,27 @@ impl Dired {
         }
     }
 
+    /// What `verb` would delete as things are now; `None` for one that deletes
+    /// nothing, ever.
+    fn named(&self, editor: &Editor, verb: &str) -> Option<Vec<PathBuf>> {
+        match verb {
+            "delete" => Some(self.selected(editor)),
+            "execute" => Some(self.flagged(editor)),
+            _ => None,
+        }
+    }
+
+    /// The files `verb` was given leave to delete, once.
+    fn agreed(&mut self, verb: &str) -> Vec<PathBuf> {
+        self.doomed.take_if(|(asked, _)| asked == verb).map(|(_, files)| files).unwrap_or_default()
+    }
+
     /// Answer to the prompt a `rename`/`copy`/`mkdir` opened.
     pub fn supply(&mut self, editor: &mut Editor, answer: &str) {
-        let Some(pending) = self.pending.take() else {
+        let Some(asked) = self.pending.take() else {
             return;
         };
-        if let Err(e) = self.apply_pending(editor, pending, answer) {
+        if let Err(e) = self.apply_pending(editor, asked, answer) {
             editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
         }
     }
@@ -390,7 +432,7 @@ impl Dired {
     fn apply_pending(
         &mut self,
         editor: &mut Editor,
-        pending: Pending,
+        asked: Asked,
         answer: &str,
     ) -> anyhow::Result<()> {
         let answer = answer.trim();
@@ -399,18 +441,19 @@ impl Dired {
         }
         // `R` from a file buffer never had a listing: it moves the file and
         // re-points the buffer, and there is nothing to re-read or redraw.
-        if let (Pending::Rename(sources), false) = (&pending, editor.buffer.kind == BufferKind::Dired) {
+        if let Asked { what: Pending::Rename(sources), dir: None, .. } = &asked {
             let base = sources[0].parent().unwrap_or(Path::new("/")).to_path_buf();
             let to = resolve(&base, &crate::expand_tilde(answer));
             return self.move_files(editor, sources, &to, answer.ends_with('/'));
         }
-        let dir = self.dir()?.to_path_buf();
+        let dir = asked.dir.context("no directory — run dired first")?;
+        let mut made = None;
         // The two-name verbs fork on the *names*, the two creating ones on the
         // listing — the same question, asked from the only end each of them
         // has. A rename can be given a destination anywhere, and [`pair`] is
         // what refuses one that is on another machine; `+` and `C-c n` create
         // in the directory on screen and nowhere else, which is [`one_name`].
-        match pending {
+        match asked.what {
             // A bare name stays in this directory; a path with a separator is
             // taken as given, so you can move a file elsewhere.
             Pending::Rename(sources) => {
@@ -424,19 +467,25 @@ impl Dired {
                     None => dired::copy(&from, &to)?,
                 }
             }
-            Pending::Mkdir => match self.remote.clone() {
+            Pending::Mkdir => match machine(&dir) {
                 Some(remote) => self
                     .want_op
                     .push(tramp::Op::Mkdir(remote.join(one_name(answer)?))),
-                None => self.focus = Some(dired::create_dir(&dir, answer)?),
+                None => made = Some(dired::create_dir(&dir, answer)?),
             },
-            Pending::CreateFile => match self.remote.clone() {
+            Pending::CreateFile => match machine(&dir) {
                 Some(remote) => self
                     .want_op
                     .push(tramp::Op::CreateFile(remote.join(one_name(answer)?))),
-                None => self.focus = Some(dired::create_file(&dir, answer)?),
+                None => made = Some(dired::create_file(&dir, answer)?),
             },
         }
+        // The keyboard has moved to another listing since; the one this was about
+        // is read again when it comes back.
+        if self.dir.as_ref() != Some(&dir) {
+            return Ok(());
+        }
+        self.focus = made;
         self.reread();
         self.refresh(editor)
     }
@@ -516,10 +565,14 @@ impl Dired {
     /// `/ssh:host:` — which is the login's *home* — produces `/ssh:host:/x`,
     /// the remote root, and that is a different directory entirely.
     fn destination(&self, dir: &Path, answer: &str) -> PathBuf {
-        match &self.remote {
+        match machine(dir) {
             Some(remote) if bare(answer) => PathBuf::from(remote.join(answer).to_string()),
             _ => resolve(dir, answer),
         }
+    }
+
+    fn ask(&mut self, what: Pending, dir: Option<PathBuf>, label: &str) {
+        self.pending = Some(Asked { what, dir, label: label.into() });
     }
 
     fn try_run(&mut self, editor: &mut Editor, verb: &str) -> anyhow::Result<()> {
@@ -620,7 +673,7 @@ impl Dired {
             // Emacs' `D`: delete now, rather than flagging and expunging. The
             // guard is in `run`, so nothing reaches here unasked.
             "delete" => {
-                let doomed = self.selected(editor);
+                let doomed = self.agreed(verb);
                 if doomed.is_empty() {
                     anyhow::bail!("no file on this line");
                 }
@@ -676,7 +729,7 @@ impl Dired {
                     n => format!("move {n} files into: "),
                 };
                 let remote = sources.iter().any(|p| machine(p).is_some());
-                self.pending = Some(Pending::Rename(sources));
+                self.ask(Pending::Rename(sources), self.dir.clone().filter(|_| listing), &label);
                 editor.open_prompt(PromptKind::File);
                 if let Some(p) = editor.prompt.as_mut() {
                     p.label = label;
@@ -696,10 +749,11 @@ impl Dired {
                     anyhow::bail!("cannot {verb} {}", entry.name.to_string_lossy());
                 }
                 let name = self.from_here(&entry.path);
-                self.pending = Some(Pending::Copy(entry.path.clone()));
+                let label = format!("{verb} to: ");
+                self.ask(Pending::Copy(entry.path.clone()), self.dir.clone(), &label);
                 editor.open_prompt(PromptKind::File);
                 if let Some(p) = editor.prompt.as_mut() {
-                    p.label = format!("{verb} to: ");
+                    p.label = label;
                     p.text = name;
                     // Over ssh the candidates are this machine's files, and
                     // `Prompt::value` prefers the highlighted one — so a remote
@@ -731,7 +785,7 @@ impl Dired {
                     "mkdir" => (Pending::Mkdir, "New directory: "),
                     _ => (Pending::CreateFile, "New file: "),
                 };
-                self.pending = Some(pending);
+                self.ask(pending, self.dir.clone(), label);
                 editor.open_prompt(PromptKind::File);
                 if let Some(p) = editor.prompt.as_mut() {
                     p.label = label.into();
@@ -827,8 +881,12 @@ impl Dired {
 
     /// The files on the page, which are the only ones a verb may act on: a
     /// listing drawn through a filter is a listing of what the filter let by.
+    /// The page with the keyboard, that is; there are none in any other buffer.
     fn shown(&self, editor: &Editor) -> Vec<PathBuf> {
-        let keys: HashSet<i64> = editor.buffer_by_id(self.buffer).into_iter().flat_map(|b| b.row_keys()).collect();
+        if editor.buffer.id != self.buffer {
+            return Vec::new();
+        }
+        let keys: HashSet<i64> = editor.buffer.row_keys().collect();
         self.files
             .iter()
             .filter(|f| keys.contains(&f.id) && !f.entry.is_dot())
@@ -986,7 +1044,7 @@ impl Dired {
     /// Delete everything flagged `D`. Guarded by [`Self::confirm_question`], so
     /// by the time this runs the count has been shown and agreed to.
     fn execute(&mut self, editor: &mut Editor) -> anyhow::Result<()> {
-        let doomed = self.flagged(editor);
+        let doomed = self.agreed("execute");
         if doomed.is_empty() {
             editor.apply(EditorCommand::Message("nothing flagged for deletion".into()));
             return Ok(());
@@ -1647,6 +1705,7 @@ mod tests {
         // And the far side of `yes` really does delete, on this machine —
         // `remove_all` is the funnel a remote listing now shares, so this is
         // also the assertion that the fork left the local half alone.
+        dired.run(&mut editor, "delete");
         dired.run_confirmed(&mut editor, "delete");
         assert!(!dir.join("a.txt").exists() && !dir.join("c.txt").exists());
         assert!(dir.join("b.txt").exists(), "only the marked ones went");
@@ -1945,6 +2004,7 @@ mod tests {
             dired.marks.insert(format!("/ssh:host:/etc/{name}").into(), dired::MARK_SELECT);
         }
 
+        dired.run(&mut editor, "delete");
         dired.run_confirmed(&mut editor, "delete");
         let ops = sent(&mut dired);
         assert_eq!(ops.len(), 4, "three deletes and a re-read: {ops:?}");
@@ -2118,6 +2178,124 @@ mod tests {
         );
     }
 
+    /// A question names files, and time passes before its answer: the disk, a
+    /// redraw, a click and another listing all move what a verb would mean by then.
+    #[test]
+    fn a_yes_deletes_the_files_the_question_named_and_no_others() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_named");
+        let left = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        // The one it asked about goes by another hand, and the cursor lands on the next.
+        onto(&dired, &mut editor, &dir.join("a.txt"));
+        dired.run(&mut editor, "delete");
+        std::fs::remove_file(dir.join("a.txt")).unwrap();
+        dired.refresh(&mut editor).unwrap();
+        assert_eq!(dired.selected(&editor), [dir.join("b.txt")], "which is the danger");
+        dired.run_confirmed(&mut editor, "delete");
+        let rest = left(&dir);
+        assert!(rest.contains(&"b.txt".to_string()), "{rest:?}: {}", editor.status);
+
+        // Marked, asked about, and something else marked before the yes.
+        dired.marks.insert(dir.join("b.txt"), dired::MARK_DELETE);
+        dired.run(&mut editor, "execute");
+        dired.marks.insert(dir.join("c.txt"), dired::MARK_DELETE);
+        dired.run_confirmed(&mut editor, "execute");
+        assert!(!dir.join("b.txt").exists() && dir.join("c.txt").exists(), "{:?}", left(&dir));
+
+        // Told no, and then the key on a line that is no file: nothing is asked,
+        // and what the first question named is not lying about to be deleted.
+        dired.marks.clear();
+        onto(&dired, &mut editor, &dir.join("c.txt"));
+        dired.run(&mut editor, "delete");
+        (editor.prompt, editor.pending_confirm) = (None, None);
+        editor.apply(EditorCommand::MoveTo(0));
+        dired.run(&mut editor, "delete");
+        assert!(editor.pending_confirm.is_none());
+        assert!(dir.join("c.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With two listings, one of which has gone from the disk, the keys pressed
+    /// in it are not for the files marked in the other.
+    #[test]
+    fn a_listing_that_cannot_be_read_has_no_files_to_act_on() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_gone");
+        let here = editor.buffer.id;
+        let gone = dir.join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        // From a buffer that is no listing, so that it is a second one.
+        editor.show_named(BufferKind::Text, Some("elsewhere"), "");
+        dired.run(&mut editor, &gone.to_string_lossy());
+        let there = editor.buffer.id;
+        assert_ne!(here, there);
+        editor.switch_buffer_id(here);
+        dired.attend(&mut editor, true);
+        dired.marks.insert(dir.join("a.txt"), dired::MARK_SELECT);
+        dired.marks.insert(dir.join("b.txt"), dired::MARK_DELETE);
+        assert_eq!(dired.selected(&editor), [dir.join("a.txt")]);
+
+        std::fs::remove_dir(&gone).unwrap();
+        editor.switch_buffer_id(there);
+        dired.attend(&mut editor, true);
+        assert!(editor.status.starts_with("dired: "), "{}", editor.status);
+        // Said once, and not on every frame.
+        editor.apply(EditorCommand::Message(String::new()));
+        dired.attend(&mut editor, true);
+        assert_eq!(editor.status, "");
+        for verb in ["delete", "execute", "rename"] {
+            dired.run(&mut editor, verb);
+            assert!(editor.pending_confirm.is_none() && editor.prompt.is_none(), "{verb} found something");
+        }
+        // Nor from a buffer that is not a listing at all.
+        editor.switch_buffer_id(here);
+        dired.attend(&mut editor, true);
+        editor.show_named(BufferKind::Text, Some("elsewhere"), "");
+        dired.run(&mut editor, "delete");
+        assert!(editor.pending_confirm.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A name typed for `R` is a name in the listing `R` was pressed in, and only
+    /// an answer to that prompt is one.
+    #[test]
+    fn a_new_name_is_in_the_directory_it_was_asked_in() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_asked");
+        let here = editor.buffer.id;
+        let other = dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        editor.show_named(BufferKind::Text, Some("elsewhere"), "");
+        dired.run(&mut editor, &other.to_string_lossy());
+        let there = editor.buffer.id;
+        editor.switch_buffer_id(here);
+        dired.attend(&mut editor, true);
+
+        onto(&dired, &mut editor, &dir.join("a.txt"));
+        dired.run(&mut editor, "rename");
+        editor.switch_buffer_id(there); // a click in the other window
+        dired.attend(&mut editor, true);
+        assert!(dired.awaiting_input(), "the prompt is still up");
+        dired.supply(&mut editor, "z.txt");
+        assert!(dir.join("z.txt").exists() && !other.join("z.txt").exists());
+
+        // Escape, and the next file opened is a file opened.
+        editor.switch_buffer_id(here);
+        dired.attend(&mut editor, true);
+        onto(&dired, &mut editor, &dir.join("b.txt"));
+        dired.run(&mut editor, "rename");
+        editor.prompt = None;
+        dired.attend(&mut editor, true);
+        assert!(!dired.awaiting_input());
+        // The same when another prompt has taken its place.
+        dired.run(&mut editor, "copy");
+        editor.open_prompt(PromptKind::File);
+        dired.attend(&mut editor, true);
+        assert!(!dired.awaiting_input());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `U` clears every mark, where `u` clears one. Asserted because the
     /// difference between them is the whole reason `U` exists.
     #[test]
@@ -2147,6 +2325,7 @@ mod tests {
         assert_eq!(editor.buffer.len_lines(), 3 + 1 + 4, "{}", editor.buffer.text);
         onto(&dired, &mut editor, &dir.join("b.txt"));
         assert_eq!(dired.selected(&editor), [dir.join("b.txt")]);
+        dired.run(&mut editor, "delete");
         dired.run_confirmed(&mut editor, "delete");
         assert!(!dir.join("b.txt").exists());
         assert!(dir.join("aa\nD a.txt").exists() && dir.join("a.txt").exists() && dir.join("c.txt").exists());

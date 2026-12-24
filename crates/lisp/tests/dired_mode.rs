@@ -253,6 +253,31 @@ fn a_listing_is_drawn_as_the_config_says_and_every_row_is_its_file() {
         o.display.as_deref().is_some_and(|d| d.starts_with("the min") && d.contains('…') && d.ends_with(".pdf"))
     }));
 
+    // One in characters that take two columns is measured in columns, and leaves
+    // every other name where it was.
+    let wide = format!("{}.txt", "漢".repeat(29));
+    put(&|l| l.files[0].name = wide.clone());
+    let page = draw("nil");
+    assert!(page.contains(&wide) && page.contains("notes.txt"), "{page}");
+    {
+        let ed = shared.lock().unwrap();
+        let shown = ed.buffer.overlays().iter().find_map(|o| o.display.clone().filter(|d| d.contains('漢'))).unwrap();
+        assert!(shown.ends_with("….txt") || shown.contains('…') && shown.ends_with(".txt"), "{shown}");
+        assert!(zemacs_core::display::str_cells(&shown) <= 36, "{shown}");
+    }
+
+    // A look that fails for one file costs that file its look, and no name.
+    let page = draw(
+        "(push (lambda (f) (if (search \"notes\" (dired-file-name f)) (error \"bad look\") nil)) *dired-name-functions*)",
+    );
+    assert!(page.contains("notes.txt") && page.contains(&wide), "{page}");
+    assert!(shared.lock().unwrap().messages.iter().any(|m| m.contains("bad look")));
+    draw("(pop *dired-name-functions*)");
+
+    // A page of nothing at all is drawn, and the next one is as well.
+    assert_eq!(draw("(setf *dired-page-function* (lambda (files) (declare (ignore files)) nil))"), "");
+    assert!(draw("(setf *dired-page-function* 'dired-page)").contains("notes.txt"));
+
     // Numbers a person reads.
     assert_eq!(
         ask("(mapcar #'dired-format-size '(0 999 1000 9949 9960 1500000 999960000 12000000000))"),

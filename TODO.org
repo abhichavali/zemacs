@@ -28,8 +28,14 @@ filter, headings. Every part is a variable, a function or a column a config can 
   strings crossed to C through =princ-to-string=, for every primitive there is.
 - The icons are ours, drawn on a 16×16 grid, because the font on a Mac has none.
 
-Open: a listing over =/ssh:= does not refresh by itself and says nothing about git. The path
-at the top cannot be clicked. Files are drawn all at once, however many are on screen.
+- A =yes= deletes the files its question named. It used to work out again what was marked
+  or under the cursor, and a page that keeps up with the disk had made that a different file
+  whenever one went while the question was open. A name typed for =R= is likewise in the
+  listing =R= was pressed in, and a prompt left with Escape is over.
+
+Open: a listing over =/ssh:= does not refresh by itself and says nothing about git, and the
+first key in one you come back to may find no file, until the host has answered. The path at
+the top cannot be clicked. Files are drawn all at once, however many are on screen.
 
 * DONE A debugger for Python, C and C++
 =SPC d=, over the Debug Adapter Protocol: =runtime/modes/debug.lisp= on

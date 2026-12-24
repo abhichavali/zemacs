@@ -107,7 +107,7 @@ impl Buffer {
         // which is where a deleted file leaves you; past the end, the last one.
         let line = (at.0.min(last)..=last)
             .chain((0..at.0.min(last)).rev())
-            .find(|&l| self.page[l].key != 0)
+            .find(|&l| self.row_key(l) != 0) // of a page that may have no lines
             .unwrap_or_else(|| at.0.min(last));
         home(line)
     }
@@ -143,8 +143,10 @@ impl Editor {
                 let cell_at = at;
                 for c in cell.text.chars() {
                     // A page has one line per row or its keys are lies, and a
-                    // file name may hold a newline.
-                    text.push(if c.is_control() && c != '\t' { '\u{fffd}' } else { c });
+                    // file name may hold a newline: the control characters, and
+                    // the two others the rope breaks a line at.
+                    let breaks = matches!(c, '\u{2028}' | '\u{2029}');
+                    text.push(if breaks || c.is_control() && c != '\t' { '\u{fffd}' } else { c });
                     at += 1;
                 }
                 if cell.home && home.is_none() {
@@ -302,6 +304,27 @@ mod tests {
         ed.apply(EditorCommand::MoveTo(ed.buffer.cursor + 2));
         ed.draw_page(ed.buffer.id, listing(&[(7, "alpha"), (8, "beta")]), PageCursor::Keep);
         assert_eq!(on(&ed), (7, 4));
+    }
+
+    /// Lisp may answer no rows at all, with the cursor on one of the old ones.
+    #[test]
+    fn a_page_of_nothing_is_a_page() {
+        for cursor in [PageCursor::Keep, PageCursor::First, PageCursor::On(8)] {
+            let mut ed = page(&[(7, "alpha"), (8, "beta")]);
+            assert!(ed.draw_page(ed.buffer.id, Vec::new(), cursor));
+            assert_eq!((ed.buffer.text.to_string().as_str(), on(&ed)), ("", (0, 0)));
+        }
+    }
+
+    /// Every way there is to break a line, in a name: a row is one line, or the
+    /// keys below it mean the wrong files.
+    #[test]
+    fn a_name_cannot_break_its_row() {
+        for c in ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'] {
+            let ed = page(&[(7, &format!("al{c}pha")), (8, "beta")]);
+            assert_eq!(ed.buffer.len_lines(), 3, "{c:?}");
+            assert_eq!(ed.buffer.row_key_at(ed.buffer.len_chars()), 8, "{c:?}");
+        }
     }
 
     #[test]

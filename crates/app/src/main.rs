@@ -1135,7 +1135,9 @@ impl App {
             }
             // dired borrows the file prompt for rename/copy/mkdir, so an answer to
             // one of those is a filename for *it* rather than a file to open.
-            EditorCommand::OpenFile(path) if self.dired.awaiting_input() => {
+            // With the prompt still up, though, it is not the answer: something
+            // else has opened a file meanwhile.
+            EditorCommand::OpenFile(path) if self.dired.awaiting_input() && editor.prompt.is_none() => {
                 self.dired.supply(editor, &path.to_string_lossy())
             }
             // Opening a directory lists it, as `find-file` does in Emacs.

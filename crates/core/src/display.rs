@@ -729,7 +729,7 @@ mod tests {
         ed.mode = crate::Mode::Normal;
         ed.buffer = crate::Buffer::from_str("body text here\n** a heading\n");
         ed.settings.line_overflow = crate::LineOverflow::Wrap;
-        ed.wrap_cols = 40; // what the renderer parks there every frame
+        ed.view.wrap_cols = 40; // what the renderer parks there every frame
         // org-modern: line 1 starts at char 15, and its two stars are a bullet.
         ed.buffer.overlays.add(1, 15, 17);
         ed.buffer.overlays.edit(OverlayEdit::Display(1, Some("◉".into())));

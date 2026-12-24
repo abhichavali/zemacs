@@ -536,9 +536,9 @@ impl Control {
                     // Where the view starts, as line, row of it and pixel of
                     // that, and how many pixels short of there it was drawn.
                     "top": [
-                        editor.scroll,
-                        editor.scroll_row,
-                        zemacs_core::rows::sub_row_px(editor.scroll, editor.scroll_row, editor.scroll_px),
+                        editor.view.scroll,
+                        editor.view.scroll_row,
+                        zemacs_core::rows::sub_row_px(editor.view.scroll, editor.view.scroll_row, editor.view.scroll_px),
                     ],
                     "slide": slide,
                 }))
@@ -968,12 +968,12 @@ fn screen(editor: &mut Editor) -> String {
         }
         for window in &frame.windows {
             let buf = editor.buffer_by_id(window.buffer).unwrap_or(&editor.buffer);
-            let height = match window.viewport_lines {
+            let height = match window.view.viewport_lines {
                 0 => ASSUMED_VIEWPORT,
                 n => n,
             };
             let lines = buf.len_lines();
-            let top = window.scroll.min(lines.saturating_sub(1));
+            let top = window.view.scroll.min(lines.saturating_sub(1));
             let bottom = (top + height).min(lines);
             let cursor = buf.text.char_to_line(window.cursor.min(buf.len_chars()));
             let _ = writeln!(
@@ -1010,8 +1010,7 @@ fn screen(editor: &mut Editor) -> String {
             let gutter = zemacs_render::gutter_on(buf, &editor.settings);
             for i in top..bottom {
                 // A folded line costs no row on screen, so it costs none here.
-                let start = buf.line_start(i);
-                if zemacs_core::overlay::fold_hiding(buf.overlays(), start).is_some() {
+                if buf.fold_over(i).is_some() {
                     continue;
                 }
                 // The same layout the renderer lays out with, overlays and all —
@@ -1020,18 +1019,11 @@ fn screen(editor: &mut Editor) -> String {
                 // what it substitutes. Reading the rope raw was reporting the
                 // file rather than the screen, which is the one thing this
                 // function is for.
-                let end = start + buf.line_len(i);
-                let text = buf.slice_string(start, end);
-                let shown: String = zemacs_core::display::line_cells(
-                    &text,
-                    editor.settings.tab_width,
-                    buf.overlays(),
-                    start,
-                    end,
-                )
-                .iter()
-                .map(|&(c, _)| c)
-                .collect();
+                let shown: String =
+                    zemacs_core::rows::line_cells(buf, i, editor.settings.tab_width)
+                        .iter()
+                        .map(|&(c, _)| c)
+                        .collect();
                 let _ = match gutter {
                     true => writeln!(
                         out,

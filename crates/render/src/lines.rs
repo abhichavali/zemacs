@@ -355,12 +355,15 @@ pub(crate) fn gutter_w(buf: &Buffer, set: &Settings, cell_w: i32) -> i32 {
 /// The overlays touching `[start, end)`, clipped to it and rebased to
 /// line-relative char offsets, in creation order.
 ///
-/// A linear scan of the whole list per line. ponytail: the same ceiling
-/// `zemacs_core::overlay` names — right for the tens of overlays a config makes
-/// by hand, wrong for one per hit of a search, and the fix is on that side.
-pub(crate) fn overlays_for_line<'a>(overlays: &'a [Overlay], start: usize, end: usize) -> Vec<OverlayRun<'a>> {
+/// `overlays` is what [`Buffer::overlays_on`] says is on the line; which of them
+/// count, at a line's two ends, is [`on_line`]'s to say.
+pub(crate) fn overlays_for_line<'a>(
+    overlays: impl IntoIterator<Item = &'a Overlay>,
+    start: usize,
+    end: usize,
+) -> Vec<OverlayRun<'a>> {
     overlays
-        .iter()
+        .into_iter()
         .filter(|o| on_line(o, start, end))
         .map(|o| (o.start.max(start) - start, o.end.min(end) - start, o))
         .collect()

@@ -15,7 +15,7 @@ test without it passing for the wrong reason.
 | Unit tests matching a name             | =cargo test -p zemacs-core --lib -- navigation_block=            |
 | One crate, unit and integration        | =cargo test -p zemacs-git=                                       |
 | The control protocol end to end        | =cargo test -p zemacs-app --test control=                        |
-| =SPC a c= end to end                     | =python3 scripts/test_claude.py= (below)                          |
+| =SPC a c=: its agent, then end to end    | =python3 scripts/test_claude_agent.py=, =python3 scripts/test_claude.py= (below) |
 | The LeetCode child against a stand-in server | =python3 scripts/test_leetcode.py=                          |
 | Everything                             | =cargo test --workspace= — 10+ minutes on an 8 GB machine; leave it to the end, or to someone with the RAM |
 
@@ -35,10 +35,11 @@ run on a machine without the tool proves nothing about that feature.
 
 | Place                                        | What it pins                                                              |
 |----------------------------------------------+---------------------------------------------------------------------------|
-| =#[cfg(test)] mod tests= inside =crates/*/src= | Unit tests. =crates/core/src/evil/tests/= holds most of the vim grammar's and =crates/render/src/tests/= the renderer's, one file per topic; =crates/gui/src/layout.rs= measures text with a fake =len() * 8= font so layout runs with no window. |
+| =#[cfg(test)] mod tests= inside =crates/*/src= | Unit tests. =crates/core/src/evil/tests/= holds most of the vim grammar's and =crates/render/src/tests/= the renderer's, one file per topic; the rest of core's are at the end of the file they test, with =fresh=, =feed= and =marked= from =crates/core/src/lib.rs=; =crates/gui/src/layout.rs= measures text with a fake =len() * 8= font so layout runs with no window. |
 | =crates/lisp/tests/*.rs=                     | About fifty files, each booting a real ECL image against a real =Editor= and driving it through Lisp — one feature or runtime module per file. |
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
-| =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and the SDK, against a fake API. |
+| =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
+| =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
 | =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, the event poll. |
 | =crates/dired/tests/dir.rs=, =crates/git/tests/repo.rs=, =remote.rs=, =crates/project/tests/project.rs=, =crates/term/tests/pty.rs=, =crates/tramp/tests/live.rs= | The crate against a real filesystem, repository, PTY or host. |
 
@@ -92,36 +93,58 @@ one test instead.
 Most files define =says(shared, lisp, form, want)=: evaluate
 =(message (format nil "~a" FORM))= and wait until *some* message equals =want=.
 
-* The Claude agent, end to end
+* The Claude agent, by itself and end to end
 
-=crates/lisp/tests/claude.rs= pins the image's half of =SPC a c=; the rest — the
-agent process, the SDK's tool loop and hooks, the editor drawing what it is
-told — only runs in the real editor, so =scripts/test_claude.py= drives it there:
+=crates/lisp/tests/claude.rs= and =floating_windows.rs= pin the image's half of
+=SPC a c=, with the agent stood in for. The rest is two scripts, both with a real
+=ant= talking to =scripts/fake_claude.py=, an HTTP server in the test's own process
+that speaks the streaming Messages API:
 
+: python3 scripts/test_claude_agent.py [part of a test's name]
 : python3 scripts/test_claude.py        # ZEMACS_BIN=... for another binary
 
-It starts the built editor headless through =scripts/zemacs_ctl.py= on a temp
-copy of the shipped =runtime/init.lisp= (so the agent's edits land in the copy and
-nothing of your own config is read), with =ANTHROPIC_API_KEY= a dummy and
-=ANTHROPIC_BASE_URL= an HTTP server in the script that speaks the streaming
-Messages API. Each question's replies — tool calls, then text, streamed a word at
-a time — are scripted in =TURNS=, and every request the fake receives is kept, so
-the checks read both the editor (through tagged messages) and what the model was
-told. It covers the missing-venv and missing-=uv= messages, live =eval_lisp=, the
-fence (Read inside it allowed, outside denied, Bash absent), the confirm prompt
-answered =yes= and =no= by typing, a confirmed edit that breaks the config being
-undone, the answer streaming into the notice, =Esc= keeping it down, the answer
-logged once and progress not at all, =claude-stop= mid-stream with the
-conversation surviving, =*claude-confirm-edits*= =NIL=, and that nothing under
-=~/.claude= reaches a request. The source turns verify reading unsaved text,
-approval after switching buffers, undo and rejection of a stale proposal.
-=ZEMACS_SHOTS=DIR= also saves screenshots of the
-confirm prompt, the stream and the final answer there.
+*Nobody's sign-in may reach a fake server.* =ant= would send the owner's token to
+whatever =ANTHROPIC_BASE_URL= names, so =FakeClaude.env= sets three things and a test
+uses all of them: that address, a dummy =ANTHROPIC_API_KEY=, and an
+=ANTHROPIC_CONFIG_DIR= that is an empty directory.
 
-It needs only the standard library and a built editor, prints one =ok= / =FAIL=
-line per check, exits 1 on a failure, and skips with exit 0 when
-=~/.zemacs.d/claude-venv= is missing (=M-x claude-setup= makes it). About ten
-seconds; the first turn waits a few for the SDK's bundled CLI to start.
+Each question's replies are scripted, one a request, and every request is kept, so a
+check can read what the model was told. The fake is strict where the API is. A
+thinking block's signature is a hash of all that came before it, so a history that was
+edited instead of added to is refused, with the API's own 400; so are a tool call with
+no result, a result out of place and an empty message. =api.wrong= holds each refusal.
+
+=test_claude_agent.py= needs no build and takes five seconds, so it is the one to run
+while changing =claude_agent.py=. It covers the strings =ant= would read as file names,
+the tool loop, inputs that are not valid, every =stop_reason=, a stop at each point of a
+turn, errors, a lost connection, the fence with links through it, and an edit of the
+config undone.
+
+=test_claude.py= starts the built editor headless through =scripts/zemacs_ctl.py= on a
+temp copy of the shipped =runtime/init.lisp= and with a home of its own, and is about
+what you see: the messages for a missing =ant= and a refused key, live =eval_lisp=, the
+confirm prompt answered =yes= and =no= by typing, the answer streaming into the notice,
+=Esc= keeping it down, the answer logged once and progress not at all, =claude-stop=,
+source edits over unsaved text with undo and a stale proposal refused, and the chat
+window: progress over the line you write on, typing the next question meanwhile,
+another model, =ai-reformat=. =ZEMACS_SHOTS=DIR= also saves screenshots there.
+
+Both print a line per check, exit 1 on a failure, and skip with exit 0 when there is no
+=ant= (=M-x claude-setup= says how to install it).
+
+* Timing the Lisp side
+
+=cargo run --release -p zemacs-lisp --example perf= times the start, opening a
+file, one typed character and each hook, at several file sizes, in under a
+minute. One word runs one part: =-- boot=, =-- open=, =-- type= or =-- hooks=. It
+reports CPU time beside the clock's, because the clock means nothing while
+something else is compiling. There is no window in it: what a frame costs is
+=ZEMACS_PERF=1= in the real editor.
+
+If opening or typing grows faster than the file does, something is quadratic. Two
+things have been, more than once: a =%query= per line where one =buffer-string=
+would do, and =position=, =search= or =position-if= with =:from-end t= over the
+whole text, which in ECL walks forward from its start.
 
 * Pitfalls
 

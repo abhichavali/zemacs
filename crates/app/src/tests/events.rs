@@ -164,3 +164,23 @@ fn a_wheels_notches_glide_and_a_trackpads_fractions_stay_under_the_finger() {
     // ...but is one when the hand has gone back to the mouse.
     assert_eq!(wheel_tau(1.0, TRACKPAD_TAU, later), GLIDE_TAU);
 }
+
+/// A key coming up is the one event nobody draws for; a new kind of event is
+/// drawn for until somebody has said otherwise.
+#[test]
+fn letting_a_key_go_asks_for_no_frame() {
+    let key = |down: bool| {
+        let (timestamp, window_id) = (0, 1);
+        let (keycode, scancode, keymod) = (Some(Keycode::A), None, Mod::NOMOD);
+        let (repeat, which, raw) = (false, 0, 0);
+        InputEvent::Sdl(match down {
+            true => Event::KeyDown { timestamp, window_id, keycode, scancode, keymod, repeat, which, raw },
+            false => Event::KeyUp { timestamp, window_id, keycode, scancode, keymod, repeat, which, raw },
+        })
+    };
+    assert!(asks_for_a_frame(&key(true)));
+    assert!(!asks_for_a_frame(&key(false)));
+    let resized = Event::Window { timestamp: 0, window_id: 1, win_event: WindowEvent::Resized(80, 40) };
+    assert!(asks_for_a_frame(&InputEvent::Sdl(resized)));
+    assert!(asks_for_a_frame(&InputEvent::Sdl(Event::Unknown { timestamp: 0, type_: 0 })));
+}

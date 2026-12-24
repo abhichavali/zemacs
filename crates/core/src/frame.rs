@@ -131,6 +131,65 @@ pub enum Grip {
 /// the top right.
 pub type Snap = (i32, i32);
 
+/// Which part of a buffer a pane shows, and how much of it fits.
+///
+/// One value and not six fields, because it is kept twice: the focused window's
+/// is the live one, on [`Editor`](crate::Editor), and every window parks its own.
+/// Copying the fields one by one is how a pane given another buffer kept its row
+/// offset into a line of the old one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewport {
+    /// First visible line.
+    pub scroll: usize,
+    /// Display rows of line `scroll` above the pane's top edge: the view may
+    /// start partway down a wrapped line, a heading or a figure — the only way a
+    /// match deep in a line taller than the pane can be shown at all, and what
+    /// lets the wheel move through a picture smoothly. See `rows.rs`.
+    pub scroll_row: usize,
+    /// Pixels of the top row above the pane's edge, as `(scroll, scroll_row,
+    /// px)`: it counts only while the view is still at the position it was set
+    /// for, so whatever else moves the view voids it without having to know it
+    /// exists. Read it through [`sub_row_px`](crate::rows::sub_row_px).
+    pub scroll_px: (usize, usize, i32),
+    /// The pane as the renderer last measured it, which it does every frame, as
+    /// it does the two below. See [`Pane`](crate::rows::Pane).
+    pub pane: crate::rows::Pane,
+    /// Lines that fit.
+    pub viewport_lines: usize,
+    /// Cells of text the pane has across, gutter already taken out. A *visual*
+    /// line is a row of cells, and how many cells fit is a fact about a font and
+    /// a pane that core cannot possibly know.
+    ///
+    /// This is the entire channel by which layout reaches the command loop. `0`
+    /// means nothing has drawn yet, which every reader takes as "no wrapping" —
+    /// so a headless `Editor` (every test, every Lisp-only path) moves by buffer
+    /// line exactly as it always did.
+    pub wrap_cols: usize,
+}
+
+impl Default for Viewport {
+    /// A pane nothing has drawn yet, at the top of its buffer.
+    fn default() -> Self {
+        Self {
+            scroll: 0,
+            scroll_row: 0,
+            scroll_px: (0, 0, 0),
+            pane: Default::default(),
+            viewport_lines: 24,
+            wrap_cols: 0,
+        }
+    }
+}
+
+impl Viewport {
+    /// Put `line` at the top, whole. For whatever changes *what* is shown: rows
+    /// into the line that was at the top mean nothing in another one.
+    pub fn show_from(&mut self, line: usize) {
+        self.scroll = line;
+        self.scroll_row = 0;
+    }
+}
+
 /// A viewport onto a buffer.
 #[derive(Clone, Debug)]
 pub struct Window {
@@ -139,22 +198,7 @@ pub struct Window {
     /// Cursor and scroll live here, not in the buffer: the same buffer shown in
     /// two windows has two cursors.
     pub cursor: usize,
-    pub scroll: usize,
-    /// Rows of line `scroll` hidden above the top edge. See `Editor::scroll_row`.
-    pub scroll_row: usize,
-    /// Pixels of the top row above the edge. See `Editor::scroll_px`.
-    pub scroll_px: (usize, usize, i32),
-    /// This pane's measurements, written by the renderer each frame.
-    pub pane: crate::rows::Pane,
-    /// Lines that fit, written by the renderer each frame.
-    pub viewport_lines: usize,
-    /// Cells of text this window has across, gutter already taken out — written
-    /// by the renderer each frame, exactly as `viewport_lines` is and for the
-    /// same reason: only the renderer knows how wide a cell is in pixels or how
-    /// many digits the line numbers claimed. It is what makes a *visual* line a
-    /// thing core can reason about, and `0` means "nothing has drawn this window
-    /// yet", which every reader treats as "no wrapping".
-    pub wrap_cols: usize,
+    pub view: Viewport,
     /// Magnification for *this pane*, as a percentage of the body size — one of
     /// [`ZOOM_STEPS`], and 100 for a window nobody has zoomed.
     ///
@@ -217,12 +261,7 @@ impl Frame {
                 id: 0,
                 buffer,
                 cursor: 0,
-                scroll: 0,
-                scroll_row: 0,
-                scroll_px: (0, 0, 0),
-                pane: Default::default(),
-                viewport_lines: 24,
-                wrap_cols: 0,
+                view: Viewport::default(),
                 zoom: 100,
             }],
             layout: Layout::Leaf(0),
@@ -296,12 +335,7 @@ impl Frame {
             id,
             buffer: current.buffer,
             cursor: current.cursor,
-            scroll: current.scroll,
-            scroll_row: current.scroll_row,
-            scroll_px: current.scroll_px,
-            pane: current.pane,
-            viewport_lines: current.viewport_lines,
-            wrap_cols: current.wrap_cols,
+            view: current.view,
             // A split inherits the zoom, so `C-<ret>` beside a magnified pane
             // gives you two of that size rather than one of each.
             zoom: current.zoom,
@@ -830,11 +864,11 @@ mod tests {
     fn a_split_shares_the_buffer_and_position() {
         let mut f = Frame::new(7);
         f.current_window_mut().cursor = 42;
-        f.current_window_mut().scroll = 5;
+        f.current_window_mut().view.scroll = 5;
         let new = f.split(Split::Columns);
         assert_eq!(f.window(new).unwrap().buffer, 7);
         assert_eq!(f.window(new).unwrap().cursor, 42);
-        assert_eq!(f.window(new).unwrap().scroll, 5);
+        assert_eq!(f.window(new).unwrap().view.scroll, 5);
         // focus follows the new window
         assert_eq!(f.current, new);
     }

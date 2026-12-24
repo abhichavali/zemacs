@@ -368,6 +368,48 @@ fn the_lsp_client_talks_to_a_server() {
     lisp.eval("(lsp-stop)".into());
     wait(&shared, &lisp, "the second stop", |m| m.starts_with("lsp: stopped"));
 
+    // --- a server that will not start is tried once ---------------------------
+    //
+    // It used to be tried on every keystroke: a failed `exec` per character in
+    // any Python file on a machine without `pylsp`, and its complaint over the
+    // status line each time.
+    let tries = |what: &str| {
+        shared.lock().unwrap().messages.iter().filter(|m| m.contains(what)).count()
+    };
+    let missing = "rpc-start zemacs-no-such-server";
+    lisp.eval("(clrhash *lsp-stopped*)".into());
+    lisp.eval(r#"(lsp-register-server 'python-mode "zemacs-no-such-server")"#.into());
+    for _ in 0..5 {
+        after_change(&lisp);
+    }
+    says(&shared, &lisp, "(list :typed (hash-table-count *lsp-failed*))", "(TYPED 1)");
+    assert_eq!(tries(missing), 1, "one complaint, not one per keystroke");
+    // Asking for it by name is a new try, and so is another file of the project.
+    lisp.eval("(lsp)".into());
+    says(&shared, &lisp, "(list :asked (hash-table-count *lsp-failed*))", "(ASKED 1)");
+    assert_eq!(tries(missing), 2, "`lsp' tries again");
+    let other = "/tmp/zemacs_lsp_test_2.py";
+    shared.lock().unwrap().load(SOURCE, Some(other.into()), Some("python".into()));
+    lisp.eval("(set-major-mode \"python-mode\")".into());
+    after_change(&lisp);
+    after_change(&lisp);
+    says(&shared, &lisp, "(list :other (buffer-file-name))", &format!("(OTHER {other})"));
+    assert_eq!(tries(missing), 3, "another file tries again, once");
+
+    // One that starts and ends before the handshake is the same thing: `rustup'
+    // installs a `rust-analyzer' that says it is not there, and exits.
+    lisp.eval(r#"(lsp-register-server 'python-mode "false")"#.into());
+    after_change(&lisp);
+    let ended = |m: &str| m.starts_with("lsp: python-mode") && m.contains("exit");
+    wait(&shared, &lisp, "the server that ended at once", ended);
+    let before = shared.lock().unwrap().messages.iter().filter(|m| ended(m)).count();
+    for i in 0..5 {
+        after_change(&lisp);
+        says(&shared, &lisp, &format!("(list :again {i} (lsp-session-for-buffer))"), &format!("(AGAIN {i} NIL)"));
+    }
+    let after = shared.lock().unwrap().messages.iter().filter(|m| ended(m)).count();
+    assert_eq!(before, after, "it was not started again by typing");
+
     // --- the project's own interpreter ---------------------------------------
     //
     // A server off `$PATH` is the *editor's* server, and for Python that is

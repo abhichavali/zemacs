@@ -1093,20 +1093,14 @@ impl Term {
 /// How many of a scrollback's coloured runs get an overlay, counted back from
 /// the prompt.
 ///
-/// ponytail: a ceiling, and it is the *renderer's* rather than the freeze's.
-/// Freezing all of it is a one-shot 26ms on the worst scrollback there is — a
-/// full 10,000 rows of 200 coloured columns, which measures 24ms to flatten and
-/// 2ms to hang 20,000 overlays off. One to two frames, once, on a keypress:
-/// fine. What is not fine is what those 20,000 then cost *every* frame, because
-/// `overlays_for_line`, `line_style` and `fold_hiding` each scan the whole list
-/// for each of the ~50 lines a pane draws: 4.7ms a frame, forever, for a pane
-/// you are only reading. At 4,000 that is 0.9ms, and 4,000 runs is several
-/// hundred lines of a coloured agent session — everything you scrolled back to
-/// look at. Older scrollback keeps its text and loses its colour.
-///
-/// The upgrade path is the one `zemacs_core::overlay` already names: keep the
-/// list sorted by `start` so a line can be binary-searched, after which this
-/// constant can go entirely.
+/// ponytail: a ceiling whose reason has gone. Every frame used to walk the whole
+/// overlay list for each line it drew, so the 20,000 runs of the worst scrollback
+/// there is (10,000 rows of 200 coloured columns) cost 4.7ms a frame for a pane
+/// you are only reading, and 4,000 of them 0.9ms. A line is now asked for its own
+/// ([`Buffer::overlays_on`](zemacs_core::Buffer::overlays_on)), and freezing all of
+/// it is a one-shot 26ms. Until it is lifted, older scrollback keeps its text and
+/// loses its colour; 4,000 runs is several hundred lines of a coloured agent
+/// session. Lifting it is deleting the `skip` in [`show_history`].
 const COLOURED_RUNS: usize = 4_000;
 
 /// Put a scrollback in its buffer, in the colours it was printed in.
@@ -1926,17 +1920,17 @@ mod tests {
     #[test]
     fn a_new_session_does_not_inherit_the_previous_buffers_scroll() {
         let mut ed = Editor::new();
-        ed.viewport_lines = 10;
+        ed.view.viewport_lines = 10;
         let long: String = (0..400).map(|i| format!("line {i}\n")).collect();
         ed.load(&long, Some(PathBuf::from("/tmp/scrolled.txt")), None);
         ed.apply(EditorCommand::ScrollLines(300));
-        assert!(ed.scroll > 0, "the file has to be scrolled for this to test");
+        assert!(ed.view.scroll > 0, "the file has to be scrolled for this to test");
 
         let mut term = Term::default();
         term.run(&mut ed, "new");
-        assert_eq!(ed.scroll, 0);
+        assert_eq!(ed.view.scroll, 0);
         let frame = &ed.frames[0];
-        assert_eq!(frame.windows[frame.current].scroll, 0);
+        assert_eq!(frame.windows[frame.current].view.scroll, 0);
     }
 
     /// Closing one session must not disturb the other, and must take its buffer

@@ -200,6 +200,18 @@ fn m_x_asks_for_the_arguments_a_command_declares() {
             );
         }
     }
+    // ...and the key beside a name is the one `where-is` answers, though the list
+    // is built from one read of the bindings and not one per command.
+    says(
+        &shared,
+        &lisp,
+        "(progn (define-key \"normal\" \"Z T\" \"load-theme\") (refresh-commands) \
+           (let ((row (find-if (lambda (c) (eql 0 (search \"load-theme \" c))) (command-list)))) \
+             (list (and (search \"(Z T)\" row) t) \
+                   (equal (command-annotation \"load-theme\") \
+                          (let ((*command-keys* (%command-keys))) (command-annotation \"load-theme\"))))))",
+        "(T T)",
+    );
     // The declaration is a property on the symbol, which is what
     // `refresh-commands` asks rather than re-introspecting a closure it did not
     // compile.

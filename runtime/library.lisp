@@ -1203,9 +1203,15 @@ here would put a command in the list that errors the moment you run it."
          (let ((args (first info)))
            (or (null args) (member (first args) lambda-list-keywords))))))
 
+(defvar *command-keys* nil)             ; `which-key.lisp' says what it is
+
 (defun refresh-commands ()
   "Publish the functions of this package that `(name)' can call as M-x
 candidates. Clears first, so reloading the config does not duplicate the list."
+  (let ((*command-keys* (and (fboundp '%command-keys) (funcall '%command-keys))))
+    (%refresh-commands)))
+
+(defun %refresh-commands ()
   (clear-commands)
   (dolist (name *extra-commands*) (register-command name))
   (do-symbols (s (find-package :zemacs))
@@ -2137,8 +2143,8 @@ buffer."
 ;;;                   so a fifth tool is one line and no Rust.
 ;;;   claude.lisp     `SPC a c' — edit source, the running editor or your
 ;;;                   config with Claude. The model is a child process
-;;;                   (`claude_sdk_agent.py', on the Claude Agent SDK in
-;;;                   `*claude-venv*') spoken to over `rpc.lisp'. This module
+;;;                   (`claude_agent.py', over Anthropic's `ant' command)
+;;;                   spoken to over `rpc.lisp'. This module
 ;;;                   handles source edits, live eval, config reload, approval
 ;;;                   and display, and `⌘⏎', the conversation as a floating
 ;;;                   window; and `ai-reformat'. After `ai.lisp', whose `SPC a'

@@ -17,9 +17,9 @@
 ;;;; them — as terminal buffers, to work on *your project*. This one works
 ;;;; inside the editor, and it has no terminal: the
 ;;;; model is on the far side of a child process this file starts with
-;;;; `rpc-start' and talks JSON-RPC to, `runtime/claude_sdk_agent.py' on the
-;;;; Claude Agent SDK. The SDK lives in a venv of its own, `*claude-venv*', which
-;;;; `M-x claude-setup' makes.
+;;;; `rpc-start' and talks JSON-RPC to, `runtime/claude_agent.py', which asks it
+;;;; through Anthropic's own command, `ant'. `M-x claude-setup' says whether that
+;;;; is installed and signed in, and `M-x claude-login' signs it in.
 ;;;;
 ;;;; The division of labour is the one `docs/boundary.org' draws everywhere
 ;;;; else. The child owns the slow part — the HTTP round trips and the tool
@@ -38,34 +38,47 @@
 ;;;; **What you are trusting.** `eval' is unrestricted: Claude can call anything
 ;;;; you can, including `ext:run-program'. That is the feature — an assistant
 ;;;; that could only flip a fixed list of switches would not be able to write
-;;;; you a command — and it is also why this talks only to the API with your own
-;;;; key, why every form it evaluates is written to the log, and why you should
-;;;; not ask it to act on the contents of a file you do not trust. Live changes
-;;;; are not confirmed, because they are gone on restart; a change to the file
-;;;; that runs at every start is, unless `*claude-confirm-edits*' is NIL.
+;;;; you a command — and it is also why every form it evaluates is written to the
+;;;; log, and why you should not ask it to act on the contents of a file you do
+;;;; not trust. Live changes are not confirmed, because they are gone on restart; a
+;;;; change to the file that runs at every start is, unless
+;;;; `*claude-confirm-edits*' is NIL.
 ;;;;
-;;;; The key is read from `$ANTHROPIC_API_KEY', else from `*claude-key-file*',
-;;;; which `M-x claude-set-key' writes with mode 600. It never enters the image
-;;;; after that: the child reads the file itself.
+;;;; No key and no token ever enters the image, or this repository's code: `ant'
+;;;; keeps the sign-in and uses it.
 
 (in-package :zemacs)
 
-(defparameter *claude-key-file* "~/.zemacs.d/anthropic-key"
-  "Where the API key is kept when `$ANTHROPIC_API_KEY' is not set.")
+(defparameter *claude-ant* "ant"
+  "Anthropic's `ant' command: a name to look for, or a whole path when another
+program of that name (Apache's build tool is one) comes first on your $PATH.")
 
-(defparameter *claude-venv* "~/.zemacs.d/claude-venv"
-  "The Python environment with `claude-agent-sdk' in it, which `SPC a c' runs
-on. `M-x claude-setup' makes it.")
+(defparameter *claude-python* "python3"
+  "The Python that runs the agent. 3.9 is enough, with nothing installed in it.")
+
+;;; DEFVAR: `claude-model' sets it too, and a reload of the config is no reason to
+;;; forget what you picked.
+(defvar *claude-model*
+  (let ((named (ext:getenv "ZEMACS_CLAUDE_MODEL")))
+    (if (plusp (length named)) named "claude-opus-5-6"))
+  "The model `SPC a c', the chat window and `ai-reformat' ask, from the next
+question on. `M-x claude-model' picks one from a list.")
 
 (defparameter *claude-confirm-edits* t
   "When true, Claude shows you each config or source edit and applies it only
 if you answer yes. NIL lets it edit without asking. Live settings changed by
 evaluating Lisp are never asked about.")
 
-(defun %claude-sdk-python ()
-  "The venv's interpreter, or NIL when there is no venv."
-  (let ((python (%expand-home (format nil "~a/bin/python" *claude-venv*))))
-    (and (probe-file python) python)))
+(defun %claude-ant ()
+  "Where `ant' is, or NIL.
+
+Beyond $PATH, the places its installers put it: they may have run since this
+editor started, and one started from the Dock may never have had them on it."
+  (let ((found (or (executable-find (%expand-home *claude-ant*))
+                   (and (not (find #\/ *claude-ant*))
+                        (some (lambda (dir) (probe-file (%expand-home (format nil "~a/~a" dir *claude-ant*))))
+                              '("~/.local/bin" "/opt/homebrew/bin" "/usr/local/bin" "~/homebrew/bin"))))))
+    (and found (namestring found))))
 
 ;;; DEFVAR, all of them, and that is load-bearing rather than habit: an edit of
 ;;; the config ends with `load-config', which re-LOADs the init file, whose
@@ -84,6 +97,9 @@ so this is also what `claude-new' throws away.")
 
 (defvar *claude-said* ""
   "This turn's answer so far, as the last `say' carried it.")
+
+(defvar *claude-progress* nil
+  "What Claude is doing at the moment, as a few words, or NIL between turns.")
 
 (defvar *claude-panel* nil
   "Where this turn's notice stands: NIL (not shown yet), :SHOWN, or :DISMISSED
@@ -200,7 +216,7 @@ included, is a no."
                (setf *claude-confirm* nil)
                (%claude-note (format nil "  you: ~a" (if yes "yes" "no")))
                (rpc-respond conn id (funcall reply (if yes "yes" "no")))
-               (status-message "claude: thinking…") ; not "waiting for you" any more
+               (%claude-progress "thinking…") ; not "waiting for you" any more
                ;; The diff replaced the answer in the notice; put it back.
                (if (and (eq *claude-panel* :shown) (plusp (length *claude-said*))
                         (not (%claude-window-p)))
@@ -259,15 +275,32 @@ included, is a no."
 (defun %claude-notify (conn method params)
   (declare (ignore conn))
   (let ((text (or (jget params "text") "")))
-    (cond ((equal method "status") (status-message text))
+    (cond ((equal method "status") (%claude-progress text))
           ((equal method "say") (%claude-answer text)))))
+
+(defun %claude-progress (text)
+  "Say that Claude is doing TEXT, on the status line and in the window."
+  (when *claude-busy*
+    (setf *claude-progress* text)
+    (status-message (format nil "claude: ~a" text))
+    (%claude-draw)))
 
 (defun %claude-answer (text)
   "TEXT is this turn's answer as far as it has got: show it where it is shown."
   (setf *claude-said* text)
   (when *claude-chat* (setf (cdr (first *claude-chat*)) text))
-  (%claude-write-answer text)
+  (%claude-draw)
   (%claude-panel text))
+
+(defun %claude-finish (text)
+  "The turn is over, with TEXT for its answer."
+  (setf *claude-busy* nil *claude-progress* nil *claude-source* nil)
+  (%claude-note (format nil "claude: ~a" text))
+  (%claude-answer text)
+  ;; Logged once, as one line: the status line has no room for more, and the
+  ;; panel and `SPC a l' have it.
+  (message (format nil "~:[claude: ~;~]~a" (eql 0 (search "claude: " text))
+                   (substitute #\Space #\Newline text))))
 
 (defun %claude-drop-confirm ()
   "Answer a pending `confirm-edit' with \"no\": nobody is waiting for yes."
@@ -278,18 +311,17 @@ included, is a no."
 
 (defun %claude-exit (conn report)
   (declare (ignore conn))
-  (setf *claude-conn* nil *claude-confirm* nil *claude-source* nil)
+  (setf *claude-conn* nil *claude-confirm* nil)
   (when *claude-busy*
-    (setf *claude-busy* nil)
-    (message (format nil "claude: the agent stopped — ~a" report))))
+    (%claude-finish (format nil "claude: the agent stopped — ~a" report))))
 
 (defun %claude-start ()
   "The live agent, starting one if need be. NIL if it would not start."
   (or (and (rpc-live-p *claude-conn*) *claude-conn*)
       (setf *claude-conn*
-            (rpc-start (%claude-sdk-python)
-                       :args (list (namestring (runtime-file "claude_sdk_agent.py"))
-                                   (%expand-home *claude-key-file*)
+            (rpc-start *claude-python*
+                       :args (list (namestring (runtime-file "claude_agent.py"))
+                                   (%claude-ant)
                                    (if *config-file* (namestring *config-file*) "")
                                    (namestring *runtime-dir*))
                        :name "claude"
@@ -322,12 +354,11 @@ never changes stays byte-identical and cacheable."
 
 (defun %claude-ready ()
   "The live agent, or NIL having said what it is missing."
-  (cond ((null (%claude-sdk-python))
-         (message (format nil "claude: no agent at ~a — run M-x claude-setup to install it"
-                          *claude-venv*))
+  (cond ((null (%claude-ant))
+         (message "claude: there is no `ant' command — M-x claude-setup says how to install it")
          nil)
         ((%claude-start))
-        (t (message (format nil "claude: could not start ~a" (%claude-sdk-python))) nil)))
+        (t (message (format nil "claude: could not start ~a" *claude-python*)) nil)))
 
 (defun claude-send (prompt &optional keep)
   "Send PROMPT to Claude. The answer arrives later, in a panel at the bottom
@@ -340,30 +371,24 @@ calls when the question is known in advance:
   (defun explain-key () (claude-send \"What does SPC p g do?\"))"
   (cond (*claude-busy* (message "claude: still working on the last one"))
         ((%claude-ready)
-         (setf *claude-busy* t *claude-said* "" *claude-panel* nil
+         (setf *claude-busy* t *claude-said* "" *claude-panel* nil *claude-progress* "thinking…"
                *claude-source* (if (%claude-here-p)
                                    (and *claude-last-source*
                                         (%query "buffer-text-info" *claude-last-source* 0)
                                         *claude-last-source*)
                                    (first (%query "buffer-text-info" 0 0))))
-         ;; In this order: `%claude-draft-start' reads the question before.
+         ;; In this order: `%claude-draft-start' may need the question before.
          (%claude-write-question prompt)
          (push (cons prompt "") *claude-chat*)
          (%claude-note (format nil "you: ~a" prompt))
          (status-message "claude: thinking…")
          (rpc-request *claude-conn* "ask"
                       (jobj "prompt" prompt
-                            "context" (%claude-context (or keep (%claude-window-p))))
+                            "context" (%claude-context (or keep (%claude-window-p)))
+                            "model" *claude-model*)
                       (lambda (result error)
-                        (setf *claude-busy* nil *claude-source* nil)
-                        (let ((text (or (jget result "text")
-                                        (format nil "error: ~a" (jget error "message")))))
-                          (%claude-note (format nil "claude: ~a" text))
-                          (%claude-answer text)
-                          ;; Logged once, as one line: the status line has no
-                          ;; room for more, and the panel and `SPC a l' have it.
-                          (message (format nil "claude: ~a"
-                                           (substitute #\Space #\Newline text))))))
+                        (%claude-finish (or (jget result "text")
+                                            (format nil "error: ~a" (jget error "message"))))))
          (when keep (claude-window)))))
 
 (defun claude-ask ()
@@ -448,7 +473,8 @@ words stay as they are; if Claude changed any you see which and are asked.
            (status-message "claude: reformatting…")
            (rpc-request
             *claude-conn* "reformat"
-            (jobj "text" old "mode" (major-mode) "width" (%query "fill-column" 0 0))
+            (jobj "text" old "mode" (major-mode) "width" (%query "fill-column" 0 0)
+                  "model" *claude-model*)
             (lambda (result error)
               (let* ((new (jget result "text"))
                      (changes (and new (%reformat-changes old new code))))
@@ -474,9 +500,11 @@ words stay as they are; if Claude changed any you see which and are asked.
 ;;; dragged to an edge it is a pane like any other (`docs/model.org').
 ;;;
 ;;; The text carries its own structure, so nothing here holds an offset that
-;;; an edit could make wrong: a question is the lines beginning with `❯', the
-;;; last of them is the one being written, and the answer in progress is what is
-;;; between that one and the question above it.
+;;; an edit could make wrong: a question is the lines beginning with `❯', and the
+;;; last of them is the one being written. Over it stands the foot of the
+;;; conversation, a line beginning with `⋯' that names the model and, while Claude
+;;; works, what it is doing. The answer in progress is what is between that and the
+;;; last question above it.
 ;;;
 ;;; ponytail: the conversation above that line can be edited like any text. That
 ;;; changes what you see and not what Claude remembers.
@@ -495,28 +523,48 @@ words stay as they are; if Claude changed any you see which and are asked.
   "ANSWER with nothing in it that would read as a question."
   (substitute #\› #\❯ answer))
 
+(defun %claude-foot ()
+  "The line under the conversation, and what separates it from what you write."
+  (format nil "⋯ ~a~@[ · ~a~]~%~%" *claude-model* *claude-progress*))
+
 (defun %claude-text ()
   "The conversation so far as the buffer's text, ready for a question."
-  (format nil "~:{~a~%~%~a~%~%~}❯ "
-          (mapcar (lambda (pair) (list (%claude-quoted (car pair)) (%claude-clean (cdr pair))))
-                  (reverse *claude-chat*))))
+  (format nil "~:{~a~%~%~:[~a~%~%~;~*~]~}~a❯ "
+          (mapcar (lambda (pair)
+                    (list (%claude-quoted (car pair)) (equal (cdr pair) "") (%claude-clean (cdr pair))))
+                  (reverse *claude-chat*))
+          (%claude-foot)))
+
+(defun %claude-last-line (mark text &optional (end (length text)))
+  "Where the last line of TEXT before END that begins with MARK begins, or NIL."
+  (let ((at (search (format nil "~%~a" mark) text :end2 end :from-end t)))
+    (cond (at (1+ at))
+          ((and (plusp end) (char= mark (char text 0))) 0))))
+
+(defun %claude-below (text line)
+  "Where what is under the LINE beginning there starts: after it and one blank."
+  (let* ((end (or (position #\Newline text :start line) (length text)))
+         (far (min (length text) (+ end 2))))
+    (or (position #\Newline text :start end :end far :test #'char/=) far)))
 
 (defun %claude-draft-start (text)
-  "Where what is being written begins in TEXT: the last line marked `❯', or the
-last paragraph when that mark has been deleted, which is when the last one is
-the question already asked."
-  (let* ((at (search (format nil "~%❯") text :from-end t))
-         (last (if at (1+ at) 0))
+  "Where what is being written begins in TEXT: the last line marked `❯'.
+
+You may have deleted that mark. Then it is what is under the foot or, with that
+deleted too, the last paragraph, which is when the last `❯' is of the question
+already asked."
+  (let* ((mark (%claude-last-line #\❯ text)) (foot (%claude-last-line #\⋯ text))
          (gap (search (format nil "~%~%") text :from-end t))
          (asked (and *claude-chat* (%claude-quoted (car (first *claude-chat*))))))
-    (if (and asked gap (> gap last)
-             (eql (mismatch asked text :start2 last) (length asked)))
-        (+ gap 2)
-        last)))
+    (cond ((and foot (> foot (or mark -1))) (%claude-below text foot))
+          ((null mark) 0)
+          ((and asked gap (> gap mark) (eql (mismatch asked text :start2 mark) (length asked)))
+           (+ gap 2))
+          (t mark))))
 
 (defun %claude-edit-window (change)
-  "CHANGE takes the conversation's text and where its last `❯' line starts, and
-answers (START END NEW), or NIL for nothing to do. The buffer need not be on
+  "CHANGE takes the conversation's text and where what is being written starts,
+and answers (START END NEW), or NIL for nothing to do. The buffer need not be on
 screen; an edit that loses a race with your typing is worked out again."
   (loop repeat 5
         for info = (and *claude-buffer* (%query "buffer-text-info" *claude-buffer* 0))
@@ -528,25 +576,51 @@ screen; an edit that loses a race with your typing is worked out again."
                (return t)))))
 
 (defun %claude-write-question (question)
-  "Move QUESTION above the line being written, as asked."
+  "Put QUESTION above the line being written, as asked, and the foot under it."
   (%claude-edit-window
    (lambda (text draft)
-     (declare (ignore text))
-     (list draft draft (format nil "~a~%~%~%~%" (%claude-quoted question))))))
+     (let ((foot (%claude-last-line #\⋯ text draft)))
+       (list (if (and foot (= (%claude-below text foot) draft)) foot draft)
+             draft
+             (format nil "~a~%~%~a" (%claude-quoted question) (%claude-foot)))))))
 
-(defun %claude-write-answer (answer)
-  "Make the answer in progress ANSWER, touching only what is new in it."
-  (let ((answer (%claude-clean answer)))
+(defun %claude-draw ()
+  "Bring the last answer and the foot up to date, touching only what changed."
+  (let ((new (format nil "~@[~a~%~%~]~a"
+                     (and *claude-chat* (string/= "" (cdr (first *claude-chat*)))
+                          (%claude-clean (cdr (first *claude-chat*))))
+                     (%claude-foot))))
     (%claude-edit-window
      (lambda (text draft)
-       (let* ((asked (search (format nil "~%❯") text :end2 (max 0 (1- draft)) :from-end t))
-              (question (if asked (1+ asked) 0))
-              (start (min draft (+ 2 (or (position #\Newline text :start question) draft))))
-              (end (max start (- draft 2)))
-              (same (or (string/= text answer :start1 start :end1 end) end))
-              (kept (- same start)))
-         (unless (or (zerop draft) (and (= same end) (= kept (length answer))))
-           (list same end (subseq answer (min kept (length answer))))))))))
+       (let* ((asked (and *claude-chat* (%claude-last-line #\❯ text draft)))
+              (start (if asked (min draft (%claude-below text asked)) 0))
+              (head (string/= text new :start1 start :end1 draft)))
+         (when head
+           (let* ((same (- head start))
+                  (after (mismatch text new :start1 head :end1 draft :start2 same :from-end t))
+                  (kept (if after (- draft after) 0)))
+             (list head (- draft kept) (subseq new same (- (length new) kept))))))))))
+
+(defvar *claude-bands* nil
+  "The overlays behind your questions in the window, to be made again from the text.")
+
+(defun %claude-paint ()
+  "Draw a band behind each question asked, when the window is where you are.
+
+ponytail: one asked from another window with this one open gets its band when you
+come back to it, since an overlay can only be made in the live buffer. Its colour
+is the text's (`❯' in `crates/syntax/src/markdown.rs') and is there at once."
+  (when (%claude-here-p)
+    (mapc #'delete-overlay *claude-bands*)
+    (setf *claude-bands* nil)
+    (let* ((text (buffer-string)) (draft (%claude-draft-start text)))
+      (loop for start = 0 then (1+ end)
+            for end = (position #\Newline text :start (min start draft) :end draft)
+            while end
+            when (and (< start end) (char= #\❯ (char text start)))
+              do (let ((band (make-overlay start end)))
+                   (overlay-put band 'line-background "popup")
+                   (push band *claude-bands*))))))
 
 ;;; Minor, over `text-mode': what the text wants — wrapping, no gutter — is what
 ;;; prose wants, and a config has already said which modes those are.
@@ -568,6 +642,7 @@ a side or corner of the frame to make it a pane there."
                (enable-minor-mode 'claude-chat)
                (setf *claude-buffer* (first (%query "buffer-text-info" 0 0)))
                (replace-region 0 (point-max) (%claude-text)))))
+    (%claude-paint)
     ;; In this order: Normal keeps point off the end of a line.
     (set-evil-state "insert")
     (goto-char (point-max)))
@@ -584,7 +659,8 @@ a side or corner of the frame to make it a pane there."
              ;; is still the only copy of what you wrote.
              (when *claude-busy*
                (let ((text (buffer-string)))
-                 (replace-region (%claude-draft-start text) (length text) "❯ ")))
+                 (replace-region (%claude-draft-start text) (length text) "❯ "))
+               (%claude-paint))
              (goto-char (point-max)))))
   nil)
 
@@ -607,6 +683,7 @@ org's own `M-<ret>', unless Claude's answer is up."
       (when info (setf *claude-last-source* (first info))))))
 
 (add-hook '*buffer-switch-functions* '%claude-remember-source)
+(add-hook '*buffer-switch-functions* '%claude-paint)
 
 (defun claude-help ()
   "How to use the assistant and its window."
@@ -615,10 +692,12 @@ org's own `M-<ret>', unless Claude's answer is up."
 (defun claude-new ()
   "Forget the conversation and start a fresh one with the next question."
   (%claude-drop-confirm)
+  ;; An `ant' it was in the middle of finds nobody reading, and ends.
   (when *claude-conn* (rpc-stop *claude-conn*))
+  (setf *claude-conn* nil *claude-busy* nil *claude-progress* nil *claude-source* nil)
   ;; What is being written stays; found first, while the last question is known.
-  (%claude-edit-window (lambda (text draft) (declare (ignore text)) (list 0 draft "")))
-  (setf *claude-conn* nil *claude-busy* nil *claude-source* nil *claude-chat* nil)
+  (%claude-edit-window (lambda (text draft) (declare (ignore text)) (list 0 draft (%claude-foot))))
+  (setf *claude-chat* nil)
   (message "claude: new conversation"))
 
 (defun claude-stop ()
@@ -627,20 +706,56 @@ org's own `M-<ret>', unless Claude's answer is up."
         (t (%claude-drop-confirm)
            (setf *claude-source* nil)
            (rpc-notify *claude-conn* "interrupt")
-           (status-message "claude: stopping…"))))
+           (%claude-progress "stopping…"))))
+
+(defun claude-model ()
+  "Pick the model that answers `SPC a c' and the chat window, from those your
+account has. The conversation goes on with it. For good, set `*claude-model*' in
+your config, or `$ZEMACS_CLAUDE_MODEL'."
+  (when (%claude-ready)
+    (rpc-request
+     *claude-conn* "models" nil
+     (lambda (result error)
+       (if error
+           (message (format nil "claude: ~a" (jget error "message")))
+           (completing-read
+            (format nil "Model (now ~a): " *claude-model*) (jget result "models")
+            (lambda (name)
+              (when (plusp (length name))
+                (setf *claude-model* name)
+                (%claude-draw)
+                (message (format nil "claude: ~a answers the next question" name)))))))))
+  nil)
+
+(defun claude-login ()
+  "Sign in to Anthropic: runs `ant auth login' in a terminal, which opens your
+browser. Once; `ant' keeps the sign-in, and `SPC a c' uses it from then on."
+  (if (%claude-ant)
+      (terminal (format nil "rerun:claude-login:'~a' auth login" (%claude-ant)))
+      (claude-setup))
+  nil)
 
 (defun claude-setup ()
-  "Install what `SPC a c' runs on: a Python venv at `*claude-venv*' with the
-Claude Agent SDK in it, made with `uv'. The output is shown in a pane; `q'
-dismisses it."
-  (let ((venv (%expand-home *claude-venv*)))
-    (if (not (executable-find "uv"))
-        (message "claude: claude-setup needs uv on $PATH — brew install uv")
-        ;; `--allow-existing' so running it again over a half-made venv
-        ;; repairs it instead of stopping at a question nobody can answer.
-        (terminal (format nil "output:claude-setup:/bin/sh -c ~s"
-                          (format nil "uv venv --allow-existing '~a' && uv pip install --python '~a/bin/python' claude-agent-sdk && echo 'Done: SPC a c is ready.'"
-                                  venv venv)))))
+  "Check what `SPC a c' runs on, Anthropic's `ant' command: which one was found
+and whether it is signed in, or how to install it. `q' closes the page."
+  (let ((ant (%claude-ant)))
+    (cond (ant
+           (terminal (format nil "output:claude-setup:/bin/sh -c ~s"
+                             (format nil "echo '~a'; '~a' --version; '~a' auth status; echo; echo 'M-x claude-login signs in.'"
+                                     ant ant ant))))
+          (t (create-buffer "*claude-setup*")
+             (replace-region 0 (point-max) (format nil "~
+SPC a c needs Anthropic's `ant' command, and there is none on this machine. Either
+
+    curl -fsSL https://platform.claude.com/install/ant.sh | sh
+
+or, with Homebrew,
+
+    brew install anthropics/tap/ant
+
+Then M-x claude-login, which opens your browser to sign in.
+"))
+             (goto-char 0))))
   nil)
 
 (defun claude-log ()
@@ -649,21 +764,6 @@ dismisses it."
     (create-buffer "*claude-log*")
     (replace-region 0 (point-max) text)
     (goto-char (point-max))))
-
-(defun claude-set-key ()
-  "Save your Anthropic API key to `*claude-key-file*', readable only by you.
-
-Asked for once. The key goes to that file and nowhere else — not into a
-variable, not into the log — and the agent reads the file itself."
-  (read-string "Anthropic API key: "
-               (lambda (key)
-                 (when (and key (string/= "" key))
-                   (let ((path (%expand-home *claude-key-file*)))
-                     (with-open-file (s path :direction :output :if-exists :supersede)
-                       (write-string (string-trim " " key) s))
-                     (ext:chmod path #o600)
-                     (message (format nil "claude: key saved to ~a" *claude-key-file*))))))
-  nil)
 
 (define-leader "SPC a c" "claude-ask")
 (define-leader "SPC a l" "claude-log")
@@ -675,6 +775,7 @@ variable, not into the log — and the agent reads the file itself."
   (define-key mode "M-<ret>" "claude-meta-return"))
 (loop for (keys command) on
       '("<ret>" "claude-window-send"  "q" "claude-window-close"
+        "SPC m m" "claude-model"
         "SPC m n" "claude-new"        "SPC m s" "claude-stop"
         "SPC m l" "claude-log"        "SPC m ?" "claude-help")
       by #'cddr

@@ -120,7 +120,7 @@ fn grouped() -> bool {
 /// are the only signs it gets that the image changed anything, because the Lisp
 /// thread raises no window event. [`zemacs_core::lisp_wrote`] holds the frame
 /// until the form is done, [`Editor::touch`] makes the next one be drawn, and
-/// [`zemacs_core::wake`] brings the parked loop round to draw it. A primitive
+/// [`zemacs_core::wake_quietly`] brings the parked loop round to draw it. A primitive
 /// that only looks can use [`read_editor`] and say none of them. Which of the
 /// two a primitive is, the compiler checks: a reader is handed `&Editor`, so it
 /// cannot be a writer that forgot.
@@ -139,8 +139,10 @@ fn with_editor<T>(f: impl FnOnce(&mut Editor) -> T) -> Option<T> {
         f(&mut guard)
     };
     // Outside the lock: waking while still holding the guard would only have
-    // the main thread wake up and block on us.
-    zemacs_core::wake();
+    // the main thread wake up and block on us. Quietly, since the `touch` above
+    // has asked for the frame, and asking twice is a second one when the loop
+    // was quick enough to draw in between.
+    zemacs_core::wake_quietly();
     Some(out)
 }
 

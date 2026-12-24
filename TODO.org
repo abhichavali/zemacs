@@ -1532,6 +1532,12 @@ changed. Main is the main thread's time per key, CPU the whole process's.
   the cursor sat a character too far left. They move with the text now, as markers
   and overlays do (=Buffer::splice=), and a parse that says what is on the screen
   already is not drawn. Frames shown per letter in Python: 2.2 → 1.2.
+- *Every wake-up drew a frame, and so did letting a key go.* =route_event= touched
+  for any SDL event, and a wake-up is one, so a parse landing was a frame whatever
+  it said. =wake_quietly= is for a producer that knows better; =wake= still asks for
+  the frame, because a terminal's colours and cursor have nobody else to. Frames
+  drawn per letter: 2.2 → 1.0 in org, 2.1 → 1.1 in Python. The key coming up is not
+  in those numbers: =--control= never sends one.
 ** DONE Reading overlays by position
 A frame of a long org file was slow for one reason: every line drawn or measured
 walked the buffer's whole overlay list, up to five times. A line is now asked for

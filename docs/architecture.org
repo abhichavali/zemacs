@@ -84,13 +84,16 @@ Only the main thread and Lisp (including threads a config starts) touch the
   loop polls, and wake it when something has arrived: =zemacs_core::wake=
   (installed with =zemacs_core::set_waker=; =zemacs_term=, =zemacs_rpc= and
   =zemacs_tramp= have their own =set_waker=) pushes one coalesced SDL user
-  event, so the loop parked in =wait_event_timeout= comes round.
+  event, so the loop parked in =wait_event_timeout= comes round. =wake= asks for a
+  frame as well. A producer whose result says for itself when it changes the
+  picture uses =wake_quietly=: the parser, the git gutter, the Lisp thread and
+  =zemacs_rpc=, whose messages are only ever handed to Lisp.
 
 The loop draws only when =Editor::generation= has moved (or a view is mid-slide,
 or a periodic safety net fires). =Editor::touch= moves it; =with_editor= touches on
-every primitive that writes and =App::route_event= on every SDL event. Rust code
-that changes what is on screen from anywhere else must touch too, or the change
-sits undrawn.
+every primitive that writes and =App::route_event= on every SDL event but a key
+coming up (=asks_for_a_frame=). Rust code that changes what is on screen from
+anywhere else must touch too, or the change sits undrawn.
 
 The colours are moved with the text by the edit itself (=Buffer::splice=), so the
 frame a letter is drawn in is already right, and the parse that lands after it asks

@@ -313,6 +313,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check(until(z, '(and (search "⋯ claude-opus-5-5" (buffer-string)) t)', timeout=10),
               "the window names the model picked")
         z.eval('(progn (goto-char (point-max)) (set-evil-state "insert"))')
+        until(z, '(string= (evil-state) "insert")', timeout=10)  # or the letters are commands
         z.keys("g o SPC o n SPC f o r SPC e v e r <esc> <ret>")
         check(until(z, '(and (search "On and on. On" (buffer-string)) t)', timeout=10), "RET in Normal sends too")
         check(requests[-1]["model"] == "claude-opus-5-5" and len(requests[-1]["messages"]) > 10,

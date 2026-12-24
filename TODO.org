@@ -36,6 +36,8 @@ filter, headings. Every part is a variable, a function or a column a config can 
 Open: a listing over =/ssh:= does not refresh by itself and says nothing about git, and the
 first key in one you come back to may find no file, until the host has answered. The path at
 the top cannot be clicked. Files are drawn all at once, however many are on screen.
+Magit's =discard= still works out its file at the =yes=: its page does not redraw by itself, so
+only a click made while the question is open can move it, but it should keep what it named too.
 
 * DONE A debugger for Python, C and C++
 =SPC d=, over the Debug Adapter Protocol: =runtime/modes/debug.lisp= on

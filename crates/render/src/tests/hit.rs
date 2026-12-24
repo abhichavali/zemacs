@@ -398,8 +398,8 @@ fn mouse_coordinates_are_scaled_into_drawable_pixels() {
 ///
 /// The three cases that are easy to get wrong and impossible to see: the
 /// boundary between two adjacent segments, the right-hand group being
-/// measured from the far edge, and a pane too narrow to hold that group at
-/// all — where the draw loop drops it whole and so must this.
+/// measured from the far edge, and a pane too narrow to hold all of that group,
+/// where the widest of it goes and the left one has the room.
 #[test]
 fn a_click_on_the_modeline_names_the_segment_it_landed_on() {
     let mut ed = Editor::new();
@@ -424,9 +424,16 @@ fn a_click_on_the_modeline_names_the_segment_it_landed_on() {
     assert_eq!(at(80, 77), Some("%l:%c"));
     assert_eq!(at(80, 76), None);
 
-    // A pane with no room for both groups drops the right one whole, so
-    // there is nothing over there to click. `saturating_sub` also has to
-    // survive it — the left budget goes negative before it is clamped.
+    // A pane with no room for the right group leaves it out, and the left one
+    // has the strip. `saturating_sub` also has to survive a pane of nothing.
     assert_eq!(at(3, 2), None);
+    assert_eq!(at(3, 1), Some(" %m "));
     assert_eq!(at(0, 0), None);
+
+    // Of a right group with room for some, the widest goes first.
+    let mut right = right;
+    right.insert(0, ("%n", modeline::Segment { text: "+some-minor-mode ".into(), ..right[0].1.clone() }));
+    let at = |cols, col| modeline_segment_at(&left, &right, cols, col).map(|(t, _)| t);
+    assert_eq!((at(40, 20), at(40, 21), at(40, 39)), (Some("%n"), Some("%n"), Some("%l:%c")));
+    assert_eq!((at(24, 5), at(24, 20), at(24, 23)), (Some(" %m "), None, Some("%l:%c")));
 }

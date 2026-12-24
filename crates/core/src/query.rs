@@ -234,6 +234,18 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         })),
         // The names of the ones point is in, outermost first.
         "definitions-at-point" => list(buf.defs_around(buf.cursor).map(|d| string(&d.name))),
+        // The same for any buffer, which is why it says which: `(BUFFER START
+        // END FIRST-LINE LAST-LINE)`, lines 1-based. What keeps breakpoints
+        // right in a file that is open and not on screen.
+        "overlay-place" => match u64::try_from(a).ok().and_then(|id| ed.overlay_place(id)) {
+            Some((b, start, end)) => format!(
+                "({} {start} {end} {} {})",
+                b.id,
+                b.line_of(start) + 1,
+                b.line_of(end.saturating_sub(1).max(start)) + 1,
+            ),
+            None => "nil".into(),
+        },
         // Overlapping `[a, b)`, oldest first — which is also the order the
         // renderer resolves them in, so a caller reading this sees them in
         // priority order. `(ID START END)` each, so the common walk needs no
@@ -665,6 +677,20 @@ mod tests {
         // ever had — and an empty range, which makes no overlay at all.
         assert_eq!(query(&ed, "overlay-position", -1, 0), "nil");
         assert_eq!(ed.make_overlay(4, 4), 0);
+    }
+
+    /// The reader that answers for any buffer, so it has to say which. The last
+    /// line is the one the last character is on: a newline ends its own line.
+    #[test]
+    fn an_overlay_says_which_buffer_and_lines_it_is_on() {
+        let mut ed = editor("alpha\nbeta\ngamma\n");
+        let home = ed.buffer.id;
+        let one = ed.make_overlay(6, 11);
+        let two = ed.make_overlay(7, 12);
+        ed.apply(EditorCommand::CreateBuffer("*elsewhere*".into()));
+        assert_eq!(query(&ed, "overlay-place", one as i64, 0), format!("({home} 6 11 2 2)"));
+        assert_eq!(query(&ed, "overlay-place", two as i64, 0), format!("({home} 7 12 2 3)"));
+        assert_eq!(query(&ed, "overlay-place", 9999, 0), "nil");
     }
 
     /// A config written against a newer zemacs must still load.

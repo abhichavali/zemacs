@@ -764,6 +764,16 @@ is a duller change than rewriting ~400 =Key::= sites across fifteen files, and t
 bitset does not become worth its blast radius until a spelling arrives that a
 variant cannot express at all.
 
+** A mode's keys are not asked in Insert
+
+A key in Insert is looked up in ="insert"= alone, which is every buffer's: there is no
+binding =<ret>= for one mode while you type in it, and a Lisp command on ="insert"= would
+have to put the newline in itself, a queue turn late. The debugger's console wants
+exactly that key, and takes the newline as the signal instead: its
+=*after-change-functions*= function finds one in the line being typed and sends the line
+(=%db-console-changed= in =runtime/modes/debug.lisp=). The upgrade is =insert_key= asking
+=mode_binding= first, as Normal does.
+
 ** A type size scales the line, not the run
 
 =crates/render/src/lines.rs=, =line_box=. This is what closed "emphasis is

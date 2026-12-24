@@ -695,6 +695,101 @@ fn a_view_a_key_moved_is_drawn_sliding_there_and_photographed_at_rest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A window by its modeline, from the press to every way it can end. The arithmetic
+/// is `frame/moving.rs`'s; what only the real editor has is the events in their
+/// order, the renderer's idea of where a modeline is, and the key that is meant for
+/// the hand and not for the buffer.
+#[test]
+fn a_pane_is_dragged_out_called_off_docked_and_closed() {
+    let home = std::env::temp_dir().join(format!("zdrag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command
+        .env("HOME", &home)
+        .env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let mut id = 0;
+    let mut req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id += 1;
+        (args["id"], args["op"]) = (id.into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id).then(|| f["result"].clone()))
+    };
+    let form = "(progn (create-buffer \"one\") (insert \"text\") (split-window-right) (create-buffer \"two\") (insert \"text\") (message \"\"))";
+    req(&mut z, "eval_value", serde_json::json!({"form": form}));
+    // As (buffer, floating, x, y, w, h), once a frame has been drawn of them.
+    type Pane = (String, bool, [i64; 4]);
+    let mut panes = |z: &mut Zemacs| -> Vec<Pane> {
+        let state = req(z, "state", serde_json::json!({}));
+        let all = state["panes"].as_array().expect("panes").iter();
+        all.map(|p| {
+            let at = ["x", "y", "w", "h"].map(|k| p[k].as_i64().unwrap());
+            (p["buffer"].as_str().unwrap().into(), p["floating"] == true, at)
+        })
+        .collect()
+    };
+    let was = panes(&mut z);
+    assert_eq!(was.len(), 2);
+    let [x, _, w, h] = was[1].2;
+    let mut n = 1000;
+    let mut drag = |z: &mut Zemacs, points: &[(i64, i64)], more: serde_json::Value| {
+        n += 1;
+        let mut args = serde_json::json!({"id": n, "op": "drag", "points": points});
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        z.send(&args.to_string());
+        z.until("the drag", |f| (f["id"] == n).then_some(()));
+    };
+    let (none, hold) = (serde_json::json!({}), serde_json::json!({"hold": true}));
+    let bar = (x + w / 2, h - 10);
+
+    // A click there, with a hand that is not quite still. The middle of the strip
+    // is clear: on the message it would be a click that opens the log.
+    drag(&mut z, &[bar, (bar.0 + 3, bar.1 - 2)], none.clone());
+    assert_eq!(panes(&mut z), was);
+
+    // Torn out, with the button still down; Escape, and the keys before it are
+    // not the buffer's.
+    drag(&mut z, &[bar, (bar.0 - 50, bar.1 - 50), (bar.0 - 100, bar.1 - 200)], hold.clone());
+    let torn = panes(&mut z);
+    assert_eq!((torn[0].0.as_str(), torn[0].2[2]), ("one", x + w), "what is left has the room");
+    assert_eq!((torn[1].0.as_str(), torn[1].1), ("two", true));
+    z.send(r#"{"id":1,"op":"keys","keys":"x d d <esc>"}"#);
+    z.until("the keys", |f| (f["id"] == 1).then_some(()));
+    assert_eq!(panes(&mut z), was);
+    drag(&mut z, &[(5, 5)], none.clone());
+    assert_eq!(panes(&mut z), was, "the button coming up later is nobody's");
+    z.send(r#"{"id":2,"op":"text","buffer":"two"}"#);
+    let text = z.until("the text", |f| (f["id"] == 2).then(|| f["result"]["text"].clone()));
+    assert_eq!(text, "text");
+
+    // Along the top edge, then into the other pane with the key down.
+    drag(&mut z, &[bar, (bar.0, 200), (bar.0, 0)], none.clone());
+    let top = panes(&mut z);
+    assert_eq!((top[0].0.as_str(), &top[0].2[..3]), ("two", &[0, 0, x + w][..]), "{top:?}");
+    let bar = (w, top[0].2[3] - 10);
+    drag(&mut z, &[bar, (w, 300), (20, h / 2)], serde_json::json!({"alt": true}));
+    let left = panes(&mut z);
+    assert_eq!((left[0].0.as_str(), left[0].2), ("two", [0, 0, was[0].2[2], h]), "{left:?}");
+
+    // Let go in the open it floats, and its last button closes it.
+    drag(&mut z, &[(100, h - 10), (200, h - 100), (300, h - 200)], none.clone());
+    let float = panes(&mut z)[1].clone();
+    assert!(float.1, "{float:?}");
+    let [x, y, w, _] = float.2;
+    drag(&mut z, &[(x + 40, y - 12)], serde_json::json!({"clicks": 2}));
+    assert_eq!(panes(&mut z).len(), 1, "all of the frame");
+    drag(&mut z, &[(x + 40, 12)], serde_json::json!({"clicks": 2}));
+    assert_eq!(panes(&mut z)[1], float);
+    drag(&mut z, &[(x + w - 10, y - 12), (x, y + 50)], none.clone());
+    assert_eq!(panes(&mut z).len(), 2, "let go of somewhere else");
+    drag(&mut z, &[(x + w - 10, y - 12)], none);
+    assert_eq!(panes(&mut z).len(), 1);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// `zemacs .` lists the directory the shell was in and `zemacs new.txt` starts a
 /// file that is not there yet — both as absolute paths, so neither depends on
 /// where the process stands later. Each used to leave you on the dashboard with
@@ -887,6 +982,15 @@ fn load_new_build_comes_back_with_the_same_buffers_unsaved_text_and_split() {
     becomes(&mut z, "(buffer-modified-p)", "T");
     value(&mut z, "(split-window-right)");
     becomes(&mut z, "(length (window-list))", "2");
+    // Out of the split and over all of the frame, which are two more things a
+    // window can be, and the way back from both.
+    value(&mut z, "(progn (%do \"float-window\" nil 0 0) (window-maximize))");
+    fn panes(z: &mut Zemacs) -> serde_json::Value {
+        z.send(r#"{"id":9,"op":"state"}"#);
+        z.until("the state reply", |f| (f["id"] == 9).then(|| f["result"]["panes"].clone()))
+    }
+    let full = panes(&mut z);
+    assert_eq!((full.as_array().map(Vec::len), &full[0]["floating"]), (Some(1), &true.into()), "{full}");
     let point = value(&mut z, "(point)");
 
     // The pid is the session file's name, and the same after: `exec` keeps it.
@@ -922,6 +1026,13 @@ fn load_new_build_comes_back_with_the_same_buffers_unsaved_text_and_split() {
     assert!(text.contains("ünï 😀"), "the unsaved line did not come across intact: {text}");
     assert_eq!(std::fs::read_to_string(&a).expect("read a"), "alpha\n", "the restart saved a.txt");
     assert_eq!(value(&mut z, "(length (window-list))"), "2", "the split did not come back");
+    // Its number may be another; its place may not.
+    let place = |p: &serde_json::Value| ["buffer", "floating", "x", "y", "w", "h"].map(|k| p[k].clone());
+    let back = panes(&mut z);
+    assert_eq!((back.as_array().map(Vec::len), place(&back[0])), (Some(1), place(&full[0])), "{back}");
+    value(&mut z, "(progn (window-maximize) (%do \"float-window\" nil 0 0))");
+    let split = panes(&mut z);
+    assert!(split[0]["x"] == 0 && split[1]["x"].as_i64() > Some(0) && split[1]["floating"] == false, "{split}");
     assert!(
         value(&mut z, "(buffer-names)").contains("\"b.txt\""),
         "b.txt did not come back"

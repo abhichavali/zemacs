@@ -1321,7 +1321,7 @@ the text is what it was and the servers say what they said, without the mark."
 (defun %lsp-draw-diagnostics (&optional (path (buffer-file-name)))
   "Repaint PATH's marks. Silent unless PATH is the buffer on screen.
 
-Silent and not queued: an overlay can only be made in the live buffer, so a file
+Silent and not queued: the positions are read off the live buffer, so a file
 whose diagnostics arrived while you were looking elsewhere is painted when you
 look at it — which is `%lsp-redraw-on-switch', below."
   (when (and path (equal path (buffer-file-name)))

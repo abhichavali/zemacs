@@ -175,7 +175,7 @@ pub fn line_style<'a>(
             // On the newline and nothing else: how to put a mark or a note beside a
             // line in a colour of its own, there being no text to give it to.
             if o.start == end && o.end > end {
-                style.gutter = o.gutter.as_deref().map(|g| (g, o.ink())).or(style.gutter);
+                style.gutter = o.gutter.as_deref().map(|g| (g, o.gutter_face.or(o.ink()))).or(style.gutter);
                 style.after = o.after.as_deref().map(|a| (a, o.ink())).or(style.after);
             }
             continue;
@@ -188,7 +188,7 @@ pub fn line_style<'a>(
             style.prefix = Some((p.as_str(), o.face));
         }
         if let Some(g) = &o.gutter {
-            style.gutter = Some((g.as_str(), o.ink()));
+            style.gutter = Some((g.as_str(), o.gutter_face.or(o.ink())));
         }
         // Only where it starts, or a note on three lines would be said thrice.
         if let (Some(a), true) = (&o.after, o.start >= start) {

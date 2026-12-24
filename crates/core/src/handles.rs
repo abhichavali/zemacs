@@ -51,15 +51,30 @@ impl Editor {
     /// Ids come from the *editor*, like marker ids, so a handle can never name
     /// an overlay in the buffer you have since switched to.
     pub fn make_overlay(&mut self, start: usize, end: usize) -> OverlayId {
-        let n = self.buffer.len_chars();
+        self.make_overlay_in(self.buffer.id, start, end)
+    }
+
+    /// [`Editor::make_overlay`] in whichever buffer has that id, and `0` when
+    /// none does. What a page redrawn from an answer needs: a debugger's panel is
+    /// rewritten at every step, and it is never the buffer you are in then.
+    pub fn make_overlay_in(&mut self, buffer: BufferId, start: usize, end: usize) -> OverlayId {
+        let id = self.next_overlay_id;
+        let Some(buf) = self.buffer_by_id_mut(buffer) else { return 0 };
+        let n = buf.len_chars();
         let (start, end) = (start.min(n), end.min(n));
         if start >= end {
             return 0;
         }
-        let id = self.next_overlay_id;
+        buf.overlays.add(id, start, end);
         self.next_overlay_id += 1;
-        self.buffer.overlays.add(id, start, end);
         id
+    }
+
+    /// The buffer an overlay is in and its `(start, end)` there, live or not.
+    /// [`Editor::overlay_span`] answers only for the live buffer, because a bare
+    /// offset would be read as one into that; this says whose offsets they are.
+    pub fn overlay_place(&self, id: OverlayId) -> Option<(&Buffer, usize, usize)> {
+        self.buffers().find_map(|b| b.overlays.span(id).map(|(start, end)| (b, start, end)))
     }
 
     /// [`Editor::make_overlay`], with the payload set in the same call — see
@@ -305,6 +320,31 @@ mod tests {
         ed.apply(EditorCommand::Overlay(OverlayEdit::Delete(lit)));
         ed.switch_buffer_id(home);
         assert_eq!(ed.overlay_span(lit), None, "and so did the delete");
+    }
+
+    /// A debugger's marks: made in a file you are not in, and asked where they
+    /// have got to from anywhere.
+    #[test]
+    fn an_overlay_is_made_in_and_found_in_a_buffer_that_is_not_live() {
+        let mut ed = Editor::new();
+        ed.load("one\ntwo\nthree\n", None, None);
+        let home = ed.buffer.id;
+        ed.apply(EditorCommand::CreateBuffer("*elsewhere*".into()));
+        let mark = ed.make_overlay_in(home, 4, 7);
+        assert_ne!(mark, 0);
+        assert!(ed.buffer.overlays().is_empty(), "not in the buffer that is live");
+        assert_eq!(ed.overlay_span(mark), None, "an offset into another buffer is not one here");
+        let place = |ed: &Editor| ed.overlay_place(mark).map(|(b, start, end)| (b.id, start, end));
+        assert_eq!(place(&ed), Some((home, 4, 7)));
+
+        let version = ed.buffer_by_id(home).unwrap().change_count();
+        assert!(ed.replace_buffer_range(home, version, 0, 0, "zero\n"));
+        assert_eq!(place(&ed), Some((home, 9, 12)), "it moved with its text");
+
+        assert_eq!(ed.make_overlay_in(home, 4, 4), 0, "an empty range is no overlay");
+        assert_eq!(ed.make_overlay_in(9999, 0, 1), 0, "and neither is one in no buffer");
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Delete(mark)));
+        assert_eq!(place(&ed), None);
     }
 
     /// A bitmap a scene names and no overlay does survives the prune that some

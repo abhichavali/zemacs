@@ -410,6 +410,26 @@ fn ctrl_w_is_the_window_prefix() {
         ed.handle_key(Key::Char('c')).first(),
         Some(EditorCommand::CloseWindow)
     ));
+    // Small letters move the focus and capitals the window, with a count of steps
+    // where there are steps; a key that means nothing here does nothing.
+    use frame::Arrange::*;
+    for (keys, want) in [
+        ("h", Some(Focus((-1, 0)))),
+        ("L", Some(Dock((1, 0)))),
+        ("U", Some(Dock((1, -1)))),
+        (">", Some(Size(1, 0))),
+        ("=", Some(Balance)),
+        ("m", Some(Full)),
+        ("g", None),
+    ] {
+        ed.handle_key(Key::Ctrl('w'));
+        let out = ed.handle_key(Key::Char(keys.chars().next().unwrap()));
+        assert_eq!(out.first(), want.map(EditorCommand::Arrange).as_ref(), "C-w {keys}");
+    }
+    for key in [Key::Char('5'), Key::Ctrl('w')] {
+        ed.handle_key(key);
+    }
+    assert_eq!(ed.handle_key(Key::ShiftLeft), [EditorCommand::Arrange(Nudge(-5, 0))]);
 }
 
 /// Ex ranges: the half of `:` that was `%` or nothing.

@@ -230,10 +230,11 @@ renderer knows none of those words.
 
 | Form                            |   | Answers                                                  |
 |---------------------------------+---+----------------------------------------------------------|
-| =(make-overlay beg end)=          | P | A handle (an integer), or =NIL= for an empty range.         |
+| =(make-overlay beg end &optional buffer)= | H | A handle (an integer), or =NIL= for an empty range. =buffer= is an id, for one you are not in; without it, the live one. |
 | =(overlay-put ov prop value)=     | H | Sets a property. Answers =value=.                          |
 | =(overlay-get ov prop)=           | H | Reads one back, or =NIL=.                                  |
 | =(overlay-position ov)=           | R | =(START . END)=, or =NIL= if it is gone or in another buffer. |
+| =(overlay-place ov)=              | H | =(BUFFER START END FIRST-LINE LAST-LINE)= whichever buffer it is in, or =NIL= if it is gone. |
 | =(overlay-start ov)=              | H | =(car (overlay-position ov))=                              |
 | =(overlay-end ov)=                | H | =(cdr (overlay-position ov))=                              |
 | =(overlays-in beg end)=           | R | =(ID START END)= per overlay *overlapping* the range, oldest first. |
@@ -264,6 +265,7 @@ range covers, and four are about the *lines* it touches, whole.
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
 | =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. On an overlay over only the newline this and =after= have a colour of their own, there being no text to share it with. |
+| =gutter-face=      | a name from =(face-list)=      | That mark's colour, when the text is to keep its own. Without it the mark takes =face=, or =underline=. |
 | =underline=        | a name from =(face-list)=      | A wavy line under the covered text, which keeps its own colour. |
 | =after=            | a string                     | Said after the end of the line the overlay starts on, faint in its =underline= or =face= colour. No text moves, and what does not fit is cut. One in the =error= or =warning= face is subject to =set-inline-diagnostics=. |
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
@@ -1159,13 +1161,22 @@ reader is right there.
 | =(window-id)=                | R  | Id of the focused window.                            |
 | =(window-scroll)=            | R  | First visible line, 0-based.                         |
 | =(window-height)=            | R  | Lines that fit in the viewport.                      |
-| =(split-window-right)=       | H  | Split side by side; the new window takes focus.      |
-| =(split-window-below)=       | H  | Split stacked; the new window takes focus.           |
+| =(split-window-right)=       | H  | Split side by side; the new window takes focus. Refused, with a message, when a pane would be too small to use. |
+| =(split-window-below)=       | H  | Split stacked; the same.                             |
 | =(delete-window)=            | H  | Close the focused one. The last one cannot be closed. |
 | =(other-window)=             | H  | Focus the next in tree order, wrapping.              |
 | =(select-window id)=         | H  | Focus by id.                                         |
 | =(window-floating-p)=        | R  | Whether the focused one floats. =(%query "window-floating-p" id 0)= asks of another. |
-| =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back among the panes. |
+| =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back where it was among the panes. |
+| =(float-buffer)=             | H  | Ask for a buffer and open it in a float (=C-w b=).     |
+| =(next-float)=               | H  | Focus the next floating window (=C-w <tab>=).          |
+| =(window-focus-left)= =-below= =-above= =-right= | H | Focus the nearest window that way. |
+| =(window-dock-left)= =-bottom= =-top= =-right=, =-top-left= =-top-right= =-bottom-left= =-bottom-right= | H | Into the tree at that side or corner of the frame, floating or not. |
+| =(window-move-left)= =-down= =-up= =-right=  | H | Move a float a step; trade a pane with its neighbour. |
+| =(window-narrower)= =(window-wider)= =(window-shorter)= =(window-taller)= | H | One step of size. |
+| =(window-maximize)=          | H  | The whole frame for the focused one, and back (=C-w m=). |
+| =(window-swap)=              | H  | Trade with the next pane, or a float with the pane under it (=C-w x=). |
+| =(window-balance)=           | H  | Equal shares for all the panes (~C-w =~).            |
 | =(scroll-lines n)=           | H  | Scroll the view N *screen rows* (buffer lines before the first frame is drawn); negative is toward the top. Point is dragged only as far as keeps it on screen. |
 | =(frame-count)=              | R  | Number of OS windows.                                |
 | =(frame-index)=              | R  | Which one has focus, 0-based.                        |
@@ -1176,9 +1187,10 @@ reader is right there.
 A window is in the frame's tree or floats over it, and nothing else about it
 changes: the same buffer, cursor and keys. =(%do "open-float" nil 0 0)= opens
 one on the live buffer and focuses it, so switch buffers in it afterwards, as
-after a split. The mouse does the rest (=crates/core/src/frame.rs=): a title bar
-drags, an edge resizes, a side or corner of the frame takes it into the tree.
-Splitting a float splits what is under it.
+after a split. Splitting a float splits what is under it. The mouse needs no Lisp:
+"Buffers, windows and frames" in the guide says what it does. The commands above are
+one step each; the verbs under them take a number of steps, =(%do "window-move" nil -3 0)=.
+What cannot be done is said in the status line, and is not an error.
 
 The split names describe the *result*, not the divider, because "horizontal
 split" means opposite things in vim and Emacs.
@@ -2754,6 +2766,60 @@ twice running, and all of a traceback but its last frame.
 A command that fails has its pane put on the first of them. A finished command's pane is
 used again by the next command rather than splitting the window once more.
 
+* The debugger
+
+=SPC d=, for Python, C and C++. =runtime/modes/debug.lisp= is what you see and press;
+=runtime/dap_bridge.py= is one child per session, over [[*Subprocesses and JSON-RPC][rpc.lisp]], speaking the Debug
+Adapter Protocol to =debugpy= or =lldb-dap=.
+
+| Command                     | Key            | Effect                                        |
+|-----------------------------+----------------+-----------------------------------------------|
+| =debug-start=                 | =SPC d d=, =F5=    | Save and debug this file, or =debug-continue= when stopped. Elsewhere, and in a header, the last program again. |
+| =debug-start-with-arguments=  | =SPC d a=        | Asks for them; split as a shell would, kept per file. |
+| =debug-start-in-terminal=     | =SPC d i=        | In a =*debug-terminal*= pane, for one that reads input. |
+| =debug-program=               | =SPC d P=        | An executable already built, by path.          |
+| =debug-test=, =debug-tests=     | =SPC d t=, =SPC d T= | pytest, on the test at point or on the project. |
+| =debug-breakpoint=            | =SPC d b=, =F9=    | On or off. A line with nothing on it is refused. |
+| =debug-breakpoint-when=       | =SPC d B=        | With a condition in the program's language.   |
+| =debug-log-point=             | =SPC d l=        | Print, with ={expression}= worked out, and go on. |
+| =debug-breakpoints-clear=     | =SPC d X=        | All of them.                                  |
+| =debug-continue=              | =SPC d c=        | To the next breakpoint.                       |
+| =debug-over= =-into= =-out=       | =F10= =F11= =F12=, =SPC d n= =s= =o= | A step. Pressed again before the last one is over, nothing. |
+| =debug-to-cursor=             | =SPC d h=        | Run to this line, starting the program if need be. |
+| =debug-pause=, =debug-restart=  | =SPC d p=, =SPC d r= |                                             |
+| =debug-stop=                  | =SPC d q=        | Kill the program and what it started; with nothing running, close the windows. |
+| =debug-caller=, =debug-callee=  | =SPC d K=, =SPC d J= | Another frame of the stack, and its variables. |
+| =debug-evaluate=, =debug-value= | =SPC d e=, =SPC d k= | An expression asked for; the selection or name at point. |
+| =debug-watch=                 | =SPC d w=        | Keep one in the panel.                        |
+| =debug-raised=                | =SPC d x=        | Whether caught exceptions stop it too.        |
+| =debug-windows=, =debug-console= | =SPC d u=, =SPC d C= | Show or hide them; go to the console.       |
+| =debug-setup=                 | —              | Install or update =debugpy= in =*debug-debugpy*=.  |
+| =debug-help=                  | =SPC d ?=        |                                               |
+
+=F11= with Shift is not a key a binding can name, so stepping out is =F12=.
+
+*Breakpoints* are overlays, so they move with the text. One is lost only with its
+line: retyped, or carried off by a reformat, it is found again by the text of the line
+and its neighbours. They last as long as the editor does. The mark is =●=, =◆= with a
+condition, =◇= for a log point, =○= for one the program has no code at.
+
+*What runs*: Python with =*debug-python*= or the project's =.venv=; C and C++ compiled by
+the command =ide-run= uses, into =~/.zemacs.d/run/=. The program is started by the
+adapter from a list of words, without a shell.
+
+*Ending it.* A process is the session's if it is in a session (=setsid=) that the bridge
+began, or was seen below one of those, known by its number and when it started. Only
+those are killed. The bridge outlives the editor for as long as that takes, so quitting,
+or the editor being killed, leaves nothing running.
+
+Ceilings: nothing already running can be attached to; a Python program's own child
+processes run without being debugged; a program that makes itself a daemon may outlive
+the session.
+
+=dap_bridge.py= by hand: =start=, =breakpoints=, =resume=, =view=, =evaluate=, =pause=,
+=exceptions= and =stop=, each documented on the method of =Session= it calls. It is run
+against the real adapters by =scripts/test_debugger.py=.
+
 * Links
 
 =(link-at-point)= is the address in the text point is on, or =NIL=: =https=, =http=,
@@ -2793,6 +2859,9 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="split-window-right"= ="split-window-below"=  | —     | —          | —   |
 | ="delete-window"= ="other-window"=             | —     | —          | —   |
 | ="open-float"= ="float-window"=                | —     | —          | —   |
+| ="window-focus"= ="window-dock"=               | —     | -1 left, 1 right, or 0 | -1 up, 1 down, or 0 |
+| ="window-move"= ="window-size"=                | —     | steps right, or wider  | steps down, or taller |
+| ="window-full"= ="window-swap"= ="window-balance"= ="next-float"= | — | — | — |
 | ="select-window"=                            | —     | window id  | —   |
 | ="new-frame"= ="delete-frame"=                 | —     | —          | —   |
 | ="select-frame"=                             | —     | frame index | —  |
@@ -2815,7 +2884,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="save-text"=                                | ="PATH\nTEXT"= | buffer id | its version |
 | ="set"=                                      | ="NAME VALUE"=, a setting from =(settings)= and its value as text | — | — |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
-| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= | face name; unknown or =NIL= clears | overlay | — |
+| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= ="overlay-gutter-face"= | face name; unknown or =NIL= clears | overlay | — |
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-slant"=                            | ="italic"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-display"= ="overlay-line-prefix"= ="overlay-gutter"= ="overlay-help-echo"= | text, =NIL= clears | overlay | — |

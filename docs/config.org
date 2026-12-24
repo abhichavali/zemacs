@@ -225,6 +225,11 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*leetcode-listen*=       | =T= (default) lets "Open in editor" on the site open problems here from startup; =NIL= waits for =SPC L o=. |
 | =*leetcode-token-file*=   | Where the token is kept once you have signed in, mode 0600; ="~/.zemacs.d/leetcode-token"=. Never the token itself. |
 | =*leetcode-python*=       | The Python that runs =leetcode_bridge.py=; any 3.8+, standard library only. Default ="python3"=. |
+| =*debug-python*=          | The Python your programs are debugged with (=SPC d=). =NIL= (default) is the project's =.venv=, or else =python3=. Set *below* =(load-runtime-modules)=, as are the rest of these. |
+| =*debug-my-code-only*=    | With =T= (default), stepping in Python passes over the standard library and installed packages, and the stack leaves them out. |
+| =*debug-lldb*=            | The =lldb-dap= that debugs C and C++; =NIL= (default) is the one on =PATH=, or Xcode's. |
+| =*debug-debugpy*=         | The environment =M-x debug-setup= puts =debugpy= in; ="~/.zemacs.d/debugpy/"=. |
+| =*debug-bridge-python*=   | The Python that runs =dap_bridge.py=; any 3.9+, standard library only. Default ="python3"=. |
 | =*jupyter-python*=        | The Python that runs =jupyter_bridge.py= for notebooks; any 3.8+, standard library only. Default ="python3"=. Set *below* =(load-runtime-modules)=, as are the rest of these. |
 | =*jupyter-program*=       | The =jupyter= that starts a local server. A =.venv/bin/jupyter= or =venv/bin/jupyter= in the notebook's directory or above wins over it. |
 | =*jupyter-remote-program*= | The =jupyter= run over =ssh HOST=, through the login shell; a full path when it is only on =PATH= in interactive shells. |

@@ -377,6 +377,13 @@ whole file, and silencing a complaint last."
   (let ((venv (%lsp-venv (lsp-project-root path))))
     (if venv (format nil "~abin/python" (%lsp-directory venv)) "python3")))
 
+(defun %ide-compile (path)
+  "The words that compile the live buffer's file, PATH, and the program they make."
+  (let ((program (format nil "~a~a" (%expand-home "~/.zemacs.d/run/") (pathname-name path))))
+    (values (append (if (derived-mode-p 'cpp-mode) '("c++" "-std=c++20") '("cc"))
+                    (list "-g" "-Wall" "-Wextra" path "-o" program))
+            program)))
+
 (defun ide-run ()
   "Save this file and run it: Python with the project's interpreter, C and C++
 compiled first. For a whole project's build use `SPC p c'."
@@ -387,15 +394,12 @@ compiled first. For a whole project's build use `SPC p c'."
           (save-file)
           (cond ((derived-mode-p 'python-mode) (%ide-output name dir (%ide-python path) path))
                 ((derived-mode-p 'c-mode)
-                 (let ((program (format nil "~a~a" (%expand-home "~/.zemacs.d/run/") name))
-                       (cpp (derived-mode-p 'cpp-mode)))
+                 (multiple-value-bind (words program) (%ide-compile path)
                    (ensure-directories-exist program)
                    ;; The paths are arguments and not part of the script, so no
                    ;; name a file can have is read by the shell.
-                   (%ide-output name dir "/bin/sh" "-c"
-                                (format nil "~a -g -Wall -Wextra \"$1\" -o \"$2\" && exec \"$2\""
-                                        (if cpp "c++ -std=c++20" "cc"))
-                                "sh" path program)))
+                   (apply #'%ide-output name dir "/bin/sh" "-c" "\"$@\" && exec \"$0\""
+                          program words)))
                 (t (message "run: Python, C and C++ only"))))))
   nil)
 

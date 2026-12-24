@@ -1,5 +1,4 @@
-//! Per-window zoom: `C-w +`/`-`/`=` and the zoom verbs, against the global
-//! font size.
+//! Per-window zoom: the zoom verbs, against the global font size.
 
 use crate::tests::fresh;
 use crate::*;

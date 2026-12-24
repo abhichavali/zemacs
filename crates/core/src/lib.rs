@@ -39,7 +39,8 @@
 //! - `evil/` — what a key does. It has a map of its own.
 //! - `minibuffer.rs`, `fuzzy.rs` — the prompt and its candidates, and the matcher
 //!   behind them.
-//! - `frame.rs` — OS windows, the windows inside one, and their layout.
+//! - `frame.rs` — OS windows, the windows inside one, and their layout;
+//!   `frame/moving.rs` moves them about in it, by the pointer or a key.
 //! - `popup.rs` — the completion popup, the right-click menu, the hover box and
 //!   the notice.
 //! - `modeline.rs`, `dashboard.rs` — what the modeline and the startup screen

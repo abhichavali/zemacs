@@ -64,7 +64,7 @@ extern void rs_delete_marker(long id);
 extern void rs_set_evil_state(const char *name);
 extern void rs_open_prompt(const char *kind);
 /* --- overlays and inline images (see the block near the bottom of this file) */
-extern long rs_make_overlay(long start, long end);
+extern long rs_make_overlay(long start, long end, long buffer);
 extern long rs_latex_preview(const char *source, long scale);
 extern long rs_image_file(const char *path, long ems);
 /* Returns Rust-owned memory, like rs_query: rs_free_string, never free(3). */
@@ -597,9 +597,9 @@ static cl_object f_delete_marker(cl_object m) {
  * Like a marker, an overlay handle is a fixnum, so it needs no new Lisp type and
  * `overlay-position' can come back through %QUERY like every other reader. NIL
  * for an empty range, so `(when (make-overlay a b) ...)' is honest. */
-static cl_object f_make_overlay(cl_object start, cl_object end) {
+static cl_object f_make_overlay(cl_object start, cl_object end, cl_object buffer) {
   long a = (long)ecl_to_fixnum(start), b = (long)ecl_to_fixnum(end);
-  long id = rs_make_overlay(a, b);
+  long id = rs_make_overlay(a, b, (long)ecl_to_fixnum(buffer));
   return id ? ecl_make_fixnum(id) : ECL_NIL;
 }
 
@@ -1437,6 +1437,11 @@ static const char *OVERLAY_FORM =
      * triple: the theme already owns the vocabulary, so an overlay recoloured
      * by `load-theme' costs nothing and no second colour table exists. NIL
      * clears the attribute. */
+    /* BUFFER is an id, for a page that is redrawn while you are in another one;
+     * everything that reads or changes an overlay takes the handle, whichever
+     * buffer holds it. Emacs' argument, in Emacs' place. */
+    " (defun zemacs::make-overlay (beg end &optional buffer)"
+    "   (zemacs::%make-overlay beg end (or buffer 0)))"
     " (defun zemacs::overlay-put (ov prop value)"
     "   (let ((key (zemacs::%overlay-key prop)))"
     "     (setf (getf (gethash ov zemacs::*overlay-properties*) key) value)"
@@ -1491,6 +1496,9 @@ static const char *OVERLAY_FORM =
      * broken. `gutter' draws in the margin and moves nothing. */
     "       (:gutter"
     "        (zemacs::%do \"overlay-gutter\" (and value (string value)) ov 0))"
+    /* That mark's colour when the text is to keep its own; without it, `face'. */
+    "       (:gutter-face"
+    "        (zemacs::%do \"overlay-gutter-face\" (zemacs::%overlay-face value) ov 0))"
     /* Emacs' `help-echo', and the only property in this CASE that draws
      * nothing: it is what the pointer resting on this overlay says. Sent down
      * rather than left in the plist above — which is where every undrawn
@@ -1530,6 +1538,9 @@ static const char *OVERLAY_FORM =
     " (defun zemacs::overlays-in (beg end) (zemacs::%query \"overlays-in\" beg end))"
     " (defun zemacs::overlays-at (pos) (zemacs::overlays-in pos (1+ pos)))"
     " (defun zemacs::overlay-position (ov) (zemacs::%query \"overlay-position\" ov 0))"
+    /* `(BUFFER START END FIRST-LINE LAST-LINE)' for any buffer, where
+     * `overlay-position' answers NIL for all but the live one. */
+    " (defun zemacs::overlay-place (ov) (zemacs::%query \"overlay-place\" ov 0))"
     " (defun zemacs::overlay-start (ov) (car (zemacs::overlay-position ov)))"
     " (defun zemacs::overlay-end (ov) (cdr (zemacs::overlay-position ov)))"
     /* Emacs' blunt instrument, and blunt here too: it takes *every* overlay in
@@ -1629,7 +1640,7 @@ static const char *OVERLAY_FORM =
     " (defun zemacs::unfold-all ()"
     "   \"Open every fold in the buffer.\""
     "   (zemacs::unfold-region (zemacs::point-min) (zemacs::point-max)))"
-    " (dolist (n '(\"MAKE-OVERLAY\" \"OVERLAY-PUT\" \"OVERLAY-GET\" \"DELETE-OVERLAY\""
+    " (dolist (n '(\"MAKE-OVERLAY\" \"OVERLAY-PLACE\" \"OVERLAY-PUT\" \"OVERLAY-GET\" \"DELETE-OVERLAY\""
     "              \"OVERLAYS-IN\" \"OVERLAYS-AT\" \"OVERLAY-POSITION\""
     "              \"OVERLAY-START\" \"OVERLAY-END\" \"REMOVE-OVERLAYS\""
     "              \"FOLD-REGION\" \"FOLDS-IN\" \"FOLDED-P\" \"UNFOLD-REGION\""
@@ -1852,7 +1863,7 @@ void zemacs_boot(void) {
   defprim("%JSON-QUOTE", (cl_objectfn_fixed)f_json_quote, 1);
   /* --- end of the JSON-RPC defprims --- */
   /* --- overlays: the only ones that have to answer with a value --- */
-  defprim("MAKE-OVERLAY", (cl_objectfn_fixed)f_make_overlay, 2);
+  defprim("%MAKE-OVERLAY", (cl_objectfn_fixed)f_make_overlay, 3);
   defprim("%LATEX-PREVIEW", (cl_objectfn_fixed)f_latex_preview, 2);
   defprim("%IMAGE-FILE", (cl_objectfn_fixed)f_image_file, 2);
   /* Not an overlay itself — it is what a mode turns *into* overlays, which is

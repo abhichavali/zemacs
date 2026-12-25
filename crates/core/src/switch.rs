@@ -132,6 +132,12 @@ impl Editor {
                 .any(|w| self.buffer_by_id(w.buffer).is_some_and(shows))
     }
 
+    /// Whether a key typed now goes to the game in the theme's picture. Not while
+    /// a prompt is open over it, nor from another buffer.
+    pub fn playing(&self) -> bool {
+        self.mode == Mode::Dashboard && self.prompt.is_none() && self.dashboard.playing()
+    }
+
     /// Any buffer by handle — the renderer needs this to draw the *inactive*
     /// windows, whose buffers are not `self.buffer`.
     pub fn buffer_by_id(&self, id: BufferId) -> Option<&Buffer> {

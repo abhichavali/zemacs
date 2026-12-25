@@ -304,6 +304,15 @@ impl Editor {
             EditorCommand::AddThemeFrames { text, first, count } => {
                 self.dashboard.take_frames(&text, first, count)
             }
+            EditorCommand::PlayTheme { on: true, frame } if frame.is_empty() => {
+                // What is not on screen cannot be played, and would have the
+                // keyboard all the same.
+                self.status = match self.settings.theme_animation && self.dashboard.play() {
+                    true => String::new(),
+                    false => "this theme has no game to play: try the theme `arcade`".into(),
+                }
+            }
+            EditorCommand::PlayTheme { frame, .. } => self.dashboard.take_turn(&frame),
             // Both of these can strand `selected` past the end of the list —
             // init.lisp rewrites the items several hundred ms after startup,
             // by which time you may already have moved the selection down.

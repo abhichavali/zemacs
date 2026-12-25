@@ -116,6 +116,20 @@ itself: the theme list, the status line and the dashboard all show it. A
 =(theme-art ...)= form at the end draws its animation; the kit for that is
 =runtime/theme-art.lisp=, and [[file:recipes.org][recipes.org]] has an example.
 
+** The game on the arcade dashboard
+
+=i= on the dashboard of the =arcade= theme plays it. Two variables; a
+new =*arcade-skill*= counts from the next match, new keys at once:
+
+| Variable         | Default | What it is |
+|------------------+---------+------------|
+| =*arcade-skill*= | =0.5=   | How well the other fighter plays, 0 to 1. |
+| =*arcade-keys*=  | =h l k j=, =a s d f= | The keys: =((:left "h" "<left>") (:right ...) (:up ...) (:down ...) (:punch "a") (:kick "s") (:special "d") (:block "f" "SPC"))=, as many for each as you like, spelled as =define-key= spells them. The first is the one shown. |
+
+#+begin_src lisp
+(defparameter *arcade-skill* 0.8)
+#+end_src
+
 ** The modeline's contents
 
 #+begin_src lisp

@@ -156,6 +156,10 @@ impl App {
     /// Called after the draw, which is what measures the stage.
     pub(crate) fn play_art(&mut self, editor: &mut Editor) {
         self.picture.due = None;
+        // Going to another buffer is walking away from the machine.
+        if editor.buffer.kind != BufferKind::Dashboard {
+            editor.dashboard.stop_playing();
+        }
         let watched = self.focused
             && self.last_input.elapsed() < ART_FOR
             && editor.settings.theme_animation
@@ -166,6 +170,9 @@ impl App {
         // ponytail: one size of scene, the first window's that has a dashboard on
         // a stage. A second one of another size shows it centred and cut off.
         let stage = self.renderers.iter().find_map(zemacs_render::Renderer::stage).filter(|_| art.full);
+        if art.play.is_some() {
+            return self.play_game(editor, stage);
+        }
         if art.full && stage.is_none() {
             return; // the pane is too small for one
         }
@@ -208,6 +215,56 @@ impl App {
             due = due.min(settled);
         }
         self.picture.due = Some(due);
+    }
+
+    /// A turn of the game in the theme's picture, when one is due.
+    ///
+    /// The one time a picture calls the image for every frame, and only while
+    /// somebody plays. It is asked as the loop's frames are: one question at a
+    /// time, the next when the answer is in and its time has come. So a slow form
+    /// holds the game up rather than leaving it a queue of turns to hurry through,
+    /// and with a prompt open over it, or the window behind another, it waits.
+    fn play_game(&mut self, editor: &mut Editor, stage: Option<zemacs_render::Stage>) {
+        if !editor.playing() {
+            return;
+        }
+        let Some(art) = editor.dashboard.art.as_mut() else { return };
+        if art.full && stage.is_none() {
+            editor.dashboard.stop_playing();
+            editor.apply(EditorCommand::Message("the window is too small to play in".into()));
+            return;
+        }
+        let now = Instant::now();
+        if self.picture.want.0 != art.serial {
+            // No stage, so that the loop is drawn for the right one afterwards.
+            self.picture.want = (art.serial, None);
+            self.picture.asked = None;
+        }
+        let turn = Duration::from_millis(art.play_ms.unwrap_or(art.ms));
+        let due = self.picture.at + turn;
+        let answered = self.picture.asked != Some(art.chunks);
+        if !answered || now < due {
+            // The answer wakes the loop; the time is only for a turn that came
+            // back early.
+            self.picture.due = Some(if answered { due } else { now + turn });
+            return;
+        }
+        // Counted from when it was due, or a loop that comes round a millisecond
+        // late each time plays a slower game.
+        self.picture.at = if now - due < turn { due } else { now };
+        self.picture.asked = Some(art.chunks);
+        self.picture.due = Some(self.picture.at + turn);
+        let Some(play) = art.play.as_mut() else { return };
+        let names = |keys: &[Key]| {
+            keys.iter().map(|k| zemacs_core::query::lisp_string(&k.token())).collect::<Vec<_>>().join(" ")
+        };
+        let new = if std::mem::replace(&mut play.begun, true) { "nil" } else { "t" };
+        let pressed = names(&std::mem::take(&mut play.pressed));
+        let held = names(&held_keys());
+        let stage = stage.filter(|_| art.full).map_or(String::new(), |s| {
+            format!(" {} {} '({} {} {} {})", s.cols, s.rows, s.menu.x, s.menu.y, s.menu.w, s.menu.h)
+        });
+        self.lisp.eval(format!("(%play-theme-art {new} '({pressed}) '({held}){stage})"));
     }
 
     /// How long the loop may park in `SDL_WaitEventTimeout` before it has to

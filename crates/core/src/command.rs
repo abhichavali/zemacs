@@ -210,6 +210,12 @@ pub enum EditorCommand {
         first: usize,
         count: usize,
     },
+    /// The game in that animation. `on` with no frame starts it, `on` with one
+    /// shows it, and off ends it; see [`dashboard::Play`].
+    PlayTheme {
+        on: bool,
+        frame: String,
+    },
     ClearDashboardItems,
     AddDashboardItem {
         key: char,

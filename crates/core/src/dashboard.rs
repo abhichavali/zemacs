@@ -24,7 +24,7 @@
 //! the whole layout: a block aligned as a block, a key in the accent colour, a
 //! heading in bold, and a keybinding hint set flush right.
 
-use crate::HlKind;
+use crate::{HlKind, Key};
 
 /// One selectable row. `action` is either a built-in verb (`quit`,
 /// `find-file`, `scratch`, `config`, `open:<path>`) or the name of a Lisp
@@ -94,12 +94,37 @@ pub struct Art {
     /// Which picture this is, counted over the session, so that an answer to a
     /// question asked about the last one cannot be mistaken for this one's.
     pub serial: u64,
+    /// How long one frame of the game in this picture stays up, for a theme that
+    /// has one: see [`Play`].
+    pub play_ms: Option<u64>,
+    /// The game, while somebody is playing it.
+    pub play: Option<Play>,
+}
+
+/// A picture being played rather than watched.
+///
+/// The loop in [`Art::frames`] stays where it is, and goes on from there when
+/// the game ends. Lisp makes the frames of this one as they are needed, each
+/// from the keys since the last: see `App::play_game`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Play {
+    /// Keys pressed since a frame was last asked for, in order. Only the going
+    /// down: which are *held* is the keyboard's to say, and the app asks it.
+    pub pressed: Vec<Key>,
+    /// Whether Lisp has been told that this is a new game.
+    pub begun: bool,
+    /// The frame on screen; nothing before the first.
+    frame: Option<Vec<Cell>>,
 }
 
 impl Art {
     /// The frame on screen, or nothing before the first has been drawn.
     pub fn now(&self) -> &[Cell] {
-        self.frames.get(self.frame).map_or(&[], Vec::as_slice)
+        self.play
+            .as_ref()
+            .and_then(|p| p.frame.as_ref())
+            .or_else(|| self.frames.get(self.frame))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The character of a cell and the face it is drawn in: its ink's, or else
@@ -147,36 +172,43 @@ impl Art {
         self.count = count;
         let mut held: usize = self.frames.iter().map(Vec::len).sum();
         for frame in text.split('\u{c}').skip(1) {
-            let mut cells = Vec::new();
-            let mut rows = 0;
-            for (row, line) in frame.split('\n').enumerate() {
-                rows = row + 1;
-                for (col, c) in line.chars().enumerate() {
-                    self.size.0 = self.size.0.max(col + 1);
-                    // Which is also what drops a character that is not ASCII:
-                    // nobody has that many inks.
-                    let c = c as u32;
-                    if (c as u8 & 0x7f).is_ascii_graphic() && (c >> 7) as usize <= self.inks.len() {
-                        cells.push((c as u16, row as u16, col as u16));
-                    }
-                }
-            }
-            self.size.1 = self.size.1.max(rows);
+            let cells = self.cells(frame);
             held += cells.len();
             if held > MAX_CELLS {
                 self.count = self.frames.len();
                 break;
             }
-            cells.sort_unstable();
             self.frames.push(cells);
         }
         self.frame = self.frame.min(self.frames.len().saturating_sub(1));
     }
+
+    /// One frame's characters, in the order [`Art::frames`] keeps them.
+    fn cells(&mut self, frame: &str) -> Vec<Cell> {
+        let mut cells = Vec::new();
+        let mut rows = 0;
+        for (row, line) in frame.split('\n').enumerate() {
+            rows = row + 1;
+            for (col, c) in line.chars().enumerate() {
+                self.size.0 = self.size.0.max(col + 1);
+                // Which is also what drops a character that is not ASCII:
+                // nobody has that many inks.
+                let c = c as u32;
+                if (c as u8 & 0x7f).is_ascii_graphic() && (c >> 7) as usize <= self.inks.len() {
+                    cells.push((c as u16, row as u16, col as u16));
+                }
+            }
+        }
+        self.size.1 = self.size.1.max(rows);
+        cells.sort_unstable();
+        cells
+    }
 }
 
 /// What `load-theme` says about a theme: the tagline, a form feed, then one
-/// `FACE CHARACTERS` line per colour and an `ink FACE` line per ink. `ms` is zero
-/// for a theme with no picture.
+/// `FACE CHARACTERS` line per colour, an `ink FACE` line per ink and, for a
+/// picture that is also a game, `play MS`. `ms` is zero for a theme with no
+/// picture.
 pub fn parse_character(text: &str, ms: i64, full: bool) -> (String, Option<Art>) {
     let (tagline, colors) = text.split_once('\u{c}').unwrap_or((text, ""));
     let art = (ms > 0).then(|| Art {
@@ -193,6 +225,10 @@ pub fn parse_character(text: &str, ms: i64, full: bool) -> (String, Option<Art>)
             .collect(),
         // Faster than the display is a spin, and slower than a minute is a still.
         ms: ms.clamp(16, 60_000) as u64,
+        play_ms: colors
+            .lines()
+            .find_map(|l| l.strip_prefix("play ")?.trim().parse::<u64>().ok())
+            .map(|ms| ms.clamp(16, 1000)),
         full,
         ..Art::default()
     });
@@ -305,6 +341,62 @@ impl Dashboard {
             (art, 0) => *art = None,
             (Some(art), _) => art.take(text, first, count),
             (None, _) => {}
+        }
+    }
+
+    /// Whether the picture is being played, and so has the plain keys.
+    pub fn playing(&self) -> bool {
+        self.art.as_ref().is_some_and(|a| a.play.is_some())
+    }
+
+    /// Start the game in the theme's picture, or start it over. False when the
+    /// theme has none.
+    pub fn play(&mut self) -> bool {
+        match &mut self.art {
+            Some(art) if art.play_ms.is_some() => {
+                art.play = Some(Play::default());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The game is over, or nobody is at it any more: back to the loop.
+    pub fn stop_playing(&mut self) {
+        if let Some(art) = &mut self.art {
+            art.play = None;
+        }
+    }
+
+    /// A key went down in the game. Shift makes no difference to one: a hand on
+    /// the wrong key in the middle of a fight still means the letter.
+    pub(crate) fn press(&mut self, key: Key) {
+        let key = match key {
+            Key::Char(c) => Key::Char(c.to_ascii_lowercase()),
+            Key::ShiftLeft => Key::Left,
+            Key::ShiftRight => Key::Right,
+            Key::ShiftUp => Key::Up,
+            Key::ShiftDown => Key::Down,
+            key => key,
+        };
+        if let Some(play) = self.art.as_mut().and_then(|a| a.play.as_mut()) {
+            play.pressed.push(key);
+        }
+    }
+
+    /// Lisp's answer to a turn of the game: the frame it came to, or nothing for
+    /// one that is over. Counted as an answer even when the player has left in
+    /// the meantime, so that the next question is not held up waiting for it.
+    pub(crate) fn take_turn(&mut self, frame: &str) {
+        let Some(art) = &mut self.art else { return };
+        art.chunks += 1;
+        if frame.is_empty() {
+            art.play = None;
+        } else if art.play.is_some() {
+            let cells = art.cells(frame);
+            if let Some(play) = &mut art.play {
+                play.frame = Some(cells);
+            }
         }
     }
 
@@ -490,6 +582,39 @@ mod tests {
         // ...and one that failed takes itself away.
         d.take_frames("", 0, 0);
         assert!(d.art.is_none() && d.tagline == "rain, mostly");
+    }
+
+    #[test]
+    fn a_picture_that_is_a_game_is_played_and_then_goes_on_as_it_was() {
+        let mut d = with_art(1);
+        d.take_frames("\u{c}o", 0, 1);
+        assert!(!d.play() && !d.playing(), "this theme has no game");
+
+        let (tagline, art) = parse_character("a duel\u{c}string o\nink error\nplay 33\n", 90, true);
+        d.set_character(tagline, art);
+        assert_eq!(d.art.as_ref().unwrap().play_ms, Some(33));
+        d.take_frames("\u{c}o", 0, 1);
+        assert!(d.play() && d.playing());
+        // Until the first frame of the game is here the loop stays up.
+        assert_eq!(d.art.as_ref().unwrap().now(), [(b'o'.into(), 0, 0)]);
+        d.press(Key::Char('A'));
+        d.press(Key::ShiftLeft);
+        let play = d.art.as_ref().unwrap().play.as_ref().unwrap();
+        assert_eq!(play.pressed, [Key::Char('a'), Key::Left]);
+
+        let asked = d.art.as_ref().unwrap().chunks;
+        d.take_turn(" o\n!");
+        let art = d.art.as_ref().unwrap();
+        assert_eq!(art.now(), [(b'!'.into(), 1, 0), (b'o'.into(), 0, 1)]);
+        assert_eq!((art.chunks, art.frames.len()), (asked + 1, 1), "an answer, and not one of the loop's");
+
+        d.take_turn("");
+        assert!(!d.playing());
+        assert_eq!(d.art.as_ref().unwrap().now(), [(b'o'.into(), 0, 0)]);
+        // An answer that comes after the player has gone draws nothing.
+        d.take_turn("late");
+        let art = d.art.as_ref().unwrap();
+        assert_eq!((art.now().len(), art.chunks), (1, asked + 3));
     }
 
     #[test]

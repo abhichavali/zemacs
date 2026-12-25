@@ -219,3 +219,20 @@ fn option_is_not_a_modifier() {
         Some(Key::CtrlMeta('j'))
     );
 }
+
+/// What a game goes by: every key that is down, however many, spelled as pressing
+/// it alone would be. Shift is a key held too, and names nothing.
+#[test]
+fn the_keys_held_down_are_read_off_the_keyboard() {
+    use sdl3::keyboard::Scancode;
+    let mut down = [false; 512];
+    assert_eq!(keys_down(&down), []);
+    for code in [Scancode::H, Scancode::F, Scancode::Down, Scancode::Space, Scancode::LShift] {
+        down[code as usize] = true;
+    }
+    let held = keys_down(&down);
+    for key in [Key::Char('h'), Key::Char('f'), Key::Down, Key::Char(' ')] {
+        assert!(held.contains(&key), "{key:?} in {held:?}");
+    }
+    assert_eq!(held.len(), 4, "{held:?}");
+}

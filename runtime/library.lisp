@@ -501,12 +501,19 @@ a line from each of seventy files is a pause you can feel when a prompt opens.")
 (defun %show-theme-character (tagline)
   "Tell the editor the TAGLINE and what kind of picture the theme just loaded has.
 Not the picture: that is drawn when somebody can see it, by `%draw-theme-art'."
-  (setf *art-reel* nil)
-  (destructuring-bind (&optional (ms 0) colors draw full inks) *theme-art*
+  (setf *art-reel* nil *art-live* nil)
+  (destructuring-bind (&optional (ms 0) colors draw full inks play) *theme-art*
     (declare (ignore draw))
     (%do "theme-character"
-         (format nil "~a~c~:{~a ~a~%~}~{ink ~a~%~}" (or tagline "") #\Page (mapcar #'reverse colors) inks)
+         (format nil "~a~c~:{~a ~a~%~}~{ink ~a~%~}~@[play ~a~%~]"
+                 (or tagline "") #\Page (mapcar #'reverse colors) inks play)
          ms (if full 1 0))))
+
+(defun play-theme ()
+  "Play the game in the theme's picture, for a theme that has one: `arcade' does.
+The same as `i' on the dashboard. Escape leaves it."
+  (show-dashboard)
+  (%do "theme-play" "" 1 0))
 
 (defun load-theme (name)
   "Load theme NAME from the shipped themes/ directory.

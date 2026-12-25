@@ -77,7 +77,11 @@
 ;;; each: at ten rows a person is an outline or nothing. A window tall enough
 ;;; gets skeletons instead, eleven angles a pose, moved from one pose to the
 ;;; next and filled in two pixels to a cell. Both follow one script.
-(theme-art (:ms 80 :full t
+;;;
+;;; Put a coin in and there is no script. `arcade-fight.lisp' has the rules and
+;;; the other fighter's mind, and `live', near the end, draws what it says with
+;;; the same figures.
+(theme-art (:ms 80 :full t :play 33
             :inks ("number" "constant" "function" "keyword" "comment" "error" "type" "default")
             :colors (("@*+0123456789" "constant") ("x" "error") ("{}()`,O" "comment") ("=" "string")
                      ("|_-.:[]/\\'" "line-number")))
@@ -769,13 +773,18 @@
              (hits '((21 :wren 0 1) (25 :wren 9 2) (41 :wren 15 3) (62 :ox 58 4) (102 :wren 20 3)
                      (115 :wren 7 2) (117 :wren 7 2) (119 :wren 7 2) (124 :wren 35 5)))
              (before nil) (sparks nil)
+             (limber nil) (was nil)     ; how each of them stood a turn ago, in a fight
              (across (if (eq style :limbs) 4 1)) (down (ceiling across 2)) ; a letter's pixel
                  (font '(#\R "1111010001111101001010001" #\O "0111010001100011000101110" #\U
                          "1000110001100011000101110"
                          #\N "1000111001101011001110001" #\D "1111010001100011000111110" #\1 "0010001100001000010001110"
                          #\F "1111110000111101000010000" #\I "0111000100001000010001110" #\G "0111110000101111000101111"
                          #\H "1000110001111111000110001" #\T "1111100100001000010000100" #\K "1000110010111001001010001"
-                         #\. "0000000000000000110001100"))
+                         #\. "0000000000000000110001100" #\2 "1111000001011101000011111"
+                         #\3 "1111000001011100000111110" #\Y "1000101010001000010000100"
+                         #\W "1000110001101011101110001" #\L "1000010000100001000011111"
+                         #\S "0111110000011100000111110" #\E "1111110000111101000011111"
+                         #\M "1000111011101011000110001" #\A "0111010001111111000110001"))
                  (sky (art-still
                        (lambda (c f) (declare (ignore f))
                          (dotimes (i (floor (* w my) 60))
@@ -938,12 +947,173 @@
                      (dolist (side '(-1 1))
                        (art-put c (+ x (* side u (+ 3 (* i 1.2) (* age (+ 0.6 (* 0.5 i))))))
                                 (- (* 0.5 y) 1 (* age (art-rand i 9) 0.5)) (char ",`" (mod i 2))))))
-                 (bar (c from step who f)     ; full by the clock, empty by the wall
-                   (let* ((long (- (floor w 2) 6)) (now (ceiling (* long (health who f)) 100))
-                          (lately (ceiling (* long (health who (- f 7))) 100)))
+                 (bar (c from step health before) ; full by the clock, empty by the wall
+                   (let* ((long (- (floor w 2) 6)) (now (ceiling (* long health) 100))
+                          (lately (ceiling (* long before) 100)))
                      (loop for i from 1 to long for x from from by step
                            do (loop for y below down do
-                                    (art-put c x y (cond ((<= i now) #\=) ((<= i lately) #\x) (t #\-))))))))
+                                    (art-put c x y (cond ((<= i now) #\=) ((<= i lately) #\x) (t #\-)))))))
+                 (backdrop (c shake)          ; the street, a column over when something shakes it
+                   (if (= shake 0)
+                       (replace c sky)
+                       (dotimes (y h)
+                         (replace c sky :start1 (* line y) :end1 (+ w -1 (* line y)) :start2
+                                  (+ (* line y) (if (= shake 1) 1 0))))))
+                 (crowd (c beat loud)         ; the people at the front
+                   (loop for i from 0 for x from 1 below w by (if (= folk 3) 7 5)
+                         do (let* ((x (+ x (floor (* 2 (art-rand i 3)))))
+                                   (up (< (* 5 (art-rand (+ i (* 97 beat)) 4)) (+ 0.25 loud))))
+                              (art-sprite c x (- h folk (if (and up (> folk 1)) 1 0))
+                                          (case folk
+                                            (1 (if up '("\\{}/") '(" {}")))
+                                            (2 (if up '("\\{}/" " ()" " ||") '(" {}" "(  )")))
+                                            (t (if up '("\\ __ /" " \\{}/" "  ()" "  ||")
+                                                   '("  __" " {  }" "(    )"))))))))
+                 (call-out (c call)           ; what the machine shouts, in front of the sky
+                   (if (and (eq style :limbs) (<= (* 6 across (length call)) w))
+                       (let ((*art-ink* 4))
+                         (words c call (- mid (* 0.5 across (1- (* 6 (length call)))))))
+                       (let ((x (floor (- mid (/ (length call) 2)))) (y (floor my 2)))
+                         (unless (eq style :small)
+                           (let ((bar (make-string (+ 4 (length call)) :initial-element #\-)))
+                             (art-text c (- x 2) (1- y) bar) (art-text c (- x 2) (1+ y) bar)))
+                         (let ((*art-ink* 4)) (art-text c x y call)))))
+                 (dizzy (c head f)            ; seeing stars
+                   (dotimes (i 3)
+                     (let ((at (* +art-turn+ (+ (/ i 3.0) (/ f 8.0)))))
+                       (art-put c (+ (car head) (* 3.4 u (cos at)))
+                                (+ (* 0.5 (- (cdr head) (* 4 u))) (* 0.6 (sin at))) #\*))))
+                 ;; --- a fight nobody has written down -----------------------------
+                 (place (x) (+ mid (* x (ecase style (:limbs (* u (min 1.0 (/ back 16.0))))
+                                          (:drawn 1.0) (:small 0.6)))))
+                 (up (y) (- roof (* y (ecase style (:limbs (* 8 u)) (:drawn 8.0)
+                                        (:small (max 2.0 (min 6.0 (* 2.0 (- my 4)))))))))
+                 (high (part) (* part (ecase style (:limbs (* 18 u)) (:drawn 17) (:small 5))))
+                 (settle (who pose quick)   ; limbs are on their way to a pose, not in it
+                   (if (not (eq style :limbs)) pose
+                       (let ((goal (getf poses pose)) (now (getf limber who)))
+                         (setf (getf limber who)
+                               (if now (mapcar (lambda (a b) (+ a (* quick (- b a)))) now goal) goal)))))
+                 (falls (who from turn)     ; off the roof, into the street: pose, x and y
+                   (let* ((far (if (eq who :ox) far-left far-right)) (k (min 1.0 (/ turn 24.0)))
+                          (again (max 0.0 (min 1.0 (/ (- turn 24) 10.0)))))
+                     (list (cond ((< turn 28) :fly) ((< turn 80) :down) (t :sit))
+                           (+ (place from) (* k (- far (place from))))
+                           (- (+ roof (* k (- ground roof)))
+                              (* 4 (ecase style (:limbs (* 9 u)) (:drawn 7) (:small 3)) k (- 1 k))
+                              (* 4 (ecase style (:limbs (* 3 u)) (:drawn 2) (:small 1)) again (- 1 again))))))
+                 (fighter (c f shaken)      ; one of the two where it is; answers with its joints
+                   (let ((who (%f-who f)) (doing (%f-doing f)))
+                     (if (eq doing :out)
+                         (destructuring-bind (pose x y) (falls who (%f-x f) (%f-turn f))
+                           (person c who (settle who pose 0.4) x y))
+                         (person c who
+                                 (settle who (%fight-pose f)
+                                         (cond ((member doing '(:move :hurt :fall)) 0.7) ((eq doing :air) 0.5) (t 0.35)))
+                                 (+ (place (%f-x f)) shaken) (up (%f-y f))))))
+                 (streak (f joints was)     ; a blow, from where the hand was to where it is
+                   (let ((pose (%fight-pose f)))
+                     (when (and was joints (member pose '(:jab :hurl :swing :cross :kick :low :rise :fly-kick)))
+                       (let ((part (case pose ((:jab :rise) #'second) ((:hurl :swing :cross) #'third) (t #'fourth))))
+                         (limb (funcall part was) (funcall part joints) (* 0.4 u) (if (eq pose :swing) (* 1.6 u) u)
+                               (if (eq (%f-who f) :ox) #\5 #\8))))))
+                 (corner (c f you)          ; a name, whose it is, and what it has won
+                   (let* ((ox (eq (%f-who f) :ox)) (name (if ox "OX" "WREN")) (won (min 2 (%f-wins f)))
+                          (stars (concatenate 'string (make-string won :initial-element #\*)
+                                              (make-string (- 2 won) :initial-element #\-)))
+                          (x (if ox 2 (- w 2 (length name)))))
+                     (let ((*art-ink* (if ox 1 3))) (art-text c x down name))
+                     (art-text c (if ox (+ x 4) (- x 4)) down stars)
+                     (when you
+                       (let ((*art-ink* 4)) (art-text c (if ox (+ x 8) (- x 9)) down "YOU")))))
+                 (controls (c)              ; what the keys are, while there is time to read it
+                   (let* ((key (lambda (what) (or (second (assoc what *arcade-keys*)) "")))
+                          (lines (append
+                                  (list (format nil "move    ~a ~a" (funcall key :left) (funcall key :right)))
+                                  (loop for (what name) in '((:up "jump") (:down "duck") (:punch "punch")
+                                                             (:kick "kick") (:special "special") (:block "block"))
+                                        collect (format nil "~7a ~a" name (funcall key what)))))
+                          (x (if (eq style :small) 1 (floor (- mid 5))))
+                          (y (if (eq style :small) 3 (max 2 (- (floor my 2) 3)))))
+                     (loop for l in lines for row from y
+                           do (unless (eq style :limbs) (art-sprite c x row (list (format nil "~12a" l))))
+                              (let ((*art-ink* 7)) (art-text c x row (subseq l 0 8)))
+                              (let ((*art-ink* 2)) (art-text c (+ x 8) row (subseq l 8))))))
+                 (live (c new pressed held)
+                   (unless (fboundp '%fight-play)
+                     (load (runtime-file "arcade-fight.lisp") :verbose nil :print nil))
+                   (when new
+                     (message "h l pick a side, a starts, Escape leaves"))
+                   (let* ((g (%fight-play new pressed held)) (phase (%g-phase g)) (turn (%g-turn g))
+                          (ox (%g-ox g)) (wren (%g-wren g)) (you (%g-you g)) (winner (%g-winner g))
+                          (stopped (plusp (%g-freeze g)))
+                          (call (case phase
+                                  (:ready (format nil "ROUND ~a" (%g-round g)))
+                                  (:fight (when (< turn 18) "FIGHT"))
+                                  (:ko (subseq "K.O." 0 (min 4 (1+ (floor turn 4)))))
+                                  (:time (when (< turn 50) "TIME"))
+                                  (:done (if (and winner (eq (%f-who winner) you)) "YOU WIN" "YOU LOSE")))))
+                     (backdrop c (cond ((zerop (%g-shake g)) 0) ((evenp (%g-shake g)) 1) (t 2)))
+                     (cond ((null call))
+                           ((and (eq style :drawn) (member phase '(:ko :done)))
+                            ;; Beside whoever is left standing, and not behind them.
+                            (let* ((*art-ink* (if (eq phase :ko) 6 4)) (word (if (eq phase :ko) call (subseq call 4)))
+                                   (wide (* 6 (if (eq phase :ko) 4 (length word))))
+                                   (x (if winner (place (%f-x winner)) mid)))
+                              (words c word (cond ((null winner) (- x (/ wide 2)))
+                                                  ((>= x mid) (max 1 (- x 9 wide)))
+                                                  (t (min (- w wide 1) (+ x 10)))))))
+                           (t (call-out c call)))
+                     ;; Whoever is hitting is in front.
+                     (let* ((shake (if (and stopped (eq style :limbs)) (if (evenp (%g-shake g)) (* 0.4 u) (* -0.4 u)) 0))
+                            (last (if (eq (%f-doing ox) :move) ox wren))
+                            (first (if (eq last ox) wren ox)))
+                       (flet ((show (f)
+                                (let* ((who (%f-who f))
+                                       (joints (fighter c f (if (member (%f-doing f) '(:hurt :fall)) shake 0))))
+                                  (when (eq style :limbs) (streak f joints (getf was who)))
+                                  (setf (getf was who) joints))))
+                         (show first) (show last))
+                       (let ((ball (%g-ball g)))
+                         (cond (ball (ball c (place (first ball)) (- roof (* 2.4 (if (eq style :limbs) u 1)))
+                                           (if (eq style :limbs) 2.0 1.6)))
+                               ;; Between his hands, and growing.
+                               ((and (eq (first (%f-move ox)) :special) (< 2 (%f-turn ox) 14))
+                                (destructuring-bind (head fist-f fist-b &rest more) (getf was :ox)
+                                  (declare (ignore head more))
+                                  (ball c (+ (max (car fist-f) (car fist-b)) (* 1.5 u))
+                                        (/ (+ (cdr fist-f) (cdr fist-b)) 2) (* 0.15 (%f-turn ox)))))))
+                       (when (eq style :limbs) (ink c))
+                       (loop for (age kind x y size) in (%g-marks g)
+                             do (if (eq kind :dust)
+                                    (when (< age 11) (dust c (place x) roof (floor age 2)))
+                                    (when (< age (if (> size 2) 9 6))
+                                      (burst c (place x) (- (up 0) (high y)) (floor age 2) size))))
+                       (dolist (f (list ox wren))
+                         (when (eq (%f-doing f) :out)
+                           (let ((far (if (eq (%f-who f) :ox) far-left far-right)) (turn (%f-turn f)))
+                             (when (<= 24 turn 34) (dust c far ground (floor (- turn 24) 2)))
+                             (when (> turn 84) (dizzy c (first (getf was (%f-who f))) (floor turn 2)))))
+                         ;; Which one is yours, for as long as you might still be asking.
+                         (when (and (eq (%f-who f) you)
+                                    (or (eq phase :choose) (eq phase :ready) (and (eq phase :fight) (< turn 30))))
+                           (let ((head (first (getf was you))) (*art-ink* 4))
+                             (art-text c (- (car head) 1)
+                                       (max (1+ down) (- (floor (cdr head) 2)
+                                                         (if (eq style :limbs) (ceiling (* 2.6 u)) 2)))
+                                       "YOU")))))
+                     (crowd c (floor (+ turn (* 7 (%g-clock g))) 7) (%g-loud g))
+                     (bar c (- (floor w 2) 4) -1 (%f-health ox) (%f-lately ox))
+                     (bar c (+ (floor w 2) 3) 1 (%f-health wren) (%f-lately wren))
+                     (art-text c (- (floor w 2) 2) 0 (format nil "~2,'0d" (max 0 (%g-clock g))))
+                     (corner c ox (eq you :ox))
+                     (corner c wren (eq you :wren))
+                     (let ((*art-ink* 2)
+                           (line (case phase
+                                   (:choose (when (< (mod turn 40) 28) "PICK A SIDE")) (:done (when (< (mod turn 40) 28) "AGAIN?")))))
+                       (when line (art-text c (- mid (floor (length line) 2)) down line)))
+                     (when (eq phase :choose) (controls c)))
+                   t))
           (art-frames 160
             (lambda (c f)
               (let* ((hit (find-if (lambda (h) (<= 0 (- f (first h)) 14)) hits :from-end t))
@@ -951,11 +1121,10 @@
                      (loud (max (if hit (* (fourth hit) (- 1 (/ since 15.0))) 0) (if (<= 127 f 145) 3.5 0)
                                 (if (<= 74 f 82) 2 0)))
                      (shake (if (and hit (>= (fourth hit) 4) (< since 4)) (if (evenp since) 1 2) 0)))
-                (if (= shake 0)
-                    (replace c sky)
-                    (dotimes (y h)
-                      (replace c sky :start1 (* line y) :end1 (+ w -1 (* line y)) :start2
-                               (+ (* line y) (if (= shake 1) 1 0)))))
+                (backdrop c shake)
+                ;; The machine's own line, on and off as they all are.
+                (when (< (mod f 20) 14)
+                  (let ((*art-ink* 2)) (art-text c (- mid 7) down "PRESS i TO PLAY")))
                 (when (and (> left 14) (member f '(30 31 34 90 91)))
                   (art-sprite c (- left 11) (+ my 3) '(".      .")))
                 (let ((call (cond ((<= 1 f 8) "ROUND 1") ((<= 10 f 15) "FIGHT")
@@ -964,14 +1133,7 @@
                         ((and (> f 20) (not (eq style :small)))      ; where she isn't
                          (let ((*art-ink* 6)) (words c call
                                                      (- mid (* (if (eq style :limbs) 23 25) across)))))
-                        ((eq style :limbs) (let ((*art-ink* 4))
-                                             (words c call (- mid (*
-                                                                    0.5 across (1- (* 6 (length call))))))))
-                        (t (let ((x (floor (- mid (/ (length call) 2)))) (y (floor my 2)))
-                             (when (eq style :drawn)
-                               (let ((bar (make-string (+ 4 (length call)) :initial-element #\-)))
-                                 (art-text c (- x 2) (1- y) bar) (art-text c (- x 2) (1+ y) bar)))
-                             (let ((*art-ink* 4)) (art-text c x y call))))))
+                        (t (call-out c call))))
                 (when (and (eq style :drawn) (<= 115 f 121)) ; more feet than she has
                   (destructuring-bind (pose x y) (at (1- f) wren) (stroke c :wren pose x y t)))
                 (let ((a (destructuring-bind (pose x y) (at f ox) (person c :ox pose x y)))
@@ -1020,25 +1182,12 @@
                             (at (* +art-turn+ (+ (/ i 12.0) (* 0.02 f)))))
                         (art-put c (+ (car (seventh b)) (* r (cos at)))
                                  (* 0.5 (+ (cdr (sixth b)) (* r (sin at)))) (if (evenp i) #\+ #\*)))))
-                  (dolist (dazed (list (and (<= 142 f 149) (first a)) (and (<= 80 f 88) (first b))))
-                    (when dazed               ; seeing stars
-                      (dotimes (i 3)
-                        (let ((at (* +art-turn+ (+ (/ i 3.0) (/ f 8.0)))))
-                          (art-put c (+ (car dazed) (* 3.4 u (cos at)))
-                                   (+ (* 0.5 (- (cdr dazed) (* 4 u))) (* 0.6 (sin at))) #\*))))))
-                ;; The people at the front.
-                (loop for i from 0 for x from 1 below w by (if (= folk 3) 7 5)
-                      do (let* ((x (+ x (floor (* 2 (art-rand i 3)))))
-                                (up (< (* 5 (art-rand (+ i (* 97 (floor f 3))) 4)) (+ 0.25 loud))))
-                           (art-sprite c x (- h folk (if (and up (> folk 1)) 1 0))
-                                       (case folk
-                                         (1 (if up '("\\{}/") '(" {}")))
-                                         (2 (if up '("\\{}/" " ()" " ||") '(" {}" "(  )")))
-                                         (t (if up '("\\ __ /" " \\{}/" "  ()" "  ||")
-                                                '("  __" " {  }" "(    )")))))))
+                  (when (<= 142 f 149) (dizzy c (first a) f))
+                  (when (<= 80 f 88) (dizzy c (first b) f)))
+                (crowd c (floor f 3) loud)
                 ;; The glass: bars, names, the clock.
-                (bar c (- (floor w 2) 4) -1 :ox f)
-                (bar c (+ (floor w 2) 3) 1 :wren f)
+                (bar c (- (floor w 2) 4) -1 (health :ox f) (health :ox (- f 7)))
+                (bar c (+ (floor w 2) 3) 1 (health :wren f) (health :wren (- f 7)))
                 (art-text c (- (floor w 2) 2) 0
                           (format nil "~2,'0d" (cond ((< f 16) 60)
                                                      ((< f 150) (- 60 (floor
@@ -1046,4 +1195,5 @@
                                                                                                   (min 60 (+ 24 (* 4 (- f 150))))))))
                 (when (> my 9)
                   (let ((*art-ink* 1)) (art-text c 2 down "OX"))
-                  (let ((*art-ink* 3)) (art-text c (- w 6) down "WREN"))))))))))))))
+                  (let ((*art-ink* 3)) (art-text c (- w 6) down "WREN")))))
+            :play #'live)))))))))

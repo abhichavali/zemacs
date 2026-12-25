@@ -222,6 +222,9 @@ without a window ever appearing, and all scriptable from an agent loop.
   a chord containing `-`, or `SPC` — so `"gg"` is `g g`, and a bare `"ESC"` is
   the three letters `E`, `S`, `C`. Write named keys as `<esc>`, `<ret>`,
   `<tab>`. To type a word, `eval` an `(insert "...")` instead.
+- **A key fed with `keys` is pressed and never held.** Only a game in a theme's
+  picture can tell (`i` on the `arcade` dashboard): `l` there is one step, and a
+  block lasts one frame.
 - **The editor starts on the dashboard**, where single letters run dashboard
   items (`q` is Quit). Give it a buffer first — `z.eval('(create-buffer
   "*probe*")')` or `z.eval('(find-file "/path")')` — before typing text.

@@ -15,6 +15,23 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE One of the arcade theme's fighters is yours
+=i= on its dashboard. =runtime/arcade-fight.lisp= has the rules and the opponent, and
+draws nothing; =live= in =runtime/themes/arcade.lisp= draws it with the figures the loop
+already had. Any theme can have a game: =:play= in =theme-art= and =art-frames=.
+
+- The loop is still drawn once and turned by Rust. Only a game calls the image for
+  every frame: half a millisecond for the figures drawn by hand and 4 for the
+  ones with limbs at 200 by 58, thirty times a second.
+- What is held comes from SDL's keyboard state when a frame is asked for, not from key
+  events, so a key let go behind another window is not held for ever.
+- The opponent is tuned with matches nobody draws, which take 35 ms each. At its usual
+  0.5 it beats keys hit at random a little more often than not, and one blow over and
+  over nine times in ten. Wren wins three in five when the machine plays both.
+
+Open: no sound, no gamepad, one keyboard and so one player. =%fight-hand= is where a
+second one would come in.
+
 * DONE Dired you would want to look at, and can change
 =runtime/modes/dired.lisp= draws the listing: icons in the theme's colours, the path as
 names, what git says, sizes and dates in words, a directory's files opened in place, sort,

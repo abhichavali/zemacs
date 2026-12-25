@@ -754,3 +754,50 @@ fn a_window_command_on_the_dashboard_is_not_one_of_its_items() {
         assert_eq!(ed.handle_key(key), [EditorCommand::Arrange(frame::Arrange::Focus(to))]);
     }
 }
+
+/// The game in the theme's picture: `i` starts it, it has the plain keys while it
+/// is on, and the ones with a modifier are still the editor's.
+#[test]
+fn a_game_on_the_dashboard_takes_the_plain_keys_until_escape() {
+    let mut ed = Editor::new();
+    ed.apply(EditorCommand::ShowDashboard);
+    let start = EditorCommand::PlayTheme { on: true, frame: String::new() };
+    // A theme with no game: `i` is what it always was here, and asking says so.
+    assert!(!ed.handle_key(Key::Char('i')).contains(&start));
+    ed.apply(EditorCommand::ShowDashboard);
+    ed.apply(start.clone());
+    assert!(!ed.playing() && ed.status.contains("no game"), "{}", ed.status);
+
+    let (tagline, art) = crate::dashboard::parse_character("a duel\u{c}play 33\n", 90, true);
+    ed.apply(EditorCommand::SetThemeCharacter { tagline, art });
+    assert_eq!(ed.handle_key(Key::Char('i')), [start.clone()]);
+    ed.apply(start.clone());
+    assert!(ed.playing());
+
+    // `q` quits and `j` moves the selection, and neither does either.
+    let selected = ed.dashboard.selected;
+    for key in [Key::Char('q'), Key::Char('j'), Key::Enter, Key::Left] {
+        assert_eq!(ed.handle_key(key), []);
+    }
+    assert_eq!(ed.dashboard.selected, selected);
+    let pressed = &ed.dashboard.art.as_ref().unwrap().play.as_ref().unwrap().pressed;
+    assert_eq!(*pressed, [Key::Char('q'), Key::Char('j'), Key::Enter, Key::Left]);
+
+    // `C-w l` is still a window command, both of its keys.
+    ed.handle_key(Key::Ctrl('w'));
+    assert_eq!(ed.handle_key(Key::Char('l')), [EditorCommand::Arrange(frame::Arrange::Focus((1, 0)))]);
+    assert!(ed.playing());
+
+    assert_eq!(ed.handle_key(Key::Esc), []);
+    assert!(!ed.playing());
+    assert_eq!(ed.mode, Mode::Dashboard, "out of the game, and not out of the dashboard");
+
+    // A config's own `i` comes first.
+    ed.apply(EditorCommand::AddDashboardItem {
+        key: 'i',
+        label: "Inbox".into(),
+        action: "inbox".into(),
+        hint: String::new(),
+    });
+    assert_eq!(ed.handle_key(Key::Char('i')), [EditorCommand::CallLisp("(inbox)".into())]);
+}

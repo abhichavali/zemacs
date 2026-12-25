@@ -34,7 +34,9 @@ below. It is kept true by the rule in
 - `runtime/` — the shipped Lisp, read from disk at run time, not compiled in.
   `init.lisp` (the *default* config only), `library.lisp` (what every config
   calls; holds `*runtime-modules*`), `theme-art.lisp` (the kit
-  a theme's dashboard animation is drawn with), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
+  a theme's dashboard animation is drawn with), `arcade-fight.lisp` (the rules and
+  the opponent of the game on the `arcade` theme's dashboard, loaded when it is first
+  played), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
   `~/.zemacs.d/icons/`), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,

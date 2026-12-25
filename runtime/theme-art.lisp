@@ -23,6 +23,12 @@
 ;;;; that must differ and be drawn with the same strokes take an ink each: name
 ;;;; the faces in `:inks', and bind `*art-ink*' to one's number to draw in it.
 ;;;;
+;;;; A picture can also be a game. `:play 33' says that a frame of it stays up 33
+;;;; milliseconds, and `art-frames' takes the function that plays it: see there.
+;;;; `i' on the dashboard starts it, Escape leaves, and the loop goes on. This is
+;;;; the one thing here that runs while it is on screen, so it has a frame's time
+;;;; to do it in and not a slice's worth of slices.
+;;;;
 ;;;; Plain ASCII only. Block and braille characters come out as the wrong glyph
 ;;;; in a font that is missing some of them, which is the reason the dashboard
 ;;;; gave up its old lettering.
@@ -45,20 +51,21 @@ dashboard's rows, while a `:full' one is drawn.")
 The menu is in there, with a clear margin round it.")
 
 (defvar *theme-art* nil
-  "What the theme being loaded said about its picture: (MS COLORS THUNK FULL INKS).")
+  "What the theme being loaded said about its picture: (MS COLORS THUNK FULL INKS PLAY).")
 
 (defvar *art-ink* 0
   "Which of the theme's `:inks' to draw in, counted from 1, whatever the
 character. 0 leaves the colour to the character.")
 
-(defmacro theme-art ((&key (ms 110) colors full inks) &body frames)
+(defmacro theme-art ((&key (ms 110) colors full inks play) &body frames)
   "Give the theme being loaded its animation.
 MS is how long each frame stays up. COLORS is a list of (CHARACTERS FACE);
 a character in none of them is drawn in the `comment' face. INKS is a list of
 faces for `*art-ink*' to choose from. FULL makes it the
-whole dashboard rather than a picture above the menu. FRAMES ends in the
+whole dashboard rather than a picture above the menu. PLAY is for a picture that
+is also a game: how long a frame of that stays up. FRAMES ends in the
 `art-frames' that draws it, and is run again for a window of another size."
-  `(setf *theme-art* (list ,ms ',colors (lambda () ,@frames) ,full ',inks)))
+  `(setf *theme-art* (list ,ms ',colors (lambda () ,@frames) ,full ',inks ,play)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The canvas
@@ -66,12 +73,19 @@ whole dashboard rather than a picture above the menu. FRAMES ends in the
 ;;; A canvas is the finished string, line breaks and all, so there is nothing to
 ;;; assemble at the end: writing 40 frames out a character at a time was most of
 ;;; a 150 ms theme.
-(defun art-frames (n draw)
+(defun art-frames (n draw &key play)
   "A picture of N frames. DRAW gets a blank canvas and a frame's number, and puts
 that frame on it. It is not called here but by `%draw-theme-art', a few frames
 at a time, so anything worth doing once belongs outside of it. Frames are drawn
-once each and in order, so DRAW may remember where the last one left off."
-  (cons n draw))
+once each and in order, so DRAW may remember where the last one left off.
+
+PLAY is the game in the picture, for a theme that said `:play'. It is called for
+each frame with a blank canvas, whether this is a new game, the keys pressed since
+the last frame and the keys held down now, both lists of names as `define-key'
+spells them. It draws the frame and answers true, or NIL when the game is over.
+A window that changes size gets a new PLAY in the middle of a game, so what has
+to last belongs in a variable of the theme's and not in the closure."
+  (list n draw play))
 
 (defun %art-blank ()
   ;; An inked character does not fit in a base one, and a string of those is a
@@ -116,7 +130,8 @@ picture and nothing else, with the reason in the message log."
         (let ((*art-width* width) (*art-height* height) (*art-menu* menu)
               (stage (list width height menu)))
           (unless (equal stage (first *art-reel*))
-            (destructuring-bind (n . draw) (funcall (third *theme-art*))
+            (destructuring-bind (n draw &optional play) (funcall (third *theme-art*))
+              (declare (ignore play))
               (setf *art-reel* (list stage n draw (%art-blank) 0))))
           (destructuring-bind (n draw blank from) (rest *art-reel*)
             (when (< from n)
@@ -139,6 +154,30 @@ picture and nothing else, with the reason in the message log."
         (setf *theme-art* nil)
         (%do "theme-frames" "" 0 0))))
   ;; What this answers, `eval-string' says in the status line.
+  nil)
+
+(defvar *art-live* nil
+  "The game being played: (STAGE . PLAY), PLAY as `art-frames' was given it.")
+
+(defun %play-theme-art (new pressed held &optional (width 56) (height 8) menu)
+  "One frame of the game in the theme's picture, handed to the editor.
+
+The editor calls this when a frame is due and the last has arrived. Every call
+answers with exactly one `theme-play', which is what it waits for. A game that
+errors is over, with the reason in the message log."
+  (let ((frame nil))
+    (when (and (sixth *theme-art*) (eq (null menu) (null (fourth *theme-art*))))
+      (handler-case
+          (let ((*art-width* width) (*art-height* height) (*art-menu* menu)
+                (stage (list width height menu)))
+            ;; Closures of its own, not the loop's: both remember the frame before.
+            (unless (equal stage (first *art-live*))
+              (setf *art-live* (cons stage (third (funcall (third *theme-art*))))))
+            (let ((c (%art-blank)))
+              (when (funcall (rest *art-live*) c new pressed held)
+                (setf frame c))))
+        (error (e) (message (format nil "theme-art: ~a" e)))))
+    (%do "theme-play" (or frame "") (if frame 1 0) 0))
   nil)
 
 (defun art-inked (char ink)

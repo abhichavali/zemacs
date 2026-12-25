@@ -386,6 +386,24 @@ impl Editor {
         if !self.pending.keys.is_empty() {
             return self.normal_key(key);
         }
+        // The game in the theme's picture has the plain keys while it is on. The
+        // ones with a modifier stay the editor's, as in a terminal, so `M-x` and
+        // `C-w` work in the middle of a fight; Escape is the way out of it.
+        if self.dashboard.playing() {
+            match key {
+                Key::Esc => {
+                    self.dashboard.stop_playing();
+                    self.status.clear();
+                    return vec![];
+                }
+                Key::Char(_) | Key::Enter | Key::Tab | Key::Backspace | Key::Left | Key::Right | Key::Up
+                | Key::Down | Key::ShiftLeft | Key::ShiftRight | Key::ShiftUp | Key::ShiftDown => {
+                    self.dashboard.press(key);
+                    return vec![];
+                }
+                _ => {}
+            }
+        }
         // Single-key bindings work here too, so `(define-key "dashboard" ...)`
         // means something. Item hotkeys below win only if nothing is bound.
         if let Some(cmd) = self.keymap.get(&(Mode::Dashboard, key.token())) {
@@ -421,6 +439,11 @@ impl Editor {
                 action.map(|a| self.run_action(&a)).unwrap_or_default()
             }
             Key::Esc => vec![EditorCommand::SetMode(Mode::Normal)],
+            // `i` puts a coin in. Below the items and the bindings, so a config
+            // that already uses the letter keeps it (and has `play-theme`).
+            Key::Char('i') if self.dashboard.art.as_ref().is_some_and(|a| a.play_ms.is_some()) => {
+                vec![EditorCommand::PlayTheme { on: true, frame: String::new() }]
+            }
             // Everything the dashboard does not claim is an ordinary Normal
             // key. Without this the startup screen was a dead end: no `M-x`, no
             // `M-o`, no `M-RET` to split it, because a `Char` arm swallowed

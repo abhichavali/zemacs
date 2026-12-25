@@ -49,7 +49,7 @@ Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping �
 saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
-zoom · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
+zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
 * Editing like vim
@@ -681,13 +681,41 @@ that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 
 Every theme has a tagline, shown beside its name in the list, and an animation
 of its own on the dashboard (=SPC b d=). Some take the whole dashboard: =arcade= is
-two fighters and a menu to fight on. Typing part of a tagline finds the theme
+two fighters and a menu to fight on, and you can be one of them (The arcade, below). Typing part of a tagline finds the theme
 too. =(set-theme-animation nil)= holds the logo there instead, at its full size.
 
 To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
 =(set-font "JetBrainsMono NFM")=, =(set-line-spacing 120)=,
 =(set-relative-line-numbers t)=. =(settings)= lists every such setting;
 [[file:config.org][config.org]] is the full list.
+
+* The arcade
+
+With the =arcade= theme on (=SPC t t=, =arcade=), the two on the dashboard can be
+fought with. Press =i= there, or =M-x play-theme= from anywhere. Pick a side with =h=
+and =l=, and =a= starts: you are Ox or Wren, and the editor is the other one. First
+to two rounds wins.
+
+| Keys               | Does                                                      |
+|--------------------+-----------------------------------------------------------|
+| =h= =l=, or the arrows | Walk                                                  |
+| =k=                  | Jump; =a= or =s= in the air comes down on them              |
+| =j=                  | Duck, under a high blow; with =a= or =s=, hit low           |
+| =a=                  | Punch: quick. Wren's has a second in it, for another =a=    |
+| =s=                  | Kick, or for Ox a swing: slow, and worth more             |
+| =d=                  | Special: Ox throws a ball, Wren goes up through you       |
+| =f= or =SPC=           | Block, for as long as it is held; with =j=, block low       |
+| =<esc>=              | Leave                                                     |
+
+A high blow goes over somebody ducking and a low one under somebody jumping. A block
+stops both, if it is at the right height: with =j= for a low one, without it for one
+out of the air. What is slow to start can be seen coming, and what misses leaves
+them open.
+
+The other fighter goes by what is on the screen, a moment late, as you do. It gets
+used to anything you do over and over. =(setf *arcade-skill* 0.8)= makes it better
+and =0.2= worse. The fight waits while a prompt is open or the window is behind
+another, and is over when you go to another buffer. =M-x= and =C-w= work during it.
 
 * Ligatures
 

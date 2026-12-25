@@ -667,9 +667,15 @@ impl App {
                 keycode: Some(kc),
                 keymod,
                 timestamp,
+                repeat,
                 ..
             } => {
                 batch.stamp(timestamp);
+                // A game asks what is held (`held_keys`), and a key that went on
+                // being pressed as well would punch thirty times a second.
+                if repeat && editor.playing() {
+                    return ControlFlow::Continue(());
+                }
                 batch
                     .keys
                     .extend(key_from_keydown(kc, keymod, !self.text_input_on));

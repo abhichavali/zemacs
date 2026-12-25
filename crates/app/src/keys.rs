@@ -1,6 +1,8 @@
 //! Keys: an SDL keydown translated to a [`Key`], and SDL text input switched
 //! on only in the modes that type text.
 
+use sdl3::keyboard::Scancode;
+
 use super::*;
 
 impl App {
@@ -169,6 +171,36 @@ pub(crate) fn key_from_keydown(kc: Keycode, keymod: Mod, raw: bool) -> Option<Ke
         _ if raw => combo_char(kc, shift).map(Key::Char),
         _ => None,
     }
+}
+
+/// The keys that are down at this moment, each as pressing it alone would spell
+/// it: what a game goes by. Asked of SDL rather than kept from the events, so
+/// that a key let go over another application, or with ⌘ down, cannot be held for
+/// ever. None at all with ⌃ or ⌘ down, which is somebody talking to the editor.
+pub(crate) fn held_keys() -> Vec<Key> {
+    use sdl3::sys::keyboard::{SDL_GetKeyboardState, SDL_GetModState};
+    let mods = Mod::from_bits_truncate(unsafe { SDL_GetModState() }.0);
+    if mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LGUIMOD | Mod::RGUIMOD) {
+        return Vec::new();
+    }
+    let mut count = 0;
+    let state = unsafe { SDL_GetKeyboardState(&mut count) };
+    if state.is_null() {
+        return Vec::new();
+    }
+    keys_down(unsafe { std::slice::from_raw_parts(state, count.max(0) as usize) })
+}
+
+/// The keys of a keyboard's state, which has a flag for each scancode: a place on
+/// the keyboard, and so not a letter until the layout has said which.
+pub(crate) fn keys_down(down: &[bool]) -> Vec<Key> {
+    (0..)
+        .zip(down)
+        .filter(|&(_, &down)| down)
+        .filter_map(|(code, _)| Scancode::from_i32(code))
+        .filter_map(|code| Keycode::from_scancode(code, sdl3::sys::keycode::SDL_KMOD_NONE, false))
+        .filter_map(|kc| key_from_keydown(kc, Mod::NOMOD, true))
+        .collect()
 }
 
 /// Text input is for typing text. Everywhere else keys are commands, and

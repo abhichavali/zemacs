@@ -1240,6 +1240,8 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         }
         // ...and its frames, some at a time: `%draw-theme-art`.
         "theme-frames" => EditorCommand::AddThemeFrames { text: arg, first: n, count: b.max(0) as usize },
+        // The game a picture can be: started, a frame of it, over. `%play-theme-art`.
+        "theme-play" => EditorCommand::PlayTheme { on: a != 0, frame: arg },
         "scene-scroll" => EditorCommand::SceneScroll(a.clamp(0, i32::MAX as i64) as i32),
 
         // --- lisp-api: the verbs that closed `boundary.org`'s table ----------

@@ -1676,9 +1676,10 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 |------------------------------+---+--------------|
 | =(theme-tagline name)=         | L | What theme =NAME= says about itself: the first line of its file, after the dash. =NIL= for none. |
 | =(theme-choices)=              | L | Every theme as the prompt lists it, name then tagline. =load-theme= takes such a row as well as a bare name. |
-| =(theme-art (&key ms colors inks full) form)= | L | In a theme file: its animation. =FORM= ends in =art-frames=, =COLORS= is =((CHARACTERS FACE) ...)=, =INKS= a list of faces, =FULL= makes it the whole dashboard. |
+| =(theme-art (&key ms colors inks full play) form)= | L | In a theme file: its animation. =FORM= ends in =art-frames=, =COLORS= is =((CHARACTERS FACE) ...)=, =INKS= a list of faces, =FULL= makes it the whole dashboard. =PLAY= is for a picture that is also a game: milliseconds a frame of it. |
 | =*art-ink*= =(art-inked char ink)=  | L | Bound to a number, everything drawn is in that one of the =INKS=, from 1, whatever the character; 0, the default, colours by character. =art-inked= is the same for a theme that writes to the canvas itself. |
-| =(art-frames n function)=      | L | =N= frames, each to be drawn by =FUNCTION= of a blank canvas and the frame number, once and in order. |
+| =(art-frames n function &key play)= | L | =N= frames, each to be drawn by =FUNCTION= of a blank canvas and the frame number, once and in order. =PLAY= is the game: see below. |
+| =(play-theme)=                 | L | Play the game in the theme's picture, as =i= on the dashboard does. |
 | =(art-still function)= =(art-stills n function)= | L | One canvas, or a list of =N=, drawn at once: what a frame starts from with =(replace canvas still)=. |
 | =*art-width*= =*art-height*= =*art-menu*= | L | The canvas being drawn for, 56 by 8 or the dashboard's size, and the menu's box =(X Y W H)= in a =:full= one. |
 
@@ -1695,12 +1696,34 @@ What keeps a picture from slowing anything down:
   has with =theme-frames= and returns. The next slice is asked for when that one
   has landed. A key bound to Lisp waits for one slice at most, unless one frame
   takes longer than that by itself.
-- Playing them is Rust's alone (=App::play_art=), and takes at most a tenth of the
+- Playing the loop is Rust's alone (=App::play_art=), and takes at most a tenth of the
   main thread: a frame that is slow to draw stays up longer.
 - It stops with the window unfocused, the dashboard covered, or five minutes
   without a key.
 - A picture that errors says so in the message log and leaves the theme without
   one. A million characters of one are kept, and frames past that are dropped.
+
+A theme that says =:play 33= has a game in its picture, a frame of it every 33
+milliseconds. =art-frames= is then given =:play=, a function of four arguments: a blank
+canvas, whether this is a new game, the keys pressed since the last frame and the keys
+held down now, both lists of names as =define-key= spells them. It draws the frame
+and answers true, or =NIL= when the game is over.
+
+- =i= on the dashboard starts it, unless a config has given =i= to something else, and
+  =<esc>= ends it. In between it has every plain key; those with =C-= or =M-= are still
+  the editor's.
+- Each frame is a call into the image (=%play-theme-art=, answered with =theme-play=),
+  and the next is asked for when that one is in and its time has come. A form that
+  takes long holds the game up; the game costs a key bound to Lisp one frame's wait.
+- It waits while a prompt is open or the window is not focused, and is over when the
+  dashboard is not the buffer you are in.
+- What is held is asked of the keyboard when a frame is. A key fed through =--control=
+  or the socket is pressed and never held, so there =l= is one step.
+- A window that changes size calls the form again, for a new function. Keep what has
+  to outlast that in a variable, as =runtime/arcade-fight.lisp= keeps its match.
+
+=runtime/themes/arcade.lisp= is the example: =live= draws, and =arcade-fight.lisp= has
+the rules (=*arcade-moves*=) and the opponent (=%fight-think=, =*arcade-skill*=).
 
 The rest of the drawing kit — =art-put=, =art-text=, =art-sprite=, =art-fall=, =art-stars=, =art-drift=,
 =art-sea=, =art-field=, =art-wave=, =art-step=, =art-rand= — is documented in
@@ -2869,8 +2892,9 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
-| ="theme-character"=                         | tagline and colours, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
+| ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
 | ="theme-frames"=                            | frames, each after a form feed | the first one's number | how many there will be, 0 to give up |
+| ="theme-play"=                              | a frame of the game in the picture, or nothing | on? With no frame: 1 starts it, 0 ends it | — |
 | ="read-from-minibuffer"=                     | label | continuation id | 0 plain, 1 completing, 2 completing and previewing |
 | ="prompt-item"=                              | one candidate | —  | —   |
 | ="prompt-items"=                             | candidates, one per line | — | — |

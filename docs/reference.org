@@ -653,12 +653,12 @@ Three readers came with it, and they are general:
 * leetcode-mode
 
 =runtime/modes/leetcode.lisp=: problems from a LeetCode server of your own, as
-Python files with a page beside them. What the keys do is the guide's "LeetCode
+Python, C and C++ files with a page beside them. What the keys do is the guide's "LeetCode
 problems" (=SPC L ?=); this is how it is made.
 
-- *The file* stays in =python-mode=. =leetcode-mode= is a minor mode on top of it,
-  switched on from =*python-mode-functions*= when one of the first five lines says
-  =leetcode: NAME=. That line is the only record of which problem a file answers.
+- *The file* stays in =python-mode=, =c-mode= or =cpp-mode=. =leetcode-mode= is a minor
+  mode on top of it, switched on from =*python-mode-functions*= and
+  =*c-mode-functions*= when one of the first five lines says =leetcode: NAME=. That line is the only record of which problem a file answers.
 - *The page* is one buffer, =*leetcode*=, in =leetcode-page-mode=: a scene
   ([[file:gui.org][gui.org]]) redrawn whole and swapped in with =scene-set-in=, by buffer id, so a
   result that arrives ten seconds later moves neither the focus nor the cursor. It
@@ -672,13 +672,23 @@ problems" (=SPC L ?=); this is how it is made.
 |------------------------+------------------------------------------------------------|
 | =(leetcode)=             | Pick a problem and open it                                 |
 | =(leetcode-random)=      | Open one you have not solved                               |
+| =(leetcode-track)=       | Pick a track and open its first problem not solved         |
+| =(leetcode-next)=        | The same in this problem's track; picks one if it has none |
 | =(leetcode-test)=, =(leetcode-submit)= | Run the solution on the examples, on every case |
 | =(leetcode-test-input)=  | Ask for an input and run on that                           |
 | =(leetcode-problem)=, =(leetcode-result)=, =(leetcode-history)=, =(leetcode-solution)= | Turn the page |
+| =(leetcode-interview)=   | The problem's interview questions; again, the next answer  |
 | =(leetcode-browse)=, =(leetcode-copy)= | The problem on the site; its statement on the clipboard |
 | =(leetcode-connect)=     | Sign in again, by a click in the browser                   |
 | =(leetcode-cancel)=      | Stop waiting for that click                                |
 | =(leetcode-listen)=      | Switch "Open in editor" off or on for this session         |
+
+*Tracks.* A problem of a track has =track=, =step= and =concept=, and may have
+=builds_on= and =interview=; the page shows each that is there. Its statement is
+Markdown, which =%lc-markdown= turns into nodes: headings, paragraphs, lists, fenced
+code, tables as they were typed, and in a line =code=, bold, emphasis and links (the
+words only). Every other statement is plain text and drawn as before. No language is
+sent with a run: a problem has one, and the server knows it.
 
 *Signing in.* A call with no token to send, or whose token the server refuses, drops
 that token, opens the page the server names for it, waits for Connect to be clicked
@@ -695,7 +705,8 @@ click on the site can open or create one file, whose name is plain letters, digi
 =.=, =_= and =-=, inside =*leetcode-directory*=, and it never writes over one that is
 there. Your code is sent to the server and runs there.
 
-*Ceilings.* Python only, as the server is. One page, for one problem at a time. A
+*Ceilings.* The languages are the three the server has; another needs its mode in
+=%lc-switched= and a hook like =*c-mode-functions*=. One page, for one problem at a time. A
 click on the site opens the problem but does not bring the window to the front.
 
 The variables are in [[file:config.org][config.org]]. =scripts/fake_leetcode.py= is a server to test against.

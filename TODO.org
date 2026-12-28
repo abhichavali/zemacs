@@ -131,8 +131,9 @@ Left out: a ruler at the fill column; reformat on save; run configurations beyon
 
 * DONE LeetCode in the editor
 =SPC L=: problems from a server that speaks the editor protocol
-(=https://leetcode.abhichavali.com/protocol=), as Python files with the statement,
-results and history on a page beside them. =runtime/modes/leetcode.lisp= over
+(=https://leetcode.abhichavali.com/protocol=), as Python, C and C++ files with the
+statement, results and history on a page beside them, and the server's tracks (C and
+C++, Linux, JAX) in their order with =SPC L t=. =runtime/modes/leetcode.lisp= over
 =runtime/leetcode_bridge.py=; the one piece of Rust is =scene-set-in=, a page put on a
 buffer by id, so a late result does not end Insert.
 

@@ -626,7 +626,7 @@ unless an answer is up.
 * LeetCode problems
 
 Solve problems from your own LeetCode server without leaving the editor. Each
-one is an ordinary Python file, with its statement on a page to the right.
+one is an ordinary Python, C or C++ file, with its statement on a page to the right.
 
 *The first time*, press =SPC L L= (or any other LeetCode key). Your browser opens on a
 page of the site that shows a code, the same one as in the corner of the editor. Click
@@ -639,6 +639,7 @@ On a machine with no browser, open the address in the corner on any other device
 |----------------+-------------------------------------------------------------|
 | =SPC L L=        | Every problem: type words, a number, =easy= or a topic, =RET=   |
 | =SPC L r=        | A problem you have not solved, picked for you               |
+| =SPC L t=        | Pick a track, and open its first problem you have not solved |
 | =SPC L c=        | Connect: sign in again                                      |
 | =SPC L q=        | Stop waiting for that click                                 |
 | =SPC L o=        | Stop or start opening what you click on the site            |
@@ -652,6 +653,8 @@ On a machine with no browser, open the address in the corner on any other device
 | =SPC m p=, =SPC m r=  | =p=, =r=        | The page: the problem, the last result           |
 | =SPC m h=           | =h=           | Your earlier results; click one for its code     |
 | =SPC m a=           | =a=           | A working solution. It asks first                |
+| =SPC m n=           | =n=           | The next problem of this track                   |
+| =SPC m v=           | =v=           | Interview questions; again for the next answer   |
 | =SPC m o=, =SPC m y=  | =o=, =y=        | Open the problem on the site; copy its statement |
 | =SPC m ?=           | =?=           | This page                                        |
 
@@ -663,11 +666,22 @@ runs. The page shows each case with your answer, the expected one and what you
 printed, and a red dot marks the line an error came from. *Different answer* means
 the problem accepts several answers and yours is not the stored one: compare them.
 
+*Tracks* prepare you for interviews on one subject: C and C++, Linux internals, JAX.
+Their problems have an order, and each adds one idea to those before it. The page
+says which idea, and which problems it builds on; click one to open it. =n= goes on to
+the first you have not solved, so submit this one first. To see a whole track, type
+=cpp=, =linux= or =jax= at =SPC L L=. Most of these problems come with questions that
+interviewers ask, and =v= shows them with the answers hidden.
+
+In a track your file needs its own imports and includes. C and C++ are compiled with
+checks for memory errors, leaks and undefined behaviour, and what they find is an
+error like any other. A =main= of your own is ignored by the judge.
+
 *Open in editor*, on a problem's page on the site, opens it here while zemacs is
 running. A file that is already there is opened as you left it, never replaced.
 
-Files go in =~/leetcode/=. The first line, =# leetcode: two-sum=, is how the editor
-knows which problem a file answers, so rename or move files as you like and keep
+Files go in =~/leetcode/=. The first line, =# leetcode: two-sum= (=//= in C and C++), is how
+the editor knows which problem a file answers, so rename or move files as you like and keep
 that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 
 * Themes, fonts and zoom

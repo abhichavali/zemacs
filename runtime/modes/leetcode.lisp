@@ -1,16 +1,17 @@
 ;;;; LeetCode in the editor — the problem on a page beside your code.
 ;;;;
 ;;;; `SPC L L' lists every problem on the server at `*leetcode-url*'; RET opens
-;;;; one as an ordinary Python file with its statement typeset beside it. `C-c
+;;;; one as an ordinary source file with its statement typeset beside it. `C-c
 ;;;; C-c' runs the examples and `C-c C-s' submits: the page turns into the result
 ;;;; while you go on typing, and the line that raised is marked in the gutter.
-;;;; Clicking "Open in editor" on the site opens the problem here.
+;;;; Clicking "Open in editor" on the site opens the problem here. `SPC L t' takes
+;;;; you through one of the server's tracks — C and C++, Linux, JAX — in its order.
 ;;;;
 ;;;; Three things, and the split between them is the design:
 ;;;;
 ;;;; - `leetcode-mode' is a *minor* mode on the solution file. The file stays an
-;;;;   ordinary `.py' in python-mode, so its highlighting, its language server
-;;;;   and everything else keep working; this only adds keys.
+;;;;   ordinary `.py', `.c' or `.cpp' in its own mode, so its highlighting, its
+;;;;   language server and everything else keep working; this only adds keys.
 ;;;; - `leetcode-page-mode' is the page: one buffer, `*leetcode*', showing the
 ;;;;   problem, the last result, the earlier ones or a solution. It is a scene
 ;;;;   (`gui.lisp'), filled by buffer id, so an answer that takes ten seconds to
@@ -20,8 +21,8 @@
 ;;;;   rules about where it may be sent are there.
 ;;;;
 ;;;; A solution file says which problem it answers in its first lines
-;;;; (`# leetcode: two-sum'), so renaming or moving it loses nothing and there is
-;;;; no table here to keep in step with the disk.
+;;;; (`# leetcode: two-sum', or `//' in C), so renaming or moving it loses nothing
+;;;; and there is no table here to keep in step with the disk.
 
 (in-package :zemacs)
 
@@ -59,7 +60,10 @@ moment the editor starts. NIL waits for `leetcode-listen' to switch it on.")
   "The slug of a file on its way to the screen, whose page goes up when it lands.")
 (defvar *lc-page* nil "The page's buffer id.")
 (defvar *lc-page-slug* nil "The problem the page is about.")
-(defvar *lc-page-view* :problem "What it shows: :PROBLEM, :RESULT, :HISTORY, :SOLUTION.")
+(defvar *lc-page-view* :problem
+  "What it shows: :PROBLEM, :RESULT, :HISTORY, :SOLUTION, :INTERVIEW.")
+(defvar *lc-answers* nil
+  "Which interview questions of the page's problem show their answers, by number.")
 (defvar *lc-marks* (make-hash-table)
   "Buffer id -> (OVERLAY WANTED): the error mark there is and the (LINE TEXT)
 there should be. Two halves because a line is found in the live buffer, and the
@@ -265,6 +269,95 @@ constraints, an example's input and output — stay together."
       (end))
     (nreverse out)))
 
+(defun %lc-inline (text)
+  "TEXT, a paragraph of Markdown, as runs: `code', **bold**, *emphasis* and
+[links](address). A link is its words and not a click: the address is the
+server's, and nothing it sends is acted on. A mark with no partner is itself."
+  (let ((out nil) (from 0) (i 0) (n (length text)))
+    (flet ((plain (end) (when (< from end) (push (run (subseq text from end)) out)))
+           (closed (mark at)
+             ;; Where MARK closes what opened just before AT; not around a space,
+             ;; which is what tells `a * b' from *emphasis*.
+             (and (< at n) (char/= (char text at) #\Space)
+                  (let ((end (search mark text :start2 (1+ at))))
+                    (and end (char/= (char text (1- end)) #\Space) end)))))
+      (loop while (< i n)
+            do (let* ((c (char text i))
+                      (bold (eql (search "**" text :start2 i) i))
+                      (end (case c
+                             (#\` (position #\` text :start (1+ i)))
+                             (#\* (if bold (closed "**" (+ i 2)) (closed "*" (1+ i))))
+                             (#\[ (let ((mid (search "](" text :start2 i)))
+                                    (and mid (position #\) text :start mid) mid))))))
+                 (cond
+                   ((null end) (incf i (if bold 2 1)))
+                   (t
+                    (plain i)
+                    (push (case c
+                            (#\` (run (subseq text (1+ i) end) :family :mono :face "code"))
+                            (#\* (if bold
+                                     (run (subseq text (+ i 2) end) :bold t)
+                                     (run (subseq text (1+ i) end) :italic t)))
+                            (t (run (subseq text (1+ i) end))))
+                          out)
+                    (setf i (cond ((char= c #\[) (1+ (position #\) text :start end)))
+                                  (bold (+ end 2))
+                                  (t (1+ end)))
+                          from i)))))
+      (plain n))
+    (nreverse out)))
+
+(defun %lc-item (line)
+  "(MARKER TEXT) when LINE is an item of a Markdown list, or NIL."
+  (let* ((at (or (position #\Space line :test #'char/=) 0))
+         (gap (position #\Space line :start at))
+         (mark (and gap (subseq line at gap))))
+    (when (and mark (string/= mark "")
+               (or (member mark '("-" "*" "+") :test #'string=)
+                   (and (find (char mark (1- (length mark))) ".)") (> (length mark) 1)
+                        (every #'digit-char-p (subseq mark 0 (1- (length mark)))))))
+      (list (if (digit-char-p (char mark 0)) mark "•") (subseq line (1+ gap))))))
+
+(defun %lc-markdown (markdown)
+  "MARKDOWN as nodes: headings, paragraphs, lists, fenced code and tables, which is
+what a track's statements and answers are written in. A table keeps its columns by
+being set as it was typed."
+  (let ((out nil) (lines nil) (marker nil) (fence nil) (code nil) (table nil))
+    (flet ((end ()
+             (when lines
+               (let ((para (apply #'text (%lc-inline (format nil "~{~a~^ ~}" (nreverse lines))))))
+                 (push (if marker
+                           ;; Two boxes in a row, so that a long item wraps under
+                           ;; its own words and not under its marker.
+                           (block :dir :row :gap (%org-frozen-px 6) :width (pct 100)
+                                  (text (run marker :face "comment"))
+                                  (block :width (pct 94) para))
+                           para)
+                       out)))
+             (when table (push (%lc-panel (%lc-lines (format nil "~{~a~^~%~}" (nreverse table)))) out))
+             (setf lines nil marker nil table nil))
+           (listing ()
+             (push (%lc-listing (format nil "~{~a~^~%~}" (nreverse code)) fence) out)
+             (setf fence nil code nil)))
+      (dolist (raw (split-string markdown #\Newline))
+        (let* ((line (string-right-trim '(#\Space #\Return #\Tab) raw))
+               (words (string-left-trim " " line))
+               (item (and (not fence) (%lc-item line))))
+          (cond
+            ((eql (search "```" words) 0)
+             (if fence (listing) (progn (end) (setf fence (string-trim " `" words)))))
+            (fence (push line code))
+            ((string= words "") (end))
+            ((and (char= (char words 0) #\#) (find #\Space words))
+             (end)
+             (push (text (run (string-trim "# " words) :size 120 :bold t :face "heading-3")) out))
+            ((char= (char words 0) #\|) (unless table (end)) (push words table))
+            (item (end) (setf marker (first item) lines (list (second item))))
+            (t (when table (end)) (push words lines)))))
+      ;; A fence nobody closed is still code.
+      (if fence (listing) (end)))
+    (nreverse out)))
+
 (defparameter *lc-statuses*
   '(("accepted" "Accepted" "git-added") ("wrong_answer" "Wrong answer" "error")
     ("different" "Different answer" "warning") ("error" "Error" "error")
@@ -300,10 +393,16 @@ constraints, an example's input and output — stay together."
                    (%lc-field "Printed" (jget c "stdout") nil)
                    (%lc-field "Error" (jget c "error") "error")))))
 
-(defun %lc-listing (code)
-  "CODE as a panel, coloured the way `org-frozen.lisp' colours a source block."
+(defun %lc-listing (code &optional (language (or (jget (gethash *lc-page-slug* *lc-problems*)
+                                                      "language")
+                                                "python3")))
+  "CODE as a panel, coloured the way `org-frozen.lisp' colours a source block. In
+the LANGUAGE of the page's problem, unless a fence in its statement named one."
   (let* ((code (string-right-trim '(#\Newline #\Space) code))
-         (spans (%org-frozen-highlight "python" code))
+         (spans (%org-frozen-highlight
+                 (or (cdr (assoc language *org-frozen-src-languages* :test #'string-equal))
+                     language)
+                 code))
          (at 0))
     (%lc-panel
      (apply #'block
@@ -356,6 +455,39 @@ constraints, an example's input and output — stay together."
                    (run words :bold t :face "link")
                    (run words :face "comment")))))
 
+(defun %lc-track-lines (problem)
+  "Where PROBLEM is in its track, what it adds and what it builds on; none for a
+problem that is in no track."
+  (when (jget problem "track")
+    (cons (text (run (format nil "~a ~a" (jget problem "track") (jget problem "step")) :bold t)
+                (run (format nil "   ~a" (jget problem "concept"))))
+          (when (jget problem "builds_on")
+            (list (apply #'text (run "Builds on" :face "comment")
+                         (loop for slug in (jget problem "builds_on")
+                               collect (run "  ")
+                               collect (let ((slug slug))
+                                         (run slug :face "link"
+                                                   :tag (lambda () (%lc-open slug)))))))))))
+
+(defun %lc-interview (problem)
+  "The questions an interviewer asks about PROBLEM, each answer hidden until asked for."
+  (or (loop for item in (jget problem "interview")
+            for n from 0
+            collect (let ((n n))
+                      (apply #'%lc-panel :tag (lambda () (%lc-answer n))
+                             (apply #'text (run (format nil "~a. " (1+ n)) :bold t)
+                                    (%lc-inline (or (jget item "q") "")))
+                             (if (member n *lc-answers*)
+                                 (%lc-markdown (or (jget item "a") ""))
+                                 (list (text (run "Click for the answer, or v for the next one"
+                                                  :face "comment")))))))
+      (list (text (run "Only the problems of a track have interview questions." :face "comment")))))
+
+(defun %lc-answer (n)
+  "Show the answer to interview question N, or hide it again."
+  (setf *lc-answers* (if (member n *lc-answers*) (remove n *lc-answers*) (cons n *lc-answers*)))
+  (%lc-draw))
+
 (defun %lc-page (problem)
   (let ((difficulty (or (jget problem "difficulty") "")))
     (apply #'block :width (pct 100) :pad (%org-frozen-px *org-frozen-page-pad*)
@@ -370,22 +502,31 @@ constraints, an example's input and output — stay together."
                               (let ((tags (jget problem "tags")))
                                 (when tags (cons (format nil "   ~a" (first tags)) (rest tags)))))
                       :face "comment"))
-           (block :dir :row :gap (%org-frozen-px 6)
-                  (%lc-button "Test" "C-c C-c" 'leetcode-test)
-                  (%lc-button "Submit" "C-c C-s" 'leetcode-submit))
-           ;; A row of its own: a row does not wrap, and half a window is narrow.
-           (block :dir :row :gap (%org-frozen-px 12)
-                  (%lc-tab "Problem" :problem 'leetcode-problem)
-                  (%lc-tab "Result" :result 'leetcode-result)
-                  (%lc-tab "History" :history 'leetcode-history)
-                  (%lc-tab "Solution" :solution 'leetcode-solution))
-           (rect :width (pct 100) :height 1 :fill "divider")
-           (ecase *lc-page-view*
-             (:problem (%lc-statement problem))
-             (:result (%lc-result (gethash *lc-page-slug* *lc-results*)))
-             (:history (or (mapcar #'%lc-history-row *lc-history*)
-                           (list (text (run "Nothing submitted or tested yet." :face "comment")))))
-             (:solution (list (%lc-listing (or *lc-solution* ""))))))))
+           (append
+            (%lc-track-lines problem)
+            (list
+             (block :dir :row :gap (%org-frozen-px 6)
+                    (%lc-button "Test" "C-c C-c" 'leetcode-test)
+                    (%lc-button "Submit" "C-c C-s" 'leetcode-submit))
+             ;; A row of its own: a row does not wrap, and half a window is narrow.
+             (apply #'block :dir :row :gap (%org-frozen-px 12)
+                    (%lc-tab "Problem" :problem 'leetcode-problem)
+                    (%lc-tab "Result" :result 'leetcode-result)
+                    (%lc-tab "History" :history 'leetcode-history)
+                    (%lc-tab "Solution" :solution 'leetcode-solution)
+                    (when (jget problem "interview")
+                      (list (%lc-tab "Interview" :interview 'leetcode-interview))))
+             (rect :width (pct 100) :height 1 :fill "divider"))
+            (ecase *lc-page-view*
+              ;; LeetCode's own statements are plain text, where a `*' is a `*'.
+              (:problem (if (jget problem "track")
+                            (%lc-markdown (or (jget problem "statement") ""))
+                            (%lc-statement problem)))
+              (:result (%lc-result (gethash *lc-page-slug* *lc-results*)))
+              (:history (or (mapcar #'%lc-history-row *lc-history*)
+                            (list (text (run "Nothing submitted or tested yet." :face "comment")))))
+              (:solution (list (%lc-listing (or *lc-solution* ""))))
+              (:interview (%lc-interview problem)))))))
 
 (defun %lc-draw (&optional top)
   "Put the page up as things stand. TOP starts it at its beginning."
@@ -424,6 +565,7 @@ opened by hand or restored by `load-new-build'."
          (setf *lc-page* (first (%query "buffer-text-info" 0 0)))
          (leetcode-page-mode)
          (select-window here)))
+     (unless (equal slug *lc-page-slug*) (setf *lc-answers* nil))
      (let ((new (not (and (equal slug *lc-page-slug*) (eq view *lc-page-view*)))))
        (setf *lc-page-slug* slug *lc-page-view* view)
        (%lc-draw new))))
@@ -465,23 +607,25 @@ this is the file a command asked for, turned to it when it is up already."
 
 (define-minor-mode leetcode-mode
   "Solving a LeetCode problem: `C-c C-c' tests, `C-c C-s' submits, `SPC m' has the
-rest and `SPC m ?' the help. On by itself in a Python file whose first lines say
-`leetcode: NAME'.")
+rest and `SPC m ?' the help. On by itself in a Python, C or C++ file whose first
+lines say `leetcode: NAME'.")
 
-(defun %lc-python-hook ()
+(defun %lc-code-hook ()
   (when (%lc-arrived) (enable-minor-mode 'leetcode-mode)))
 
-(add-hook '*python-mode-functions* '%lc-python-hook)
+(add-hook '*python-mode-functions* '%lc-code-hook)
+(add-hook '*c-mode-functions* '%lc-code-hook) ; `cpp-mode' runs it too
 (add-hook '*buffer-switch-functions* '%lc-switched)
 
 (defun %lc-switched ()
-  "`%lc-arrived' for a switch, in Python files only: it reads the buffer's head,
-which no other buffer should pay for."
-  (when (string= (major-mode) "python-mode") (%lc-arrived)))
+  "`%lc-arrived' for a switch, in the languages there are problems in: it reads the
+buffer's head, which no other buffer should pay for."
+  (when (member (major-mode) '("python-mode" "c-mode" "cpp-mode") :test #'string=)
+    (%lc-arrived)))
 
 (defun leetcode ()
   "Pick a LeetCode problem and open it. Type words from the title, a number, a
-difficulty or a topic."
+difficulty, a topic, or a track: `cpp', `linux' or `jax'."
   (%lc-call "problems" nil
             (lambda (r)
               (completing-read "LeetCode: " nil
@@ -504,6 +648,37 @@ difficulty or a topic."
 (defun leetcode-random ()
   "Open a LeetCode problem you have not solved, chosen by the server."
   (%lc-call "random_problem" nil #'%lc-opened)
+  nil)
+
+(defun %lc-next (track)
+  "Open the first problem of TRACK that is not solved."
+  (%lc-call "next_problem" (jobj "track" track)
+            (lambda (answer)
+              (cond ((null answer) (message (format nil "leetcode: ~a is all solved" track)))
+                    ;; Opening what is already here would look like a dead key.
+                    ((equal (jget answer "problem" "slug") (second (%lc-here)))
+                     (message "leetcode: this one is next — submit it to go on"))
+                    (t (%lc-opened answer))))))
+
+(defun leetcode-track ()
+  "Pick a track — C and C++, Linux internals, JAX — and open its first problem you
+have not solved. Each problem of a track adds one idea to those before it."
+  (%lc-call "tracks" nil
+            (lambda (tracks)
+              (if (null tracks)
+                  (message "leetcode: this server has no tracks")
+                  (completing-read "Track: " (mapcar (lambda (track) (jget track "title")) tracks)
+                                   (lambda (pick)
+                                     (let ((track (find pick tracks :test #'equal
+                                                        :key (lambda (track) (jget track "title")))))
+                                       (when track (%lc-next (jget track "track")))))))))
+  nil)
+
+(defun leetcode-next ()
+  "Open the next problem of this track: the first one you have not solved. From a
+problem that is in no track, pick one."
+  (let ((track (jget (gethash (or (second (%lc-here)) *lc-page-slug*) *lc-problems*) "track")))
+    (if track (%lc-next track) (leetcode-track)))
   nil)
 
 ;;; ---------------------------------------------------------------------------
@@ -644,6 +819,18 @@ the next run takes its."
                                        (%lc-draw t))))))))
   nil)
 
+(defun leetcode-interview ()
+  "Show what interviewers ask about this problem, with the answers hidden. Again
+shows the next answer; a click shows or hides any one."
+  (let ((slug (%lc-slug-here)))
+    (when slug
+      (if (and (equal slug *lc-page-slug*) (eq *lc-page-view* :interview) (%lc-page-window))
+          (let ((n (loop for n below (length (jget (gethash slug *lc-problems*) "interview"))
+                         unless (member n *lc-answers*) return n)))
+            (when n (%lc-answer n)))
+          (%lc-show slug :interview))))
+  nil)
+
 (defun leetcode-browse ()
   "Open this problem on the site."
   (let ((slug (%lc-slug-here)))
@@ -682,6 +869,7 @@ columns are too narrow to read; `SPC m p' brings the page back."
 
 (loop for (keys command) on
       '("SPC L L" "leetcode"        "SPC L r" "leetcode-random"
+        "SPC L t" "leetcode-track"
         "SPC L c" "leetcode-connect" "SPC L q" "leetcode-cancel"
         "SPC L o" "leetcode-listen"
         "SPC L ?" "leetcode-help")
@@ -693,6 +881,7 @@ columns are too narrow to read; `SPC m p' brings the page back."
       '("t" "leetcode-test"    "s" "leetcode-submit"   "i" "leetcode-test-input"
         "p" "leetcode-problem" "r" "leetcode-result"   "h" "leetcode-history"
         "a" "leetcode-solution" "o" "leetcode-browse"  "y" "leetcode-copy"
+        "n" "leetcode-next"    "v" "leetcode-interview"
         "?" "leetcode-help")
       by #'cddr
       do (define-key "leetcode-mode" (format nil "SPC m ~a" key) command)
@@ -716,6 +905,8 @@ columns are too narrow to read; `SPC m p' brings the page back."
 (when (fboundp 'which-key-describe)
   (loop for (command label) on
         '("leetcode" "Pick a problem"        "leetcode-random" "Random unsolved"
+          "leetcode-track" "Track: C++, Linux, JAX" "leetcode-next" "Next in this track"
+          "leetcode-interview" "Interview questions"
           "leetcode-connect" "Sign in"       "leetcode-cancel" "Stop signing in"
           "leetcode-listen" "Open in editor on/off"
           "leetcode-help" "Help"             "leetcode-test" "Test"

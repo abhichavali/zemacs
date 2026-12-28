@@ -41,7 +41,7 @@ run on a machine without the tool proves nothing about that feature.
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
 | =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
-| =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, the event poll. |
+| =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, a track in its order, the event poll. Its C and C++ problems need =cc=. |
 | =scripts/test_debugger.py=                   | =runtime/dap_bridge.py= against the real =debugpy= (=~/.zemacs.d/debugpy=, or the environment of the Python =$ZEMACS_DEBUGPY= names) and =lldb-dap=, and against =ps=: that ending a session leaves nothing running and kills nothing else. It says what it skips. C++ under lldb needs =sudo DevToolsSecurity -enable= once; the rest of C++ is checked against a stand-in that says things in lldb's order. |
 | =crates/dired/tests/dir.rs=, =crates/git/tests/repo.rs=, =remote.rs=, =crates/project/tests/project.rs=, =crates/term/tests/pty.rs=, =crates/tramp/tests/live.rs= | The crate against a real filesystem, repository, PTY or host. |
 

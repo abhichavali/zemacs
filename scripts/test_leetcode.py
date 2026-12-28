@@ -4,8 +4,8 @@
 
 What is pinned is what a mistake would cost most: the token goes only where the
 user said and is kept 0600, a solution file is never written over or outside its
-folder, a busy judge is waited for, and the "Open in editor" poll survives the
-network going away. The mode on top is `crates/lisp/tests/leetcode_mode.rs'.
+folder, a busy judge is waited for, a track is gone through in its order, and the
+"Open in editor" poll survives the network going away. The mode on top is `crates/lisp/tests/leetcode_mode.rs'.
 Standard library only; takes about ten seconds, most of it backing off.
 """
 
@@ -139,6 +139,25 @@ def main():
             ran = bridge("run", problem="two-sum", kind="submit", code=good, **p)["result"]
             assert (ran["status"], ran["passed"], ran["total"]) == ("accepted", 3, 3), ran
             assert "✓" in bridge("problems", **p)["result"]["rows"].split("\n")[0]
+
+            # A track: its problems are found by its name and come in their order, in
+            # their own language; what is solved is passed over, and its end is said.
+            assert bridge("tracks", **p)["result"][0]["title"] == "C and C++"
+            row = next(r for r in bridge("problems", **p)["result"]["rows"].split("\n") if "Owning" in r)
+            assert "cpp 2 · Idea 2 · C++" in row, row
+            first = bridge("next_problem", track="cpp", **p)["result"]
+            assert first["path"] == f"{folder}/10001-smallest-and-largest.c", first["path"]
+            code = open(first["path"]).read()
+            assert code.startswith("// leetcode: smallest-and-largest\n")
+            ran = bridge("run", problem="smallest-and-largest", kind="test", code=code + "int x = ;\n", **p)["result"]
+            assert (ran["status"], ran["line"], ran["cases"]) == ("error", 4, []), ran
+            for step in ("10001-smallest-and-largest.c", "10002-owning-buffer.cpp"):
+                step_at = bridge("next_problem", track="cpp", **p)["result"]
+                assert os.path.basename(step_at["path"]) == step, step_at["path"]
+                ran = bridge("run", problem=step_at["problem"]["slug"], kind="submit",
+                             code=open(step_at["path"]).read(), **p)["result"]
+                assert ran["status"] == "accepted", ran
+            assert bridge("next_problem", track="cpp", **p)["result"] is None
 
             # The poll: a click arrives, the network goes and comes back, another does.
             bridge("listen", on=True, **p)

@@ -7,7 +7,9 @@
 //! the mark waits for the buffer when you are looking at another; a renamed file
 //! is still known by its first lines; and a click on the site opens a problem
 //! with no key pressed. Nothing the server says is read as Lisp. Signing in is a
-//! click in the browser, and what you asked for goes on by itself after it.
+//! click in the browser, and what you asked for goes on by itself after it. A
+//! track's problem is a C file with the same keys, its statement is Markdown, and
+//! the answers to its interview questions stay hidden until asked for.
 //!
 //! The child's own promises — the token, file names, redirects, the poll's
 //! recovery — are `scripts/test_leetcode.py`'s, which needs no editor.
@@ -82,7 +84,13 @@ fn pump(shared: Shared, lisp: Arc<zemacs_lisp::Lisp>, rx: crossbeam_channel::Rec
                 EditorCommand::OpenFile(path) => {
                     // `load' switches to a file that is already open.
                     let text = std::fs::read_to_string(&path).unwrap();
-                    shared.lock().unwrap().load(&text, Some(path), Some("python".into()));
+                    let lang = match path.extension().and_then(|e| e.to_str()) {
+                        Some("py") => "python",
+                        Some(e) => e,
+                        None => "text",
+                    };
+                    let lang = Some(lang.to_string());
+                    shared.lock().unwrap().load(&text, Some(path), lang);
                 }
                 EditorCommand::CallLisp(form) => lisp.eval(form),
                 _ => {}
@@ -132,7 +140,8 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     let init = dir.join("init.lisp");
     let mut forms = format!("(in-package :zemacs)\n(defparameter *runtime-dir* #p\"{}/\")\n", root("runtime"));
     for file in ["library.lisp", "gui.lisp", "rpc.lisp", "lsp.lisp", "modes/org-modern.lisp",
-                 "modes/org-frozen.lisp", "modes/math-code.lisp", "modes/leetcode.lisp"] {
+                 "modes/org-frozen.lisp", "modes/math-code.lisp", "modes/leetcode.lisp",
+                 "modes/ide.lisp"] {
         forms += &format!("(load {:?} :verbose nil :print nil)\n", root(&format!("runtime/{file}")));
     }
     // No language server underneath the test, and nobody's browser on top of it.
@@ -237,6 +246,38 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
         assert!(page(&ed).contains("✓ solved"));
         assert!(ed.buffer.overlays().iter().all(|o| o.gutter.is_none()), "the mark outlived its error");
     }
+
+    // A track goes on to its first unsolved problem: C, with the same mode on it,
+    // and a statement whose Markdown is drawn and not shown.
+    lisp.eval("(%lc-next \"cpp\")".into());
+    wait(&shared, "the track's page", |ed| page(ed).contains("Idea 1").then_some(()));
+    {
+        let mut ed = shared.lock().unwrap();
+        assert_eq!(ed.buffer.path.as_deref(), Some(&*dir.join("solutions/10001-smallest-and-largest.c")));
+        assert_eq!(ed.buffer.major_mode, "c-mode");
+        assert_eq!(ed.buffer.minor_modes, ["leetcode-mode"]);
+        let page = page(&ed);
+        assert!(page.contains("\"two pointers\"") && page.contains("\"at least\""), "{page}");
+        assert!(page.contains("neither is 2 * 3 * 4\"") && !page.contains("```") && !page.contains("## "), "{page}");
+        assert!(page.contains("Interview"), "{page}");
+        let (id, version, n) = (ed.buffer.id, ed.buffer.change_count(), ed.buffer.text.len_chars());
+        assert!(ed.replace_buffer_range(id, version, 0, n, "// leetcode: smallest-and-largest\nint x = ;\n"));
+    }
+    lisp.eval("(leetcode-test)".into());
+    said("Error — 0 of 2 cases · 3.2 ms, line 2");
+    let marked = wait(&shared, "the compiler's line", |ed| {
+        let o = ed.buffer.overlays().iter().find(|o| o.gutter.is_some())?;
+        Some(ed.buffer.slice_string(o.start, o.end))
+    });
+    assert_eq!(marked, "int x = ;");
+
+    // One answer at a time, and none before it is asked for.
+    lisp.eval("(leetcode-interview)".into());
+    let asked = wait(&shared, "the questions", |ed| Some(page(ed)).filter(|p| p.contains("And ")));
+    assert!(!asked.contains("promise") && !asked.contains("aliasing"), "{asked}");
+    lisp.eval("(leetcode-interview)".into());
+    let told = wait(&shared, "the first answer", |ed| Some(page(ed)).filter(|p| p.contains("promise")));
+    assert!(!told.contains("aliasing"), "{told}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

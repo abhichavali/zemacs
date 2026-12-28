@@ -5,7 +5,8 @@
 Speaks version 1 of the editor protocol (the real server's `/protocol' page) for
 a handful of problems, on 127.0.0.1 only. It judges Two Sum
 by running the code, in a child with a time limit, so a test can send it a
-syntax error or an endless loop; point it at nothing but your own files.
+syntax error or an endless loop; point it at nothing but your own files. The C and
+C++ problems, which are the track, it only compiles: what does is accepted.
 
 For a test to steer and to read back:
   POST /click/SLUG    what "Open in editor" on the site does
@@ -16,6 +17,7 @@ For a test to steer and to read back:
 """
 
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -54,21 +56,54 @@ SOLUTION = STARTER + """seen = {}
 """
 
 
-def problem(id, slug, title, difficulty, tags, filename=None):
+TRACK_STATEMENT = """Return the smallest and the largest of `n` numbers through **two pointers**.
+
+## Rules
+
+- `values` holds *at least* one number,
+  and is not yours to change
+- `2 * 3 * 4` is no emphasis, and neither is 2 * 3 * 4
+
+```c
+int lo, hi; // both are set
+```
+
+| in | out |
+| --- | --- |
+| `1 2` | `1 2` |
+"""
+
+
+def problem(id, slug, title, difficulty, tags, filename=None, **more):
     return {"id": id, "slug": slug, "title": title, "difficulty": difficulty, "tags": tags,
             "solved": False, "url": f"http://localhost/p/{slug}", "statement": STATEMENT,
             "examples": [{"input": "nums = [2,7,11,15], target = 9", "expected": "[0, 1]"},
                          {"input": "nums = [3,2,4], target = 6", "expected": "[1, 2]"}],
             "filename": filename or f"{id:04}-{slug}.py",
             "template": f"# leetcode: {slug}\n# {id}. {title} ({difficulty})\n\n{STARTER}\n",
-            "starter_code": STARTER, "method": "twoSum", "checker": "unordered", "test_count": 3}
+            "starter_code": STARTER, "method": "twoSum", "checker": "unordered", "test_count": 3,
+            "language": "python3", **more}
+
+
+def step(step, slug, title, language, body, builds_on):
+    return problem(10000 + step, slug, title, "Easy", ["C++" if language == "cpp" else "C"],
+                   f"{10000 + step}-{slug}.{language}", language=language, track="cpp", step=step,
+                   concept=f"Idea {step}", builds_on=builds_on, statement=TRACK_STATEMENT,
+                   template=f"// leetcode: {slug}\n{body}", starter_code=body, method=slug,
+                   interview=[{"q": "Why `const`?", "a": "It is a **promise** to the caller."},
+                              {"q": "And `restrict`?", "a": "No aliasing."}])
 
 
 PROBLEMS = [problem(1, "two-sum", "Two Sum", "Easy", ["Array", "Hash Table"]),
             problem(4, "median-of-two-sorted-arrays", "Median of Two Sorted Arrays", "Hard",
                     ["Array", "Binary Search"]),
             problem(200, "number-of-islands", "Number of Islands", "Medium", ["Graph"]),
-            problem(666, "evil", "A name with a path in it", "Easy", [], "../evil.py")]
+            problem(666, "evil", "A name with a path in it", "Easy", [], "../evil.py"),
+            step(1, "smallest-and-largest", "Smallest and Largest", "c",
+                 "void smallest_and_largest(const int *values, int n, int *lo, int *hi) {\n}\n", []),
+            step(2, "owning-buffer", "Owning Buffer", "cpp",
+                 "#include <memory>\nclass Buffer { std::unique_ptr<int[]> data; };\n",
+                 ["smallest-and-largest"])]
 CASES = ["nums = [2,7,11,15], target = 9", "nums = [3,2,4], target = 6", "nums = [3,3], target = 6"]
 
 JUDGE = """
@@ -104,14 +139,31 @@ state = {"events": [], "seen": [], "runs": [], "down": False, "busy": 1,
          "asked": None, "token": "good-token"}
 
 
+def compiled(code, language):
+    """What the compiler makes of CODE, in the shape JUDGE answers in."""
+    out = subprocess.run(["cc", "-x", {"c": "c", "cpp": "c++"}[language], "-std=" + {"c": "c11", "cpp": "c++17"}[language],
+                          "-fsyntax-only", "-"], input=code, text=True, capture_output=True)
+    at = re.search(r"^<stdin>:(\d+):\d+: error", out.stderr, re.M)
+    if out.returncode:
+        return {"error": out.stderr, "line": int(at[1]) if at else None, "cases": []}
+    return {"error": None, "line": None, "cases": [
+        {"index": i, "ok": True, "input": text, "expected": "1", "actual": "1", "stdout": "",
+         "error": None, "line": None, "runtime_ms": 0.01} for i, text in enumerate(CASES)]}
+
+
 def judge(body):
     slug, kind = body["problem"], body["kind"]
+    p = next(p for p in PROBLEMS if p["slug"] == slug)
     inputs = body.get("inputs") or (CASES[:2] if kind == "test" else CASES)
     r = {"error": None, "line": None, "cases": []}
     try:
-        out = subprocess.run([sys.executable, "-I", "-c", JUDGE], text=True, capture_output=True,
-                             input=json.dumps([body["code"], inputs]), timeout=2)
-        r = json.loads(out.stdout)
+        if p["language"] != "python3":
+            r = compiled(body["code"], p["language"])
+            r["cases"] = r["cases"][:len(inputs)]
+        else:
+            out = subprocess.run([sys.executable, "-I", "-c", JUDGE], text=True, capture_output=True,
+                                 input=json.dumps([body["code"], inputs]), timeout=2)
+            r = json.loads(out.stdout)
         bad = next((c for c in r["cases"] if not c["ok"]), None)
         status = ("error" if r["error"] or (bad and bad["error"]) else
                   "wrong_answer" if bad else "accepted")
@@ -120,7 +172,6 @@ def judge(body):
     except subprocess.TimeoutExpired:
         bad, status = None, "time_limit"
     passed = sum(c["ok"] for c in r["cases"])
-    p = next(p for p in PROBLEMS if p["slug"] == slug)
     if status == "accepted" and kind == "submit":
         p["solved"] = True
     result = {"id": len(state["runs"]) + 1, "kind": kind, "status": status, "passed": passed,
@@ -206,6 +257,9 @@ class Server(BaseHTTPRequestHandler):
             return self.answer(403, "error code: 1010")
         if part[:2] != ["api", "v1"]:
             return self.error(404, "not_found", "No such page.")
+        if part == ["api", "v1"]:  # needs no token
+            return self.answer(200, {"version": 1, "languages": ["python3", "c", "cpp"], "tracks": [
+                {"track": "cpp", "title": "C and C++", "problems": 2}]})
         if part[2:3] == ["connect"]:
             return self.connect(part[3:], body)
         if not known:
@@ -214,11 +268,13 @@ class Server(BaseHTTPRequestHandler):
         if part == ["me"]:
             return self.answer(200, {"ok": True, "editors": []})
         if part == ["problems"]:
-            keep = ("id", "slug", "title", "difficulty", "tags", "solved", "url")
-            return self.answer(200, {"total": len(PROBLEMS), "items": [
-                {k: p[k] for k in keep} for p in PROBLEMS]})
+            keep = ("id", "slug", "title", "difficulty", "tags", "solved", "url", "track", "step", "concept")
+            found = [p for p in PROBLEMS if q.get("track") in (None, p.get("track", "leetcode"))
+                     and q.get("solved") in (None, str(p["solved"]).lower())]
+            return self.answer(200, {"total": len(found), "items": [
+                {k: p[k] for k in keep if k in p} for p in found[:int(q.get("limit", 50))]]})
         if part == ["random"]:
-            return self.answer(200, next(p for p in PROBLEMS if not p["solved"]))
+            return self.answer(200, next(p for p in PROBLEMS if not p["solved"] and "track" not in p))
         if part[0] == "problems":
             p = next((p for p in PROBLEMS if part[1] in (p["slug"], str(p["id"]))), None)
             if p is None:

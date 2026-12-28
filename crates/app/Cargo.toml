@@ -26,6 +26,7 @@ zemacs-tramp.workspace = true
 # because a scene is measured in pixels rather than counted in cells.
 zemacs-gui.workspace = true
 zemacs-rpc.workspace = true
+zemacs-video.workspace = true
 # The `--control` protocol, both directions. Already in the tree for the same
 # reason it is here: a parent process's requests are untrusted input, and a
 # hand-rolled parser at a trust boundary desynchronises the stream on somebody

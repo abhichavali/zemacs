@@ -1004,6 +1004,8 @@ that show up as behaviour rather than as API.
 | ● | =lisp/shim.c= (overlays)       | The property list is Lisp-side, so an overlay the *editor* deleted leaves its plist behind. |
 | ● | =lisp/shim.c= (=PROMPT_FORM=)    | A Lisp prompt replaced by another prompt never answers its continuation. |
 | ● | =core/switch.rs= (=create_buffer=) | A buffer Lisp made is writable *by default*; the flag now exists, and a command that regenerates one has to claim it. |
+| ● | =modes/video.lisp=, =app/files.rs= | A film has no subtitles, no choice of sound track and no single-frame step, and one over =/ssh:= does not open. |
+|   | =render/video.rs=              | Each picture is copied to the GPU: 1.9 ms of the main thread at 1080p, 6.6 at 4K. |
 | ● | =runtime/rpc.lisp=             | =false=, =null=, =[]= and ={}= all decode to =NIL=; object-versus-array is inferred on encode; =json-string= encodes non-ASCII a second time. |
 | ● | =runtime/lsp.lisp=             | The buffer is still *read* whole per keystroke — the delta hook names no buffer; a completion's `textEdit` contributes its *start* and not its end, which is stale by whatever you typed while the reply was in flight; the diagnostics listing is a plain file that does not re-read. |
 | ● | =runtime/modes/modes.lisp=     | The settings baseline starts at the factory default.                 |

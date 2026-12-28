@@ -2136,6 +2136,9 @@ buffer."
 ;;;                   a scene shows it. `j'/`k' scroll and turn the page, `/'
 ;;;                   searches, `m' inverts. After `gui.lisp', which it is
 ;;;                   written on.
+;;;   video.lisp      films in a window: what `p', `h'/`l' and `j'/`k' do to one.
+;;;                   It asks with one verb and the player is Rust's. Nothing
+;;;                   here waits on another module.
 ;;;   lisp-mode.lisp  one scanner for the shape of Lisp text, and the motion,
 ;;;                   kill, slurp/barf and indentation commands built on it.
 ;;;   repl.lisp       `C-c C-e' and friends, evaluating in *this* image and
@@ -2248,6 +2251,7 @@ buffer."
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
     "modes/magit.lisp" "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
+    "modes/video.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-fold.lisp"
     ;; ...and `org-table.lisp' after both of them, because its three keys are

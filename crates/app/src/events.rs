@@ -770,6 +770,9 @@ impl App {
                         self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
                         return ControlFlow::Continue(());
                     }
+                    if self.click_video(editor, i, x, y) {
+                        return ControlFlow::Continue(());
+                    }
                     // A pane showing a scene has no character to land
                     // on: there is no point in a scene and no offset a
                     // click could name, so the gesture is a hit test and

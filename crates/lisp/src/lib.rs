@@ -71,7 +71,7 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::Sender;
 use zemacs_core::{
-    CompletionEdit, Editor, EditorCommand, HlKind, Image, ImageId, OverlayEdit, Shared,
+    CompletionEdit, Editor, EditorCommand, HlKind, Image, ImageId, OverlayEdit, Shared, VideoEdit,
 };
 
 extern "C" {
@@ -1243,6 +1243,18 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // The game a picture can be: started, a frame of it, over. `%play-theme-art`.
         "theme-play" => EditorCommand::PlayTheme { on: a != 0, frame: arg },
         "scene-scroll" => EditorCommand::SceneScroll(a.clamp(0, i32::MAX as i64) as i32),
+        // The live buffer's film: what to do in `arg`, how much in `a`. Times in
+        // milliseconds, a speed in percent.
+        "video" => EditorCommand::Video(match arg.as_str() {
+            "open" => VideoEdit::Open { playing: a != 0, again: b != 0 },
+            // -1 is whichever it is not doing.
+            "play" => VideoEdit::Play((a >= 0).then_some(a != 0)),
+            "seek" => VideoEdit::Seek(a.max(0) as u64),
+            "seek-by" => VideoEdit::SeekBy(a),
+            "speed" => VideoEdit::Speed(a.clamp(0, u32::MAX as i64) as u32),
+            "show" => VideoEdit::Show,
+            _ => return None,
+        }),
 
         // --- lisp-api: the verbs that closed `boundary.org`'s table ----------
         //

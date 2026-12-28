@@ -48,6 +48,7 @@
 //! - `modeline.rs`, `dashboard.rs` — what the modeline and the startup screen
 //!   say.
 //! - `scene.rs` — a page in pixels shown in place of a buffer's text.
+//! - `video.rs` — a film shown in place of it: what it is asked to do.
 //! - `theme.rs` — faces, and the colour and weight each is drawn in.
 //! - `settings.rs` — `Settings`, and the table Lisp writes it through.
 //! - `query.rs` — the readers: what Lisp can ask about all of this.
@@ -75,6 +76,7 @@ pub mod rows;
 pub mod scene;
 pub mod session;
 pub mod settings;
+pub mod video;
 
 mod apply;
 mod buffer;
@@ -110,6 +112,7 @@ pub use page::{PageCell, PageCursor, PageLine, PageRow};
 pub use popup::{Completion, ContextMenu, Notice, Tooltip};
 pub use settings::{LineOverflow, Settings};
 pub use theme::{FaceStyle, HlKind, Span, Theme};
+pub use video::{Video, VideoControls, VideoEdit};
 
 /// The editor, as the app and the Lisp image both hold it.
 ///

@@ -441,6 +441,8 @@ const TAG_CLIP: u64 = 1 << 28;
 pub(crate) const TAG_RUN: u64 = 1 << 29;
 
 pub(crate) const TAG_SCENE: u64 = 1 << 30;
+/// A film's picture: its serial number stands for the pixels.
+pub(crate) const TAG_FILM: u64 = 1 << 31;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]

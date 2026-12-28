@@ -650,6 +650,34 @@ Three readers came with it, and they are general:
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
 
+* Videos
+
+=.mp4=, =.mov= and =.m4v= open in =video-mode= (=runtime/modes/video.lisp=). What the
+keys do is the guide's "Videos" (=SPC m ?=); this is how it is made.
+
+- *The film* is a field on the buffer (=crates/core/src/video.rs=), like a scene: it
+  follows the buffer from window to window, two windows show the same one, and it goes
+  when the buffer is killed, takes another file or leaves the mode. The buffer's text is
+  the file's name, and is read-only while the film is there.
+- *The player* is the application's (=crates/app/src/video.rs= over =crates/video=:
+  AVFoundation, on macOS). It looks at that field once a turn and does what it says.
+  Lisp never waits for it and never sees a picture, so what a command wrote is what
+  =video-state= answers at once, and three steps in one form come to three steps.
+
+| Form                          |   | What it does                                          |
+|-------------------------------+---+-------------------------------------------------------|
+| =(video-state)=                 | H | =(:playing T :position 4200 :duration 60000 :size (1920 1080) :speed 100 :ended NIL)=, or =NIL= in a buffer with no film. Milliseconds and percent; =:duration= is 0 and =:size= =(0 0)= until the player knows. |
+| =(video-toggle-play)=           | H | Play or stop.                                         |
+| =(video-forward)= =(video-back)= =(video-forward-long)= =(video-back-long)= | H | Move by =*video-step*= or =*video-long-step*= seconds. |
+| =(video-restart)= =(video-reload)= | H | To the beginning; read the file again.             |
+| =(video-faster)= =(video-slower)= =(video-normal-speed)= | H | By =*video-speed-step*= percent; 25 to 400. |
+| =(video-volume-up)= =(video-volume-down)= =(video-toggle-mute)= | H | Change the settings =video-volume= and =video-muted=. |
+| =(video-full-frame)= =(video-show-time)= =(video-quit)= | H | What =f=, =o= and =q= do.             |
+| =(%do "video" what n again)=    | P | The one verb under all of them, for the live buffer's film: ="open"= (=n= is whether to play, =again= whether to start over one that is up), ="play"= (1, 0, or -1 for the other), ="seek"= and ="seek-by"= in milliseconds, ="speed"= in percent, ="show"=. |
+
+A film that cannot be played says why in the status line and leaves the buffer with the
+file's name in it.
+
 * leetcode-mode
 
 =runtime/modes/leetcode.lisp=: problems from a LeetCode server of your own, as
@@ -1199,6 +1227,7 @@ reader is right there.
 | =(other-window)=             | H  | Focus the next in tree order, wrapping.              |
 | =(select-window id)=         | H  | Focus by id.                                         |
 | =(window-floating-p)=        | R  | Whether the focused one floats. =(%query "window-floating-p" id 0)= asks of another. |
+| =(window-full-p)=            | R  | Whether the focused one has the whole frame (=C-w m=). =(%query "window-full-p" id 0)= asks of another. |
 | =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back where it was among the panes. |
 | =(float-buffer)=             | H  | Ask for a buffer and open it in a float (=C-w b=).     |
 | =(next-float)=               | H  | Focus the next floating window (=C-w <tab>=).          |
@@ -1774,6 +1803,9 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
 | =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
 | =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
+| =(set-video-volume n)=                  | =(video-volume)=              | Percent of the system's volume, for every film. Clamped 0–100; default =100=. |
+| =(set-video-muted on)=                  | =(video-muted-p)=             | Films without their sound; default =nil=. |
+| =(set-video-controls when)=             | =(video-controls)=            | When the time and the bar are over a film: ="auto"= (while it stands still, and for two seconds after a key), ="always"=, ="never"=; default ="auto"=. |
 
 Anything =NIL= is false and only =NIL= is false, as in Lisp.
 
@@ -1975,7 +2007,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
 | =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
-| =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Video and sound go to the desktop this way. |
+| =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
 | =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=. A page function of your own starts with it. |
 | =(dired-rows files)=              | H | Files as rows in the current layout, lined up.           |
 | =(dired-dim text)=                | H | =text= as a cell in =*dired-dim*='s look.                   |
@@ -2892,6 +2924,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
+| ="video"=                                    | what to do with the film: see [[*Videos][Videos]] | how much | ="open"=: start over? |
 | ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
 | ="theme-frames"=                            | frames, each after a form feed | the first one's number | how many there will be, 0 to give up |
 | ="theme-play"=                              | a frame of the game in the picture, or nothing | on? With no frame: 1 starts it, 0 ends it | — |

@@ -11,6 +11,8 @@ zemacs-gui.workspace = true
 # An overlay's `icon`: an SVG cut at the size of the type beside it, which only
 # the renderer knows.
 zemacs-figure.workspace = true
+# The pictures of a film, which are uploaded from the decoder's own memory.
+zemacs-video.workspace = true
 anyhow.workspace = true
 unicode-width.workspace = true
 # Encoding only, for `Renderer::save_png`. Already the workspace's PNG codec —

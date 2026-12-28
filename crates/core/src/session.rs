@@ -22,6 +22,7 @@
 //! zemacs-session 1
 //! buffer OLD-ID KIND CURSOR SCROLL MODIFIED
 //! path LEN / name LEN / major LEN / text LEN / visited LEN   (bodies, optional)
+//! video MS PLAYING SPEED                                      (optional)
 //! frame CURRENT-WINDOW
 //! window ID OLD-BUFFER CURSOR SCROLL SCROLL-ROW ZOOM
 //! float ID X Y W H [columns|rows first|second RATIO BESIDE...]
@@ -127,6 +128,13 @@ pub fn snapshot(ed: &Editor) -> String {
         if let Some(name) = &b.given_name {
             body(&mut out, "name", name);
         }
+        if let Some(v) = &b.video {
+            let _ = writeln!(out, "video {} {} {}", v.position, v.playing as u8, v.speed);
+            // Its mode with it. A file's is chosen anew when it is opened, and
+            // for this one by Lisp and after a hook: a change of mode, which is
+            // what ends a film.
+            body(&mut out, "major", &b.major_mode);
+        }
         match reopen_path(b) {
             Some(path) => {
                 body(&mut out, "path", &path.to_string_lossy());
@@ -203,6 +211,8 @@ struct SavedBuffer {
     major: Option<String>,
     text: Option<String>,
     visited: Option<std::time::SystemTime>,
+    /// Where in its film it was, whether that was playing, and how fast.
+    video: Option<(u64, bool, u32)>,
 }
 
 struct SavedFrame {
@@ -289,7 +299,16 @@ fn parse(text: &str) -> Result<Saved, String> {
                     major: None,
                     text: None,
                     visited: None,
+                    video: None,
                 });
+            }
+            "video" => {
+                let b = saved.buffers.last_mut().ok_or("session: a video before any buffer")?;
+                b.video = Some((
+                    num(f.next(), "video place")?,
+                    num::<u8>(f.next(), "video playing")? != 0,
+                    num(f.next(), "video speed")?,
+                ));
             }
             "name" | "path" | "major" | "text" | "visited" => {
                 let s = take_body(f.next())?;
@@ -458,6 +477,13 @@ pub fn restore(
             if *major != ed.buffer.major_mode {
                 ed.apply(EditorCommand::SetMajorMode(major.clone()));
             }
+        }
+        // Before its mode asks for the film, which then finds it already up.
+        if let (Some((ms, playing, speed)), Some(path)) = (b.video, &b.path) {
+            let mut video = crate::Video::new(path, playing);
+            video.go(ms);
+            video.speed = speed;
+            ed.buffer.video = Some(video);
         }
         // Clamped: the file may have changed on disk since the snapshot.
         ed.buffer.cursor = b.cursor.min(ed.buffer.len_chars());
@@ -679,6 +705,28 @@ mod tests {
         // The live buffer's switcher order: a first, then the one left before it.
         let names: Vec<String> = fresh.buffers().take(3).map(|x| x.name()).collect();
         assert_eq!(names, ["a.txt", "b.txt", "*notes*"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The mode's hook runs after this and asks for the film again, which finds
+    /// it up already: that is what leaves the place alone.
+    #[test]
+    fn a_film_comes_back_where_it_was_and_doing_what_it_did() {
+        let dir = scratch_dir("film");
+        let film = dir.join("a.mp4");
+        std::fs::write(&film, "name").unwrap();
+        let mut ed = Editor::new();
+        opener(&mut ed, &film);
+        let mut v = crate::Video::new(&film, false);
+        (v.position, v.speed) = (61_500, 150);
+        ed.apply(EditorCommand::SetMajorMode("video-mode".into()));
+        ed.buffer.video = Some(v);
+        let mut fresh = Editor::new();
+        restore(&mut fresh, &snapshot(&ed), &mut opener).unwrap();
+        assert_eq!(fresh.buffer.major_mode, "video-mode");
+        fresh.apply(EditorCommand::Video(crate::VideoEdit::Open { playing: true, again: false }));
+        let v = fresh.buffer.video.as_ref().expect("the film");
+        assert_eq!((v.seek, v.position, v.playing, v.speed), (Some(61_500), 61_500, false, 150));
         let _ = std::fs::remove_dir_all(dir);
     }
 

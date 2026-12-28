@@ -1,0 +1,20 @@
+[package]
+name = "zemacs-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# No crates: the decoder, the sound and the clock are macOS's own, reached
+# through `src/player.m`. SDL3 already links AVFoundation (for cameras), so
+# linking it here adds nothing to what the editor loads at startup either.
+[dependencies]
+
+[build-dependencies]
+# What `zemacs-lisp` compiles its shim with.
+cc = "1"
+
+# Its own `main`, because AVPlayer reports through the main thread's run loop
+# and the test harness keeps that thread for itself.
+[[test]]
+name = "playback"
+harness = false

@@ -39,6 +39,7 @@ run on a machine without the tool proves nothing about that feature.
 | =#[cfg(test)] mod tests= inside =crates/*/src= | Unit tests. =crates/core/src/evil/tests/= holds most of the vim grammar's and =crates/render/src/tests/= the renderer's, one file per topic; the rest of core's are at the end of the file they test, with =fresh=, =feed= and =marked= from =crates/core/src/lib.rs=; =crates/gui/src/layout.rs= measures text with a fake =len() * 8= font so layout runs with no window. |
 | =crates/lisp/tests/*.rs=                     | About seventy files, each booting a real ECL image against a real =Editor= and driving it through Lisp — one feature or runtime module per file. |
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
+| =crates/video/tests/playback.rs=             | The player on two small films, muted: it plays, stops, seeks, ends, and says why it cannot. A =main= of its own, because the player reports through the main thread's run loop. =scripts/make_test_clip.m= drew the films. |
 | =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
 | =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, the event poll. |

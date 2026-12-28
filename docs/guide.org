@@ -47,7 +47,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 
 Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
 saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
-Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
+Notebooks · PDFs · Git with magit · Dired · Videos · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
 zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
@@ -415,6 +415,40 @@ Any icon can be your own: put =NAME.svg= in =~/.zemacs.d/icons/=. Columns, lines
 top and the whole page can be too. Ask Claude (=SPC a c=) for the look you want, or read
 =docs/config.org=, "Configuring dired", for every setting and =docs/recipes.org=, "Dired,
 your way", for examples to copy.
+
+* Videos
+
+An =.mp4=, =.mov= or =.m4v= opens as a film, playing, wherever you open it from: dired's
+=RET=, =SPC f f=, =zemacs clip.mp4=, or a file dropped on the window. It is a buffer like any
+other. The picture is as large as its window holds, so split it, float it or dock it to
+keep it beside your notes, and =f= gives it the whole frame. This works on macOS.
+
+| Keys                    | Does                                              |
+|-------------------------+---------------------------------------------------|
+| =p=, =RET=, a click         | Play, stop; at the end, play it again             |
+| =h= =l=, =<left>= =<right>=     | Back and forward 5 seconds                        |
+| =H= =L=                     | Back and forward a minute                         |
+| =0=, =g g=                  | The beginning                                     |
+| a click on the bar      | That moment                                       |
+| =j= =k=, =<down>= =<up>=        | Quieter, louder                                   |
+| =m=                       | Sound off and on                                  |
+| =<= =>=, ~=~                | Slower, faster (0.25 to 4 times); its own speed   |
+| =f=                       | The whole frame, and the other windows back       |
+| =o=                       | Show the time and the bar for a moment            |
+| =g r=                     | Read the file again, and play from the beginning  |
+| =q=                       | Stop and close it                                 |
+| =SPC m ?=                 | This page                                         |
+
+- *The time and the bar* are over the picture while it stands still and for two seconds
+  after a key. =(set-video-controls "always")= keeps them there, ="never"= does without.
+- *Out of sight it waits.* A film in no window, or behind one that has the whole frame,
+  stops where it is and goes on when you come back. So does one in a minimised window.
+  When another application only covers the window, the sound goes on.
+- *Volume and mute* are for every film, and =(set-video-volume 60)= in your config sets
+  where they start. =(setf *video-autoplay* nil)= has films wait for =p=.
+- =M-x load-new-build= brings a film back at the moment it was at.
+- What plays is what QuickTime plays: =.mkv=, =.webm= and =.avi= still go to the desktop
+  from dired. A film over =/ssh:= has to be copied here first.
 
 * Terminals
 

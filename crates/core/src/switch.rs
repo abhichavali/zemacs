@@ -392,6 +392,7 @@ impl Editor {
         // that was here would be drawn over a scratchpad that has nothing to do
         // with it, and would keep the read-only claim that came with it.
         self.buffer.set_scene(None);
+        self.buffer.video = None;
         // No hook: `fundamental-mode-hook` firing on every scratchpad would be a
         // surprise, and Lisp that wants one calls `set-major-mode` itself — it
         // is one line, and it is the line that says which mode it meant.
@@ -519,6 +520,7 @@ impl Editor {
         // pristine buffer is reused rather than stacked, and the page that was
         // on it is about the document that just left.
         self.buffer.set_scene(None);
+        self.buffer.video = None;
         self.buffer.kind = BufferKind::Text;
         // The major mode follows the file, and its hook fires so `init.lisp`
         // can react — `(defun org-mode-hook () ...)` is the whole extension

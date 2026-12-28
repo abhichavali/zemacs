@@ -77,6 +77,7 @@
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, the layout cache, and
 //!   the painter.
+//! - `video.rs` — a film in a pane: the picture, and the time over its foot.
 //! - `tests/` — the unit tests, by topic.
 
 use std::cell::OnceCell;
@@ -125,6 +126,7 @@ mod mode_line;
 mod popup;
 mod scene;
 mod slide;
+mod video;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -380,6 +382,9 @@ pub struct Renderer {
     /// every frame from the panes drawn, so a window that closed, or that went
     /// to a terminal and back, starts at rest.
     slides: HashMap<zemacs_core::frame::WindowId, slide::Slide>,
+    /// The texture each film on screen is uploaded into, dropped when no pane
+    /// shows it: a big one is 12 MB of the machine's memory.
+    films: HashMap<BufferId, video::Film>,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn
@@ -417,6 +422,7 @@ impl Drop for Renderer {
         self.faces.clear();
         self.images.clear();
         self.icons.clear();
+        self.films.clear();
         // Read before the renderer goes: `window()` walks through the context we
         // are about to free.
         let window = self.canvas.window().raw();

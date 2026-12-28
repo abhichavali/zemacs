@@ -345,6 +345,9 @@ impl App {
         if let Some(due) = self.gutter.park() {
             next = next.min(due);
         }
+        if let Some(due) = self.videos.park() {
+            next = next.min(due);
+        }
         (next.as_millis() as u32).clamp(1, MAX_PARK.as_millis() as u32)
     }
 
@@ -405,6 +408,7 @@ impl App {
         highlight_completion_doc(editor);
 
         self.open_frames(editor, false)?;
+        self.videos.sync(editor, &self.renderers);
 
         // Each OS window named for what its frame is showing. A buffer with no
         // path — a terminal, magit, the dashboard — leaves the name as it was,
@@ -516,8 +520,9 @@ impl App {
             scroll_scene(editor, renderer, focus, at);
         }
 
+        let films = self.videos.frames();
         for (i, renderer) in self.renderers.iter_mut().enumerate() {
-            renderer.render(editor, i, screens)?;
+            renderer.render(editor, i, screens, &films)?;
         }
         Ok(self.renderers.iter().map(Renderer::draw_calls).sum())
     }

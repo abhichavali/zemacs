@@ -289,6 +289,9 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // How far the live buffer's scene is scrolled, in pixels, or NIL when it
         // is showing text.
         "scene-scroll" => buf.scene.as_ref().map_or("nil".into(), |s| s.scroll.to_string()),
+        // What the live buffer's film is doing, as a plist, or NIL when it shows
+        // none.
+        "video-state" => buf.video.as_ref().map_or("nil".into(), |v| v.describe()),
         // `(W H)` of an id `image-file` or `latex-preview` answered, or NIL.
         "image-size" => match u64::try_from(a).ok().and_then(|id| ed.image(id)) {
             Some(i) => format!("({} {})", i.width, i.height),
@@ -310,6 +313,11 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "window-floating-p" => {
             let id = if a > 0 { a as usize } else { ed.frame().current };
             if ed.frame().is_floating(id) { "t" } else { "nil" }.into()
+        }
+        // ...and whether it has the whole frame: `C-w m`.
+        "window-full-p" => {
+            let id = if a > 0 { a as usize } else { ed.frame().current };
+            boolean(ed.frame().full == Some(id))
         }
         "window-id" => ed.frame().current.to_string(),
         "frame-index" => ed.focus_frame.to_string(),

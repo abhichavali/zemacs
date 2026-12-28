@@ -21,7 +21,7 @@ impl Renderer {
     ///
     /// `None` when the click was on a divider, or in a pane showing something
     /// that is not buffer text — the dashboard and a terminal both draw rows
-    /// that no rope position corresponds to.
+    /// that no rope position corresponds to, and a film has none.
     pub fn click_target(
         &self,
         editor: &Editor,
@@ -35,7 +35,7 @@ impl Renderer {
         let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
         let buf = editor.buffer_by_id(win.buffer)?;
-        if matches!(buf.kind, BufferKind::Dashboard | BufferKind::Terminal) {
+        if matches!(buf.kind, BufferKind::Dashboard | BufferKind::Terminal) || buf.video.is_some() {
             return None;
         }
 

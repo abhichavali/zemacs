@@ -15,6 +15,23 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE Videos in a buffer
+=.mp4=, =.mov= and =.m4v= play in a window like any other: =runtime/modes/video.lisp= has the
+keys, =crates/video= the player.
+
+- What a film should do is a field on its buffer, and the application brings a player into
+  line with it once a turn. Killing the buffer, using it for another file, quitting and
+  =load-new-build= all end it by that one rule, with no hook to miss.
+- AVFoundation decodes, keeps the time and plays the sound. A thread of ours takes the
+  pictures and wakes the loop for each, so a film that is stopped or unseen costs nothing.
+- It reports through the main thread's run loop, which SDL runs with a window. Under
+  =--control= nothing does, so the loop comes round every 10 ms for it there.
+- A picture is copied to the GPU, 1.9 ms at 1080p and 6.6 at 4K. The way to draw it with no
+  copy is noted in =crates/render/src/video.rs=.
+
+Open: macOS only. No subtitles, no choice of sound track, no single-frame step, no dragging
+along the bar, and nothing over =/ssh:=.
+
 * DONE One of the arcade theme's fighters is yours
 =i= on its dashboard. =runtime/arcade-fight.lisp= has the rules and the opponent, and
 draws nothing; =live= in =runtime/themes/arcade.lisp= draws it with the figures the loop

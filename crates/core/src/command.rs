@@ -372,6 +372,9 @@ pub enum EditorCommand {
     /// raw, as a swap writes it: the draw clamps it against the laid-out height
     /// before the frame is painted, because only the renderer can measure one.
     SceneScroll(i32),
+    /// The live buffer's film: see [`VideoEdit`]. Core carries it out, and the
+    /// app's player follows what core then says.
+    Video(VideoEdit),
 
     /// Put a prompt up whose answer goes **back to Lisp**, as
     /// `(%prompt-reply ID ANSWER)` through [`EditorCommand::CallLisp`]. `id`

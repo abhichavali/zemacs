@@ -37,7 +37,7 @@
 //!   a path.
 
 use crate::query::lisp_string;
-use crate::CompletionStyle;
+use crate::{CompletionStyle, VideoControls};
 #[cfg(doc)]
 use crate::{Buffer, Editor};
 
@@ -168,6 +168,12 @@ pub struct Settings {
     pub fill_column: usize,
     /// The typing in `evil/code.rs`, in the languages it knows.
     pub smart_keys: bool,
+    /// How loud every film is, in percent: one volume for the editor, as a
+    /// machine has one.
+    pub video_volume: u32,
+    pub video_muted: bool,
+    /// When the time and the bar are drawn over a film.
+    pub video_controls: VideoControls,
 }
 
 impl Default for Settings {
@@ -201,6 +207,9 @@ impl Default for Settings {
             inline_blame: false,
             fill_column: 79, // PEP 8's
             smart_keys: true,
+            video_volume: 100,
+            video_muted: false,
+            video_controls: VideoControls::default(),
         }
     }
 }
@@ -390,6 +399,45 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Boolean {
             get: |s| s.inline_blame,
             set: |s, v| s.inline_blame = v,
+        },
+    },
+    Setting {
+        name: "video-volume",
+        doc: "How loud videos play, in percent of the system's volume.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.video_volume as i64,
+            set: |s, v| s.video_volume = v as u32,
+        },
+    },
+    Setting {
+        name: "video-muted",
+        doc: "Play videos without their sound.",
+        kind: Kind::Boolean {
+            get: |s| s.video_muted,
+            set: |s, v| s.video_muted = v,
+        },
+    },
+    Setting {
+        name: "video-controls",
+        doc: "When the time and the progress bar are drawn over a video: when paused and just after a key, always, or never.",
+        kind: Kind::OneOf {
+            values: &["auto", "always", "never"],
+            get: |s| match s.video_controls {
+                VideoControls::Auto => "auto",
+                VideoControls::Always => "always",
+                VideoControls::Never => "never",
+            },
+            set: |s, w| {
+                s.video_controls = match w {
+                    "auto" => VideoControls::Auto,
+                    "always" => VideoControls::Always,
+                    "never" => VideoControls::Never,
+                    _ => return false,
+                };
+                true
+            },
         },
     },
 ];

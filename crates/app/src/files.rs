@@ -20,7 +20,11 @@ pub(crate) fn open_file(editor: &mut Editor, path: &Path, init_path: &Path, remo
         remote.open(editor, there, None);
         return;
     }
-    match std::fs::read_to_string(&path) {
+    let read = match begins_a_film(&path) {
+        true => Err(std::io::ErrorKind::InvalidData.into()),
+        false => std::fs::read_to_string(&path),
+    };
+    match read {
         Ok(text) => {
             let lang = zemacs_syntax::language_for_path(&path);
             let shown = display_path(&path);
@@ -43,7 +47,8 @@ pub(crate) fn open_file(editor: &mut Editor, path: &Path, init_path: &Path, remo
         }
         // Not text. A picture, most likely — and drawing one is Lisp's: the
         // buffer holds the file's name, read-only, and `image-mode` (picked by
-        // extension in `modes/library.lisp`) hangs the decoded image over it.
+        // extension in `modes/library.lisp`) hangs the decoded image over it. A
+        // film is the same, with `modes/video.lisp` for its mode.
         // A binary that is not a picture opens the same way and shows its name,
         // which beats the "stream did not contain valid UTF-8" it used to say.
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
@@ -77,6 +82,14 @@ pub(crate) fn open_file(editor: &mut Editor, path: &Path, init_path: &Path, remo
             display_path(&path)
         ))),
     }
+}
+
+/// Whether this is a video, by its first bytes: what decides whether to read all
+/// the others in as text, only to find that they are not. A film is gigabytes.
+fn begins_a_film(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 12];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && zemacs_video::is_movie(&head)
 }
 
 /// Open the file a ripgrep hit names and put the cursor on its line — on the

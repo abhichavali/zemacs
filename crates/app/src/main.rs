@@ -48,8 +48,8 @@
 //! - `restart.rs` — `load-new-build`: handing the session to a new build of
 //!   this binary, the old process on screen until the new one is.
 //! - `control.rs`, `dired.rs`, `dock.rs`, `magit.rs`, `project.rs`, `term.rs`,
-//!   `watch.rs` — the halves of `--control`, dired, the dock menu, magit,
-//!   projects, terminals and the file watcher that need the OS.
+//!   `video.rs`, `watch.rs` — the halves of `--control`, dired, the dock menu,
+//!   magit, projects, terminals, films and the file watcher that need the OS.
 //! - `git_gutter.rs` — the marks beside changed lines and the inline blame:
 //!   when git is asked, and the thread that asks it.
 //! - `tests/` — the unit tests, by topic.
@@ -91,6 +91,7 @@ mod readers;
 mod remote;
 mod restart;
 mod term;
+mod video;
 mod watch;
 #[cfg(test)]
 mod tests;
@@ -98,6 +99,7 @@ use dired::Dired;
 use magit::Magit;
 use project::Project;
 use term::Term;
+use video::Videos;
 use auto_revert::*;
 use autosave::*;
 use boot::*;
@@ -411,6 +413,8 @@ fn main() -> anyhow::Result<()> {
     // the revert tick to drain them. A server's message is handed to Lisp and
     // nothing else, so what it changes is drawn because Lisp wrote it.
     zemacs_rpc::set_waker(zemacs_core::wake_quietly);
+    // A picture falling due, on the thread that takes it out of the decoder.
+    zemacs_video::set_waker(zemacs_core::wake);
     tramp::set_waker(zemacs_core::wake);
     // Only the perf report reads the clock, but it has to be SDL's own: an
     // event's timestamp is in it, and the interesting part of a keystroke's life
@@ -803,6 +807,8 @@ fn main() -> anyhow::Result<()> {
     // `SIGHUP` the note below relies on never reaches it. By name rather than by
     // `Drop`, because `_exit` runs no destructors.
     app.term.hangup();
+    // The sound of a film would end with the process, but after everything below.
+    app.videos.stop();
     // Auto-save writes on a thread of its own now, and a thread is exactly what
     // `_exit` takes down without asking. This is the wait that keeps the
     // promise the synchronous sweep used to keep for free: quitting in the
@@ -891,6 +897,7 @@ struct App {
     magit: Magit,
     dired: Dired,
     term: Term,
+    videos: Videos,
     project: Project,
     mouse: Mouse,
     /// The gutter row [`App::hover`] last resolved — `(frame, window, row)` —
@@ -1036,6 +1043,7 @@ impl App {
             magit: Magit::default(),
             dired: Dired::default(),
             term: Term::default(),
+            videos: Videos::new(video.current_video_driver()),
             project: Project::default(),
             mouse: Mouse::default(),
             hovered: Default::default(),

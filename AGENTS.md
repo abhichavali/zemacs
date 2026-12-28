@@ -30,6 +30,7 @@ below. It is kept true by the rule in
 | `crates/tramp` | `zemacs-tramp` | `src/lib.rs` | `/ssh:host:/path` names and remote IO |
 | `crates/latex` | `zemacs-latex` | `src/lib.rs` | One LaTeX fragment to a bitmap (`latex` + `dvipng`) |
 | `crates/figure` | `zemacs-figure` | `src/lib.rs` | One image file (PNG, JPEG, SVG) to a bitmap, or an icon to a mask |
+| `crates/video` | `zemacs-video` | `src/lib.rs`, `src/player.m` | One film's player: AVFoundation on macOS, a refusal elsewhere. What to play is `crates/core/src/video.rs`, which player does it `crates/app/src/video.rs`, the picture `crates/render/src/video.rs` |
 
 - `runtime/` — the shipped Lisp, read from disk at run time, not compiled in.
   `init.lisp` (the *default* config only), `library.lisp` (what every config
@@ -56,7 +57,8 @@ below. It is kept true by the rule in
   by itself) and `test_claude.py` (`SPC a c` end to end), both against
   `fake_claude.py`, a stand-in API, `test_leetcode.py` (the LeetCode child against
   `fake_leetcode.py`, a stand-in server), `test_debugger.py` (the debugger's child
-  against the real `debugpy` and `lldb-dap`).
+  against the real `debugpy` and `lldb-dap`), `make_test_clip.m` (draws the films
+  `crates/video/tests/` plays; how to run it is at its top).
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
@@ -179,6 +181,7 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
 - The debugger's child against the real adapters and `ps`: `python3
   scripts/test_debugger.py` (half a minute; skips Python without `debugpy`, and C++
   under lldb where macOS would ask for a password)
+- The video player, muted: `cargo test -p zemacs-video`
 - Where the time goes, without a window (start, opening, typing, hooks):
   `cargo run --release -p zemacs-lisp --example perf`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run

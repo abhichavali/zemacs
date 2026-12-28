@@ -465,13 +465,15 @@ once, each row with a key saying which thing it is:
 | =(string-width text)=               | P | The columns =text= takes: =漢= takes two and an accent none. |
 
 A row is =(KEY . CELLS)=, =KEY= a positive integer or 0 for a line that is no thing, and
-=()= is a blank line. A cell is a string, or =(STRING . PLIST)= with the properties above
+=()= is a blank line. A negative key is for a row that can be acted on and is not one of
+the things listed, as dired's =..= is. A cell is a string, or =(STRING . PLIST)= with the properties above
 as keywords — =:face :background :weight :slant :scale :icon :display :help-echo
 :line-background= — and =:point t= on the one the cursor rests on. An empty string with an
 =:icon= takes two columns.
 
 =cursor= is =NIL= to keep the cursor on the row it is on, wherever that has moved to; =T=
-for the first row with a key; or a key. A line break inside a cell is shown as =�=, so
+for the first row with a positive key, or with a negative one if there is no other; or a
+positive key. A line break inside a cell is shown as =�=, so
 rows and lines never part. Text that is the same is not replaced, so a page can be drawn
 as often as you like. =runtime/modes/dired.lisp= is the example.
 
@@ -1961,6 +1963,12 @@ tied to its file by a number, the row's /key/, and a verb reads the key of the r
 cursor is on — so whatever a page says, a key means the file whose row it is. A verb
 acts on marked files that are *on the page* and on no others.
 
+=..= is a row and not a file. Its number is negative, ="enter"= on it is ="up"=, and to every
+other verb there is no file on its line. =(dired-files)=, =(dired-file)= and =(dired-marked)=
+never answer it, and a column is not asked about it unless it is =:mark=, =:icon= or =:name=,
+or the layout has no =:name=. The application sends none where there is no directory above
+to name: at =/=, and in a login's home, =/ssh:host:=.
+
 A listing is a buffer named after its directory. Moving from one — ="enter"= on
 a directory, ="up"=, or a directory named from inside it — renames that buffer
 and lists the new directory in it, rather than opening another: Emacs'
@@ -1975,6 +1983,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | Form                            |   | Effect / answer                                          |
 |---------------------------------+---+----------------------------------------------------------|
 | =(dired-files)=                   | H | The files on the page, top to bottom.                    |
+| =(dired-dots)=                    | H | What goes above them: a list of =..=, or =NIL= at =/=. See =*dired-show-dots*=. |
 | =(dired-file)=                    | H | The one the cursor is on, or =NIL=.                        |
 | =(dired-marked)=                  | H | The marked ones, or else the one the cursor is on: what a command about files acts on. |
 | =(dired-directory)= =(dired-branch)= | H | What is listed; its git branch or =NIL=.              |
@@ -1988,8 +1997,8 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
 | =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
 | =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Video and sound go to the desktop this way. |
-| =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=. A page function of your own starts with it. |
-| =(dired-rows files)=              | H | Files as rows in the current layout, lined up.           |
+| =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
+| =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
 | =(dired-dim text)=                | H | =text= as a cell in =*dired-dim*='s look.                   |
 | =(dired-format-size n)= =(dired-format-date time)= | H | As the settings say.                      |
 

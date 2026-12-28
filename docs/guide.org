@@ -373,10 +373,13 @@ what is in it. Each file has an icon for its kind, what git says about it (=M= c
 it), its size, and when it changed. What git ignores is dimmed. The list keeps up by
 itself when files come and go.
 
+The first row is always =..=, the directory above: open it to go there. It stays when the
+directory is empty, when =f= hides every file, and whatever the order.
+
 | Keys             | Does                                                        |
 |------------------+-------------------------------------------------------------|
-| =RET=, a double click | Open the file or directory                             |
-| =-=, =^=             | Go up, onto the directory you came from                     |
+| =RET=, a double click | Open the file or directory; on =..=, go up               |
+| =-=, =^=             | Go up from anywhere, onto the directory you came from       |
 | =TAB=              | Open a directory in place, its files below it; again to close |
 | =~=                | Go home                                                     |
 | =m=, =u=, =U=, =t=   | Mark, unmark, unmark all, invert                            |
@@ -397,6 +400,9 @@ itself when files come and go.
 
 - *Marks.* =R=, =C=, =D= and =o= act on the marked files, or on the one under the cursor
   when none is marked. A file that =f= has hidden is left alone even if it is marked.
+- *=..= is not a file.* It is never marked, by =t= and =*= either, and is not counted. On it
+  =D=, =R=, =C= and the rest say that there is no file on the line. There is no =..= at =/=, or
+  in your home directory over =/ssh:=, where =-= has nowhere to go.
 - *Deleting.* =yes= deletes the files the question was about, whatever has moved, gone or been
   marked since it was asked.
 - *Matching.* Words can be anywhere in a name and all must be there. =*= stands for

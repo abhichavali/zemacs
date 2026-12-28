@@ -570,13 +570,13 @@ A command about files. =(dired-marked)= is the marked ones or this one:
 #+end_src
 
 The whole page. Rows are =(KEY . CELLS)=, a file's key is its id, and everything else is
-yours — here, nothing but names:
+yours — here, nothing but names. =(dired-dots)= is the row for =..=; without it there is none:
 
 #+begin_src lisp
 (setf *dired-page-function*
       (lambda (files)
         (dired-arrange files)
-        (loop for file in (dired-files)
+        (loop for file in (append (dired-dots) (dired-files))
               collect (list (dired-file-id file) "  "
                             (list (dired-file-name file) :point t :face "string")))))
 #+end_src

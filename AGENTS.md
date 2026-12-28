@@ -57,6 +57,8 @@ below. It is kept true by the rule in
   `fake_claude.py`, a stand-in API, `test_leetcode.py` (the LeetCode child against
   `fake_leetcode.py`, a stand-in server), `test_debugger.py` (the debugger's child
   against the real `debugpy` and `lldb-dap`).
+- `.github/workflows/macos.yml` — builds, bundles and runs every test on GitHub, on
+  macOS 15 and 26, for each push to `main` and each pull request.
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
@@ -184,7 +186,7 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
 - Where the time goes, without a window (start, opening, typing, hooks):
   `cargo run --release -p zemacs-lisp --example perf`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run
-  what the change touches.
+  what the change touches; GitHub runs the rest once it is pushed (`gh run list`).
 
 Every new primitive, reader or verb gets a new file in `crates/lisp/tests/` —
 one `#[test]` per file, because `cl_boot` is process-wide. Copy

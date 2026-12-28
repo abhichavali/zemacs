@@ -50,18 +50,19 @@ jobs:
         with:
           key: ${{ matrix.os }}
 
+      # `--locked`: the versions in Cargo.lock, or an error if it needs updating.
       - name: Build
-        run: cargo build --workspace
+        run: cargo build --workspace --locked
 
       - name: Make the app bundle
         run: scripts/bundle.sh && plutil -lint target/zemacs.app/Contents/Info.plist
 
       - name: Build the tests
-        run: cargo test --workspace --no-run
+        run: cargo test --workspace --locked --no-run
 
       # Every suite, even after one fails, so that one run says all that is wrong.
       - name: Test
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Test the LeetCode bridge
         run: python3 scripts/test_leetcode.py

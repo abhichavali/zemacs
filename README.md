@@ -8,6 +8,7 @@
 
 A fast modal editor in Rust, with a live Lisp image inside that you can reprogram while you type.
 
+[![macOS build](https://img.shields.io/github/actions/workflow/status/abhichavali/zemacs/macos.yml?branch=main&style=flat-square&label=build)](https://github.com/abhichavali/zemacs/actions/workflows/macos.yml)
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-1a1b26?style=flat-square&logo=apple&logoColor=white)
 ![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-f7768e?style=flat-square&logo=rust&logoColor=white)
 ![Common Lisp: ECL](https://img.shields.io/badge/common%20lisp-ECL-bb9af7?style=flat-square)
@@ -276,7 +277,8 @@ Lisp, so you can often write one without compiling anything. To run a single tes
 cargo test -p zemacs-lisp --test pdf_mode
 ```
 
-`cargo test --workspace` runs everything and takes several minutes. [testing.org](docs/testing.org) explains the layout.
+`cargo test --workspace` runs everything and takes several minutes. GitHub runs it too, on macOS 15 and 26, for every
+push to `main` and every pull request. [testing.org](docs/testing.org) explains the layout.
 
 ## License
 

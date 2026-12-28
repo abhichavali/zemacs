@@ -441,7 +441,8 @@ impl App {
 
     /// The link under the pointer, while ⌘ says it is one that is meant.
     fn link_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<String> {
-        if !self.meta_held() {
+        // Nor one that a film is drawn in place of.
+        if !self.meta_held() || self.renderers[i].video_at(editor, i, x, y).is_some() {
             return None;
         }
         let (window, at) = self.renderers[i].click_target(editor, i, x, y)?;

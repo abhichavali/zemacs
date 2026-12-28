@@ -422,7 +422,7 @@ impl Editor {
                     }
                 }
             }
-            EditorCommand::Video(edit) => self.edit_video(edit),
+            EditorCommand::Video(on, edit) => self.edit_video(on, edit),
             EditorCommand::SceneScroll(y) => {
                 if let Some(scene) = self.buffer.scene.as_mut() {
                     scene.scroll = y.max(0);

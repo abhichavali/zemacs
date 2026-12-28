@@ -306,8 +306,10 @@ Three settings are in the table under [[*Appearance][Appearance]]. The rest are 
 | =*video-long-step*=    | =60=. Seconds =H= and =L= move.                                |
 | =*video-volume-step*=  | =10=. Percent =j= and =k= change the volume by.                |
 | =*video-speed-step*=   | =25=. Percent =<= and =>= change the speed by.                 |
+| =*video-inline*=       | =T=. An org file or a notebook that asks for a video shows it, not playing; =NIL= leaves the text. |
 
-Keys go in the mode: =(define-mode-key 'video-mode "s" "video-slower")=.
+Keys go in the mode: =(define-mode-key 'video-mode "s" "video-slower")=. Those for a video
+in a document are leader keys: =(define-leader "SPC v s" "video-slower")=.
 
 ** Language servers and the server
 

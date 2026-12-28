@@ -54,6 +54,7 @@
 use std::cell::RefCell;
 
 use crate::marker::{adjust_pos, Insertion};
+use crate::video::Film;
 use crate::HlKind;
 
 /// An overlay as Lisp holds it — a plain integer, like a marker handle, and
@@ -221,6 +222,9 @@ pub struct Overlay {
     /// beside and inks it in the face, so it follows a zoom and a theme the way
     /// a letter does, and a line with one on it is as tall as one without.
     pub icon: Option<std::sync::Arc<str>>,
+    /// A film drawn in place of the covered text, or under its last line. Written
+    /// by [`EditorCommand::Video`](crate::EditorCommand::Video).
+    pub film: Option<Box<Film>>,
     /// **Hide the lines after this overlay's first one.** The one payload here
     /// that is about *lines* rather than about cells, and the whole of code
     /// folding: everything else an overlay carries replaces some characters with
@@ -254,6 +258,7 @@ impl Overlay {
             gutter_face: None,
             help_echo: None,
             icon: None,
+            film: None,
             fold: false,
         }
     }
@@ -324,7 +329,7 @@ pub fn fold_starts_in<'a>(
 ) -> bool {
     overlays
         .into_iter()
-        .any(|o| o.fold && o.image.is_none() && (start..=end).contains(&o.start))
+        .any(|o| o.fold && o.image.is_none() && o.film.is_none() && (start..=end).contains(&o.start))
 }
 
 /// A change to an overlay, as it arrives from Lisp.
@@ -521,6 +526,9 @@ pub struct Overlays {
     /// and the sweep does not care which of them happened. See
     /// [`Overlays::take_dropped`].
     dropped: bool,
+    /// Whether there has ever been a film here. The app asks for them every turn,
+    /// and nearly every buffer can say no without a look at its overlays.
+    films: bool,
 }
 
 impl Overlays {
@@ -561,6 +569,60 @@ impl Overlays {
     /// **the most recently made overlay wins**, per attribute.
     pub fn all(&self) -> &[Overlay] {
         &self.live
+    }
+
+    pub fn has_films(&self) -> bool {
+        self.films
+    }
+
+    /// Every film, with where in the text its overlay starts.
+    pub fn films(&self) -> impl Iterator<Item = (usize, &Film)> {
+        let any = if self.films { &self.live[..] } else { &[] };
+        any.iter().filter_map(|o| Some((o.start, o.film.as_deref()?)))
+    }
+
+    pub fn films_mut(&mut self) -> impl Iterator<Item = (usize, &mut Film)> {
+        let any = if self.films { &mut self.live[..] } else { &mut [] };
+        any.iter_mut().filter_map(|o| Some((o.start, o.film.as_deref_mut()?)))
+    }
+
+    pub(crate) fn film_on(&self, id: OverlayId) -> Option<&Film> {
+        self.live[self.find(id)?].film.as_deref()
+    }
+
+    pub(crate) fn film_on_mut(&mut self, id: OverlayId) -> Option<&mut Film> {
+        let i = self.find(id)?;
+        self.live[i].film.as_deref_mut()
+    }
+
+    /// The overlay film `id` is on.
+    pub(crate) fn film_overlay(&self, id: u64) -> Option<OverlayId> {
+        let any = if self.films { &self.live[..] } else { &[] };
+        any.iter().find(|o| o.film.as_ref().is_some_and(|f| f.video.id == id)).map(|o| o.id)
+    }
+
+    /// Give overlay `id` a film, or say how the one it has is shown: `under` the
+    /// text, or in its place, which folds the rest of `lines`.
+    pub(crate) fn show_film(&mut self, id: OverlayId, film: Option<Film>, under: bool, lines: bool) {
+        let Some(i) = self.find(id) else { return };
+        let o = &mut self.live[i];
+        if let Some(film) = film {
+            self.films = true;
+            o.film = Some(Box::new(film));
+        }
+        if let Some(f) = &mut o.film {
+            f.under = under;
+            o.fold = lines && !under;
+            // Core counts a line's cells without its pictures, and a tag is long
+            // enough to wrap. The renderer draws the film over this.
+            o.display = (!under).then(String::new);
+        }
+    }
+
+    pub(crate) fn drop_film(&mut self, id: u64) {
+        for o in self.live.iter_mut().filter(|o| o.film.as_ref().is_some_and(|f| f.video.id == id)) {
+            (o.film, o.fold, o.display) = (None, false, None);
+        }
     }
 
     pub fn span(&self, id: OverlayId) -> Option<(usize, usize)> {

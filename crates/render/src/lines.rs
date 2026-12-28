@@ -246,7 +246,7 @@ pub(crate) fn visible_lines(
 /// (see [`image_tall`]). Leaving it out is what let a truncating pane holding a
 /// display equation take the fast path and report the pane's full height.
 pub(crate) fn reshapes_lines(o: &Overlay) -> bool {
-    o.fold || o.scale.is_some() || o.line_prefix.is_some() || o.image.is_some()
+    o.fold || o.scale.is_some() || o.line_prefix.is_some() || o.image.is_some() || o.film.is_some()
 }
 
 /// Visual rows of a line the draw loop actually walks, given the `fits` display

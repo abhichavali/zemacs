@@ -2,13 +2,14 @@
 //! the pictures out of it.
 
 use std::ffi::{c_char, c_int, c_void, CString};
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::{wake, Frame, Planes, State};
+use crate::{is_movie, wake, Frame, Planes, State};
 
 #[repr(C)]
 #[derive(Default)]
@@ -132,8 +133,18 @@ pub struct Player {
 
 impl Player {
     pub fn open(path: &Path) -> Result<Self, String> {
-        // Asked here because the player's own answer is "an unknown error".
-        std::fs::File::open(path).map_err(|e| e.to_string())?;
+        // Asked here because the player's own answer is "an unknown error", and
+        // because the path may come out of a document somebody was sent: a pipe
+        // is never opened, which would wait for its other end, and AVFoundation
+        // is shown nothing that does not begin as a film does.
+        if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+            return Err("it is not a file".into());
+        }
+        let mut head = [0; 8];
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        if file.read_exact(&mut head).is_err() || !is_movie(&head) {
+            return Err("it is not an mp4 or a QuickTime film".into());
+        }
         let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
         // SAFETY: a player and its output, each retained for the owner it goes
         // to: `Player`, which releases it in `drop`, and the thread.

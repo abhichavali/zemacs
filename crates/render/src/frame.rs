@@ -97,6 +97,8 @@ impl Renderer {
             caret: None,
             slides: HashMap::new(),
             films: HashMap::new(),
+            pictures: Vec::new(),
+            placed: Vec::new(),
         })
     }
 
@@ -240,7 +242,7 @@ impl Renderer {
     /// had one, so a terminal beside the file you were editing, or either half
     /// of a two-terminal split, quietly turned grey.
     ///
-    /// `films` is the picture each film is at, on the same terms.
+    /// `films` is the picture each film is at, by the film's id, on the same terms.
     ///
     /// Drawing only — [`Renderer::present`] puts it on screen. They are separate
     /// because the canvas is vsynced, so `present` parks the thread for most of
@@ -251,14 +253,15 @@ impl Renderer {
         editor: &mut Editor,
         frame_index: usize,
         terminals: &[(BufferId, Screen)],
-        films: &[(BufferId, Arc<zemacs_video::Frame>)],
+        films: Vec<(u64, Arc<zemacs_video::Frame>)>,
     ) -> anyhow::Result<()> {
         self.sync(editor)?; // cheap no-op; makes an app-side `sync` call optional
         // Before anything is drawn, and after `sync` has had its say about a font
         // change: a preview core has finished with must not keep its pixels in
         // VRAM for the rest of the session. See [`evict_images`].
         evict_images(&mut self.images, editor);
-        self.films.retain(|id, _| films.iter().any(|(f, _)| f == id));
+        self.pictures = films;
+        self.placed.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
         // the canvas they land on. A resize that happens to leave the same
@@ -386,7 +389,7 @@ impl Renderer {
         let frame = &editor.frames[frame_index];
         let (floating, tiled): (Vec<_>, Vec<_>) = panes.iter().partition(|p| frame.is_floating(p.window));
         for p in &tiled {
-            self.draw_pane(editor, frame, p, terminals, films, status_h, focused, &mut slides);
+            self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
         }
 
         let div_c = rgb(divider_shade(editor));
@@ -409,7 +412,7 @@ impl Renderer {
             let Some(f) = frame.floats.iter().find(|f| f.window == p.window) else { continue };
             let r = frame.float_rect(f, area_rect(area));
             self.draw_float(editor, frame, r, p, focused);
-            self.draw_pane(editor, frame, p, terminals, films, status_h, focused, &mut slides);
+            self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
             self.stroke(r.x, r.y, r.w, r.h, self.float_edge(editor, focused && p.window == current));
         }
         // Where the one in hand would go.
@@ -468,6 +471,8 @@ impl Renderer {
         // to draw in that second frame. `Tooltip::frame` is what says which.
         self.draw_tooltip(editor, frame_index, area.w, area.h);
 
+        let placed = &self.placed;
+        self.films.retain(|id, _| placed.iter().any(|p| p.film == *id));
         Ok(())
     }
 
@@ -479,7 +484,6 @@ impl Renderer {
         frame: &zemacs_core::frame::Frame,
         p: &zemacs_core::frame::Pane,
         terminals: &[(BufferId, Screen)],
-        films: &[(BufferId, Arc<zemacs_video::Frame>)],
         status_h: i32,
         focused: bool,
         slides: &mut HashMap<zemacs_core::frame::WindowId, slide::Slide>,
@@ -507,8 +511,8 @@ impl Renderer {
         // never drawn. A scene on a terminal is the same argument — you
         // asked for it over the grid.
         if let Some(video) = &buf.video {
-            let picture = films.iter().find(|(id, _)| *id == buf.id).map(|(_, f)| &**f);
-            self.draw_video(editor, buf.id, video, picture, pane, status_h);
+            let area = video::screen(pane, status_h);
+            self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
             self.draw_pane_scene(editor, scene, doc_rect(pane, status_h, 0));
         } else {

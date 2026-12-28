@@ -15,11 +15,11 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
-* DONE Videos in a buffer
+* DONE Videos in a buffer, an org file or a notebook
 =.mp4=, =.mov= and =.m4v= play in a window like any other: =runtime/modes/video.lisp= has the
 keys, =crates/video= the player.
 
-- What a film should do is a field on its buffer, and the application brings a player into
+- What a film should do is a field on its buffer or its overlay, and the application brings a player into
   line with it once a turn. Killing the buffer, using it for another file, quitting and
   =load-new-build= all end it by that one rule, with no hook to miss.
 - AVFoundation decodes, keeps the time and plays the sound. A thread of ours takes the
@@ -29,8 +29,13 @@ keys, =crates/video= the player.
 - A picture is copied to the GPU, 1.9 ms at 1080p and 6.6 at 4K. The way to draw it with no
   copy is noted in =crates/render/src/video.rs=.
 
+- An org file or a notebook shows the ones it asks for: =runtime/modes/video-inline.lisp=. The
+  film is then on an overlay and not on the buffer, and everything after that is the same
+  code: what is on screen is what the renderer drew, not which buffers are in windows.
+
 Open: macOS only. No subtitles, no choice of sound track, no single-frame step, no dragging
-along the bar, and nothing over =/ssh:=.
+along the bar, and nothing over =/ssh:=. In a document, none on the printed page or in a
+notebook cell's output, and a width changed in its tag starts it over.
 
 * DONE One of the arcade theme's fighters is yours
 =i= on its dashboard. =runtime/arcade-fight.lisp= has the rules and the opponent, and

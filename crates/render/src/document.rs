@@ -205,7 +205,7 @@ impl Renderer {
             // An overlay reaching onto later lines substitutes on the first one
             // and blanks the rest: one image, then the empty rows its own source
             // lines have become.
-            let mut images: Vec<(usize, zemacs_core::ImageId)> = Vec::new();
+            let mut images: Vec<(usize, &zemacs_core::Overlay)> = Vec::new();
             // Rows this line must own whatever its text says — the one thing in
             // the renderer that makes a row's height variable. See `need` below.
             //
@@ -223,8 +223,7 @@ impl Renderer {
                 // not been rasterised yet still falls back to its string.
                 let mut subs: Vec<(usize, usize, String)> = Vec::new();
                 for &(s, e, o) in &ov_runs {
-                    let Some((id, img)) = o.image.and_then(|i| editor.image(i).map(|g| (i, g)))
-                    else {
+                    let Some((width, ..)) = zemacs_core::video::picture(editor, o) else {
                         continue; // no bitmap: `display_subs` below has the say
                     };
                     if o.start < start {
@@ -233,8 +232,8 @@ impl Renderer {
                         subs.push((s, e, String::new()));
                         continue;
                     }
-                    images.push((s, id));
-                    subs.push((s, e, " ".repeat(image_cells(img.width, lb.cw))));
+                    images.push((s, o));
+                    subs.push((s, e, " ".repeat(image_cells(width, lb.cw))));
                 }
                 // The half core also computes, from the same list, so that the
                 // cells `j` counted and the cells drawn here are the same cells.
@@ -336,7 +335,9 @@ impl Renderer {
             };
             let skip = (hidden / lb.tall).min(text_rows - 1);
             let lift = hidden - skip * lb.tall;
-            let need = (text_rows * lb.tall).max(tall) - skip * lb.tall - lift;
+            // ...and then the films under it, whose own text it is.
+            let above = (text_rows * lb.tall).max(tall);
+            let need = above + film_rows(metrics, buf, line) - skip * lb.tall - lift;
             let fits = need.min(rows - row);
             let shown_rows = drawn_rows(fits, lb.tall, text_rows - skip);
 
@@ -582,12 +583,16 @@ impl Renderer {
                 // reserved. One that started on an earlier display row is
                 // skipped rather than clipped — a wrapped line's continuation
                 // has no column for it.
-                for &(vc, id) in &images {
+                for &(vc, o) in &images {
                     if vc < rs || vc >= re {
                         continue;
                     }
                     let x = lx0 + (vc - rs) as i32 * lb.cw;
-                    self.draw_image(editor, id, x, y);
+                    match (&o.film, o.image) {
+                        (Some(film), _) => self.draw_film(editor, film, win.id, (x, y), video::screen(pane, status_h)),
+                        (None, Some(id)) => self.draw_image(editor, id, x, y),
+                        (None, None) => {}
+                    }
                 }
                 if let Some(mc) = marker {
                     let c = if block_cursor && on_cursor(mc) {
@@ -632,6 +637,12 @@ impl Renderer {
                         }
                     }
                 }
+            }
+            let mut under = (row + above) as i32 - hidden as i32;
+            for (column, film) in films_under(buf, line) {
+                let at = (x0 + column as i32 * cell_w, doc.y + under * line_h - px);
+                self.draw_film(editor, film, win.id, at, video::screen(pane, status_h));
+                under += film.size.1.div_ceil(line_h.max(1) as u32) as i32;
             }
             // Once for all of the line's rows, and after them: the current-line
             // stripe of each is painted across the margin this is in. All of its

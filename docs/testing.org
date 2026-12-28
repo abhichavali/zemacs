@@ -40,6 +40,7 @@ run on a machine without the tool proves nothing about that feature.
 | =crates/lisp/tests/*.rs=                     | About seventy files, each booting a real ECL image against a real =Editor= and driving it through Lisp — one feature or runtime module per file. |
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
 | =crates/video/tests/playback.rs=             | The player on two small films, muted: it plays, stops, seeks, ends, and says why it cannot. A =main= of its own, because the player reports through the main thread's run loop. =scripts/make_test_clip.m= drew the films. |
+| =crates/core/src/video_tags.rs= (its tests)  | Which films a document asks for, badly written ones too; =crates/lisp/tests/video_inline.rs= has what is done with them. |
 | =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
 | =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, a track in its order, the event poll. Its C and C++ problems need =cc=. |

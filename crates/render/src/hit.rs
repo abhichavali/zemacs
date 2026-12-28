@@ -284,7 +284,7 @@ pub(crate) fn offset_at(
             vec![0]
         };
         let visual = breaks.len();
-        let height = (visual * b.tall).max(image_tall(m, buf, line));
+        let height = (visual * b.tall).max(image_tall(m, buf, line)) + film_rows(m, buf, line);
         if want_row < row + height {
             // Clamped at `cols` on the right, and it is the margin outside a
             // centred measure that made it matter: without it, a pointer out in

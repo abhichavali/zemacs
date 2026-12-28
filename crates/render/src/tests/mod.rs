@@ -48,6 +48,7 @@ fn span(start: usize, end: usize, kind: HlKind) -> Span {
 fn overlay(id: u64, start: usize, end: usize) -> Overlay {
     Overlay {
         icon: None,
+        film: None,
         id,
         start,
         end,

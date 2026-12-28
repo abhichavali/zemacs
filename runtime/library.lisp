@@ -2136,7 +2136,8 @@ buffer."
 ;;;                   a scene shows it. `j'/`k' scroll and turn the page, `/'
 ;;;                   searches, `m' inverts. After `gui.lisp', which it is
 ;;;                   written on.
-;;;   video.lisp      films in a window: what `p', `h'/`l' and `j'/`k' do to one.
+;;;   video.lisp      films: what `p', `h'/`l' and `j'/`k' do to one in a window,
+;;;                   and `SPC v' to one in a document.
 ;;;                   It asks with one verb and the player is Rust's. Nothing
 ;;;                   here waits on another module.
 ;;;   lisp-mode.lisp  one scanner for the shape of Lisp text, and the motion,
@@ -2190,6 +2191,11 @@ buffer."
 ;;;                   Markdown cells are org, drawn and typeset as org. After
 ;;;                   `rpc.lisp', which it talks to that child through, and
 ;;;                   after the org files, whose `*org-hosts*' it joins.
+;;;   video-inline.lisp
+;;;                   the films an org file or a notebook asks for, drawn among
+;;;                   its text. After `video.lisp', whose commands act on them,
+;;;                   and the org files and `notebook.lisp', whose hooks and
+;;;                   `*org-hosts*' it reads.
 ;;;   mathsync.lisp   photographs dropped in `~/Public/MathSync' become org
 ;;;                   LaTeX (`SPC n m'): the directory is the queue, and
 ;;;                   `mathsync_transcribe.py' asks a vision model. After
@@ -2266,6 +2272,8 @@ buffer."
     ;; After every org file: a notebook's markdown cells are org, drawn by
     ;; `org-modern.lisp' and typeset by `org-latex.lisp''s `*org-hosts*'.
     "modes/notebook.lisp"
+    ;; After both, whose buffers it draws in and whose hooks it joins.
+    "modes/video-inline.lisp"
     ;; After `org-modern.lisp', which is where `*org-mode-functions*' is
     ;; declared and therefore where the hook this adds itself to has to exist.
     "modes/mathsync.lisp"

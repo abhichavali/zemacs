@@ -441,7 +441,8 @@ beside the files org-modern redraws a line at a time for."
              (set-language (notebook-language nb))
              (%nb-decorate nb t)
              ;; The cells' equations, as an org file arrives typeset.
-             (org-latex-preview-new))
+             (org-latex-preview-new)
+             (when (fboundp 'video-inline-new) (video-inline-new)))
       (setf (notebook-stale nb) t)))
 
 (defun %nb-switched ()

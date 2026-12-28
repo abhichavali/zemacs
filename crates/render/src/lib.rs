@@ -97,7 +97,7 @@ use zemacs_core::display::{
 };
 use zemacs_core::modeline;
 use zemacs_core::rows::{
-    hidden_rows, image_rows, image_tall, line_box, line_cells, line_rows, line_style, scale_step,
+    film_rows, films_under, hidden_rows, image_rows, image_tall, line_box, line_cells, line_rows, line_style, scale_step,
     scaled, sub_row_px, visible_cols, Metrics, Pane, SCALE_STEPS,
 };
 use zemacs_core::{
@@ -382,9 +382,13 @@ pub struct Renderer {
     /// every frame from the panes drawn, so a window that closed, or that went
     /// to a terminal and back, starts at rest.
     slides: HashMap<zemacs_core::frame::WindowId, slide::Slide>,
-    /// The texture each film on screen is uploaded into, dropped when no pane
-    /// shows it: a big one is 12 MB of the machine's memory.
-    films: HashMap<BufferId, video::Film>,
+    /// The texture each film on screen is uploaded into, by the film's id, and
+    /// dropped when no pane shows it: a big one is 12 MB of the machine's memory.
+    films: HashMap<u64, video::Reel>,
+    /// The picture each film is at, for the frame being drawn.
+    pictures: Vec<(u64, std::sync::Arc<zemacs_video::Frame>)>,
+    /// Where the last frame drew each film, lowest first.
+    placed: Vec<video::Placed>,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn

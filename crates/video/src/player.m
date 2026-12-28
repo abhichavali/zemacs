@@ -37,7 +37,14 @@ typedef struct {
 - (instancetype)initWithPath:(NSString *)path woke:(void (*)(void))callback {
     if (!(self = [super init])) return nil;
     woke = callback;
-    item = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:path]];
+    // A QuickTime film may name other files, and other machines', to take its
+    // pictures from. One that somebody else wrote does not get to.
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path]
+                                            options:@{
+                                                AVURLAssetReferenceRestrictionsKey :
+                                                    @(AVAssetReferenceRestrictionForbidAll)
+                                            }];
+    item = [AVPlayerItem playerItemWithAsset:asset];
     // One known kind of picture whatever the file holds: 8 bits, 4:2:0, BT.709.
     // That is a third of the bytes RGB would be to upload, and it leaves the
     // decoder to bring an HDR film from a phone into the range a window has.

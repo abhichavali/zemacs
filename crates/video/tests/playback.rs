@@ -164,7 +164,13 @@ mod mac {
         wait(&player, "it to give up", |s| s.failed);
         assert!(player.why().contains("damaged"), "{}", player.why());
         let _ = std::fs::remove_file(&bad);
-        let why = Player::open(&bad).err().expect("no file, no player");
-        assert!(why.contains("No such file"), "{why}");
+        let refused = |path: &Path| Player::open(path).err().expect("no film, no player");
+        assert!(refused(&bad).contains("No such file"));
+        assert_eq!(refused(&std::env::temp_dir()), "it is not a file");
+        assert_eq!(refused(&film("playback.rs")), "it is not an mp4 or a QuickTime film");
+        // A pipe nobody writes to answers too, rather than waiting for somebody.
+        assert!(std::process::Command::new("mkfifo").arg(&bad).status().unwrap().success());
+        assert_eq!(refused(&bad), "it is not a file");
+        let _ = std::fs::remove_file(&bad);
     }
 }

@@ -523,10 +523,12 @@ impl App {
             scroll_scene(editor, renderer, focus, at);
         }
 
+        crate::video::fit(editor, &mut self.renderers)?;
         let films = self.videos.frames();
         for (i, renderer) in self.renderers.iter_mut().enumerate() {
-            renderer.render(editor, i, screens, &films)?;
+            renderer.render(editor, i, screens, films.clone())?;
         }
+        self.videos.drew(editor, &self.renderers);
         Ok(self.renderers.iter().map(Renderer::draw_calls).sum())
     }
 

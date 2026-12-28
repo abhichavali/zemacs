@@ -724,7 +724,7 @@ mod tests {
         let mut fresh = Editor::new();
         restore(&mut fresh, &snapshot(&ed), &mut opener).unwrap();
         assert_eq!(fresh.buffer.major_mode, "video-mode");
-        fresh.apply(EditorCommand::Video(crate::VideoEdit::Open { playing: true, again: false }));
+        fresh.apply(EditorCommand::Video(None, crate::VideoEdit::Open { playing: true, again: false }));
         let v = fresh.buffer.video.as_ref().expect("the film");
         assert_eq!((v.seek, v.position, v.playing, v.speed), (Some(61_500), 61_500, false, 150));
         let _ = std::fs::remove_dir_all(dir);

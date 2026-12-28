@@ -1,9 +1,10 @@
-//! A pane showing a film: the picture as large as the pane holds, black round
-//! it, and over its foot the time and how far through it is.
+//! A film, over the whole of a pane or among a document's text: the picture as
+//! large as its place holds, black round it, and over its foot the time and how
+//! far through it is.
 //!
 //! The pictures come from the app beside the editor, as a terminal's grid does,
 //! already decoded. All that is done here for each is an upload into the one
-//! texture its buffer has, and only of a picture that is not in it yet: a frame
+//! texture the film has, and only of a picture that is not in it yet: a frame
 //! drawn because somebody typed in the pane beside it uploads nothing.
 //!
 //! ponytail: an upload is a copy, 1.9 ms of the main thread for a picture of
@@ -16,7 +17,7 @@ use super::*;
 use sdl3::render::FRect;
 use sdl3::sys;
 use zemacs_core::video::clock;
-use zemacs_core::Video;
+use zemacs_core::{Room, Video};
 use zemacs_video::Frame;
 
 /// Alpha of the strip the time is written on.
@@ -24,8 +25,20 @@ const STRIP_ALPHA: u8 = 150;
 
 const INK: Color = Color::RGB(235, 235, 235);
 
-/// The texture a buffer's pictures go into, and which one is in it.
-pub(crate) struct Film {
+/// Where a film was drawn, for whoever asks what is on screen and what the
+/// pointer is on.
+#[derive(Clone, Copy)]
+pub struct Placed {
+    /// `zemacs_core::Video::id`.
+    pub film: u64,
+    window: zemacs_core::frame::WindowId,
+    place: Area,
+    /// What of the pane it may be drawn in: scrolled half away, it is cut here.
+    clip: Area,
+}
+
+/// The texture a film's pictures go into, and which one is in it.
+pub(crate) struct Reel {
     texture: Texture<'static>,
     size: (u32, u32),
     serial: u64,
@@ -53,37 +66,78 @@ struct Strip {
 }
 
 /// The pane's part above its modeline, all of it: a film has no margin.
-fn screen(pane: Area, status_h: i32) -> Area {
+pub(crate) fn screen(pane: Area, status_h: i32) -> Area {
     Area { h: (pane.h.max(0) - modeline_rect(pane, status_h).h).max(0), ..pane }
 }
 
 impl Renderer {
-    pub(crate) fn draw_video(
-        &mut self,
-        editor: &Editor,
-        buffer: BufferId,
-        video: &Video,
-        frame: Option<&Frame>,
-        pane: Area,
-        status_h: i32,
-    ) {
-        let area = screen(pane, status_h);
-        self.fill(area.x, area.y, area.w, area.h, Color::RGB(0, 0, 0));
-        if let Some(frame) = frame {
-            self.draw_picture(buffer, frame, video.size, area);
-        }
-        if video.controls(editor.settings.video_controls) {
-            self.draw_controls(editor, video, area);
+    /// What the panes of this frame have for the films among their text, added to
+    /// what `rooms` says of the same buffers in the frames before it.
+    pub fn film_rooms(&self, editor: &Editor, frame_index: usize, rooms: &mut HashMap<BufferId, Room>) {
+        let Some(frame) = editor.frames.get(frame_index) else { return };
+        let set = &editor.settings;
+        let (density, status_h) = (dpi_scale(&self.canvas), modeline_h(self.line_h, set));
+        for p in frame.panes(self.content_area()) {
+            let Some(w) = frame.window(p.window) else { continue };
+            let Some(buf) = editor.buffer_by_id(w.buffer).filter(|b| b.has_films()) else { continue };
+            let zoom = w.zoom.max(100);
+            let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
+            let doc = doc_rect(area_of(p.rect), status_h, measure_px(buf, set, cell_w));
+            // In whole cells, or it would wrap; and two lines less than there are,
+            // for the end of the text that asks for it, over it, and one below.
+            let width = visible_cols(doc.w - gutter_w(buf, set, cell_w), cell_w) as i32 * cell_w;
+            let here = Room { width, height: doc.h - 2 * line_h, cell_w, density };
+            rooms.entry(w.buffer).and_modify(|r| *r = r.and(here)).or_insert(here);
         }
     }
 
-    fn draw_picture(&mut self, buffer: BufferId, frame: &Frame, shown: (u32, u32), area: Area) {
-        let size = (frame.width, frame.height);
-        if self.films.get(&buffer).is_none_or(|f| f.size != size) {
-            let Some(texture) = self.film_texture(size) else { return };
-            self.films.insert(buffer, Film { texture, size, serial: 0 });
+    /// A film among the text, its top left corner `at`.
+    pub(crate) fn draw_film(
+        &mut self,
+        editor: &Editor,
+        film: &zemacs_core::Film,
+        window: zemacs_core::frame::WindowId,
+        at: (i32, i32),
+        clip: Area,
+    ) {
+        let place = Area { x: at.0, y: at.1, w: film.size.0 as i32, h: film.size.1 as i32 };
+        self.draw_video(editor, &film.video, window, place, clip);
+    }
+
+    pub(crate) fn draw_video(
+        &mut self,
+        editor: &Editor,
+        video: &Video,
+        window: zemacs_core::frame::WindowId,
+        place: Area,
+        clip: Area,
+    ) {
+        if meet(place, clip).is_none() {
+            return;
         }
-        let Some(film) = self.films.get_mut(&buffer) else { return };
+        self.placed.push(Placed { film: video.id, window, place, clip });
+        self.fill(place.x, place.y, place.w, place.h, Color::RGB(0, 0, 0));
+        if let Some(i) = self.pictures.iter().position(|(id, _)| *id == video.id) {
+            let picture = self.pictures[i].1.clone();
+            self.draw_picture(video.id, &picture, video.size, place);
+        }
+        if video.controls(editor.settings.video_controls) {
+            self.draw_controls(editor, video, place);
+        }
+    }
+
+    /// Every film the last frame drew.
+    pub fn placed(&self) -> &[Placed] {
+        &self.placed
+    }
+
+    fn draw_picture(&mut self, film: u64, frame: &Frame, shown: (u32, u32), area: Area) {
+        let size = (frame.width, frame.height);
+        if self.films.get(&film).is_none_or(|f| f.size != size) {
+            let Some(texture) = self.film_texture(size) else { return };
+            self.films.insert(film, Reel { texture, size, serial: 0 });
+        }
+        let Some(film) = self.films.get_mut(&film) else { return };
         if film.serial != frame.serial {
             // SAFETY: the two planes are whole for as long as the closure runs,
             // and the texture was made for a picture of this size.
@@ -188,12 +242,13 @@ impl Renderer {
         }
     }
 
-    /// A triangle while it plays, two bars while it does not. Drawn, since a
-    /// font may have neither or set them in a colour of its own.
+    /// What a press would do, as every player has it: a triangle while it stands
+    /// still, two bars while it plays. Drawn, since a font may have neither or
+    /// set them in a colour of its own.
     fn draw_sign(&mut self, playing: bool, a: Area) {
         let side = (a.h * 2 / 5).max(6);
         let (x, y) = (a.x + (a.w - side) / 2, a.y + (a.h - side) / 2);
-        if playing {
+        if !playing {
             for i in 0..side {
                 self.fill(x, y + i, 2 * (i + 1).min(side - i), 1, INK);
             }
@@ -204,20 +259,29 @@ impl Renderer {
         }
     }
 
-    /// What of the live buffer's film the pointer is on: `Some(None)` for the
-    /// picture, `Some(Some(ms))` for the moment that place on the bar is. `None`
-    /// off it, or when there is none.
-    pub fn video_at(&self, editor: &Editor, frame_index: usize, x: i32, y: i32) -> Option<Option<u64>> {
-        let video = editor.buffer.video.as_ref()?;
-        let p = editor.frames.get(frame_index)?.pane_at(self.content_area(), x, y)?;
-        let area = screen(area_of(p.rect), modeline_h(self.line_h, &editor.settings));
-        if y >= area.y + area.h {
-            return None;
-        }
-        let Strip { all, bar, .. } = self.strip(editor, video, area);
-        let on_bar = video.controls(editor.settings.video_controls) && y >= all.y && bar.w > 0;
-        Some((on_bar && x >= bar.x && x < bar.x + bar.w).then(|| {
-            video.duration * (x - bar.x) as u64 / bar.w as u64
-        }))
+    /// The film under the pointer, and the moment that place is: `None` for the
+    /// picture, and for a place on the bar how far through.
+    pub fn video_at(
+        &self,
+        editor: &Editor,
+        frame_index: usize,
+        x: i32,
+        y: i32,
+    ) -> Option<(u64, Option<u64>)> {
+        let within = |a: Area| x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
+        // Of a film drawn under a floating window it is the window that is there.
+        let window = editor.frames.get(frame_index)?.pane_at(self.content_area(), x, y)?.window;
+        let s = self.placed.iter().rfind(|s| s.window == window && within(s.place) && within(s.clip))?;
+        let video = editor.videos().find(|v| v.id == s.film)?;
+        let Strip { all, bar, .. } = self.strip(editor, video, s.place);
+        let on_bar = video.controls(editor.settings.video_controls) && y >= all.y && within(Area { y: all.y, h: all.h, ..bar });
+        Some((s.film, on_bar.then(|| video.duration * (x - bar.x) as u64 / bar.w.max(1) as u64)))
     }
+}
+
+/// What two rectangles share, if anything.
+fn meet(a: Area, b: Area) -> Option<Area> {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let (w, h) = ((a.x + a.w).min(b.x + b.w) - x, (a.y + a.h).min(b.y + b.h) - y);
+    (w > 0 && h > 0).then_some(Area { x, y, w, h })
 }

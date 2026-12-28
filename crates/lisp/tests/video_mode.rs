@@ -69,7 +69,8 @@ fn a_film_opens_playing_and_its_keys_say_what_it_should_do() {
     std::fs::write(
         &init,
         format!(
-            "(in-package :zemacs)\n{}{}(message \"video mode test init loaded\")\n",
+            "(in-package :zemacs)\n{}{}{}(message \"video mode test init loaded\")\n",
+            load("library.lisp"),
             load("modes/modes.lisp"),
             load("modes/video.lisp"),
         ),
@@ -108,7 +109,7 @@ fn a_film_opens_playing_and_its_keys_say_what_it_should_do() {
     film("its own speed", &|v| v.speed == 100);
 
     // The bar and the picture, as the application reports a click on them.
-    lisp.eval("(%video-click 42000)".into());
+    lisp.eval("(%video-click 42000 0)".into());
     film("a place on the bar", &|v| v.position == 42_000 && !v.playing);
     lisp.eval("(message (format nil \"STATE ~s\" (video-state)))".into());
     let state = wait(&shared, "what video-state says", |ed| {
@@ -118,7 +119,7 @@ fn a_film_opens_playing_and_its_keys_say_what_it_should_do() {
         state.split_whitespace().collect::<Vec<_>>().join(" "), // the printer breaks long lines
         "STATE (:PLAYING NIL :POSITION 42000 :DURATION 600000 :SIZE (0 0) :SPEED 100 :ENDED NIL)"
     );
-    lisp.eval("(%video-click t)".into());
+    lisp.eval("(%video-click t 0)".into());
     film("a click on the picture", &|v| v.playing);
 
     // Sound is the editor's, not the film's: another one is as loud.

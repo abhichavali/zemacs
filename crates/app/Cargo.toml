@@ -26,6 +26,7 @@ zemacs-tramp.workspace = true
 # because a scene is measured in pixels rather than counted in cells.
 zemacs-gui.workspace = true
 zemacs-rpc.workspace = true
+zemacs-video.workspace = true
 # A file dragged out of a listing and into another application, which is AppKit's.
 zemacs-drag.workspace = true
 # The `--control` protocol, both directions. Already in the tree for the same

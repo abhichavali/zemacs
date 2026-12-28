@@ -11,6 +11,7 @@
 use crate::display::{str_cells, visual_col, wrap_breaks, wrap_row_of, wrap_row_range, char_at_cell};
 use crate::overlay::{fold_hiding, Overlay};
 use crate::display::on_line;
+use crate::video::{picture, Film};
 use crate::{wraps, Buffer, Editor, HlKind};
 
 /// What the renderer measured about a window's pane the last time it drew it.
@@ -240,7 +241,7 @@ pub fn image_rows(height: u32, depth: u32, line_h: i32, ascent: i32) -> usize {
 /// `has_images` guard keeps that off every session that has never rasterised
 /// anything, which is nearly all of them.
 pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
-    if !m.editor.has_images() {
+    if !m.editor.has_images() && !buf.overlays.has_films() {
         return 1;
     }
     let start = buf.line_start(l);
@@ -252,7 +253,7 @@ pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
         if o.start < start {
             continue;
         }
-        let Some(img) = o.image.and_then(|i| m.editor.image(i)) else {
+        let Some((_, height, depth)) = picture(m.editor, o) else {
             continue; // no bitmap yet — the `display` string has the say, and it
                       // is text, so `line_cells` has already counted it
         };
@@ -262,10 +263,29 @@ pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
         // the equation's lower half paint over the heading beneath it.
         let last = buf.text.char_to_line(o.end.saturating_sub(1));
         let blanked = (l + 1..=last).filter(|&k| buf.fold_over(k).is_none()).count();
-        let want = image_rows(img.height, img.depth, m.line_h, m.ascent);
+        let want = image_rows(height, depth, m.line_h, m.ascent);
         tall = tall.max(want.saturating_sub(blanked).max(1));
     }
     tall
+}
+
+/// Display rows buffer line `l` has under its text, for the films drawn there:
+/// those of the overlays that end on it.
+pub fn film_rows(m: Metrics, buf: &Buffer, l: usize) -> usize {
+    if !buf.overlays.has_films() {
+        return 0;
+    }
+    films_under(buf, l).map(|(_, f)| (f.size.1 as usize).div_ceil(m.line_h.max(1) as usize)).sum()
+}
+
+/// The films drawn under line `l`, each with the column its overlay starts in.
+pub fn films_under(buf: &Buffer, l: usize) -> impl Iterator<Item = (usize, &Film)> {
+    let start = buf.line_start(l);
+    buf.overlays_on(start, start + buf.line_len(l)).into_iter().filter_map(move |o| {
+        let film = o.film.as_deref().filter(|f| f.under)?;
+        let first = buf.text.char_to_line(o.start);
+        (buf.text.char_to_line(o.end.saturating_sub(1)) == l).then(|| (o.start - buf.line_start(first), film))
+    })
 }
 
 /// Display rows buffer line `l` occupies: none at all when a fold is hiding it,
@@ -305,7 +325,7 @@ pub fn line_rows(
         }
         false => 1,
     };
-    (visual * b.tall).max(image_tall(m, buf, l))
+    (visual * b.tall).max(image_tall(m, buf, l)) + film_rows(m, buf, l)
 }
 
 /// Display rows of line `l` that sit above the pane's top edge when the view

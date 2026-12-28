@@ -289,6 +289,24 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // How far the live buffer's scene is scrolled, in pixels, or NIL when it
         // is showing text.
         "scene-scroll" => buf.scene.as_ref().map_or("nil".into(), |s| s.scroll.to_string()),
+        // The films the text from `a` to `b` asks for, as (START END PATH WIDTH
+        // BARE). See `video_tags.rs`.
+        "video-tags" => {
+            let (from, to) = clamp(a, b, buf.len_chars());
+            list(crate::video_tags(&buf.slice_string(from, to)).iter().map(|t| {
+                let bare = if t.bare { "t" } else { "nil" };
+                format!("({} {} {} {} {bare})", from + t.start, from + t.end, string(&t.path), t.width)
+            }))
+        }
+        // What the film on overlay `a` is doing, or the live buffer's own for 0,
+        // as a plist; NIL when there is none.
+        "video-state" => {
+            let film = match a {
+                0 => buf.video.as_ref(),
+                _ => buf.overlays.film_on(a as u64).map(|f| &f.video),
+            };
+            film.map_or("nil".into(), |v| v.describe())
+        }
         // `(W H)` of an id `image-file` or `latex-preview` answered, or NIL.
         "image-size" => match u64::try_from(a).ok().and_then(|id| ed.image(id)) {
             Some(i) => format!("({} {})", i.width, i.height),
@@ -310,6 +328,11 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "window-floating-p" => {
             let id = if a > 0 { a as usize } else { ed.frame().current };
             if ed.frame().is_floating(id) { "t" } else { "nil" }.into()
+        }
+        // ...and whether it has the whole frame: `C-w m`.
+        "window-full-p" => {
+            let id = if a > 0 { a as usize } else { ed.frame().current };
+            boolean(ed.frame().full == Some(id))
         }
         "window-id" => ed.frame().current.to_string(),
         "frame-index" => ed.focus_frame.to_string(),

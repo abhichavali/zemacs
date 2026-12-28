@@ -265,6 +265,10 @@ pub struct Buffer {
     /// `None`, which is why it is private — nothing outside this file should be
     /// reading a flag that is only half of a pair.
     read_only_before_scene: bool,
+    /// A film drawn *instead of* this buffer's text, and over a scene if there
+    /// is one. Written by [`EditorCommand::Video`] and by the app's player.
+    /// See [`video`].
+    pub video: Option<Video>,
     /// The Lisp function that reads and writes this buffer's file, when its
     /// text is a *rendering* of the file rather than the file itself.
     ///
@@ -317,6 +321,7 @@ impl Buffer {
             git: GitMarks::default(),
             scene: None,
             read_only_before_scene: false,
+            video: None,
             codec: None,
         }
     }
@@ -377,7 +382,9 @@ impl Buffer {
     /// as read-only and a buffer the keyboard treats as read-only must be the
     /// same buffer, or the modeline lies.
     pub fn read_only(&self) -> ReadOnly {
-        match (self.kind.is_generated(), self.read_only) {
+        // The film's claim is read off it rather than written beside it, so it
+        // cannot be left behind when the film goes.
+        match (self.kind.is_generated(), self.read_only || self.video.is_some()) {
             (true, _) => ReadOnly::Generated,
             (false, true) => ReadOnly::Claimed,
             (false, false) => ReadOnly::No,

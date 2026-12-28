@@ -77,6 +77,10 @@ impl Revert {
         // revert below needs `editor` mutably.
         let watched: Vec<(zemacs_core::BufferId, PathBuf)> = editor.buffers()
             .filter(|b| !b.kind.is_generated())
+            // A film has no text to compare, and one being recorded or rendered
+            // is written to all the time: four readings a second of the whole of
+            // it. `g r` plays it as it is now.
+            .filter(|b| b.video.is_none())
             .filter_map(|b| b.path.clone().map(|p| (b.id, p)))
             // The condition this header named, arrived. A remote buffer's
             // `stat` is an ssh round trip, and this sweep is four a second per

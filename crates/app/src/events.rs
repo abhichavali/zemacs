@@ -500,7 +500,8 @@ impl App {
 
     /// The link under the pointer, while ⌘ says it is one that is meant.
     fn link_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<String> {
-        if !self.meta_held() {
+        // Nor one that a film is drawn in place of.
+        if !self.meta_held() || self.renderers[i].video_at(editor, i, x, y).is_some() {
             return None;
         }
         let (window, at) = self.renderers[i].click_target(editor, i, x, y)?;
@@ -860,6 +861,9 @@ impl App {
                     // pointer moves or the button comes up: see `modeline_clicked`.
                     if self.renderers[i].on_modeline(editor, i, x, y) {
                         self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
+                        return ControlFlow::Continue(());
+                    }
+                    if self.click_video(editor, i, x, y) {
                         return ControlFlow::Continue(());
                     }
                     // A pane showing a scene has no character to land

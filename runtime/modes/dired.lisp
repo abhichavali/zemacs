@@ -969,7 +969,9 @@ instead of opening it in a buffer."
     (funcall (or (and dot (gethash (string-downcase (subseq path dot)) *dired-openers*)) #'find-file)
              path)))
 
-(dolist (extension '(".mp4" ".mov" ".mkv" ".webm" ".avi" ".m4v" ".mp3" ".wav" ".flac" ".m4a" ".aac" ".ogg"))
+;;; `video-mode' plays the first three itself, on a Mac.
+(dolist (extension '(#-darwin ".mp4" #-darwin ".mov" #-darwin ".m4v" ".mkv" ".webm" ".avi"
+                     ".mp3" ".wav" ".flac" ".m4a" ".aac" ".ogg"))
   (add-dired-opener extension '%dired-desktop))
 
 ;;; ---------------------------------------------------------------------------

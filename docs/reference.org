@@ -662,6 +662,59 @@ Three readers came with it, and they are general:
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
 
+* Videos from Lisp
+
+=.mp4=, =.mov= and =.m4v= open in =video-mode= (=runtime/modes/video.lisp=). What the
+keys do is the guide's "Videos" (=SPC m ?=); this is how it is made.
+
+- *The film* is a field on the buffer (=crates/core/src/video.rs=), like a scene: it
+  follows the buffer from window to window, two windows show the same one, and it goes
+  when the buffer is killed, takes another file or leaves the mode. The buffer's text is
+  the file's name, and is read-only while the film is there. One among a document's
+  text is the same thing on an overlay: see [[*Videos in a document][Videos in a document]].
+- *The player* is the application's (=crates/app/src/video.rs= over =crates/video=:
+  AVFoundation, on macOS). It looks at those fields once a turn and does what they say.
+  Lisp never waits for it and never sees a picture, so what a command wrote is what
+  =video-state= answers at once, and three steps in one form come to three steps.
+
+| Form                          |   | What it does                                          |
+|-------------------------------+---+-------------------------------------------------------|
+| =(video-state)=                 | H | =(:playing T :position 4200 :duration 60000 :size (1920 1080) :speed 100 :ended NIL)=, or =NIL= when there is no film a key here would be for. Milliseconds and percent; =:duration= is 0 and =:size= =(0 0)= until the player knows. |
+| =(video-toggle-play)=           | H | Play or stop.                                         |
+| =(video-forward)= =(video-back)= =(video-forward-long)= =(video-back-long)= | H | Move by =*video-step*= or =*video-long-step*= seconds. |
+| =(video-restart)= =(video-reload)= | H | To the beginning; read the file again.             |
+| =(video-faster)= =(video-slower)= =(video-normal-speed)= | H | By =*video-speed-step*= percent; 25 to 400. |
+| =(video-volume-up)= =(video-volume-down)= =(video-toggle-mute)= | H | Change the settings =video-volume= and =video-muted=. |
+| =(video-full-frame)= =(video-show-time)= =(video-quit)= | H | What =f=, =o= and =q= do.             |
+| =(%do "video" what n overlay)=  | P | The one verb under all of them, for the film on that overlay, or the live buffer's own for 0. ="play"= (1, 0, or -1 for the other), ="seek"= and ="seek-by"= in milliseconds, ="speed"= in percent, ="show"=. For a buffer's own, ="open"= (=n= is whether to play) and ="reopen"=, which starts over one that is up. For one on an overlay, ="source"=: whether its text is shown above it, or it instead of the text. |
+| =(%query "video-state" overlay 0)= | P | =video-state= of one film, 0 for the live buffer's own. |
+
+A film that cannot be played says why in the status line and leaves the buffer with the
+file's name in it.
+
+** Videos in a document
+
+=runtime/modes/video-inline.lisp= draws the films an org file or a notebook asks for in
+place of the lines that ask, one overlay each. The guide has what that looks like.
+
+| Form                          |   | What it does                                          |
+|-------------------------------+---+-------------------------------------------------------|
+| =(video-inline-new)=            | H | Draw the ones the live document asks for and has not got, and take away those it no longer asks for; the rest go on. Run on entering =org-mode=, on a notebook's arrival, on coming back to the buffer, and on leaving a line that was typed on. |
+| =(video-inline-refresh)=        | H | The same from nothing, so that a file that was missing is looked for again. =SPC v r=. |
+| =(%query "video-tags" beg end)= | P | =(BEG END PATH WIDTH BARE)= for each film the text between asks for: a =<video>= in an =#+begin_export html= block or on an =#+html:= line, a link to a film alone on its line, and, with =BARE= true, a =<video>= standing by itself. =PATH= is as the document wrote it, unescaped. A =src= with a scheme is not answered, nor anything in a code block. |
+| =(%do "video-inline" path overlay width)= | P | Hang the film at =PATH= on an overlay, standing still. =WIDTH= is in a page's pixels, in percent when negative, 0 for the film's own. |
+
+- *One overlay, two ways of drawing it.* The film replaces its text and folds the lines
+  after the first, or, while point is there, is drawn under the last of them. So it goes
+  on playing as you walk through it, and typing in it is plain editing.
+- *Its size* is worked out before each frame (=fit= in =crates/app/src/video.rs=): what the
+  document asks for, on this display, and never more than the narrowest window it is in
+  has room for.
+- *Its player* is opened when it is first on screen, and only the last few out of sight
+  are kept, sixteen in all. The rest are opened again where they were when they are back.
+- *A document is untrusted.* Its paths are strings all the way to the player, which opens
+  only a regular file that begins as a film does, and lets a film name no other file.
+
 * leetcode-mode
 
 =runtime/modes/leetcode.lisp=: problems from a LeetCode server of your own, as
@@ -784,6 +837,9 @@ and =$x^2$= or =\[...\]= typeset once you leave the line — the
 same faces, glyphs and LaTeX as an org buffer. A =$= in a *code* cell is never
 typeset. The file keeps the org source as the cell's text, so Jupyter and GitHub
 show it as markdown: mostly readable, but =* Heading= is a list item there.
+
+A =<video>= tag in a cell is the video itself, there to be played: see
+[[*Videos in a document][Videos in a document]].
 
 Handwriting from a phone or iPad works here as in an org file. A photograph
 dropped in =~/Public/MathSync= is counted on the modeline (=MathSync 1=).
@@ -1222,6 +1278,7 @@ reader is right there.
 | =(other-window)=             | H  | Focus the next in tree order, wrapping.              |
 | =(select-window id)=         | H  | Focus by id.                                         |
 | =(window-floating-p)=        | R  | Whether the focused one floats. =(%query "window-floating-p" id 0)= asks of another. |
+| =(window-full-p)=            | R  | Whether the focused one has the whole frame (=C-w m=). =(%query "window-full-p" id 0)= asks of another. |
 | =float-window=               | —  | A command (=C-w f=, =SPC w f=): float this window, or put it back where it was among the panes. |
 | =(float-buffer)=             | H  | Ask for a buffer and open it in a float (=C-w b=).     |
 | =(next-float)=               | H  | Focus the next floating window (=C-w <tab>=).          |
@@ -1798,6 +1855,9 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
 | =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
 | =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
+| =(set-video-volume n)=                  | =(video-volume)=              | Percent of the system's volume, for every film. Clamped 0–100; default =100=. |
+| =(set-video-muted on)=                  | =(video-muted-p)=             | Films without their sound; default =nil=. |
+| =(set-video-controls when)=             | =(video-controls)=            | When the time and the bar are over a film: ="auto"= (while it stands still, and for two seconds after a key), ="always"=, ="never"=; default ="auto"=. |
 
 Anything =NIL= is false and only =NIL= is false, as in Lisp.
 
@@ -2006,7 +2066,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
 | =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
-| =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Video and sound go to the desktop this way. |
+| =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
 | =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
 | =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
 | =(dired-dim text)=                | H | =text= as a cell in =*dired-dim*='s look.                   |
@@ -2929,6 +2989,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
+| ="video"=                                    | what to do with a film: see [[*Videos from Lisp][Videos from Lisp]] | how much | overlay, 0 for the buffer's own |
+| ="video-inline"=                             | path of a film to hang on it | overlay | width: pixels, −percent, 0 its own |
 | ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
 | ="theme-frames"=                            | frames, each after a form feed | the first one's number | how many there will be, 0 to give up |
 | ="theme-play"=                              | a frame of the game in the picture, or nothing | on? With no frame: 1 starts it, 0 ends it | — |

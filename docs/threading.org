@@ -15,7 +15,7 @@ Three that a Lisp author meets, and none of them waits on another for long:
 | syntax     | tree-sitter; answers with highlight spans                   |
 
 The editor starts more — one set per JSON-RPC child, one per terminal, remote
-IO, project search, file watching, auto-save — and none of them runs Lisp or
+IO, project search, file watching, auto-save, one per film — and none of them runs Lisp or
 holds the editor: they hand results over a channel and wake the main loop. The
 full list is in [[file:architecture.org][architecture.org]].
 

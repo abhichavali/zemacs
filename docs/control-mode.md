@@ -212,6 +212,8 @@ without a window ever appearing, and all scriptable from an agent loop.
 - **Always wait for `ready`** before sending anything — `Zemacs.start()` /
   the `with` block does this for you; don't skip it if you're talking to the
   process directly.
+- **Videos are muted** under plain `--control`, whatever the config says, since
+  nobody is there to hear them. With `--show` they sound.
 - **`screenshot` works headless** on macOS (checked Sept 2026), but a backend
   that can't read pixels back from the dummy video driver answers with an error.
   Treat that as expected, not a crash — fall back to `screen`, which always

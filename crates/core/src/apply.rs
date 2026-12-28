@@ -184,6 +184,11 @@ impl Editor {
             EditorCommand::SwitchBuffer(i) => self.switch_buffer(i),
             EditorCommand::SwitchBufferId(id) => self.switch_buffer_id(id),
             EditorCommand::SetMajorMode(name) => {
+                // A film is its mode's. Here and not in `video-mode-exit-hook',
+                // which runs in whichever buffer is live by the time it does.
+                if self.buffer.major_mode != name {
+                    self.buffer.video = None;
+                }
                 self.buffer.major_mode = name.clone();
                 self.buffer.line_numbers = Some(self.gutter_for_mode(&name));
                 self.pending_hooks.push(format!("{name}-hook"));
@@ -417,6 +422,7 @@ impl Editor {
                     }
                 }
             }
+            EditorCommand::Video(on, edit) => self.edit_video(on, edit),
             EditorCommand::SceneScroll(y) => {
                 if let Some(scene) = self.buffer.scene.as_mut() {
                     scene.scroll = y.max(0);

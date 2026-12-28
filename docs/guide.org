@@ -27,6 +27,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 | =SPC g= | Git (magit)                                 |
 | =SPC l= | Language servers                            |
 | =SPC d= | Debug Python, C and C++                     |
+| =SPC v= | A video in an org file or a notebook        |
 | =SPC a= | Coding agents and Claude                    |
 | =SPC o= | Open a terminal or the Lisp REPL            |
 | =SPC n= | Notes, and handwriting from a phone         |
@@ -47,7 +48,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 
 Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
 saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
-Notebooks · PDFs · Git with magit · Dired · Terminals · Code intelligence ·
+Notebooks · PDFs · Git with magit · Dired · Videos · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
 zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
@@ -307,6 +308,7 @@ tables, links, bold and italics; in ~=verbatim=~ and =~code~= they stay as you t
 | =SPC m b=, =SPC m i=, =SPC m c=     | Bold, italic, code around the selection, or off again |
 | =C-c r=, =SPC m e=; =SPC m E=       | Typeset LaTeX fragments as images; take them off    |
 | =SPC m f=, =SPC m F=; =M-v=         | Draw figures inline, take them off; paste an image  |
+| =SPC v p=, =RET= on it, a click   | Play a video in the text; the rest is under Videos  |
 | =SPC m M=, =SPC m a=              | Toggle org-modern; show the markup under the cursor |
 | =SPC m z=                       | Read the file as a printed page, or back to editing |
 | =SPC m X=                       | Translate the buffer to LaTeX                       |
@@ -442,6 +444,74 @@ Any icon can be your own: put =NAME.svg= in =~/.zemacs.d/icons/=. Columns, lines
 top and the whole page can be too. Ask Claude (=SPC a c=) for the look you want, or read
 =docs/config.org=, "Configuring dired", for every setting and =docs/recipes.org=, "Dired,
 your way", for examples to copy.
+
+* Videos
+
+An =.mp4=, =.mov= or =.m4v= opens as a film, playing, wherever you open it from: dired's
+=RET=, =SPC f f=, =zemacs clip.mp4=, or a file dropped on the window. It is a buffer like any
+other. The picture is as large as its window holds, so split it, float it or dock it to
+keep it beside your notes, and =f= gives it the whole frame. This works on macOS.
+
+| Keys                    | Does                                              |
+|-------------------------+---------------------------------------------------|
+| =p=, =RET=, a click         | Play, stop; at the end, play it again             |
+| =h= =l=, =<left>= =<right>=     | Back and forward 5 seconds                        |
+| =H= =L=                     | Back and forward a minute                         |
+| =0=, =g g=                  | The beginning                                     |
+| a click on the bar      | That moment                                       |
+| =j= =k=, =<down>= =<up>=        | Quieter, louder                                   |
+| =m=                       | Sound off and on                                  |
+| =<= =>=, ~=~                | Slower, faster (0.25 to 4 times); its own speed   |
+| =f=                       | The whole frame, and the other windows back       |
+| =o=                       | Show the time and the bar for a moment            |
+| =g r=                     | Read the file again, and play from the beginning  |
+| =q=                       | Stop and close it                                 |
+| =SPC m ?=                 | This page                                         |
+
+- *The time and the bar* are over the picture while it stands still and for two seconds
+  after a key. =(set-video-controls "always")= keeps them there, ="never"= does without.
+- *Out of sight it waits.* A film in no window, or behind one that has the whole frame,
+  stops where it is and goes on when you come back. So does one in a minimised window.
+  When another application only covers the window, the sound goes on.
+- *Volume and mute* are for every film, and =(set-video-volume 60)= in your config sets
+  where they start. =(setf *video-autoplay* nil)= has films wait for =p=.
+- =M-x load-new-build= brings a film back at the moment it was at.
+- What plays is what QuickTime plays: =.mkv=, =.webm= and =.avi= still go to the desktop
+  from dired. A film over =/ssh:= has to be copied here first.
+
+** In an org file or a notebook
+
+A document that asks for a video shows it, among its text and standing still until you
+play it. In both, that is an export block with HTML's tag in it:
+
+#+begin_example
+,#+begin_export html
+<video controls width="720" src="../videos/lesson.mp4"></video>
+,#+end_export
+#+end_example
+
+or a link to the file, =[[file:lesson.mp4]]=, alone on its line. In a notebook's markdown
+the tag needs no block round it. The path is from the document's own directory. =width=
+is in a page's pixels or in percent, and a video is never larger than its window; without
+one it has its own size.
+
+| Keys                    | Does                                              |
+|-------------------------+---------------------------------------------------|
+| a click, =SPC v p=        | Play, stop. =RET= too, with the cursor on it        |
+| a click on the bar      | That moment                                       |
+| =SPC v f=                 | Give it this window, from where it is, and =f= there the whole frame. =q= comes back |
+| =SPC v h= =SPC v l= …       | The letters above, after =SPC v=                    |
+| =SPC v r=                 | Look for the videos again, when a file has come or changed |
+| =SPC v ?=                 | This page                                         |
+
+- *Which one.* =SPC v= is for the one the cursor is on, or else the last one you used.
+- *To edit it*, move the cursor onto it. Its lines are back, with the video under them,
+  until you move off.
+- One that is missing or cannot be played stays as its lines, and the status line says
+  why. One with an =https:= address does too: nothing is fetched.
+- One scrolled out of view waits, like one out of sight.
+- =(setf *video-inline* nil)= in your config leaves every document as its text. The
+  printed page (=SPC m z=) does not show videos.
 
 * Terminals
 

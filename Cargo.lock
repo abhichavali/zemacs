@@ -1238,6 +1238,7 @@ dependencies = [
  "zemacs-syntax",
  "zemacs-term",
  "zemacs-tramp",
+ "zemacs-video",
 ]
 
 [[package]]
@@ -1335,6 +1336,7 @@ dependencies = [
  "zemacs-figure",
  "zemacs-gui",
  "zemacs-term",
+ "zemacs-video",
 ]
 
 [[package]]
@@ -1376,6 +1378,13 @@ name = "zemacs-tramp"
 version = "0.0.0"
 dependencies = [
  "crossbeam-channel",
+]
+
+[[package]]
+name = "zemacs-video"
+version = "0.0.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

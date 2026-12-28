@@ -71,7 +71,7 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::Sender;
 use zemacs_core::{
-    CompletionEdit, Editor, EditorCommand, HlKind, Image, ImageId, OverlayEdit, Shared,
+    CompletionEdit, Editor, EditorCommand, HlKind, Image, ImageId, OverlayEdit, Shared, VideoEdit,
 };
 
 extern "C" {
@@ -1243,6 +1243,27 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // The game a picture can be: started, a frame of it, over. `%play-theme-art`.
         "theme-play" => EditorCommand::PlayTheme { on: a != 0, frame: arg },
         "scene-scroll" => EditorCommand::SceneScroll(a.clamp(0, i32::MAX as i64) as i32),
+        // A film: what to do in `arg`, how much in `a`. Times in milliseconds, a
+        // speed in percent. `b` is the overlay it is on, and 0 the live buffer's
+        // own. "open" and "reopen" are only ever the latter's.
+        "video" => EditorCommand::Video((b > 0).then_some(b as u64), match arg.as_str() {
+            "open" => VideoEdit::Open { playing: a != 0, again: false },
+            "reopen" => VideoEdit::Open { playing: a != 0, again: true },
+            // -1 is whichever it is not doing.
+            "play" => VideoEdit::Play((a >= 0).then_some(a != 0)),
+            "seek" => VideoEdit::Seek(a.max(0) as u64),
+            "seek-by" => VideoEdit::SeekBy(a),
+            "speed" => VideoEdit::Speed(a.clamp(0, u32::MAX as i64) as u32),
+            "show" => VideoEdit::Show,
+            "source" => VideoEdit::Source(a != 0),
+            _ => return None,
+        }),
+        // Hang the film at a path on overlay `a`: `b` wide, in pixels of a page,
+        // percent of the pane when negative, or as wide as it is for 0.
+        "video-inline" => EditorCommand::Video(
+            Some(a.max(0) as u64),
+            VideoEdit::Inline { path: arg.into(), width: b.clamp(-100, 1 << 16) as i32 },
+        ),
 
         // --- lisp-api: the verbs that closed `boundary.org`'s table ----------
         //

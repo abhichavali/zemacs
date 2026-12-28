@@ -1330,7 +1330,11 @@ navigate with one key rather than a list you read and then go hunting through.
 
 A bracketed link first and a bare one second, which is the order org itself
 reads them in: inside `[[https://x][d]]' the description is not a URL, and
-asking the plain reader first would follow whatever word point happened to be on."
+asking the plain reader first would follow whatever word point happened to be on.
+
+A video drawn here is played, or stopped: see `video-inline.lisp'."
+  (when (and (fboundp '%video-here-p) (%video-here-p))
+    (return-from org-open-at-point (video-toggle-play)))
   (let ((link (or (%org-link-at-point) (%org-plain-link-at-point))))
     (if (null link)
         (message "no link at point")

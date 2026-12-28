@@ -15,6 +15,7 @@
 //!   finding and opening faces, DPI, corner masks, colour conversion.
 //! - `slide.rs` — a view a key moved, on its way there: how far off it is
 //!   drawn from one frame to the next, and what makes it jump instead.
+//! - `video.rs` — the rectangle a film's picture is fitted into.
 //! - `truncate_invariant.rs`, `scenes.rs` and `window_zoom.rs` — modules of
 //!   their own before the split, kept whole.
 
@@ -33,6 +34,7 @@ mod overlays;
 mod scenes;
 mod slide;
 mod truncate_invariant;
+mod video;
 mod window;
 mod window_zoom;
 
@@ -46,6 +48,7 @@ fn span(start: usize, end: usize, kind: HlKind) -> Span {
 fn overlay(id: u64, start: usize, end: usize) -> Overlay {
     Overlay {
         icon: None,
+        film: None,
         id,
         start,
         end,

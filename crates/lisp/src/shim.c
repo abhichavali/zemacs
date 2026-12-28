@@ -947,7 +947,7 @@ static const char *QUERIES_FORM =
     "              \"register\"" /* clipboard */
     "              \"major-mode\""
     "              \"minor-modes\" \"evil-state\" \"evil-keymaps\""
-    "              \"region\" \"region-ranges\" \"cursors\" \"window-floating-p\""
+    "              \"region\" \"region-ranges\" \"cursors\" \"window-floating-p\" \"window-full-p\""
     "              \"window-scroll\" \"window-height\" \"window-width\" \"frame-count\""
     "              \"window-list\" \"window-id\" \"frame-index\""
     "              \"key-bindings\" \"command-list\" \"status\" \"face-list\""

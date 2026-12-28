@@ -11,6 +11,7 @@ members = [
     "crates/term",
     "crates/latex",
     "crates/figure",
+    "crates/video",
     "crates/gui",
     "crates/tramp",
     "crates/rpc",
@@ -34,6 +35,7 @@ zemacs-project = { path = "crates/project" }
 zemacs-term = { path = "crates/term" }
 zemacs-latex = { path = "crates/latex" }
 zemacs-figure = { path = "crates/figure" }
+zemacs-video = { path = "crates/video" }
 zemacs-gui = { path = "crates/gui" }
 zemacs-tramp = { path = "crates/tramp" }
 zemacs-rpc = { path = "crates/rpc" }
@@ -65,7 +67,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 opt-level = 1          # tree-sitter and font rasterization are painful at opt-level 0
 
 # What `scripts/install.sh` ships. Whole-program optimisation across the
-# fifteen crates: the rope, the renderer and the grammar tables are all
+# sixteen crates: the rope, the renderer and the grammar tables are all
 # behind crate boundaries that a per-crate build cannot see through. The price
 # is paid once, at install time, in build minutes; the editor pays nothing.
 [profile.release]

@@ -3,6 +3,7 @@
 //! whether anything changed since the last one.
 
 use super::*;
+use std::sync::Arc;
 use zemacs_core::frame::{Button, BUTTONS};
 
 impl Renderer {
@@ -95,6 +96,9 @@ impl Renderer {
             ascent,
             caret: None,
             slides: HashMap::new(),
+            films: HashMap::new(),
+            pictures: Vec::new(),
+            placed: Vec::new(),
         })
     }
 
@@ -250,6 +254,8 @@ impl Renderer {
     /// had one, so a terminal beside the file you were editing, or either half
     /// of a two-terminal split, quietly turned grey.
     ///
+    /// `films` is the picture each film is at, by the film's id, on the same terms.
+    ///
     /// Drawing only — [`Renderer::present`] puts it on screen. They are separate
     /// because the canvas is vsynced, so `present` parks the thread for most of
     /// a frame, and the editor lock must not be held across that or every Lisp
@@ -259,12 +265,15 @@ impl Renderer {
         editor: &mut Editor,
         frame_index: usize,
         terminals: &[(BufferId, Screen)],
+        films: Vec<(u64, Arc<zemacs_video::Frame>)>,
     ) -> anyhow::Result<()> {
         self.sync(editor)?; // cheap no-op; makes an app-side `sync` call optional
         // Before anything is drawn, and after `sync` has had its say about a font
         // change: a preview core has finished with must not keep its pixels in
         // VRAM for the rest of the session. See [`evict_images`].
         evict_images(&mut self.images, editor);
+        self.pictures = films;
+        self.placed.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
         // the canvas they land on. A resize that happens to leave the same
@@ -474,6 +483,8 @@ impl Renderer {
         // to draw in that second frame. `Tooltip::frame` is what says which.
         self.draw_tooltip(editor, frame_index, area.w, area.h);
 
+        let placed = &self.placed;
+        self.films.retain(|id, _| placed.iter().any(|p| p.film == *id));
         Ok(())
     }
 
@@ -511,7 +522,10 @@ impl Renderer {
         // and matching on kind first meant that page was stored and silently
         // never drawn. A scene on a terminal is the same argument — you
         // asked for it over the grid.
-        if let Some(scene) = &buf.scene {
+        if let Some(video) = &buf.video {
+            let area = video::screen(pane, status_h);
+            self.draw_video(editor, video, p.window, area, area);
+        } else if let Some(scene) = &buf.scene {
             self.draw_pane_scene(editor, scene, doc_rect(pane, status_h, 0));
         } else {
             // This pane's *own* grid, by buffer id — not "the" terminal.

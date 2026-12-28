@@ -288,7 +288,8 @@ A project is the nearest directory above the file you are in holding =.git=,
 
 =.org= files open in =org-mode=: headings, lists, tables, TODOs, links, LaTeX and
 figures, drawn with real bold and italics. =org-modern= draws bullets for stars
-and hides markup until the cursor is on it.
+and hides markup until the cursor is on it. Equations are typeset in headings, lists,
+tables, links, bold and italics; in ~=verbatim=~ and =~code~= they stay as you typed them.
 
 | Keys                          | Does                                                |
 |-------------------------------+-----------------------------------------------------|

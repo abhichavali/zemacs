@@ -426,6 +426,24 @@ pub(crate) fn overlay_emphasis(runs: &[OverlayRun], src: usize, base: FaceStyle)
     (bold.unwrap_or(base.bold), italic.unwrap_or(base.italic))
 }
 
+/// The column each image of a line is blitted at, given the source character it
+/// starts on and the line's cells once everything has been substituted.
+///
+/// An image another overlay drew over has no cells, so it has no column and is
+/// left out: an equation in `=verbatim=`, whose run is one `display` string. Asked
+/// for its column anyway, [`visual_col`] answers the front of that string, and the
+/// equation was painted over the word there.
+pub(crate) fn placed_images(
+    cells: &[zemacs_core::display::Cell],
+    images: Vec<(usize, ImageId)>,
+) -> Vec<(usize, ImageId)> {
+    images
+        .into_iter()
+        .filter(|&(src, _)| cells.iter().any(|&(_, i)| i == src))
+        .map(|(src, id)| (visual_col(cells, src), id))
+        .collect()
+}
+
 /// Cells a bitmap `width` pixels across reserves. At least one, so an image
 /// narrower than a cell still hides the character it replaced.
 pub(crate) fn image_cells(width: u32, cell_w: i32) -> usize {

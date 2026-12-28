@@ -346,6 +346,41 @@ the closing marker of one run from opening the next."
                                 (t (incf i))))))))
     (nreverse out)))
 
+(defun %org-modern-ends (kind text)
+  "How many characters of markup open and close TEXT, a KIND run, as (OPEN .
+CLOSE) — or NIL when the run is drawn as one string and nobody has to know.
+
+One string is the cheap answer and nearly always the one: `*bold*' is an overlay
+whose `display' is `bold'. A string has no room for a *picture*, though, and an
+equation is one: drawn that way, `*so $x^2$ grows*' spelled the equation out and
+its image had no cells to go in. So a run that may hold an equation is hidden at
+its two ends instead, and what is between them is left where it is, for
+`org-latex.lisp' to draw over.
+
+`May hold': a dollar or a backslash, which every form of fragment starts with.
+Hiding the ends is right for any run at all, so `*$5 off*' loses nothing by being
+taken for one, and there is no second reading of LaTeX here to disagree with
+`latex-fragments' about.
+
+Never for `=verbatim=' and `~code~', which say their characters are themselves."
+  (when (find-if (lambda (c) (member c '(#\$ #\\))) text)
+    (case kind
+      (:emphasis (unless (member (char text 0) '(#\= #\~)) (cons 1 1)))
+      (:link (let ((parts (%org-link-parts text)))
+               ;; A link naming a figure is not drawn here at all.
+               (when (and parts (not (%org-image-target (car parts))))
+                 (cons (- (length text) (length (cdr parts)) 2) 2)))))))
+
+(defun %org-modern-marked (line runs)
+  "RUNS, what `%org-modern-inline' found in LINE, with a `:marker' after each run
+that is hidden at its ends for each of the two. See `%org-modern-ends'."
+  (loop for (a b kind) in runs
+        for ends = (%org-modern-ends kind (subseq line a b))
+        collect (list a b kind)
+        when ends
+          collect (list a (+ a (car ends)) :marker)
+          and collect (list (- b (cdr ends)) b :marker)))
+
 (defun %org-modern-line (line)
   "The substitutions LINE asks for, as (BEG END KIND) in offsets into LINE.
 
@@ -391,7 +426,7 @@ substitution and the highlighter's one-face-per-heading rule still holds."
               (from (if box (cdr box) (+ indent 2))))
          (append (list (list indent (1+ indent) :list))
                  (when box (list (list (car box) (cdr box) :checkbox)))
-                 (%org-modern-inline line from))))
+                 (%org-modern-marked line (%org-modern-inline line from)))))
       ;; ...and a box with no bullet in front of it, which is a checklist
       ;; written without reaching for `-' first. Anchored on the first non-blank
       ;; character by `%org-checkbox-at', so `the [x] column' stays prose;
@@ -399,7 +434,8 @@ substitution and the highlighter's one-face-per-heading rule still holds."
       ;; place, which is what makes this one tickable rather than only drawn.
       (t (let ((box (%org-checkbox-at line indent)))
            (append (when box (list (list (car box) (cdr box) :checkbox)))
-                   (%org-modern-inline line (if box (cdr box) indent))))))))
+                   (%org-modern-marked
+                    line (%org-modern-inline line (if box (cdr box) indent)))))))))
 
 (defun %org-modern-scan (text)
   "Every substitution TEXT wants, as (BEG END KIND LITERAL): BEG and END in
@@ -438,6 +474,10 @@ for as long as a buffer handed out UTF-8 bytes."
 ;;; org-appear calls it to re-hide one. That is deliberate — it means a revealed
 ;;; fragment can be *edited* while it is revealed and still hide correctly
 ;;; afterwards, because nothing was cached.
+
+(defparameter *org-modern-hidden* (string (code-char #x200B))
+  "What a `:marker' is drawn as: nothing. A zero-width space, which takes no
+cell, because an empty `display' is how one is taken *off*.")
 
 (defun %org-modern-render (kind text)
   "The overlay properties the literal TEXT of a KIND substitution wants, as a
@@ -511,7 +551,9 @@ shim now and this arm list never sees the question."
        (let ((face (and (> n 2) (cdr (assoc (char text 0) *org-modern-emphasis*)))))
          (when (and face (char= (char text 0) (char text (1- n))))
            (append
-            (list 'display (subseq text 1 (1- n)) 'face face)
+            (unless (%org-modern-ends kind text)
+              (list 'display (subseq text 1 (1- n))))
+            (list 'face face)
             ;; ...and now really bold and really italic, rather than the colour
             ;; the face table had to stand in for while the renderer opened one
             ;; font. Read off the face name rather than from a second table: the
@@ -533,7 +575,9 @@ shim now and this arm list never sees the question."
          ;; the figure or the words `[[file:fig-1.svg]]'. Declining here is what
          ;; makes that question not exist.
          (when (and parts (not (%org-image-target (car parts))))
-           (list 'display (cdr parts) 'face "link")))))))
+           (append (unless (%org-modern-ends kind text) (list 'display (cdr parts)))
+                   (list 'face "link")))))
+      (:marker (list 'display *org-modern-hidden*)))))
 
 (defun %org-modern-apply (ov look)
   "Put every property in the plist LOOK on overlay OV.
@@ -654,6 +698,21 @@ which is what the `:org-modern' mark exists to prevent."
   "Take every substitution off, showing org's punctuation again."
   (message (format nil "~d substitution~:p cleared" (%org-modern-remove))))
 
+(defun %org-modern-markers (beg end)
+  "The `:marker' overlays hiding the ends of the run BEG..END, if it has any."
+  (remove-if-not (lambda (o) (eq (overlay-get o :org-modern) :marker))
+                 (mapcar #'first (overlays-in beg end))))
+
+(defun %org-modern-open-p (beg end kind at)
+  "Whether a KIND over BEG..END shows its markup with point at AT.
+
+A marker answers for the run it belongs to, which is drawn before it: a cursor at
+one end of `*so $x$*' opens both."
+  (if (eq kind :marker)
+      (let ((run (and *org-modern-revealed* (overlay-position *org-modern-revealed*))))
+        (and run (<= (car run) beg) (<= end (cdr run))))
+      (and (member kind *org-modern-appear-kinds*) (<= beg at) (<= at end) t)))
+
 (defun %org-modern-draw (beg end kind text at)
   "Make one overlay over BEG..END, drawn as a KIND substitution of TEXT.
 
@@ -673,10 +732,9 @@ change while the pass is running."
         (when ov
           (overlay-put ov :org-modern kind)
           (%org-modern-apply ov look)
-          (when (and (member kind *org-modern-appear-kinds*)
-                     (<= beg at) (<= at end))
+          (when (%org-modern-open-p beg end kind at)
             (overlay-put ov 'display nil)
-            (setf *org-modern-revealed* ov))
+            (unless (eq kind :marker) (setf *org-modern-revealed* ov)))
           ov)))))
 
 (defun %org-modern-redraw ()
@@ -793,10 +851,10 @@ keystroke redrawing only its own line is exactly right."
 of BEG..END as a KIND drawn as LOOK: there, that kind, with those properties, and
 open or not as AT says."
   (destructuring-bind (id start stop) ov
-    (let ((open (and (member kind *org-modern-appear-kinds*) (<= beg at) (<= at end) t)))
+    (let ((open (%org-modern-open-p beg end kind at)))
       (and (= start beg) (= stop end)
            (eq kind (overlay-get id :org-modern))
-           (eq open (eql id *org-modern-revealed*))
+           (or (eq kind :marker) (eq open (eql id *org-modern-revealed*)))
            (loop for (prop value) on look by #'cddr
                  always (equal (overlay-get id prop)
                                (if (and open (eq prop 'display)) nil value)))))))
@@ -937,10 +995,14 @@ records, that the record names no *buffer*, and closing that is one argument in
         ;; shows the markup it covers, which is what the mode being off looks
         ;; like anyway; deleting somebody else's buffer's overlay is not.
         ((null at))
-        (look (%org-modern-apply ov look))
+        (look (%org-modern-apply ov look)
+              (unless (getf look 'display)
+                (dolist (m (%org-modern-markers (car at) (cdr at)))
+                  (overlay-put m 'display *org-modern-hidden*))))
         ;; The text under it is not the markup it was made for any more — an
         ;; overlay that cannot draw itself has nothing to say.
-        (t (delete-overlay ov))))))
+        (t (mapc #'delete-overlay (%org-modern-markers (car at) (cdr at)))
+           (delete-overlay ov))))))
 
 (defun %org-modern-openable (pos)
   "The overlay POS is inside that should give way to the cursor, or NIL.
@@ -980,8 +1042,14 @@ affordable on every keystroke where a full rescan is not."
       (unless (eql now *org-modern-revealed*)
         (%org-modern-rehide *org-modern-revealed*)
         ;; NIL clears the property, so the characters underneath are drawn —
-        ;; which is the whole of "reveal".
-        (when now (overlay-put now 'display nil))
+        ;; which is the whole of "reveal". A run with no display of its own is
+        ;; one hidden at its ends, and it is the ends that give way.
+        (when now
+          (if (overlay-get now 'display)
+              (overlay-put now 'display nil)
+              (let ((at (overlay-position now)))
+                (dolist (m (%org-modern-markers (car at) (cdr at)))
+                  (overlay-put m 'display nil)))))
         (setf *org-modern-revealed* now))))
   ;; Answers NIL rather than an overlay handle: this is a command as well as a
   ;; hook, and `M-x' echoing an integer at you says nothing.

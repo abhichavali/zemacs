@@ -32,6 +32,13 @@ fn wait_for(term: &mut Terminal, what: &str, pred: impl Fn(&str) -> bool) -> Str
     }
 }
 
+/// Whether the command typed below is in `text`, wherever its line was broken. The
+/// prompt in front of it holds the machine's name, and a long one (a GitHub runner's
+/// is sixty characters) pushes the command over the right edge.
+fn echoed(text: &str) -> bool {
+    text.split_whitespace().collect::<String>().contains("expr21+21")
+}
+
 #[test]
 fn a_shell_runs_and_its_output_reaches_the_grid() {
     let mut term = Terminal::spawn(80, 24, std::env::temp_dir().into()).expect("spawn a pty");
@@ -53,7 +60,7 @@ fn a_shell_runs_and_its_output_reaches_the_grid() {
         text.lines().any(|l| l.trim() == "42")
     });
     assert!(
-        screen.contains("expr 21 + 21"),
+        echoed(&screen),
         "the shell should have echoed the command; got:\n{screen}"
     );
 
@@ -87,7 +94,7 @@ fn a_shell_runs_and_its_output_reaches_the_grid() {
     // exactly what made every vim key look broken in here.
     let (history, _) = term.history(FG, BG);
     assert!(
-        history.contains("expr 21 + 21") && history.lines().any(|l| l.trim() == "42"),
+        echoed(&history) && history.lines().any(|l| l.trim() == "42"),
         "the scrollback should hold what scrolled past; got:\n{history}"
     );
     assert!(

@@ -437,3 +437,40 @@ fn a_click_on_the_modeline_names_the_segment_it_landed_on() {
     assert_eq!((at(40, 20), at(40, 21), at(40, 39)), (Some("%n"), Some("%n"), Some("%l:%c")));
     assert_eq!((at(24, 5), at(24, 20), at(24, 23)), (Some(" %m "), None, Some("%l:%c")));
 }
+
+/// A row of a listing is taken hold of whole, so where a line is has to be where a
+/// click on it lands, on every line and in a view that starts part of the way
+/// down one.
+#[test]
+fn a_line_is_where_a_click_lands_on_it() {
+    let set = Settings { line_numbers: false, ..Settings::default() };
+    let pane = Area { x: 30, y: 10, w: 40 * CW, h: 9 * LH + 2 * PAD };
+    let ed = typeset("intro\n$$x^2$$\nafter  \n\nthe last of them", 60, (6, 13));
+    let buf = &ed.buffer;
+    let m = click_metrics(&ed);
+    for scroll_px in [0, 5] {
+        let win = Window {
+            id: 0,
+            buffer: buf.id,
+            cursor: 0,
+            view: Viewport { viewport_lines: 8, scroll_px: (0, 0, scroll_px), ..Default::default() },
+            zoom: 100,
+        };
+        let doc = doc_rect(pane, STATUS, 0);
+        let lines = lines_in(m, buf, &win, &set, pane, STATUS);
+        assert_eq!(lines.iter().map(|l| l.line).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        for l in &lines {
+            assert_eq!((l.band.x, l.band.w), (doc.x, doc.w));
+            for y in [l.band.y, l.band.y + l.band.h - 1] {
+                let at = offset_at(m, buf, &win, &set, pane, STATUS, l.band.x + 1, y);
+                assert_eq!(buf.text.char_to_line(at), l.line, "{l:?} at {y}, {scroll_px} px down");
+            }
+        }
+        // Each begins where the one above it ends, and the top one is cut at the edge.
+        assert!(lines.windows(2).all(|two| two[0].band.y + two[0].band.h == two[1].band.y));
+        assert_eq!((lines[0].band.y, lines[0].band.h), (doc.y, LH - scroll_px));
+        // The equation's line is as tall as the equation, and blanks are not text.
+        assert_eq!(lines[1].band.h, 3 * LH);
+        assert_eq!([lines[0].end, lines[2].end, lines[3].end], [doc.x + 5 * CW, doc.x + 5 * CW, doc.x]);
+    }
+}

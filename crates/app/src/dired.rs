@@ -360,31 +360,132 @@ impl Dired {
         }
     }
 
-    pub(crate) fn drop_file(&mut self, editor: &mut Editor, from: &Path) {
-        let result = (|| -> anyhow::Result<()> {
-            let dir = editor.buffer.path.clone().context("no directory to drop into")?;
-            if tramp::parse(&dir.to_string_lossy()).is_some() {
-                anyhow::bail!("cannot move a dropped file to a remote directory");
-            }
-            let name = from.file_name().context("the dropped path has no file name")?;
-            let to = dir.join(name);
-            dired::rename(from, &to)?;
-            for buffer in &mut editor.others {
-                if buffer.path.as_deref() == Some(from) {
-                    buffer.path = Some(to.clone());
-                }
-            }
-            if self.dir.as_deref() == Some(dir.as_path()) {
-                self.refresh(editor)?;
-            } else {
-                self.go(editor, dir)?;
-            }
-            editor.apply(EditorCommand::Message(format!("moved {}", to.display())));
-            Ok(())
-        })();
-        if let Err(e) = result {
-            editor.apply(EditorCommand::Message(format!("dired: {e:#}")));
+    /// A file dropped on the live listing from another application: into the
+    /// directory whose row it was let go on, or the one listed.
+    pub(crate) fn drop_file(&mut self, editor: &mut Editor, from: &Path, into: Option<PathBuf>, copy: bool) {
+        match into.or_else(|| editor.buffer.path.clone()) {
+            Some(dir) => self.take_in(editor, &[from.to_path_buf()], &dir, copy),
+            None => editor.apply(EditorCommand::Message("dired: no directory to drop into".into())),
         }
+    }
+
+    /// What the pointer picks up with the file on row `key`, by path and row: every
+    /// marked file if it is one of them, and only itself if not. In the order of
+    /// the page, with the place in it of the one that was pressed. Or why nothing.
+    pub(crate) fn carried(&mut self, editor: &mut Editor, key: i64) -> Result<(Vec<(PathBuf, i64)>, usize), String> {
+        self.follow(editor);
+        let Some(file) = self.files.iter().find(|f| f.id == key && !f.entry.is_dot()) else {
+            return Err("that file is not in the list any more".into());
+        };
+        let (path, name) = (file.entry.path.clone(), file.entry.name.to_string_lossy());
+        if let Some(remote) = machine(&path) {
+            return Err(format!("{name} is on {}: only files on this computer can be dragged", remote.host));
+        }
+        let mut all = match self.marks.get(&path) {
+            Some(&dired::MARK_SELECT) => self.marked(editor, dired::MARK_SELECT),
+            _ => vec![path.clone()],
+        };
+        // A listing can be a moment behind the disk.
+        all.retain(|p| p.symlink_metadata().is_ok());
+        let on: HashMap<i64, usize> = editor.buffer.row_keys().enumerate().map(|(line, key)| (key, line)).collect();
+        let mut all: Vec<(PathBuf, i64)> = all.into_iter().map(|p| (p.clone(), self.ids[&p])).collect();
+        all.sort_by_key(|(_, id)| on.get(id).copied());
+        // A marked file in a marked directory goes with the directory.
+        let leader = all.iter().position(|(p, _)| path.starts_with(p));
+        leader.map(|at| (all, at)).ok_or(format!("{name} has gone"))
+    }
+
+    /// Which of the rows `keys` of the listing in `buffer` are directories, `..`
+    /// among them, by key. None over ssh, where nothing can be dropped.
+    ///
+    /// Of any listing on screen, and not only of the one with the keyboard, whose
+    /// files are the only ones in hand: so the disk is asked.
+    pub(crate) fn directories(&self, buffer: &zemacs_core::Buffer, keys: impl Iterator<Item = i64>) -> HashMap<i64, PathBuf> {
+        let Some(dir) = buffer.path.as_deref().filter(|dir| here(dir)) else {
+            return HashMap::new();
+        };
+        let keys: HashSet<i64> = keys.filter(|&key| key != 0).collect();
+        self.ids
+            .iter()
+            .flat_map(|(path, &id)| [(path, id), (path, -id)])
+            .filter(|(_, key)| keys.contains(key))
+            .filter_map(|(path, key)| match key < 0 {
+                false => path.is_dir().then(|| (key, path.clone())),
+                // By what is above the listing, as `-` goes: see `enter`.
+                true if path.ends_with("..") => Some((key, dir.parent()?.to_path_buf())),
+                true => Some((key, dir.to_path_buf())),
+            })
+            .collect()
+    }
+
+    /// Move `files` into `dir`, or copy them there: what dropping them on it does.
+    ///
+    /// Nothing is written over, and nothing is done to a file that is there
+    /// already. Each goes or stays by itself, and the one line at the end says how
+    /// many went and why the rest did not.
+    pub(crate) fn take_in(&mut self, editor: &mut Editor, files: &[PathBuf], dir: &Path, copy: bool) {
+        let (mut done, mut there, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut copied = copy;
+        for from in files {
+            // To another disk is a copy, as it is in Finder. A move there would be
+            // a copy and a delete, and the delete is not ours to decide on.
+            let copy = copy || !same_disk(from, dir);
+            match self.take_one(editor, from, dir, copy) {
+                Ok(Some(to)) => {
+                    copied = copy;
+                    done.push(to);
+                }
+                Ok(None) => there.push(from),
+                Err(e) => failed.push(format!("{e:#}")),
+            }
+        }
+        // The page as the files left it, whatever became of them.
+        self.follow(editor);
+        if let (BufferKind::Dired, Err(e)) = (editor.buffer.kind, self.refresh(editor)) {
+            failed.push(format!("{e:#}"));
+        }
+        let verb = if copied { "copied" } else { "moved" };
+        let said = match (done.as_slice(), there.as_slice()) {
+            ([], []) => None,
+            ([], [one]) => Some(format!("{} is there already", one.file_name().unwrap_or_default().to_string_lossy())),
+            ([], _) => Some("they are there already".into()),
+            ([one], _) => Some(format!("{verb} {}", one.display())),
+            (many, _) => Some(format!("{verb} {} files to {}", many.len(), dir.display())),
+        };
+        let said = match (said, failed.len()) {
+            (Some(said), 0) => said,
+            (None, _) => format!("dired: {}", failed.join("; ")),
+            (Some(said), n) => format!("{said}; {n} not: {}", failed.join("; ")),
+        };
+        editor.apply(EditorCommand::Message(said));
+    }
+
+    /// One of [`Self::take_in`]'s files: where it is now, or `None` when it was
+    /// there to begin with.
+    fn take_one(&mut self, editor: &mut Editor, from: &Path, dir: &Path, copy: bool) -> anyhow::Result<Option<PathBuf>> {
+        if !here(dir) {
+            anyhow::bail!("cannot move a dropped file to a remote directory");
+        }
+        let name = from.file_name().context("the dropped path has no file name")?;
+        if !copy && from.parent().is_some_and(|over| same_directory(over, dir)) {
+            return Ok(None);
+        }
+        // By what the disk calls them, or a copy of `/tmp/x` into `/private/tmp/x`
+        // goes on for ever. The file's own name as it is: a link goes, not what it
+        // points to.
+        let real = from.parent().and_then(|over| over.canonicalize().ok()).map(|over| over.join(name));
+        if dir.canonicalize().is_ok_and(|dir| real.is_some_and(|from| dir.starts_with(from))) {
+            anyhow::bail!("{} cannot go into itself", name.to_string_lossy());
+        }
+        let to = dir.join(name);
+        if copy {
+            dired::copy(from, &to)?;
+        } else {
+            dired::rename(from, &to)?;
+            follow_file(editor, from, &to);
+            self.marks.remove(from);
+        }
+        Ok(Some(to))
     }
 
     /// The question to ask before `verb`, or `None` if it cannot lose work.
@@ -526,11 +627,7 @@ impl Dired {
                         std::fs::create_dir_all(parent)?;
                     }
                     dired::rename(from, &to)?;
-                    for buffer in std::iter::once(&mut editor.buffer).chain(&mut editor.others) {
-                        if buffer.kind != BufferKind::Dired && buffer.path.as_deref() == Some(from) {
-                            buffer.path = Some(to.clone());
-                        }
-                    }
+                    follow_file(editor, from, &to);
                 }
             }
             self.marks.remove(from);
@@ -889,8 +986,8 @@ impl Dired {
         let mut shown = self.shown(editor);
         shown.retain(|path| self.marks.get(path) == Some(&mark));
         // Not a directory and something in it as well: the one takes the other.
-        let all = shown.clone();
-        shown.retain(|path| !path.ancestors().skip(1).any(|over| all.iter().any(|p| p == over)));
+        let all: HashSet<PathBuf> = shown.iter().cloned().collect();
+        shown.retain(|path| !path.ancestors().skip(1).any(|over| all.contains(over)));
         shown
     }
 
@@ -1289,6 +1386,7 @@ impl Dired {
             hidden: self.show_hidden,
             concealed: self.concealed,
             cursor,
+            drawn: false,
             branch: self.git.said.branch.clone().filter(|_| self.dir.as_ref() == Some(&self.git.dir)),
             files,
         };
@@ -1513,6 +1611,41 @@ fn machine(path: &Path) -> Option<tramp::RemotePath> {
     tramp::parse(&path.to_string_lossy())
 }
 
+/// Whether `dir` is on this machine.
+pub(crate) fn here(dir: &Path) -> bool {
+    machine(dir).is_none()
+}
+
+/// Two names of one directory: `/tmp` is `/private/tmp`, and a drop says either.
+fn same_directory(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
+/// Whether moving `from` into `dir` is only giving it another name. What cannot be
+/// asked is taken for one, and the move then says what is wrong with it.
+fn same_disk(from: &Path, dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(from), Ok(dir)) = (from.symlink_metadata(), dir.metadata()) {
+            return from.dev() == dir.dev();
+        }
+    }
+    true
+}
+
+/// The buffers visiting `from` visit `to` now, and those of what is in it when it
+/// is a directory, so that the next save does not quietly make the old path again.
+fn follow_file(editor: &mut Editor, from: &Path, to: &Path) {
+    for buffer in std::iter::once(&mut editor.buffer).chain(&mut editor.others) {
+        let below = buffer.path.as_deref().filter(|_| buffer.kind != BufferKind::Dired).and_then(|p| p.strip_prefix(from).ok());
+        if let Some(below) = below {
+            // Joining nothing would leave a slash at the end.
+            buffer.path = Some(if below.as_os_str().is_empty() { to.to_path_buf() } else { to.join(below) });
+        }
+    }
+}
+
 /// Both ends of `rename`/`copy` as remote names, or `None` when both are here.
 ///
 /// A mixed pair is refused rather than guessed at: moving a file between two
@@ -1622,17 +1755,130 @@ mod tests {
         let open = editor.buffer.id;
         editor.switch_buffer(1);
         dired.dir = Some(source);
-        dired.drop_file(&mut editor, &pdf);
+        dired.drop_file(&mut editor, &pdf, None, false);
         let moved = dir.join("a paper.pdf");
         assert!(!pdf.exists());
         assert_eq!(std::fs::read(&moved).unwrap(), b"%PDF-1.7");
         assert_eq!(editor.buffer_by_id(open).unwrap().path.as_ref(), Some(&moved));
         assert!(editor.buffer.slice_string(0, editor.buffer.len_chars()).contains("a paper.pdf"));
 
-        dired.drop_file(&mut editor, &duplicate);
+        dired.drop_file(&mut editor, &duplicate, None, false);
         assert_eq!(std::fs::read_to_string(&duplicate).unwrap(), "incoming");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "x");
         assert!(editor.status.contains("already exists"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_pointer_picks_up_the_marked_files_or_only_the_one_under_it() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_carried");
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/inner"), "x").unwrap();
+        dired.open.insert(dir.join("sub"));
+        dired.refresh(&mut editor).unwrap();
+        let carried = |dired: &mut Dired, editor: &mut Editor, name: &str| {
+            let key = dired.ids[&dir.join(name)];
+            let (files, leader) = dired.carried(editor, key)?;
+            assert!(files.iter().all(|(path, id)| dired.ids[path] == *id));
+            let names = files.iter().map(|(p, _)| p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned());
+            Ok::<_, String>((names.collect::<Vec<_>>(), leader))
+        };
+        let one = |name: &str| Ok((vec![name.to_string()], 0));
+        assert_eq!(carried(&mut dired, &mut editor, "b.txt"), one("b.txt"));
+        assert_eq!(carried(&mut dired, &mut editor, "sub"), one("sub"));
+
+        for name in ["c.txt", "a.txt"] {
+            dired.marks.insert(dir.join(name), dired::MARK_SELECT);
+        }
+        dired.marks.insert(dir.join("sub/inner"), dired::MARK_DELETE);
+        dired.refresh(&mut editor).unwrap();
+        // As they are on the page, and which of them was pressed.
+        assert_eq!(carried(&mut dired, &mut editor, "c.txt"), Ok((vec!["a.txt".into(), "c.txt".into()], 1)));
+        // Not marked, and flagged for deletion, which is another thing.
+        assert_eq!(carried(&mut dired, &mut editor, "b.txt"), one("b.txt"));
+        assert_eq!(carried(&mut dired, &mut editor, "sub/inner"), one("sub/inner"));
+        // Marked in a marked directory: it is in there, and goes once.
+        dired.marks.insert(dir.join("sub/inner"), dired::MARK_SELECT);
+        dired.marks.insert(dir.join("sub"), dired::MARK_SELECT);
+        dired.refresh(&mut editor).unwrap();
+        let (names, leader) = carried(&mut dired, &mut editor, "sub/inner").unwrap();
+        assert_eq!((names.len(), names[leader].as_str()), (3, "sub"));
+
+        // Gone since the page was drawn; `..`; and no row at all.
+        std::fs::remove_file(dir.join("b.txt")).unwrap();
+        assert_eq!(carried(&mut dired, &mut editor, "b.txt"), Err("b.txt has gone".into()));
+        assert!(dired.carried(&mut editor, -1).is_err());
+        assert!(dired.carried(&mut editor, 0).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_over_ssh_is_not_picked_up_and_says_why() {
+        let (mut dired, mut editor) = remote_dired("/ssh:host:/etc", &[("a.conf", false), ("ssl", true)]);
+        dired.buffer = editor.buffer.id;
+        let key = dired.ids[Path::new("/ssh:host:/etc/a.conf")];
+        let why = dired.carried(&mut editor, key).unwrap_err();
+        assert_eq!(why, "a.conf is on host: only files on this computer can be dragged");
+        // Nor is anything over there somewhere to drop one.
+        let keys: Vec<i64> = dired.ids.values().flat_map(|&id| [id, -id]).collect();
+        assert!(dired.directories(&editor.buffer, keys.into_iter()).is_empty());
+    }
+
+    #[test]
+    fn the_directories_of_a_page_are_its_rows_that_are_and_the_one_above() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_directories");
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        std::os::unix::fs::symlink(dir.join("sub"), dir.join("link")).unwrap();
+        dired.refresh(&mut editor).unwrap();
+        let keys: Vec<i64> = editor.buffer.row_keys().collect();
+        let mut found: Vec<PathBuf> = dired.directories(&editor.buffer, keys.into_iter()).into_values().collect();
+        found.sort();
+        // `..` by the name of what it is, so that a drop says where it went.
+        assert_eq!(found, [dir.parent().unwrap().to_path_buf(), dir.join("link"), dir.join("sub")]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_dropped_on_a_directory_goes_in_and_writes_over_nothing() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_take_in");
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(dir.join("tree/deep")).unwrap();
+        std::fs::write(dir.join("tree/deep/leaf"), "leaf").unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("b.txt"), "the other b").unwrap();
+        editor.load("leaf", Some(dir.join("tree/deep/leaf")), None);
+        let leaf = editor.buffer.id;
+        editor.switch_buffer(1);
+        dired.marks.insert(dir.join("a.txt"), dired::MARK_SELECT);
+        dired.refresh(&mut editor).unwrap();
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        let from = |names: &[&str]| names.iter().map(|n| dir.join(n)).collect::<Vec<_>>();
+
+        // One of three is refused, and the other two go all the same.
+        dired.take_in(&mut editor, &from(&["a.txt", "b.txt", "tree"]), &sub, false);
+        assert_eq!((read(sub.join("b.txt")), read(dir.join("b.txt"))), ("the other b".into(), "x".into()));
+        assert!(!dir.join("a.txt").exists() && !dir.join("tree").exists());
+        assert_eq!((read(sub.join("a.txt")), read(sub.join("tree/deep/leaf"))), ("x".into(), "leaf".into()));
+        assert!(editor.status.starts_with("moved 2 files to ") && editor.status.contains("; 1 not: "), "{}", editor.status);
+        assert!(editor.status.contains("already exists"), "{}", editor.status);
+        // A buffer on a file in a directory that moved goes along, and the mark on
+        // what has left does not stay for the next file of that name.
+        assert_eq!(editor.buffer_by_id(leaf).unwrap().path, Some(sub.join("tree/deep/leaf")));
+        assert!(dired.marks.is_empty());
+
+        // A copy leaves the one it is of.
+        dired.take_in(&mut editor, &from(&["c.txt"]), &sub, true);
+        assert_eq!((read(dir.join("c.txt")), read(sub.join("c.txt"))), ("x".into(), "x".into()));
+        assert!(editor.status.starts_with("copied "), "{}", editor.status);
+
+        // Where it is already, by either name of the place; and into itself.
+        dired.take_in(&mut editor, &from(&["c.txt"]), &dir.canonicalize().unwrap(), false);
+        assert_eq!(editor.status, "c.txt is there already");
+        for copy in [false, true] {
+            dired.take_in(&mut editor, &from(&["sub"]), &sub.canonicalize().unwrap().join("tree"), copy);
+            assert!(editor.status.contains("sub cannot go into itself"), "{}", editor.status);
+        }
+        assert_eq!(read(sub.join("tree/deep/leaf")), "leaf");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2470,7 +2716,7 @@ mod tests {
         assert!(editor.status.contains("no file on this line"), "{}", editor.status);
         let outside = dir.with_extension("dropped");
         std::fs::write(&outside, "x").unwrap();
-        dired.drop_file(&mut editor, &outside);
+        dired.drop_file(&mut editor, &outside, None, false);
         assert!(dir.join(outside.file_name().unwrap()).exists(), "{}", editor.status);
         std::fs::remove_dir_all(&dir).unwrap();
     }

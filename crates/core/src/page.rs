@@ -242,6 +242,7 @@ impl Editor {
         if id == self.listing.buffer {
             // Said once: the next drawing of it keeps the cursor where it is.
             self.listing.cursor = PageCursor::Keep;
+            self.listing.drawn = true;
         }
         if id == self.buffer.id {
             // The same rows above the cursor as before, so a file appearing at

@@ -55,6 +55,36 @@ impl Renderer {
         Some((p.window, at))
     }
 
+    /// Every buffer line of `window` that is on screen, top to bottom, and where:
+    /// what the pointer takes hold of, or is over, when it means a whole line and
+    /// not a character of it. Nothing for a pane whose rows are no lines.
+    pub fn lines_on_screen(
+        &self,
+        editor: &Editor,
+        frame_index: usize,
+        window: zemacs_core::frame::WindowId,
+    ) -> Vec<LineOnScreen> {
+        let seen = || {
+            let frame = editor.frames.get(frame_index)?;
+            let p = frame.panes(self.content_area()).into_iter().find(|p| p.window == window)?;
+            let win = frame.window(window)?;
+            let buf = editor.buffer_by_id(win.buffer)?;
+            if matches!(buf.kind, BufferKind::Dashboard | BufferKind::Terminal) || buf.scene.is_some() {
+                return None;
+            }
+            let zoom = win.zoom.max(100);
+            let m = Metrics {
+                editor,
+                cell_w: scaled(self.cell_w, zoom),
+                line_h: scaled(self.line_h, zoom),
+                ascent: self.ascent,
+            };
+            let status_h = modeline_h(self.line_h, &editor.settings);
+            Some(lines_in(m, buf, win, &editor.settings, area_of(p.rect), status_h))
+        };
+        seen().unwrap_or_default()
+    }
+
     /// Whether the pointer is on a modeline, which is what a window is held by.
     pub fn on_modeline(&self, editor: &Editor, frame_index: usize, x: i32, y: i32) -> bool {
         self.modeline_at(editor, frame_index, x, y).is_some()
@@ -216,20 +246,144 @@ impl Renderer {
     }
 }
 
+/// A buffer line on screen: see [`Renderer::lines_on_screen`]. Pixels, cut to the
+/// text area at the top and the bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineOnScreen {
+    pub line: usize,
+    /// All of it, as wide as the text area.
+    pub band: zemacs_core::Rect,
+    /// Where its text ends, the blanks after it left out.
+    pub end: i32,
+    /// Where the character a page says the cursor belongs on is, which in a list
+    /// is the name. See `PageCell::home`.
+    pub home: i32,
+}
+
+/// One buffer line of a pane, laid out.
+struct Drawn {
+    line: usize,
+    /// Its first row, counted from the top line's own first one, and how many.
+    row: usize,
+    height: usize,
+    b: LineBox,
+    cells: Vec<(char, usize)>,
+    breaks: Vec<usize>,
+}
+
+/// The text area of a pane, and the lines in it from the top.
+///
+/// The drawing loop's twin, and it has to stay one: rows are spent on lines in
+/// the same order, a folded line is skipped without spending a row, a wrapped
+/// line spends the same number the draw pass gives it, and a line carrying a
+/// tall image spends the rows that image claimed. Anything else and a click
+/// lands on a character other than the one under the pointer — which is what it
+/// did under every display equation in the file, by one row per row the bitmap
+/// had grown its line by.
+struct Walk<'a> {
+    m: Metrics<'a>,
+    buf: &'a Buffer,
+    set: &'a Settings,
+    /// Where the text goes, right of any gutter.
+    text: Area,
+    wrap: bool,
+    /// Rows of the top line that are above the edge, and the pixels of the next
+    /// one that the glide has the pane drawn up by.
+    hidden: usize,
+    px: i32,
+    /// The first row not to walk to.
+    end: usize,
+    row: usize,
+    line: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn new(m: Metrics<'a>, buf: &'a Buffer, win: &Window, set: &'a Settings, pane: Area, status_h: i32) -> Self {
+        let doc = doc_rect(pane, status_h, measure_px(buf, set, m.cell_w));
+        let gutter = gutter_w(buf, set, m.cell_w);
+        let text = Area { x: doc.x + gutter, w: doc.w - gutter, ..doc };
+        let wrap = zemacs_core::wraps(buf, set);
+        // Counted from the top line's own first row, hidden or not, so everything
+        // below is the arithmetic it was before a view could start mid-line.
+        let hidden = hidden_rows(m, buf, win.view.scroll, text.w, wrap, set.tab_width, win.view.scroll_row);
+        Self {
+            m,
+            buf,
+            set,
+            text,
+            wrap,
+            hidden,
+            px: sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px),
+            end: doc_lines(pane, status_h, m.line_h) + hidden,
+            row: 0,
+            line: win.view.scroll,
+        }
+    }
+}
+
+impl Iterator for Walk<'_> {
+    type Item = Drawn;
+
+    fn next(&mut self) -> Option<Drawn> {
+        while self.row < self.end && self.line < self.buf.len_lines() {
+            let (line, buf) = (self.line, self.buf);
+            self.line += 1;
+            if buf.fold_over(line).is_some() {
+                continue; // spans a line, occupies no row — as in the draw loop
+            }
+            let start = buf.line_start(line);
+            let end = start + buf.line_len(line);
+            let b = line_box(&line_style(buf.overlays_on(start, end), start, end), self.text.w, self.m.cell_w);
+            let cells = line_cells(buf, line, self.set.tab_width);
+            let breaks = if self.wrap { wrap_breaks(&cells, b.cols) } else { vec![0] };
+            let height = (breaks.len() * b.tall).max(image_tall(self.m, buf, line));
+            let row = self.row;
+            self.row += height;
+            return Some(Drawn { line, row, height, b, cells, breaks });
+        }
+        None
+    }
+}
+
+/// The pure half of [`Renderer::lines_on_screen`], as [`offset_at`] is of
+/// [`Renderer::click_target`].
+pub(crate) fn lines_in(
+    m: Metrics,
+    buf: &Buffer,
+    win: &Window,
+    set: &Settings,
+    pane: Area,
+    status_h: i32,
+) -> Vec<LineOnScreen> {
+    let walk = Walk::new(m, buf, win, set, pane, status_h);
+    let (text, hidden, px) = (walk.text, walk.hidden as i32, walk.px);
+    walk.filter_map(|d| {
+        let y = text.y + (d.row as i32 - hidden) * m.line_h - px;
+        let (top, bottom) = (y.max(text.y), (y + d.height as i32 * m.line_h).min(text.y + text.h));
+        let home = buf.row_start(d.line) - buf.line_start(d.line);
+        let at = |cell: usize| text.x + d.b.indent + cell.min(d.b.cols) as i32 * d.b.cw;
+        // Of the longest of its rows, when it is on several.
+        let ends = (0..d.breaks.len()).map(|r| {
+            let (from, to) = wrap_row_range(&d.breaks, r, d.cells.len());
+            d.cells[from..to].iter().rposition(|&(c, _)| c != ' ').map_or(0, |last| last + 1)
+        });
+        (bottom > top).then(|| LineOnScreen {
+            line: d.line,
+            band: zemacs_core::Rect::new(text.x, top, text.w, bottom - top),
+            end: at(ends.max().unwrap_or(0)),
+            home: at(d.cells.iter().position(|&(_, src)| src >= home).unwrap_or(0)),
+        })
+    })
+    .collect()
+}
+
 /// The buffer offset a pixel in `pane` points at.
 ///
 /// The pure half of [`Renderer::click_target`], split out so it can be tested
 /// against a real buffer without opening a window — the wrapped, folded and
 /// wide-character cases are exactly the ones worth a test and exactly the ones
-/// a hand-run of the app is worst at checking.
-///
-/// The loop is the drawing loop's twin and has to stay one: rows are spent on
-/// lines in the same order, a folded line is skipped without spending a row,
-/// a wrapped line spends the same number the draw pass gives it, and a line
-/// carrying a tall image spends the rows that image claimed. Anything else and
-/// the click lands on a character other than the one under the pointer — which
-/// is what it did under every display equation in the file, by one row per row
-/// the bitmap had grown its line by.
+/// a hand-run of the app is worst at checking. Which rows a line has is
+/// [`Walk`]'s to say.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn offset_at(
     m: Metrics,
@@ -241,12 +395,7 @@ pub(crate) fn offset_at(
     x: i32,
     y: i32,
 ) -> usize {
-    let (cell_w, line_h) = (m.cell_w, m.line_h);
-    let doc = doc_rect(pane, status_h, measure_px(buf, set, cell_w));
-    let gutter = gutter_w(buf, set, cell_w);
-    let text_w = doc.w - gutter;
-    let wrap = zemacs_core::wraps(buf, set);
-    let rows = doc_lines(pane, status_h, line_h);
+    let mut walk = Walk::new(m, buf, win, set, pane, status_h);
 
     // Clamped rather than rejected: a click in the gutter means column zero of
     // that row, and one past the right edge means end of line — both are what
@@ -255,81 +404,51 @@ pub(crate) fn offset_at(
     // A *pixel* offset rather than a column, because which column that is now
     // depends on the line: a heading's cells are wider than the body's and its
     // prefix has already eaten some of the front. Divided per line below.
-    // Counted from the top line's own first row, hidden or not, so everything
-    // below is the arithmetic it was before a view could start mid-line.
-    let hidden = hidden_rows(m, buf, win.view.scroll, text_w, wrap, set.tab_width, win.view.scroll_row);
-    let rows = rows + hidden;
-    // ...and the pixels the glide has the pane drawn up by.
-    let px = sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px);
-    let want_row = ((y - doc.y).max(0) + px) as usize / line_h.max(1) as usize + hidden;
-    let want_x = (x - doc.x - gutter).max(0);
+    let want_row = ((y - walk.text.y).max(0) + walk.px) as usize / m.line_h.max(1) as usize + walk.hidden;
+    let want_x = (x - walk.text.x).max(0);
 
-    let (mut row, mut line) = (0usize, win.view.scroll);
-    while row < rows && line < buf.len_lines() {
-        if buf.fold_over(line).is_some() {
-            line += 1; // spans a line, occupies no row — as in the draw loop
-            continue;
-        }
-        let start = buf.line_start(line);
-        let end = start + buf.line_len(line);
-        let b = line_box(
-            &line_style(buf.overlays_on(start, end), start, end),
-            text_w,
-            cell_w,
-        );
-        let cells = line_cells(buf, line, set.tab_width);
-        let breaks = if wrap {
-            wrap_breaks(&cells, b.cols)
-        } else {
-            vec![0]
-        };
-        let visual = breaks.len();
-        let height = (visual * b.tall).max(image_tall(m, buf, line));
-        if want_row < row + height {
-            // Clamped at `cols` on the right, and it is the margin outside a
-            // centred measure that made it matter: without it, a pointer out in
-            // the white space answered whatever character the *untruncated* line
-            // has that far along — a character nothing on screen is showing.
-            // `cols` and not `cols - 1` so that "one cell past the last
-            // character", where the cursor may legitimately sit at end of line,
-            // still lands there.
-            let want_col = (((want_x - b.indent).max(0) / b.cw.max(1)) as usize).min(b.cols);
-            // The cell the pointer is over, then the *source* character that
-            // cell was expanded from: a tab is one character across several
-            // cells and 漢 is one character across two, so this last step is
-            // the whole reason clicking a wide glyph lands on it rather than
-            // beside it.
-            //
-            // Clamped to the visual rows the line's *text* has, which only bites
-            // on the rows an image grew the line by: those hold no characters at
-            // all — the draw loop stops at `drawn_rows` — so a pointer in the
-            // white space beside a display equation belongs on the row the
-            // equation's own source is on rather than one line past it.
-            let vr = ((want_row - row) / b.tall.max(1)).min(visual - 1);
-            // The row's own range, as the draw loop has it, and not `vr * cols`:
-            // word wrap moves a word down whole, so a row can end short of the
-            // edge, and counting in whole rows put every click on a
-            // continuation row late by the slack of the rows above — a word or
-            // two into the paragraph.
-            let (rs, re) = wrap_row_range(&breaks, vr, cells.len());
-            let cell = rs + want_col;
-            let src = match cells.get(cell) {
-                Some(&(_, i)) if cell < re => i,
-                // In the empty end of a row the paragraph continues past: that
-                // row's last character, not the next row's cell in the column.
-                _ if re < cells.len() && re > rs => cells[re - 1].1,
-                // Past the end of the line: the position after the last
-                // character, which is where the cursor may sit and no further.
-                _ => cells.last().map_or(0, |&(_, i)| i + 1),
-            };
-            return start + src;
-        }
-        row += height;
-        line += 1;
-    }
-    // Below the last line. Emacs puts point at the end of the buffer, and so
-    // does a click in the empty space under a short file.
-    buf.len_chars()
+    let Some(Drawn { line, row, b, cells, breaks, .. }) = walk.find(|d| want_row < d.row + d.height) else {
+        // Below the last line. Emacs puts point at the end of the buffer, and so
+        // does a click in the empty space under a short file.
+        return buf.len_chars();
+    };
+    // Clamped at `cols` on the right, and it is the margin outside a
+    // centred measure that made it matter: without it, a pointer out in
+    // the white space answered whatever character the *untruncated* line
+    // has that far along — a character nothing on screen is showing.
+    // `cols` and not `cols - 1` so that "one cell past the last
+    // character", where the cursor may legitimately sit at end of line,
+    // still lands there.
+    let want_col = (((want_x - b.indent).max(0) / b.cw.max(1)) as usize).min(b.cols);
+    // The cell the pointer is over, then the *source* character that
+    // cell was expanded from: a tab is one character across several
+    // cells and 漢 is one character across two, so this last step is
+    // the whole reason clicking a wide glyph lands on it rather than
+    // beside it.
+    //
+    // Clamped to the visual rows the line's *text* has, which only bites
+    // on the rows an image grew the line by: those hold no characters at
+    // all — the draw loop stops at `drawn_rows` — so a pointer in the
+    // white space beside a display equation belongs on the row the
+    // equation's own source is on rather than one line past it.
+    let vr = ((want_row - row) / b.tall.max(1)).min(breaks.len() - 1);
+    // The row's own range, as the draw loop has it, and not `vr * cols`:
+    // word wrap moves a word down whole, so a row can end short of the
+    // edge, and counting in whole rows put every click on a
+    // continuation row late by the slack of the rows above — a word or
+    // two into the paragraph.
+    let (rs, re) = wrap_row_range(&breaks, vr, cells.len());
+    let cell = rs + want_col;
+    let src = match cells.get(cell) {
+        Some(&(_, i)) if cell < re => i,
+        // In the empty end of a row the paragraph continues past: that
+        // row's last character, not the next row's cell in the column.
+        _ if re < cells.len() && re > rs => cells[re - 1].1,
+        // Past the end of the line: the position after the last
+        // character, which is where the cursor may sit and no further.
+        _ => cells.last().map_or(0, |&(_, i)| i + 1),
+    };
+    buf.line_start(line) + src
 }
 
 /// The segment of an expanded modeline covering cell `col`, as (template, text).

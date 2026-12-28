@@ -32,6 +32,24 @@ already had. Any theme can have a game: =:play= in =theme-art= and =art-frames=.
 Open: no sound, no gamepad, one keyboard and so one player. =%fight-hand= is where a
 second one would come in.
 
+* DONE Files dragged out of dired
+A file's row dragged out of the window is a file as the Finder drags one, marked ones
+together, on a card in the theme's colours; on a directory's row it moves in there.
+=crates/drag= is the one place that asks AppKit for a drag, =crates/app/src/carry.rs= decides
+what is taken and where it may go.
+
+- We never delete or move a file because another application took it. The Finder moves one
+  itself, and the watcher takes it off the page.
+- A drop with ⌥ from the Finder moved the file while showing the badge for a copy, and one
+  from another disk was refused. Both copy now.
+- Which row a point is on had one answer for clicks. =Renderer::lines_on_screen= is the same
+  walk down the pane, so that what lights up is what a click would open.
+
+Open: a drag that leaves the window has not been tried by hand yet, and a test may not take
+the pointer. The picture holds still while files are carried. The Dock's Trash is not
+offered them. A listing without the keyboard is not drawn again until it has it, so after a
+drop onto a second listing the keyboard goes there.
+
 * DONE Dired you would want to look at, and can change
 =runtime/modes/dired.lisp= draws the listing: icons in the theme's colours, the path as
 names, what git says, sizes and dates in words, a directory's files opened in place, sort,

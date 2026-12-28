@@ -64,8 +64,8 @@
 //! - `lines.rs` — the arithmetic of a line with no window: the text
 //!   rectangle, wrapping and truncation, folds, the gutter, overlays and type
 //!   scale, and the rows an image claims.
-//! - `hit.rs` — what the mouse landed on: a buffer offset, a wheel step, a
-//!   modeline segment, a gutter row, a context-menu row.
+//! - `hit.rs` — what the mouse landed on: a buffer offset, a whole line, a wheel
+//!   step, a modeline segment, a gutter row, a context-menu row.
 //! - `mode_line.rs` — the modeline, its bevel, and the chrome colours derived
 //!   from the theme. Not `modeline.rs`: `modeline` is already
 //!   `zemacs_core::modeline`, which the code names by that path.
@@ -97,7 +97,7 @@ use zemacs_core::display::{
 use zemacs_core::modeline;
 use zemacs_core::rows::{
     hidden_rows, image_rows, image_tall, line_box, line_cells, line_rows, line_style, scale_step,
-    scaled, sub_row_px, visible_cols, Metrics, Pane, SCALE_STEPS,
+    scaled, sub_row_px, visible_cols, LineBox, Metrics, Pane, SCALE_STEPS,
 };
 use zemacs_core::{
     dashboard::Row as Dash, fold_hiding, fold_starts_in, Buffer, BufferId, BufferKind,
@@ -128,11 +128,13 @@ mod slide;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-use zemacs_core::rows::{LineBox, LineStyle};
+use zemacs_core::rows::LineStyle;
 
 pub use dashboard::Stage;
 pub use font::monospace_fonts;
+pub use hit::LineOnScreen;
 pub use lines::gutter_on;
+pub use mode_line::panel_colors;
 use draw::*;
 use font::*;
 use ligature::*;

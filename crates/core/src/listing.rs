@@ -29,6 +29,9 @@ pub struct Listing {
     /// Where the next drawing puts the cursor. On the first file when the
     /// directory has just been opened, whichever one the drawing puts there.
     pub cursor: PageCursor,
+    /// The page has been drawn since this was parked, so another listing may be
+    /// parked in its place without this one being lost.
+    pub drawn: bool,
     /// The branch checked out here, when git knows this directory.
     pub branch: Option<String>,
     /// Every file, in name order within its directory, a directory that has been

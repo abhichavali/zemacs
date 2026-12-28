@@ -295,6 +295,12 @@ pub(crate) fn popup_border(editor: &Editor, t: f32) -> [f32; 3] {
     editor.theme.color(HlKind::PopupBorder, derived)
 }
 
+/// What a floating panel is drawn in, for the one panel that macOS draws: the
+/// card a file is dragged out on. Its fill, its edge and the accent.
+pub fn panel_colors(editor: &Editor) -> [[f32; 3]; 3] {
+    [popup_bg(editor, 0.03), popup_border(editor, 0.35), accent(editor)]
+}
+
 /// The lit edge: the strip's background pushed toward white.
 ///
 /// Toward *white* rather than by a fixed amount, because a light theme's

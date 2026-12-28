@@ -2077,10 +2077,16 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 a use for: ="toggle-open"= (=TAB=), ="copy-path"=, ="redraw"=, ="mark-ids * 3 4"= (=-= to
 unmark), ="opener .mp4"= and ="lisp-draws"=, which is this module saying that it is here.
 
-Drop a PDF or other local file onto a Dired pane to move it into the directory
-shown in that pane and refresh the listing. A name collision leaves both files
-in place. The move uses the local filesystem's rename operation, so the source
-and destination must be on the same filesystem.
+A local file dropped onto a Dired pane moves into the directory whose row it was let go
+on, or else the one the pane shows, and with ⌥ it is copied. A name collision leaves both
+files in place. A move is the filesystem's rename; from another filesystem the file is
+copied and the first one stays.
+
+On macOS a file is dragged *out* by its row: a press on its text that then travels five
+points. All the marked files go if it is one of them. =crates/app/src/carry.rs= decides
+what is taken and what each part of a window does with it, and =crates/drag= gives it to
+AppKit. None of it is Lisp's: it works on any page =dired-page= draws, by the row numbers
+that =%draw-page= was given, and there is nothing to set.
 
 A git verb may carry *one argument* after a space — =(magit "checkout main")=,
 =(magit "stash a message with spaces")= — which is how a question whose answer

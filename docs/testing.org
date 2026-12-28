@@ -18,6 +18,7 @@ test without it passing for the wrong reason.
 | =SPC a c=: its agent, then end to end    | =python3 scripts/test_claude_agent.py=, =python3 scripts/test_claude.py= (below) |
 | The LeetCode child against a stand-in server | =python3 scripts/test_leetcode.py=                          |
 | The debugger against the real debugpy and lldb-dap | =python3 scripts/test_debugger.py=                    |
+| Files dragged out of the window: the pasteboard, what is offered, the pictures | =cargo test -p zemacs-drag=; ~ZEMACS_DRAG_SHOTS=DIR~ keeps the pictures |
 | Everything                             | =cargo test --workspace= — 10+ minutes on an 8 GB machine; leave it to the end, or to someone with the RAM |
 
 A Lisp integration file compiles once and then runs in seconds. Every
@@ -41,6 +42,7 @@ run on a machine without the tool proves nothing about that feature.
 | =crates/app/tests/control.rs=                | Spawns the built =zemacs --control= and talks the protocol over a pipe.   |
 | =crates/video/tests/playback.rs=             | The player on two small films, muted: it plays, stops, seeks, ends, and says why it cannot. A =main= of its own, because the player reports through the main thread's run loop. =scripts/make_test_clip.m= drew the films. |
 | =crates/core/src/video_tags.rs= (its tests)  | Which films a document asks for, badly written ones too; =crates/lisp/tests/video_inline.rs= has what is done with them. |
+| =crates/drag/tests/drag.rs=                  | What macOS is given when files are dragged out of a listing, on a window that is never shown. The pointer is not moved and no event is posted, so a drag from one application into another is for a person to try. ~ZEMACS_DRAG_SESSION=1~ runs a real session that nothing can accept: hands off the mouse. |
 | =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
 | =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, a track in its order, the event poll. Its C and C++ problems need =cc=. |

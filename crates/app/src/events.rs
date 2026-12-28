@@ -16,6 +16,8 @@ pub(crate) enum InputEvent {
         y: i32,
         path: Option<PathBuf>,
     },
+    /// Somebody else's files are over a window of ours, or (`None`) no longer.
+    FilesOver { window: u32, at: Option<(i32, i32)> },
 }
 
 pub(crate) fn next_event(wait_ms: Option<u32>) -> Option<InputEvent> {
@@ -36,20 +38,28 @@ pub(crate) fn next_event(wait_ms: Option<u32>) -> Option<InputEvent> {
 /// Whether an event may change the picture, which every kind may until it is
 /// listed here.
 ///
-/// The one listed is a key coming back up. Nothing answers it and nothing drawn
-/// depends on it, and it follows every key by a tenth of a second: a whole frame
-/// drawn, compared and thrown away for each letter typed.
+/// A key coming back up is. Nothing answers it and nothing drawn depends on it,
+/// and it follows every key by a tenth of a second: a whole frame drawn, compared
+/// and thrown away for each letter typed. So is every step of files being carried
+/// over a window, which light a row without the renderer.
 pub(crate) fn asks_for_a_frame(event: &InputEvent) -> bool {
-    !matches!(event, InputEvent::Sdl(Event::KeyUp { .. }))
+    !matches!(event, InputEvent::Sdl(Event::KeyUp { .. }) | InputEvent::FilesOver { .. })
 }
 
 /// The active union member must match the event type and its payload must be live.
 unsafe fn decode_event(raw: sdl3::sys::events::SDL_Event) -> InputEvent {
-    if raw.r#type != sdl3::sys::events::SDL_EVENT_DROP_FILE.0 {
-        return InputEvent::Sdl(Event::from_ll(raw));
-    }
+    use sdl3::sys::events::{SDL_EVENT_DROP_COMPLETE, SDL_EVENT_DROP_FILE, SDL_EVENT_DROP_POSITION, SDL_EventType};
+    let at = match SDL_EventType(raw.r#type) {
+        SDL_EVENT_DROP_FILE => None,
+        SDL_EVENT_DROP_POSITION => Some(Some((raw.drop.x as i32, raw.drop.y as i32))),
+        SDL_EVENT_DROP_COMPLETE => Some(None),
+        _ => return InputEvent::Sdl(Event::from_ll(raw)),
+    };
     // The Rust binding omits the coordinates and converts file paths lossily.
     let drop = raw.drop;
+    if let Some(at) = at {
+        return InputEvent::FilesOver { window: drop.windowID.0, at };
+    }
     let path = if drop.data.is_null() {
         None
     } else {
@@ -99,6 +109,18 @@ fn file_drop_keeps_its_window_position_and_native_path() {
     };
     assert_eq!((window, x, y), (7, 350, 250));
     assert_eq!(decoded.as_os_str().as_bytes(), path.as_bytes());
+
+    // On the way there, and once they have gone or been let go.
+    use sdl3::sys::events::{SDL_EventType, SDL_EVENT_DROP_COMPLETE, SDL_EVENT_DROP_POSITION};
+    let over = |r#type: SDL_EventType| {
+        let drop = SDL_DropEvent { r#type, windowID: SDL_WindowID(7), x: 35.0, y: 25.0, ..Default::default() };
+        match unsafe { decode_event(SDL_Event { drop }) } {
+            InputEvent::FilesOver { window, at } => (window, at),
+            _ => panic!("expected files over a window"),
+        }
+    };
+    assert_eq!(over(SDL_EVENT_DROP_POSITION), (7, Some((35, 25))));
+    assert_eq!(over(SDL_EVENT_DROP_COMPLETE), (7, None));
 }
 
 // --- mouse ---------------------------------------------------------------
@@ -111,6 +133,11 @@ enum Held {
     Window(Hold),
     /// A button of a title bar, which counts if the pointer comes up on it too.
     Button(WindowId, Button),
+    /// A file's row, by its key and where it was pressed: a click until the
+    /// pointer has gone some way from there. No key when it cannot be lifted.
+    Row(Option<i64>, (i32, i32)),
+    /// Files, off their rows. See `carry.rs`.
+    Files(Box<carry::Load>),
 }
 
 /// Something being dragged, and the frame it belongs to.
@@ -165,6 +192,27 @@ impl Mouse {
         self.drag = held.map(|held| Drag { frame: index, held, at });
     }
 
+    /// Take hold of a file's row in frame `index`.
+    pub(crate) fn grab_row(&mut self, index: usize, key: i64, at: (i32, i32)) {
+        self.drag = Some(Drag { frame: index, held: Held::Row(Some(key), at), at });
+    }
+
+    /// The files in hand, and with `take_files` out of it.
+    pub(crate) fn files(&self) -> Option<&carry::Load> {
+        match self.drag.as_ref().map(|d| &d.held) {
+            Some(Held::Files(load)) => Some(load),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn take_files(&mut self) -> Option<Box<carry::Load>> {
+        self.files()?;
+        match self.drag.take()?.held {
+            Held::Files(load) => Some(load),
+            _ => None,
+        }
+    }
+
     /// Motion only means something while something is held; with no button down
     /// there is nothing to move. `panes` is whether a window may go into the
     /// pane under the pointer. False when what was held cannot be moved, which
@@ -192,6 +240,7 @@ impl Mouse {
                 frame.hover = on.then_some((*window, *button));
                 true
             }
+            Held::Row(..) | Held::Files(_) => true,
         };
         if !goes {
             self.drag = None;
@@ -207,6 +256,7 @@ impl Mouse {
                 Held::Divider(_, before) => frame.restore(before),
                 Held::Window(hold) => frame.call_off(hold),
                 Held::Button(..) => frame.hover = None,
+                Held::Row(..) | Held::Files(_) => {} // nothing has moved yet
             }
         }
         true
@@ -334,7 +384,7 @@ impl App {
     /// in it *in pixels*. One call rather than two because every mouse arm below
     /// wanted exactly this pair and none of them wanted one without the other —
     /// SDL reports points, and everything past here counts pixels.
-    fn pointer(&self, window_id: u32, x: i32, y: i32) -> Option<(usize, i32, i32)> {
+    pub(crate) fn pointer(&self, window_id: u32, x: i32, y: i32) -> Option<(usize, i32, i32)> {
         let i = self.frame_for(window_id)?;
         let (x, y) = self.renderers[i].to_pixels(x, y);
         Some((i, x, y))
@@ -356,8 +406,17 @@ impl App {
         self.dispatch(editor, EditorCommand::FocusFrame(i));
         self.dispatch(editor, EditorCommand::FocusWindow(window));
         if editor.buffer.kind == BufferKind::Dired {
-            self.dired.drop_file(editor, path);
-        } else if editor.mode == zemacs_core::Mode::Terminal && self.term.paste_path(editor, path) {
+            let into = self.folder_under(editor, i, x, y).map(|(_, dir)| dir);
+            self.dired.drop_file(editor, path, into, zemacs_drag::copying());
+        } else {
+            self.drop_name(editor, path);
+        }
+    }
+
+    /// A file let go on the window with the keyboard, which is no listing: what is
+    /// wanted there is which file it is.
+    pub(crate) fn drop_name(&mut self, editor: &mut Editor, path: &Path) {
+        if editor.mode == zemacs_core::Mode::Terminal && self.term.paste_path(editor, path) {
             return;
         } else if editor.buffer.major_mode == "org-mode" {
             self.call_lisp("%FILE-DROPPED", &zemacs_rpc::lisp::string(&path.to_string_lossy()));
@@ -452,7 +511,7 @@ impl App {
 
     /// Whether ⌥ is down now. Asked of SDL because its mouse events do not carry
     /// the modifiers.
-    fn alt_held(&self) -> bool {
+    pub(crate) fn alt_held(&self) -> bool {
         let alt = Mod::LALTMOD | Mod::RALTMOD;
         self.sdl.keyboard().mod_state().intersects(alt)
     }
@@ -462,6 +521,16 @@ impl App {
         let Some(area) = self.renderers.get(i).map(Renderer::content_area) else {
             return;
         };
+        if let Some(Drag { held: Held::Row(key, from), .. }) = &self.mouse.drag {
+            if let (Some(key), from, true) = (*key, *from, self.lifts(i, *from, to)) {
+                let held = match self.lift(editor, i, key, from) {
+                    Some(load) => Held::Files(Box::new(load)),
+                    None => Held::Row(None, from),
+                };
+                self.mouse.drag = Some(Drag { frame: i, held, at: to });
+            }
+            return;
+        }
         let panes = self.alt_held();
         if !self.mouse.motion(&mut editor.frames, area, to, panes) {
             let why = "the only pane stays: `C-w f` floats a copy of it, and a split gives it a neighbour";
@@ -475,7 +544,13 @@ impl App {
             return;
         };
         match drag.held {
-            Held::Divider(..) => {}
+            Held::Divider(..) | Held::Row(..) => {}
+            // Let go before macOS had them, by a quick hand or where there is no
+            // window to drag them out of.
+            Held::Files(load) => {
+                let copy = self.alt_held();
+                self.let_go(editor, *load, drag.at, copy);
+            }
             Held::Window(hold) if hold.moved => frame.let_go(hold),
             Held::Window(hold) => self.modeline_clicked(editor, drag.frame, hold.at),
             Held::Button(window, button) => {
@@ -514,7 +589,12 @@ impl App {
     /// when nothing is held.
     pub(crate) fn key_while_dragging(&mut self, editor: &mut Editor, key: Key) -> bool {
         match key {
-            Key::Esc => self.mouse.call_off(&mut editor.frames),
+            Key::Esc => {
+                if self.mouse.files().is_some() {
+                    editor.apply(EditorCommand::Message(String::new())); // "dragging ..."
+                }
+                self.mouse.call_off(&mut editor.frames)
+            }
             _ => self.mouse.dragging().is_some(),
         }
     }
@@ -554,6 +634,10 @@ impl App {
                 } else {
                     editor.apply(EditorCommand::Message("could not read the dropped file's path".into()));
                 }
+                return ControlFlow::Continue(());
+            }
+            InputEvent::FilesOver { window, at } => {
+                self.files_over(editor, window, at);
                 return ControlFlow::Continue(());
             }
         };
@@ -827,6 +911,8 @@ impl App {
                                 if self.alt_held() {
                                     let cmd = EditorCommand::Cursors(EdCursors::Toggle(at));
                                     self.dispatch(editor, cmd);
+                                    // ...and is how a drag that copies begins.
+                                    self.press_row(editor, i, (x, y), clicks);
                                     return ControlFlow::Continue(());
                                 }
                                 if editor.other_cursors().next().is_some() {
@@ -852,6 +938,7 @@ impl App {
                                     }
                                     return ControlFlow::Continue(());
                                 }
+                                self.press_row(editor, i, (x, y), clicks);
                             }
                         }
                     }

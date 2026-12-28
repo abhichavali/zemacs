@@ -1,0 +1,68 @@
+# Builds zemacs and runs every test on a clean Mac, for each push to main and each
+# pull request.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing here is rebuilt a second time, and the cache is a third of the size.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      # Pinned to commits: a tag can be moved to other code after it was read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The first four are what the editor needs. The other two are what tests need:
+      # one without its program passes by skipping itself. LaTeX is the one left out,
+      # for its size, so `org_latex_em` does skip.
+      - name: Install libraries
+        run: brew install ecl sdl3 sdl3_ttf pkgconf mupdf-tools ripgrep
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+      - name: Update Rust
+        run: rustup update stable --no-self-update && rustup default stable && rustc --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.os }}
+
+      # `--locked`: the versions in Cargo.lock, or an error if it needs updating.
+      - name: Build
+        run: cargo build --workspace --locked
+
+      - name: Make the app bundle
+        run: scripts/bundle.sh && plutil -lint target/zemacs.app/Contents/Info.plist
+
+      - name: Build the tests
+        run: cargo test --workspace --locked --no-run
+
+      # Every suite, even after one fails, so that one run says all that is wrong.
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Test the LeetCode bridge
+        run: python3 scripts/test_leetcode.py

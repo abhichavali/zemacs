@@ -798,6 +798,132 @@ fn a_pane_is_dragged_out_called_off_docked_and_closed() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A file by its row, from the press to every place it can be let go in the editor.
+/// Nothing leaves the window here: with no `NSWindow` there is nothing for macOS to
+/// drag out of, and `crates/drag/tests/drag.rs` has what it would have been given.
+#[test]
+fn a_file_is_dragged_off_its_row_and_let_go() {
+    let home = std::env::temp_dir().join(format!("zcarry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (dir, away) = (home.join("work"), home.join("away"));
+    for d in [dir.join("sub"), away.clone()] {
+        std::fs::create_dir_all(d).expect("a scratch home");
+    }
+    for name in ["work/a.txt", "work/b.txt", "work/c.txt", "away/in.txt", "away/too.txt"] {
+        std::fs::write(home.join(name), name).unwrap();
+    }
+    std::fs::write(dir.join("sub/b.txt"), "the other b").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command
+        .arg(&dir)
+        .env("HOME", &home)
+        .env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let id = std::cell::Cell::new(0);
+    let req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id.set(id.get() + 1);
+        (args["id"], args["op"]) = (id.get().into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id.get()).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    let page = |z: &mut Zemacs| req(z, "text", none())["text"].as_str().unwrap_or_default().to_string();
+    let settles = |z: &mut Zemacs, what: &str, wanted: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !wanted(&page(z)) {
+            assert!(Instant::now() < deadline, "{what}: {}", page(z));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    settles(&mut z, "the listing", &|t| t.contains("a.txt") && t.contains("›"));
+    let status = |z: &mut Zemacs| req(z, "state", none())["status"].as_str().unwrap_or_default().to_string();
+    let mode = |z: &mut Zemacs| req(z, "state", none())["mode"].as_str().unwrap_or_default().to_string();
+    // A point on the row that says NAME.
+    let row = |z: &mut Zemacs, name: &str| -> (i64, i64) {
+        let line = page(z).lines().position(|l| l.contains(name)).expect(name) + 1;
+        let on = |y: &i64| req(z, "mouse", serde_json::json!({"x": 110, "y": y}))["line"] == line;
+        let y = (0..600).step_by(4).find(on).expect("the row is on screen");
+        (110, y + 6)
+    };
+    let drag = |z: &mut Zemacs, points: &[(i64, i64)], more: serde_json::Value| {
+        let mut args = serde_json::json!({ "points": points });
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        req(z, "drag", args);
+    };
+
+    // A click, with a hand that is not quite still, and only a click: it says and
+    // selects nothing. Further, and the file is in hand.
+    let a = row(&mut z, "a.txt");
+    let said = status(&mut z);
+    drag(&mut z, &[a, (a.0 + 3, a.1 + 2)], none());
+    assert_eq!((mode(&mut z), status(&mut z)), ("DIRED".into(), said));
+    drag(&mut z, &[a, (a.0 + 20, a.1)], serde_json::json!({"hold": true}));
+    assert_eq!((mode(&mut z), status(&mut z)), ("DIRED".into(), "dragging a.txt".into()));
+    // Dropped among the files it is with, it stays.
+    let (b, sub) = (row(&mut z, "b.txt"), row(&mut z, "sub"));
+    drag(&mut z, &[b], none());
+    assert_eq!((mode(&mut z), status(&mut z)), ("DIRED".into(), String::new()));
+    assert!(dir.join("a.txt").exists());
+    // Escape puts it back, and the button coming up on a directory is then nobody's.
+    drag(&mut z, &[a, b], serde_json::json!({"hold": true}));
+    assert_eq!(status(&mut z), "dragging a.txt");
+    req(&mut z, "keys", serde_json::json!({"keys": "<esc>"}));
+    assert_eq!(status(&mut z), "");
+    drag(&mut z, &[sub], none());
+    assert!(dir.join("a.txt").exists());
+    req(&mut z, "keys", serde_json::json!({"keys": "<esc>"}));
+    // On a directory it goes in, unless that is over another file.
+    drag(&mut z, &[a, b, sub], none());
+    assert_eq!(std::fs::read_to_string(dir.join("sub/a.txt")).unwrap(), "work/a.txt");
+    settles(&mut z, "a.txt has left the page", &|t| !t.contains("a.txt"));
+    let b = row(&mut z, "b.txt");
+    drag(&mut z, &[b, sub], none());
+    assert!(status(&mut z).contains("already exists"));
+    assert_eq!(std::fs::read_to_string(dir.join("sub/b.txt")).unwrap(), "the other b");
+    assert!(dir.join("b.txt").exists());
+    // With ⌥ it is a copy, and the cursor that ⌥ and a click leave is not left.
+    let c = row(&mut z, "c.txt");
+    drag(&mut z, &[c, b, sub], serde_json::json!({"alt": true}));
+    assert!(dir.join("c.txt").exists() && dir.join("sub/c.txt").exists());
+
+    // Every marked one, from any of them.
+    for name in ["b.txt", "c.txt"] {
+        let at = row(&mut z, name);
+        drag(&mut z, &[at], none());
+        req(&mut z, "keys", serde_json::json!({"keys": "m"}));
+    }
+    settles(&mut z, "two marks", &|t| t.contains("2 marked"));
+    let c = row(&mut z, "c.txt");
+    drag(&mut z, &[c, (c.0 + 20, c.1)], serde_json::json!({"hold": true}));
+    assert_eq!(status(&mut z), "dragging 2 files");
+    drag(&mut z, &[c], none());
+
+    // `..` is no file, nor is the room past the end of a name: text is selected
+    // from there, as it is everywhere.
+    let up = row(&mut z, "  ..");
+    for from in [up, (900, c.1)] {
+        drag(&mut z, &[from, (from.0 - 60, from.1 + 40)], none());
+        assert_eq!(mode(&mut z), "VISUAL");
+        assert!(!status(&mut z).contains("dragging"));
+        req(&mut z, "keys", serde_json::json!({"keys": "<esc>"}));
+    }
+
+    // Somebody else's: into the directory they are let go on, or the one listed.
+    let sub = row(&mut z, "sub");
+    req(&mut z, "drop", serde_json::json!({"x": sub.0, "y": sub.1, "paths": [away.join("in.txt")]}));
+    assert!(dir.join("sub/in.txt").exists());
+    req(&mut z, "drop", serde_json::json!({"x": c.0, "y": c.1, "paths": [away.join("too.txt")]}));
+    settles(&mut z, "too.txt is on the page", &|t| t.contains("too.txt"));
+
+    // And two presses still open what they are on.
+    drag(&mut z, &[sub], none());
+    drag(&mut z, &[sub], serde_json::json!({"clicks": 2}));
+    settles(&mut z, "the listing of sub", &|t| t.contains("in.txt") && !t.contains("too.txt"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// `zemacs .` lists the directory the shell was in and `zemacs new.txt` starts a
 /// file that is not there yet — both as absolute paths, so neither depends on
 /// where the process stands later. Each used to leave you on the dashboard with

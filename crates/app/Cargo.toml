@@ -27,6 +27,8 @@ zemacs-tramp.workspace = true
 zemacs-gui.workspace = true
 zemacs-rpc.workspace = true
 zemacs-video.workspace = true
+# A file dragged out of a listing and into another application, which is AppKit's.
+zemacs-drag.workspace = true
 # The `--control` protocol, both directions. Already in the tree for the same
 # reason it is here: a parent process's requests are untrusted input, and a
 # hand-rolled parser at a trust boundary desynchronises the stream on somebody

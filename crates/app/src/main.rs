@@ -28,6 +28,8 @@
 //! - `events.rs` — one SDL event routed ([`App::route_event`]), the mouse and
 //!   divider drags, pointer shapes and the hover box, which frame a window
 //!   is and closing one, and which terminal cell a pixel lands on.
+//! - `carry.rs` — files dragged out of a listing, and what a drop on each part
+//!   of a window does.
 //! - `keys.rs` — an SDL keydown to a [`Key`], and text input on or off per
 //!   mode.
 //! - `repeat.rs` — a movement key held down, repeated at the editor's pace.
@@ -75,6 +77,7 @@ use zemacs_tramp as tramp;
 mod auto_revert;
 mod autosave;
 mod boot;
+mod carry;
 mod clipboard;
 mod control;
 mod dired;
@@ -499,6 +502,9 @@ fn main() -> anyhow::Result<()> {
 
     let mut quit_asked: Option<Instant> = None;
     'main: loop {
+        // Before the lock: this is over when a hand lets go of the mouse.
+        app.carry_files(&shared);
+
         // The one place this loop is allowed to be idle, and most of what "the
         // cursor feels slow" turned out to be. `wait_event_timeout` returns the
         // *instant* a key, a click or a window event arrives, so a keystroke
@@ -888,7 +894,8 @@ fn main() -> anyhow::Result<()> {
 /// `&mut Editor` in each signature says out loud: `main` takes the lock once at
 /// the top of an iteration and drops it before presenting, so nothing in here
 /// has to think about where the lock is. [`App::present`] is the exception and
-/// takes no editor at all, because by the time it runs there is none to take.
+/// takes no editor at all, because by the time it runs there is none to take. So
+/// is [`App::carry_files`], which lasts as long as somebody holds the button.
 /// `docs/threading.org` is the contract; the comments in `main` are where the
 /// lock is taken and where it goes.
 struct App {
@@ -905,6 +912,9 @@ struct App {
     videos: Videos,
     project: Project,
     mouse: Mouse,
+    /// A window to go to once the listing that was left has been drawn. See
+    /// [`App::follow_drop`].
+    follow_drop: Option<carry::Follow>,
     /// The gutter row [`App::hover`] last resolved — `(frame, window, row)` —
     /// and whether it left a box up. Purely a cache: see `hover`, which is where
     /// both halves are argued for. Beside `mouse` because it is the same kind of
@@ -1053,6 +1063,7 @@ impl App {
             videos: Videos::new(video.current_video_driver()),
             project: Project::default(),
             mouse: Mouse::default(),
+            follow_drop: None,
             hovered: Default::default(),
             cursors: Cursors::new(),
             clipboard: Clipboard::new(video),

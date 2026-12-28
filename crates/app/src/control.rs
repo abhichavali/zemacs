@@ -661,6 +661,22 @@ impl Control {
                 app.sdl.keyboard().set_mod_state(mods);
                 ok(json!({"ok": true}))
             }
+            // Files from another application, let go at a point: what `file_drop`
+            // is sent when somebody drags them out of Finder.
+            "drop" => {
+                let at = |k: &str| req.get(k).and_then(Value::as_f64).ok_or(format!("no {k:?}"));
+                let (x, y) = (at("x")? as f32, at("y")? as f32);
+                let paths = req.get("paths").and_then(Value::as_array).ok_or("no \"paths\"")?;
+                let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
+                let r = app.renderers.get(i).ok_or("no window to drop on")?;
+                let (window, px) = (r.window_id(), r.to_pixels(1000, 0).0 as f32 / 1000.0);
+                let (x, y) = ((x / px) as i32, (y / px) as i32);
+                for path in paths.iter().filter_map(Value::as_str) {
+                    let event = crate::events::InputEvent::FileDrop { window, x, y, path: Some(path.into()) };
+                    let _ = app.route_event(editor, event, batch);
+                }
+                ok(json!({"ok": true}))
+            }
             // A wheel turn over the middle of the focused frame, through
             // `route_event` like the real one, so the glide it starts is the
             // glide a mouse starts. `y` is in notches as SDL reports them

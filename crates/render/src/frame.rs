@@ -194,6 +194,18 @@ impl Renderer {
         self.canvas.window().id()
     }
 
+    /// The `NSWindow`, for what only AppKit can do with one, which is to drag a
+    /// file out of it. Null where there is none: another system, or the dummy
+    /// driver under `--control`.
+    pub fn native_window(&self) -> *mut std::ffi::c_void {
+        use sdl3::sys::{properties::SDL_GetPointerProperty, video::*};
+        // Safe for as long as the window lives, which is as long as `self` does.
+        unsafe {
+            let known = SDL_GetWindowProperties(self.canvas.window().raw());
+            SDL_GetPointerProperty(known, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, std::ptr::null_mut())
+        }
+    }
+
     /// Name the OS window: the dock, the Window menu, ⌘`. Called every frame,
     /// so it goes through to the window server only when the name changes.
     pub fn set_title(&mut self, title: &str) {

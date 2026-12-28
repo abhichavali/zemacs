@@ -31,6 +31,7 @@ below. It is kept true by the rule in
 | `crates/latex` | `zemacs-latex` | `src/lib.rs` | One LaTeX fragment to a bitmap (`latex` + `dvipng`) |
 | `crates/figure` | `zemacs-figure` | `src/lib.rs` | One image file (PNG, JPEG, SVG) to a bitmap, or an icon to a mask |
 | `crates/video` | `zemacs-video` | `src/lib.rs`, `src/player.m` | One film's player: AVFoundation on macOS, a refusal elsewhere. What to play is `crates/core/src/video.rs`, which player does it `crates/app/src/video.rs`, the picture `crates/render/src/video.rs` |
+| `crates/drag` | `zemacs-drag` | `src/lib.rs`, `src/drag.m` | Files dragged out of a window, by AppKit; other systems do nothing. The app's half is `crates/app/src/carry.rs` |
 
 - `runtime/` — the shipped Lisp, read from disk at run time, not compiled in.
   `init.lisp` (the *default* config only), `library.lisp` (what every config
@@ -59,6 +60,8 @@ below. It is kept true by the rule in
   `fake_leetcode.py`, a stand-in server), `test_debugger.py` (the debugger's child
   against the real `debugpy` and `lldb-dap`), `make_test_clip.m` (draws the films
   `crates/video/tests/` plays; how to run it is at its top).
+- `.github/workflows/macos.yml` — builds, bundles and runs every test on GitHub, on
+  macOS 15 and 26, for each push to `main` and each pull request.
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
@@ -166,7 +169,7 @@ Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ZEMACS_CLAUDE_MODEL` (what `SPC a c` asks), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CONFIG_DIR` (all
-three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_DEBUGPY` (the Python whose `debugpy` `scripts/test_debugger.py` uses), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
+three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_DEBUGPY` (the Python whose `debugpy` `scripts/test_debugger.py` uses), `ZEMACS_DRAG_SHOTS`, `ZEMACS_DRAG_SESSION` (what `cargo test -p zemacs-drag` keeps, and whether it runs a real drag), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 
@@ -187,7 +190,7 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
 - Where the time goes, without a window (start, opening, typing, hooks):
   `cargo run --release -p zemacs-lisp --example perf`
 - `cargo test --workspace` takes 10+ minutes on the owner's 8 GB machine. Run
-  what the change touches.
+  what the change touches; GitHub runs the rest once it is pushed (`gh run list`).
 
 Every new primitive, reader or verb gets a new file in `crates/lisp/tests/` —
 one `#[test]` per file, because `cl_boot` is process-wide. Copy

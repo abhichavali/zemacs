@@ -40,6 +40,7 @@ pub struct Listing {
 pub struct FileRow {
     /// Dired's number for the path. Never given to another one, so a page drawn
     /// from an older listing can name a file that has gone and never a wrong one.
+    /// Negative for `..` and `.`, which are ways to go and not files.
     pub id: i64,
     /// The id of the directory this was opened in place under; 0 at the top.
     pub parent: i64,
@@ -65,7 +66,7 @@ const LISP_EPOCH: i64 = 2_208_988_800;
 
 impl Listing {
     /// `(BUFFER VERSION DIR REMOTE HIDDEN CONCEALED CURSOR BRANCH)`,
-    /// CURSOR being `%draw-page`'s: NIL to keep it, T for the first row, or a key.
+    /// CURSOR being `%draw-page`'s: NIL to keep it, T for the first file, or a key.
     pub(crate) fn state_form(&self) -> String {
         if self.buffer == 0 {
             return "nil".into();

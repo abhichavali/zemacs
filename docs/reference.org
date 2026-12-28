@@ -465,13 +465,15 @@ once, each row with a key saying which thing it is:
 | =(string-width text)=               | P | The columns =text= takes: =漢= takes two and an accent none. |
 
 A row is =(KEY . CELLS)=, =KEY= a positive integer or 0 for a line that is no thing, and
-=()= is a blank line. A cell is a string, or =(STRING . PLIST)= with the properties above
+=()= is a blank line. A negative key is for a row that can be acted on and is not one of
+the things listed, as dired's =..= is. A cell is a string, or =(STRING . PLIST)= with the properties above
 as keywords — =:face :background :weight :slant :scale :icon :display :help-echo
 :line-background= — and =:point t= on the one the cursor rests on. An empty string with an
 =:icon= takes two columns.
 
 =cursor= is =NIL= to keep the cursor on the row it is on, wherever that has moved to; =T=
-for the first row with a key; or a key. A line break inside a cell is shown as =�=, so
+for the first row with a positive key, or with a negative one if there is no other; or a
+positive key. A line break inside a cell is shown as =�=, so
 rows and lines never part. Text that is the same is not replaced, so a page can be drawn
 as often as you like. =runtime/modes/dired.lisp= is the example.
 
@@ -681,12 +683,12 @@ file's name in it.
 * leetcode-mode
 
 =runtime/modes/leetcode.lisp=: problems from a LeetCode server of your own, as
-Python files with a page beside them. What the keys do is the guide's "LeetCode
+Python, C and C++ files with a page beside them. What the keys do is the guide's "LeetCode
 problems" (=SPC L ?=); this is how it is made.
 
-- *The file* stays in =python-mode=. =leetcode-mode= is a minor mode on top of it,
-  switched on from =*python-mode-functions*= when one of the first five lines says
-  =leetcode: NAME=. That line is the only record of which problem a file answers.
+- *The file* stays in =python-mode=, =c-mode= or =cpp-mode=. =leetcode-mode= is a minor
+  mode on top of it, switched on from =*python-mode-functions*= and
+  =*c-mode-functions*= when one of the first five lines says =leetcode: NAME=. That line is the only record of which problem a file answers.
 - *The page* is one buffer, =*leetcode*=, in =leetcode-page-mode=: a scene
   ([[file:gui.org][gui.org]]) redrawn whole and swapped in with =scene-set-in=, by buffer id, so a
   result that arrives ten seconds later moves neither the focus nor the cursor. It
@@ -700,13 +702,23 @@ problems" (=SPC L ?=); this is how it is made.
 |------------------------+------------------------------------------------------------|
 | =(leetcode)=             | Pick a problem and open it                                 |
 | =(leetcode-random)=      | Open one you have not solved                               |
+| =(leetcode-track)=       | Pick a track and open its first problem not solved         |
+| =(leetcode-next)=        | The same in this problem's track; picks one if it has none |
 | =(leetcode-test)=, =(leetcode-submit)= | Run the solution on the examples, on every case |
 | =(leetcode-test-input)=  | Ask for an input and run on that                           |
 | =(leetcode-problem)=, =(leetcode-result)=, =(leetcode-history)=, =(leetcode-solution)= | Turn the page |
+| =(leetcode-interview)=   | The problem's interview questions; again, the next answer  |
 | =(leetcode-browse)=, =(leetcode-copy)= | The problem on the site; its statement on the clipboard |
 | =(leetcode-connect)=     | Sign in again, by a click in the browser                   |
 | =(leetcode-cancel)=      | Stop waiting for that click                                |
 | =(leetcode-listen)=      | Switch "Open in editor" off or on for this session         |
+
+*Tracks.* A problem of a track has =track=, =step= and =concept=, and may have
+=builds_on= and =interview=; the page shows each that is there. Its statement is
+Markdown, which =%lc-markdown= turns into nodes: headings, paragraphs, lists, fenced
+code, tables as they were typed, and in a line =code=, bold, emphasis and links (the
+words only). Every other statement is plain text and drawn as before. No language is
+sent with a run: a problem has one, and the server knows it.
 
 *Signing in.* A call with no token to send, or whose token the server refuses, drops
 that token, opens the page the server names for it, waits for Connect to be clicked
@@ -723,7 +735,8 @@ click on the site can open or create one file, whose name is plain letters, digi
 =.=, =_= and =-=, inside =*leetcode-directory*=, and it never writes over one that is
 there. Your code is sent to the server and runs there.
 
-*Ceilings.* Python only, as the server is. One page, for one problem at a time. A
+*Ceilings.* The languages are the three the server has; another needs its mode in
+=%lc-switched= and a hook like =*c-mode-functions*=. One page, for one problem at a time. A
 click on the site opens the problem but does not bring the window to the front.
 
 The variables are in [[file:config.org][config.org]]. =scripts/fake_leetcode.py= is a server to test against.
@@ -1798,6 +1811,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-scroll-past-end on)=              | =(scroll-past-end-p)=         | Whether the view may keep going after the last line, into empty rows — vim's =~= filler, VSCode's =scrollBeyondLastLine=. *On*: default =t=. Nothing is inserted: the buffer is untouched, point cannot go there, the gutter numbers none of it and a click in it is =point-max=. The last line stops on the *top* row. Generated buffers (dired, magit, a terminal, the dashboard) keep the full-pane clamp whatever this says. |
 | =(set-theme-animation on)=              | =(theme-animation-p)=         | Whether the dashboard plays the loaded theme's ASCII picture in place of the logo; default =t=. It moves only while a focused window shows the dashboard, and holds still after five minutes without input. |
 | =(set-scroll-animation ms)=             | =(scroll-animation)=          | Milliseconds the view slides for when anything but the wheel moves it: =C-d=, =z z=, =n=, =j= at the edge, =scroll-lines=. Clamped 0–2000; default =100=, and =0= jumps. Drawing only: =(window-scroll)=, point and clicks are where the view is going from the first frame. A move of more than a screenful, or to another buffer, does not slide. |
+| =(set-key-repeat ms)=                   | =(key-repeat)=                | Milliseconds between steps of a movement key held down: the arrows, with Shift too, and =h= =j= =k= =l= where they are commands. Clamped 0–1000; default =40=. It starts when the system's own repeat does, and can only be faster than that: =0=, or a system that is already faster, leaves it to the system. Other keys repeat as the system says. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
 | =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =2=. |
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
@@ -1981,6 +1995,12 @@ tied to its file by a number, the row's /key/, and a verb reads the key of the r
 cursor is on — so whatever a page says, a key means the file whose row it is. A verb
 acts on marked files that are *on the page* and on no others.
 
+=..= is a row and not a file. Its number is negative, ="enter"= on it is ="up"=, and to every
+other verb there is no file on its line. =(dired-files)=, =(dired-file)= and =(dired-marked)=
+never answer it, and a column is not asked about it unless it is =:mark=, =:icon= or =:name=,
+or the layout has no =:name=. The application sends none where there is no directory above
+to name: at =/=, and in a login's home, =/ssh:host:=.
+
 A listing is a buffer named after its directory. Moving from one — ="enter"= on
 a directory, ="up"=, or a directory named from inside it — renames that buffer
 and lists the new directory in it, rather than opening another: Emacs'
@@ -1995,6 +2015,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | Form                            |   | Effect / answer                                          |
 |---------------------------------+---+----------------------------------------------------------|
 | =(dired-files)=                   | H | The files on the page, top to bottom.                    |
+| =(dired-dots)=                    | H | What goes above them: a list of =..=, or =NIL= at =/=. See =*dired-show-dots*=. |
 | =(dired-file)=                    | H | The one the cursor is on, or =NIL=.                        |
 | =(dired-marked)=                  | H | The marked ones, or else the one the cursor is on: what a command about files acts on. |
 | =(dired-directory)= =(dired-branch)= | H | What is listed; its git branch or =NIL=.              |
@@ -2008,8 +2029,8 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
 | =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
 | =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
-| =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=. A page function of your own starts with it. |
-| =(dired-rows files)=              | H | Files as rows in the current layout, lined up.           |
+| =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
+| =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
 | =(dired-dim text)=                | H | =text= as a cell in =*dired-dim*='s look.                   |
 | =(dired-format-size n)= =(dired-format-date time)= | H | As the settings say.                      |
 

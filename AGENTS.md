@@ -62,7 +62,9 @@ below. It is kept true by the rule in
 - `examples/math/` — a sample curriculum (`linear-algebra.org`) in the format
   of `docs/curriculum.org`.
 - `assets/` — the logo, which is the dashboard's and, through `bundle.sh`, the
-  app icon: `zemacs.svg` is the drawing, `zemacs.png` what both read.
+  app icon: `zemacs.svg` is the drawing, `zemacs.png` what both read. `readme/` holds
+  the pictures in `README.md`, taken from the real editor with `scripts/zemacs_ctl.py`,
+  a scratch `$HOME` and the shipped config; retake one when what it shows changes.
 - `TODO.org` — the running work log and plan: done, open, paused, and why.
 
 Crate graph, threads and the path of one keystroke: `docs/architecture.org`.
@@ -160,7 +162,7 @@ warns only for the names it lists; an unknown `%query` answers `NIL` silently,
 and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
-`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.org`), `ZEMACS_RESTORE`,
+`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.md`), `ZEMACS_RESTORE`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ZEMACS_CLAUDE_MODEL` (what `SPC a c` asks), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CONFIG_DIR` (all
@@ -286,7 +288,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | New or changed primitive, reader, `%do` verb or Lisp helper | `docs/reference.org` (its feature's section; new verbs also in the `%do` table under "The escape hatch"); `docs/boundary.org` if it moves the Lisp/Rust line or opens or closes a ceiling |
 | New runtime module | its entry in the comment above `*runtime-modules*` in `runtime/library.lisp`, plus a `docs/reference.org` section |
 | New major or minor mode | its help: a `docs/guide.org` section and `SPC m ?` to open it (see [Conventions](#conventions)) |
-| User-facing command or key | its `docs/guide.org` section (what `SPC h h` shows; a new feature gets a heading there, in the style of the others), its `docs/reference.org` section, the command's docstring, and `README.org` if it is in the key table there |
+| User-facing command or key | its `docs/guide.org` section (what `SPC h h` shows; a new feature gets a heading there, in the style of the others), its `docs/reference.org` section, the command's docstring, and `README.md` if it is in the key table there |
 | A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists (a table setting missing from its Appearance table fails a test) |
 | Scenes / pixel GUI | `docs/gui.org` |
 | Threads, locking, the Lisp thread's contract | `docs/threading.org`, and the thread table in `docs/architecture.org` |
@@ -316,7 +318,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/control-mode.md` | driving the editor headless or changing `--control` |
 | `docs/testing.org` | writing or debugging tests |
 | `docs/README.org` | the Lisp reference's front page and reading order |
-| `README.org` | the user-facing overview, keys and environment overrides |
+| `README.md` | the front page on GitHub: what it is, installing, first keys, agents, environment overrides |
 | `TODO.org` | before starting work: what is done, open or paused, and the reasoning |
 
 ## Local tooling (the owner's machine, not the repo)

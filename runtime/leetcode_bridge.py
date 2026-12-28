@@ -131,7 +131,7 @@ def said(error):
 def http(p, path, query=None, body=None, timeout=20, token=None):
     """One request, answered. TOKEN is the stored one unless given; "" sends none,
     for the two requests that are made in order to get one."""
-    url = f"{base(p)}/api/v1/{path}"
+    url = f"{base(p)}/api/v1/{path}".rstrip("/")
     if query:
         url += "?" + urllib.parse.urlencode(query)
     headers = {"User-Agent": AGENT, "Accept": "application/json"}
@@ -260,7 +260,9 @@ def refresh_list(p):
 
 def row(item):
     tags = ", ".join(item.get("tags") or [])
-    return (f"{item['id']:>4}  {item['title']:<38}  {item['difficulty']:<6}  "
+    if item.get("track"):  # typing `jax' or `cpp' is how a track is listed, in its order
+        tags = f"{item['track']} {item.get('step')} · {item.get('concept')} · {tags}"
+    return (f"{item['id']:>5}  {item['title']:<38}  {item['difficulty']:<6}  "
             f"{'✓' if item.get('solved') else ' '}  {tags}").replace("\n", " ").rstrip()
 
 
@@ -299,13 +301,25 @@ def random_problem(p):
     return in_folder(p, http(p, "random", {"solved": "false"}))
 
 
+def tracks(p):
+    """The ordered courses the server has, [] from one that is older than them."""
+    return http(p, "").get("tracks") or []
+
+
+def next_problem(p):
+    """The first problem of a track that is not solved, or None at its end."""
+    left = http(p, "problems", {"track": p["track"], "solved": "false", "limit": 1})["items"]
+    return in_folder(p, http(p, problem_path(left[0]["slug"]))) if left else None
+
+
 def read_problem(p):
     return http(p, problem_path(p["problem"]))
 
 
 def run(p):
+    # No `language': a problem has one, and the server knows it.
     body = {k: p[k] for k in ("problem", "kind", "code", "inputs") if p.get(k)}
-    result = http(p, "submissions", body={**body, "language": "python3"}, timeout=60)
+    result = http(p, "submissions", body=body, timeout=60)
     if p["kind"] == "submit" and result.get("status") == "accepted":
         for item in _list.get(p["url"], []):
             if item["slug"] == p["problem"]:
@@ -378,7 +392,7 @@ def poll():
 
 
 METHODS = {f.__name__: f for f in (sign_in, wait_for_sign_in, cancel_sign_in, problems, open_problem, random_problem,
-                                   read_problem, run, solution, history, submission, listen)}
+                                   tracks, next_problem, read_problem, run, solution, history, submission, listen)}
 
 
 def handle(msg):

@@ -99,8 +99,10 @@ back in, and =⌘/= does this line and steps down. =g q= wraps text at the fill
 column, comments included. A web address is underlined wherever it is written:
 ⌘-click it, or =g x= on it, to open it.
 
-Holding a key repeats it. The mouse wheel scrolls without moving the cursor
-further than it must. =C-a= is the agent menu and =C-x= a prefix
+Holding a key repeats it. The arrows and =h= =j= =k= =l= go 25 steps a second, however
+slowly the Mac repeats other keys: =(set-key-repeat 25)= in your init is faster still,
+=60= slower, and =0= leaves it to the Mac. The mouse wheel scrolls without moving the
+cursor further than it must. =C-a= is the agent menu and =C-x= a prefix
 (=C-x C-s=, =C-x k=), so vim's increment and decrement are not on keys.
 
 * Smooth scrolling
@@ -371,10 +373,13 @@ what is in it. Each file has an icon for its kind, what git says about it (=M= c
 it), its size, and when it changed. What git ignores is dimmed. The list keeps up by
 itself when files come and go.
 
+The first row is always =..=, the directory above: open it to go there. It stays when the
+directory is empty, when =f= hides every file, and whatever the order.
+
 | Keys             | Does                                                        |
 |------------------+-------------------------------------------------------------|
-| =RET=, a double click | Open the file or directory                             |
-| =-=, =^=             | Go up, onto the directory you came from                     |
+| =RET=, a double click | Open the file or directory; on =..=, go up               |
+| =-=, =^=             | Go up from anywhere, onto the directory you came from       |
 | =TAB=              | Open a directory in place, its files below it; again to close |
 | =~=                | Go home                                                     |
 | =m=, =u=, =U=, =t=   | Mark, unmark, unmark all, invert                            |
@@ -395,6 +400,9 @@ itself when files come and go.
 
 - *Marks.* =R=, =C=, =D= and =o= act on the marked files, or on the one under the cursor
   when none is marked. A file that =f= has hidden is left alone even if it is marked.
+- *=..= is not a file.* It is never marked, by =t= and =*= either, and is not counted. On it
+  =D=, =R=, =C= and the rest say that there is no file on the line. There is no =..= at =/=, or
+  in your home directory over =/ssh:=, where =-= has nowhere to go.
 - *Deleting.* =yes= deletes the files the question was about, whatever has moved, gone or been
   marked since it was asked.
 - *Matching.* Words can be anywhere in a name and all must be there. =*= stands for
@@ -658,7 +666,7 @@ unless an answer is up.
 * LeetCode problems
 
 Solve problems from your own LeetCode server without leaving the editor. Each
-one is an ordinary Python file, with its statement on a page to the right.
+one is an ordinary Python, C or C++ file, with its statement on a page to the right.
 
 *The first time*, press =SPC L L= (or any other LeetCode key). Your browser opens on a
 page of the site that shows a code, the same one as in the corner of the editor. Click
@@ -671,6 +679,7 @@ On a machine with no browser, open the address in the corner on any other device
 |----------------+-------------------------------------------------------------|
 | =SPC L L=        | Every problem: type words, a number, =easy= or a topic, =RET=   |
 | =SPC L r=        | A problem you have not solved, picked for you               |
+| =SPC L t=        | Pick a track, and open its first problem you have not solved |
 | =SPC L c=        | Connect: sign in again                                      |
 | =SPC L q=        | Stop waiting for that click                                 |
 | =SPC L o=        | Stop or start opening what you click on the site            |
@@ -684,6 +693,8 @@ On a machine with no browser, open the address in the corner on any other device
 | =SPC m p=, =SPC m r=  | =p=, =r=        | The page: the problem, the last result           |
 | =SPC m h=           | =h=           | Your earlier results; click one for its code     |
 | =SPC m a=           | =a=           | A working solution. It asks first                |
+| =SPC m n=           | =n=           | The next problem of this track                   |
+| =SPC m v=           | =v=           | Interview questions; again for the next answer   |
 | =SPC m o=, =SPC m y=  | =o=, =y=        | Open the problem on the site; copy its statement |
 | =SPC m ?=           | =?=           | This page                                        |
 
@@ -695,11 +706,22 @@ runs. The page shows each case with your answer, the expected one and what you
 printed, and a red dot marks the line an error came from. *Different answer* means
 the problem accepts several answers and yours is not the stored one: compare them.
 
+*Tracks* prepare you for interviews on one subject: C and C++, Linux internals, JAX.
+Their problems have an order, and each adds one idea to those before it. The page
+says which idea, and which problems it builds on; click one to open it. =n= goes on to
+the first you have not solved, so submit this one first. To see a whole track, type
+=cpp=, =linux= or =jax= at =SPC L L=. Most of these problems come with questions that
+interviewers ask, and =v= shows them with the answers hidden.
+
+In a track your file needs its own imports and includes. C and C++ are compiled with
+checks for memory errors, leaks and undefined behaviour, and what they find is an
+error like any other. A =main= of your own is ignored by the judge.
+
 *Open in editor*, on a problem's page on the site, opens it here while zemacs is
 running. A file that is already there is opened as you left it, never replaced.
 
-Files go in =~/leetcode/=. The first line, =# leetcode: two-sum=, is how the editor
-knows which problem a file answers, so rename or move files as you like and keep
+Files go in =~/leetcode/=. The first line, =# leetcode: two-sum= (=//= in C and C++), is how
+the editor knows which problem a file answers, so rename or move files as you like and keep
 that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 
 * Themes, fonts and zoom

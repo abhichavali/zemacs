@@ -339,6 +339,9 @@ impl App {
         if self.focused {
             next = next.min(until(self.last_draw, DRAW_AT_LEAST));
         }
+        if let Some(due) = self.held.due() {
+            next = next.min(due.saturating_duration_since(Instant::now()));
+        }
         if let Some(due) = self.picture.due {
             next = next.min(due.saturating_duration_since(Instant::now()));
         }

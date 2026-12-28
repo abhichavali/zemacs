@@ -42,7 +42,7 @@ run on a machine without the tool proves nothing about that feature.
 | =crates/video/tests/playback.rs=             | The player on two small films, muted: it plays, stops, seeks, ends, and says why it cannot. A =main= of its own, because the player reports through the main thread's run loop. =scripts/make_test_clip.m= drew the films. |
 | =scripts/test_claude_agent.py=               | =runtime/claude_agent.py= and a real =ant= against =scripts/fake_claude.py=, with no editor. |
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
-| =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, the event poll. |
+| =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, a track in its order, the event poll. Its C and C++ problems need =cc=. |
 | =scripts/test_debugger.py=                   | =runtime/dap_bridge.py= against the real =debugpy= (=~/.zemacs.d/debugpy=, or the environment of the Python =$ZEMACS_DEBUGPY= names) and =lldb-dap=, and against =ps=: that ending a session leaves nothing running and kills nothing else. It says what it skips. C++ under lldb needs =sudo DevToolsSecurity -enable= once; the rest of C++ is checked against a stand-in that says things in lldb's order. |
 | =crates/dired/tests/dir.rs=, =crates/git/tests/repo.rs=, =remote.rs=, =crates/project/tests/project.rs=, =crates/term/tests/pty.rs=, =crates/tramp/tests/live.rs= | The crate against a real filesystem, repository, PTY or host. |
 
@@ -142,7 +142,16 @@ file, one typed character and each hook, at several file sizes, in under a
 minute. One word runs one part: =-- boot=, =-- open=, =-- type= or =-- hooks=. It
 reports CPU time beside the clock's, because the clock means nothing while
 something else is compiling. There is no window in it: what a frame costs is
-=ZEMACS_PERF=1= in the real editor.
+=ZEMACS_PERF=1= in the real editor, which puts a line a second on stderr:
+
+#+begin_example
+perf: 60 fps (61 frames in 1.0s) | per frame: wait 12.11 input 0.06 draw 2.30 present 1.80 ms, worst 26.6 ms | 0.1 presents, 1336 draw calls
+perf: 6 keys, key to screen 11.7 ms average, 18 ms worst
+#+end_example
+
+=wait= is time spent waiting for you. =present= blocks until the display's next
+vertical blank, so it depends on the monitor, and this can only be measured in a real
+window. The second line appears when you type.
 
 If opening or typing grows faster than the file does, something is quadratic. Two
 things have been, more than once: a =%query= per line where one =buffer-string=

@@ -14,6 +14,7 @@ mod phases;
 mod prompt;
 mod readers;
 mod remote;
+mod repeat;
 
 /// Push a file's mtime forward so a revert poll has something to notice.
 /// Written rather than slept for: two `fs::write`s in the same millisecond

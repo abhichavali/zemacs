@@ -2227,11 +2227,12 @@ buffer."
 ;;;                   transcribed into org with LaTeX by a vision model and
 ;;;                   written into the Response of the problem point is inside.
 ;;;   leetcode.lisp   `SPC L' — problems from a LeetCode server of your own as
-;;;                   Python files, each with its statement on a page beside it;
-;;;                   `C-c C-c' tests, `C-c C-s' submits. `leetcode_bridge.py' is
-;;;                   the child that speaks HTTP and holds the token. After
-;;;                   `org-frozen.lisp', whose page measures and code listing it
-;;;                   uses, `rpc.lisp', and `math-code.lisp' for its hook.
+;;;                   Python, C and C++ files, each with its statement on a page
+;;;                   beside it; `C-c C-c' tests, `C-c C-s' submits.
+;;;                   `leetcode_bridge.py' is the child that speaks HTTP and holds
+;;;                   the token. After `org-frozen.lisp', whose page measures and
+;;;                   code listing it uses, `rpc.lisp', and `math-code.lisp' for its
+;;;                   hook. It joins `ide.lisp''s `*c-mode-functions*' from above.
 ;;;   ide.lisp        what makes Python and C++ buffers an IDE's: reformat, fixes,
 ;;;                   signatures, run and test, and the project's own line length.
 ;;;                   After `lsp.lisp', which it asks, and `math-code.lisp' for

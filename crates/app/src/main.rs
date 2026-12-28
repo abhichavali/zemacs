@@ -30,6 +30,7 @@
 //!   is and closing one, and which terminal cell a pixel lands on.
 //! - `keys.rs` — an SDL keydown to a [`Key`], and text input on or off per
 //!   mode.
+//! - `repeat.rs` — a movement key held down, repeated at the editor's pace.
 //! - `readers.rs` — what the image and the syntax thread are told each frame:
 //!   `after-edit-hook`, `point-moved-hook`, mode hooks, JSON-RPC events,
 //!   parse requests and adopted highlights.
@@ -89,6 +90,7 @@ mod project;
 mod prompt;
 mod readers;
 mod remote;
+mod repeat;
 mod restart;
 mod term;
 mod video;
@@ -576,6 +578,9 @@ fn main() -> anyhow::Result<()> {
             editor.touch();
         }
 
+        // After the events, which are what say that it has come up.
+        app.repeat_held(&editor, &mut batch);
+
         if let Some(i) = batch.closing {
             app.mouse.release(); // whatever was being dragged may be going away
             close_frame(&mut editor, &mut app.renderers, i);
@@ -934,6 +939,8 @@ struct App {
     last_revert: Instant,
     /// When a person last did anything — see [`App::revert_every`].
     last_input: Instant,
+    /// The movement key being held down. See `repeat.rs`.
+    held: repeat::Held,
     /// The theme's animation on the dashboard. See [`App::play_art`].
     picture: phases::Picture,
     /// What the last draw took.
@@ -1061,6 +1068,7 @@ impl App {
             last_autosave: Instant::now(),
             last_revert: Instant::now(),
             last_input: Instant::now(),
+            held: repeat::Held::default(),
             picture: phases::Picture::default(),
             draw_cost: Duration::ZERO,
             drawn_generation: u64::MAX,

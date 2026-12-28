@@ -640,7 +640,7 @@ static cl_object f_string_width(cl_object text) {
 }
 
 /* CURSOR is NIL to keep it on the row it is on, T for the first row that has a
- * key, or the key of the one it goes to. */
+ * positive key, or the key of the one it goes to. */
 static cl_object f_draw_page(cl_object buffer, cl_object rows, cl_object cursor) {
   rs_page_begin();
   for (; ECL_CONSP(rows); rows = ECL_CONS_CDR(rows)) {

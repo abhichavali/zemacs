@@ -178,17 +178,27 @@ pub(crate) fn key_from_keydown(kc: Keycode, keymod: Mod, raw: bool) -> Option<Ke
 /// that a key let go over another application, or with ⌘ down, cannot be held for
 /// ever. None at all with ⌃ or ⌘ down, which is somebody talking to the editor.
 pub(crate) fn held_keys() -> Vec<Key> {
-    use sdl3::sys::keyboard::{SDL_GetKeyboardState, SDL_GetModState};
-    let mods = Mod::from_bits_truncate(unsafe { SDL_GetModState() }.0);
+    let mods = Mod::from_bits_truncate(unsafe { sdl3::sys::keyboard::SDL_GetModState() }.0);
     if mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LGUIMOD | Mod::RGUIMOD) {
         return Vec::new();
     }
+    keys_down(keyboard())
+}
+
+/// Whether the key at one place on the keyboard is down at this moment.
+pub(crate) fn key_is_down(at: Scancode) -> bool {
+    keyboard().get(at as usize).copied().unwrap_or(false)
+}
+
+/// SDL's own account of the keyboard: a flag for each scancode, in an array it
+/// keeps for the life of the process.
+fn keyboard() -> &'static [bool] {
     let mut count = 0;
-    let state = unsafe { SDL_GetKeyboardState(&mut count) };
+    let state = unsafe { sdl3::sys::keyboard::SDL_GetKeyboardState(&mut count) };
     if state.is_null() {
-        return Vec::new();
+        return &[];
     }
-    keys_down(unsafe { std::slice::from_raw_parts(state, count.max(0) as usize) })
+    unsafe { std::slice::from_raw_parts(state, count.max(0) as usize) }
 }
 
 /// The keys of a keyboard's state, which has a flag for each scancode: a place on

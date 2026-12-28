@@ -61,6 +61,8 @@ filter, headings. Every part is a variable, a function or a column a config can 
 - =%draw-page= hands over the whole page in one call. 5,000 files went from 400 ms to 180:
   strings crossed to C through =princ-to-string=, for every primitive there is.
 - The icons are ours, drawn on a 16×16 grid, because the font on a Mac has none.
+- =..= is always the first row, and is not a file: its number is negative, so that no verb
+  and no config that goes through "all the files" can mean the directory above.
 
 - A =yes= deletes the files its question named. It used to work out again what was marked
   or under the cursor, and a page that keeps up with the disk had made that a different file
@@ -72,6 +74,8 @@ first key in one you come back to may find no file, until the host has answered.
 the top cannot be clicked. Files are drawn all at once, however many are on screen.
 Magit's =discard= still works out its file at the =yes=: its page does not redraw by itself, so
 only a click made while the question is open can move it, but it should keep what it named too.
+A login's home, =/ssh:host:=, has no =..= and =-= does nothing there, since
+=RemotePath::parent= has no name for what is above it.
 
 * DONE A debugger for Python, C and C++
 =SPC d=, over the Debug Adapter Protocol: =runtime/modes/debug.lisp= on
@@ -148,8 +152,9 @@ Left out: a ruler at the fill column; reformat on save; run configurations beyon
 
 * DONE LeetCode in the editor
 =SPC L=: problems from a server that speaks the editor protocol
-(=https://leetcode.abhichavali.com/protocol=), as Python files with the statement,
-results and history on a page beside them. =runtime/modes/leetcode.lisp= over
+(=https://leetcode.abhichavali.com/protocol=), as Python, C and C++ files with the
+statement, results and history on a page beside them, and the server's tracks (C and
+C++, Linux, JAX) in their order with =SPC L t=. =runtime/modes/leetcode.lisp= over
 =runtime/leetcode_bridge.py=; the one piece of Rust is =scene-set-in=, a page put on a
 buffer by id, so a late result does not end Insert.
 

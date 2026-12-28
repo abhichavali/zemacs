@@ -70,6 +70,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Scroll past the end  | =(set-scroll-past-end t)=              | =(scroll-past-end-p)=       | On or off; default =t=. Generated buffers ignore it. |
 | Theme animation      | =(set-theme-animation t)=              | =(theme-animation-p)=       | On or off; default =t=. The theme's ASCII picture moving on the dashboard; off shows the logo there. |
 | Smooth scrolling     | =(set-scroll-animation 100)=           | =(scroll-animation)=        | Milliseconds the view slides for when a key moves it, 0–2000, default =100=. 0 jumps. The wheel and the trackpad are not affected. |
+| Held keys            | =(set-key-repeat 40)=                  | =(key-repeat)=              | Milliseconds between steps of an arrow, =h=, =j=, =k= or =l= held down, 0–1000, default =40=. Smaller is faster. How long before it starts is the Mac's setting. 0 leaves the rate to the Mac too; a Mac set to repeat faster than this keeps its own rate. |
 | Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating panels after telescope.nvim, with a preview beside file, buffer, line and grep pickers), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
 | Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
@@ -267,7 +268,7 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-directories-first*= | =T=.                                                          |
 | =*dired-group*=             | =NIL=. =:kind=, =:date= or =:extension= puts headings over the files; so does a function that answers a heading, or =(N . HEADING)= for the Nth. |
 | =*dired-omit*=              | =NIL=. Names to leave out, =("*.pyc" "__pycache__")=; =H= shows them with the dotfiles. |
-| =*dired-show-dots*=         | =NIL=. =T= gives =..= a row.                                      |
+| =*dired-show-dots*=         | =:parent=, a row for =..= above the files. =NIL= takes it away (=-= still goes up); =T= adds one for =.= while hidden files are shown. |
 | =*dired-icons*=             | =T=.                                                          |
 | =*dired-directory-suffix*=  | =""=. ="/"= after a directory's name.                           |
 | =*dired-name-width*=        | =48=. The most columns a name is shown in; a longer one loses its middle. |
@@ -275,7 +276,7 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-size-format*=       | =:human= ("1.2 MB"). =:bytes=, or a function of the number of bytes. |
 | =*dired-dim*=               | =(:face "comment" :slant :normal)=. The look of everything that is not a name. |
 | =*dired-git-faces*=         | Git's letter -> the face of the name and the mark.          |
-| =*dired-name-functions*=    | How a name looks: functions of a file, asked in turn until one answers a plist such as =(:face "warning" :weight :bold)=. |
+| =*dired-name-functions*=    | How a name looks: functions of a file, asked in turn until one answers a plist such as =(:face "warning" :weight :bold)=. Asked about =..= as well. |
 | =*dired-header*= =*dired-footer*= | =(dired-breadcrumbs dired-summary)= and =NIL=. Functions of nothing that each answer a line, as a list of cells, or =NIL=. |
 | =*dired-page-function*=     | =dired-page=. The whole page: a function of the files that answers =(KEY . CELLS)= rows. |
 | =*dired-after-draw-functions*= | =NIL=. Called when a page has been drawn.                  |

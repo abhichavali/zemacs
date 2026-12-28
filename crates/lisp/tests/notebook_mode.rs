@@ -199,8 +199,12 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
         assert_eq!(ed.buffer.major_mode, "notebook-mode");
         assert_eq!(ed.buffer.codec.as_deref(), Some("ZEMACS::NOTEBOOK-CODEC"));
         assert!(!ed.buffer.modified, "a notebook just opened has nothing to save");
-        assert_eq!(ed.buffer.language.as_deref(), Some("python"));
     }
+    // Waited for: the language is set after the text, by the same function, and a
+    // Lisp function is not atomic.
+    wait(&shared, "the kernel's language", |ed| {
+        (ed.buffer.language.as_deref() == Some("python")).then_some(())
+    });
     wait(&shared, "the cell headers drawn as Jupyter draws them, the markdown as org", |ed| {
         let shown: Vec<_> = ed.buffer.overlays().iter().filter_map(|o| o.display.clone()).collect();
         // `text' is the markdown cell's `*text*', drawn as org emphasis with

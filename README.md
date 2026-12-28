@@ -68,7 +68,8 @@ Pick the <code>arcade</code> theme with <code>SPC t t</code>, press <code>i</cod
 </table>
 
 There is more: several cursors, floating and docked windows, language servers, terminals, a file manager, Jupyter
-notebooks, PDFs, files over SSH, and an interactive tutorial. The [user guide](docs/guide.org) covers each with its keys.
+notebooks, PDFs, files over SSH, and an interactive tutorial. The [user guide](docs/guide.org) and the
+[reference](docs/reference.org) cover them all.
 
 ## Install
 
@@ -132,7 +133,7 @@ It is vim's grammar, so `d2w`, `ci(`, `.` and macros do what you expect. Everyth
 | `SPC t t` | Pick a theme, previewed as you move |
 | `SPC q q` | Quit |
 
-The rest is in the [user guide](docs/guide.org), one section per feature.
+The rest is in the [user guide](docs/guide.org), and `SPC h h` shows it in the editor.
 
 ## Make it yours
 
@@ -240,10 +241,10 @@ The Rust lives in `crates/` and the Lisp in `runtime/`. [architecture.org](docs/
 
 | Read | For |
 |---|---|
-| [User guide](docs/guide.org) | Every feature and its keys. The same text as `SPC h h` |
+| [User guide](docs/guide.org) | What the editor does and the keys that do it |
 | [Configuration](docs/config.org) | Every setting, on one page |
 | [Recipes](docs/recipes.org) | Commands, hooks, modes and themes to copy |
-| [Lisp reference](docs/reference.org) | Every function the editor gives you |
+| [Reference](docs/reference.org) | Every Lisp function, and notebooks and PDFs in detail |
 | [Architecture](docs/architecture.org) | Crates, threads and data flow |
 | [Lisp or Rust?](docs/boundary.org) | Where a new feature goes, and the known limits |
 | [AGENTS.md](AGENTS.md) | Working on the code, for people and agents |

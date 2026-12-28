@@ -14,6 +14,7 @@ members = [
     "crates/gui",
     "crates/tramp",
     "crates/rpc",
+    "crates/drag",
     "crates/app",
 ]
 
@@ -36,6 +37,7 @@ zemacs-figure = { path = "crates/figure" }
 zemacs-gui = { path = "crates/gui" }
 zemacs-tramp = { path = "crates/tramp" }
 zemacs-rpc = { path = "crates/rpc" }
+zemacs-drag = { path = "crates/drag" }
 
 # PTY, escape-sequence parsing, cell grid and scrollback in one dependency, and
 # pure Rust — libvterm would mean a C build plus a separate forkpty and its own
@@ -63,7 +65,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 opt-level = 1          # tree-sitter and font rasterization are painful at opt-level 0
 
 # What `scripts/install.sh` ships. Whole-program optimisation across the
-# fourteen crates: the rope, the renderer and the grammar tables are all
+# fifteen crates: the rope, the renderer and the grammar tables are all
 # behind crate boundaries that a per-crate build cannot see through. The price
 # is paid once, at install time, in build minutes; the editor pays nothing.
 [profile.release]

@@ -178,7 +178,7 @@ the version it replaces goes to =~/.zemacs.d/backup/=. Every 30 seconds unsaved
 edits are copied to =~/.zemacs.d/auto-save/=; opening a file whose copy is
 newer names the copy in the status line, and =:e= on that name gets it back. A file changed on disk is reloaded when the buffer
 has no unsaved edits, and you are warned when it has. A file dropped on the
-window opens; a PDF dropped on a dired pane moves into that directory.
+window opens; one dropped on a dired pane moves into that directory.
 
 * Buffers, windows and frames
 
@@ -409,7 +409,25 @@ directory is empty, when =f= hides every file, and whatever the order.
 - *Matching.* Words can be anywhere in a name and all must be there. =*= stands for
   anything, so =*.rs= is every Rust file, and =!test= is every name without =test=.
 - *One buffer.* Moving between directories reuses the listing instead of opening another.
-- *Dropping a file* on the list moves it into that directory.
+
+*Dragging.* On a Mac, press on a file's name and drag it: out of the window it is a file
+like one from the Finder, for a web page that asks for an upload, a mail, a chat, a folder
+or the Desktop.
+
+| Drag it                         | And                                                        |
+|---------------------------------+------------------------------------------------------------|
+| Any marked file                 | All the marked ones go with it; one not marked goes alone  |
+| To another application          | It gets a copy, or the file by name. A folder in the Finder moves it on the same disk; hold ⌥ to copy, ⌘ to move from another |
+| Onto a directory's row, or =..=   | Moves it in there. The row lights up first. Hold ⌥ to copy |
+| Onto another listing            | Moves it into that directory                               |
+| Onto a terminal, or a file      | Types its path; opens it                                   |
+| Back among the files, or =Esc=    | Nothing                                                    |
+
+A file is never written over: where the name is taken it stays put, and the status line says
+so. Files dragged in from the Finder go the same way, into the directory whose row they are
+let go on or else the one listed. A file from another disk is copied. Files on another machine
+(=/ssh:=) cannot be dragged. To select text with the mouse in a listing, start in the empty
+part of a line, or hold ⇧.
 
 All of the look is yours to change, in your config, below =(load-runtime-modules)=:
 

@@ -383,6 +383,7 @@ impl App {
         // every so often in case it could not: a file open here, and further
         // down a directory that is listed.
         let sweep = self.revert_watch.watch.take_fired() || self.last_revert.elapsed() >= self.revert_every();
+        self.follow_drop(editor);
         self.dired.attend(editor, sweep);
         if let Some(path) = self.dired.open_file.take() {
             open_file(editor, &path, &self.init_path, &mut self.remote);

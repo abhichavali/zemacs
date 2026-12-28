@@ -1228,6 +1228,7 @@ dependencies = [
  "serde_json",
  "zemacs-core",
  "zemacs-dired",
+ "zemacs-drag",
  "zemacs-git",
  "zemacs-gui",
  "zemacs-lisp",
@@ -1255,6 +1256,15 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "rustix",
+]
+
+[[package]]
+name = "zemacs-drag"
+version = "0.0.0"
+dependencies = [
+ "cc",
+ "sdl3",
+ "zemacs-drag",
 ]
 
 [[package]]

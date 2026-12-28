@@ -1,0 +1,29 @@
+[package]
+name = "zemacs-drag"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# No crates: a drag between applications is AppKit's, reached through
+# `src/drag.m`, and there is nothing here to do on any other system.
+[dependencies]
+
+[features]
+# What the test asks of the Objective-C half in place of a hand on the mouse.
+# Never in the editor: only the dependency on itself below turns it on.
+probe = []
+
+[build-dependencies]
+# What `zemacs-lisp` compiles its shim with.
+cc = "1"
+
+[dev-dependencies]
+zemacs-drag = { path = ".", features = ["probe"] }
+# The test hangs its drags on the window the editor has, which is SDL's.
+sdl3 = { version = "0.18.4", features = ["use-pkg-config"] }
+
+# Its own `main`: AppKit answers on the main thread and nowhere else, and the
+# test harness keeps that thread for itself.
+[[test]]
+name = "drag"
+harness = false

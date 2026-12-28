@@ -40,6 +40,7 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 | =zemacs-tramp=   | =crates/tramp/src/lib.rs=    | =/ssh:host:/path= names (=path.rs=) and remote IO on a worker thread   | —                                                   |
 | =zemacs-latex=   | =crates/latex/src/lib.rs=    | One LaTeX fragment → RGBA (=latex= → DVI → =dvipng=)                   | —                                                   |
 | =zemacs-figure=  | =crates/figure/src/lib.rs=   | One image file (PNG, JPEG, SVG) → RGBA                                 | —                                                   |
+| =zemacs-drag=    | =crates/drag/src/lib.rs=, =drag.m= | Files dragged out of a window as macOS drags files (AppKit); does nothing on other systems | —                                                   |
 
 Three consequences of that graph decide where code can go:
 
@@ -80,7 +81,9 @@ Only the main thread and Lisp (including threads a config starts) touch the
   =crates/lisp/src/lib.rs= for one that writes, =read_editor= for one that only
   looks).
 - The main loop holds it for one iteration's input handling and drawing and
-  *releases it before* =present=, which blocks on the display.
+  *releases it before* =present=, which blocks on the display. Nor does it hold it in
+  =App::carry_files=, which gives the main thread to AppKit until the files being dragged
+  out of a listing are let go. Lisp and the terminals go on; nothing is drawn meanwhile.
 - The other threads hand results back over channels (or flags) that the main
   loop polls, and wake it when something has arrived: =zemacs_core::wake=
   (installed with =zemacs_core::set_waker=; =zemacs_term=, =zemacs_rpc= and

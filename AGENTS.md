@@ -30,6 +30,7 @@ below. It is kept true by the rule in
 | `crates/tramp` | `zemacs-tramp` | `src/lib.rs` | `/ssh:host:/path` names and remote IO |
 | `crates/latex` | `zemacs-latex` | `src/lib.rs` | One LaTeX fragment to a bitmap (`latex` + `dvipng`) |
 | `crates/figure` | `zemacs-figure` | `src/lib.rs` | One image file (PNG, JPEG, SVG) to a bitmap, or an icon to a mask |
+| `crates/drag` | `zemacs-drag` | `src/lib.rs`, `src/drag.m` | Files dragged out of a window, by AppKit; other systems do nothing. The app's half is `crates/app/src/carry.rs` |
 
 - `runtime/` — the shipped Lisp, read from disk at run time, not compiled in.
   `init.lisp` (the *default* config only), `library.lisp` (what every config
@@ -166,7 +167,7 @@ Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ZEMACS_CLAUDE_MODEL` (what `SPC a c` asks), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CONFIG_DIR` (all
-three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_DEBUGPY` (the Python whose `debugpy` `scripts/test_debugger.py` uses), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
+three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_DEBUGPY` (the Python whose `debugpy` `scripts/test_debugger.py` uses), `ZEMACS_DRAG_SHOTS`, `ZEMACS_DRAG_SESSION` (what `cargo test -p zemacs-drag` keeps, and whether it runs a real drag), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /
 `_LOCALHOST` (opt-in live tramp tests).
 

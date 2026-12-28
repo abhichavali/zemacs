@@ -250,6 +250,11 @@ class Zemacs:
             "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks
         )
 
+    def drop(self, x, y, *paths):
+        """Let go of the files at `paths` at pixel (x, y) of the focused frame, as
+        if they had been dragged there from another application."""
+        return self._send("drop", x=x, y=y, paths=[str(p) for p in paths])
+
     def wheel(self, y):
         """Turn the wheel `y` notches over the focused frame (positive: down).
 

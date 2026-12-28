@@ -122,6 +122,9 @@ pub struct Dired {
 
 /// One file: what the disk says, the number it goes by, and the number of the
 /// directory it was opened in place under, 0 at the top.
+///
+/// `..` and `.` are here as well, since they are rows, and are not files: their
+/// numbers are negative, and [`Dired::file_at_cursor`] never answers one.
 struct File {
     id: i64,
     parent: i64,
@@ -592,26 +595,18 @@ impl Dired {
                 self.show_hidden = !self.show_hidden;
                 self.refresh(editor)
             }
-            "up" => {
-                // Two spellings of "the directory above" because they disagree:
-                // `Path::parent` of `/ssh:host:/etc` is `/ssh:host:`, which
-                // `tramp` reads as the remote *home* rather than as the root.
-                let up = match &self.remote {
-                    Some(remote) => remote.parent().map(|p| PathBuf::from(p.to_string())),
-                    None => self.dir()?.parent().map(Path::to_path_buf),
-                };
-                match up {
-                    Some(parent) => self.go(editor, parent),
-                    None => Ok(()), // already at the root
-                }
-            }
+            "up" => self.up(editor),
             "enter" => {
-                let Some(entry) = self.entry_at_cursor(editor) else {
+                let Some(entry) = self.row_at_cursor(editor).map(|f| &f.entry) else {
                     return Ok(());
                 };
+                if entry.name == ".." {
+                    // What `-` does, and not a directory opened like the rest: with
+                    // links resolved, the one above a link is not where the link is,
+                    // and the cursor would not find what it came out of.
+                    return self.up(editor);
+                }
                 if entry.is_dir {
-                    // `..` and `.` resolve through the path rather than the
-                    // name, so `..` from `/a/b` is `/a` and not `/a/b/..`.
                     // A remote name is already exact — it was built by
                     // `RemotePath::join`/`parent` — and `canonicalize` would
                     // only ask this machine about a file on another one.
@@ -642,13 +637,12 @@ impl Dired {
                 } else {
                     dired::MARK_DELETE
                 };
-                if let Some(entry) = self.entry_at_cursor(editor) {
-                    if !entry.is_dot() {
-                        self.marks.insert(entry.path.clone(), mark);
-                    }
-                }
+                let path = self.entry_at_cursor(editor).map(|e| e.path.clone());
+                let found = path.is_some();
+                self.marks.extend(path.map(|path| (path, mark)));
                 self.draw(editor);
                 next_row(editor);
+                anyhow::ensure!(found, "no file on this line");
                 Ok(())
             }
             "unmark" => {
@@ -690,7 +684,7 @@ impl Dired {
             // copies and what you want when the next thing you type is a shell
             // command in this directory.
             "copy-filename" | "copy-path" => {
-                let name = self.entry_at_cursor(editor).filter(|e| !e.is_dot()).map(|e| match verb {
+                let name = self.entry_at_cursor(editor).map(|e| match verb {
                     "copy-path" => e.path.to_string_lossy().into_owned(),
                     _ => e.name.to_string_lossy().into_owned(),
                 });
@@ -745,9 +739,6 @@ impl Dired {
                 let Some(entry) = self.entry_at_cursor(editor) else {
                     anyhow::bail!("no file on this line");
                 };
-                if entry.is_dot() {
-                    anyhow::bail!("cannot {verb} {}", entry.name.to_string_lossy());
-                }
                 let name = self.from_here(&entry.path);
                 let label = format!("{verb} to: ");
                 self.ask(Pending::Copy(entry.path.clone()), self.dir.clone(), &label);
@@ -800,7 +791,7 @@ impl Dired {
                 let Some(file) = self.file_at_cursor(editor) else {
                     return Ok(());
                 };
-                let (id, dir) = match file.entry.is_dir && !file.entry.is_dot() {
+                let (id, dir) = match file.entry.is_dir {
                     true => (file.id, file.entry.path.clone()),
                     false => match self.files.iter().find(|f| f.id == file.parent) {
                         Some(over) => (over.id, over.entry.path.clone()),
@@ -914,16 +905,13 @@ impl Dired {
     /// Emacs' rule, and the reason `D` is worth having next to `d`+`x`: the
     /// common case is deleting the one file you are looking at, and making that
     /// a two-key ceremony is how people stop using the marks for the case that
-    /// needs them. `.` and `..` are never it.
+    /// needs them. `.` and `..` are never it: see [`Self::file_at_cursor`].
     fn selected(&self, editor: &Editor) -> Vec<PathBuf> {
         let marked = self.marked(editor, dired::MARK_SELECT);
         if !marked.is_empty() {
             return marked;
         }
-        self.entry_at_cursor(editor)
-            .filter(|e| !e.is_dot())
-            .map(|e| vec![e.path.clone()])
-            .unwrap_or_default()
+        self.entry_at_cursor(editor).map(|e| vec![e.path.clone()]).unwrap_or_default()
     }
 
     /// `path` as a prompt about it should start: from this directory, so a file
@@ -1050,6 +1038,27 @@ impl Dired {
             return Ok(());
         }
         self.remove_all(editor, &doomed)
+    }
+
+    /// The directory above the one listed. `None` where there is none to name, at
+    /// `/` and in a login's home over ssh, and there no row offers it.
+    ///
+    /// Two spellings because they disagree: `Path::parent` of `/ssh:host:/etc` is
+    /// `/ssh:host:`, which `tramp` reads as the remote *home* and not the root.
+    fn above(&self) -> Option<PathBuf> {
+        match &self.remote {
+            Some(remote) => remote.parent().map(|p| PathBuf::from(p.to_string())),
+            None => self.dir.as_deref()?.parent().map(Path::to_path_buf),
+        }
+    }
+
+    /// What `-` does, and opening the row called `..`.
+    fn up(&mut self, editor: &mut Editor) -> anyhow::Result<()> {
+        self.dir()?;
+        match self.above() {
+            Some(parent) => self.go(editor, parent),
+            None => Ok(()), // already at the top
+        }
     }
 
     /// Show `dir`, wherever it is.
@@ -1186,8 +1195,11 @@ impl Dired {
         };
         for entry in entries {
             // The way up is a row of the page, not of a directory opened on it.
-            let wanted = match entry.is_dot() {
-                true => parent == 0 && (self.show_hidden || entry.name == ".."),
+            let dot = entry.is_dot();
+            let wanted = match dot {
+                true if parent != 0 => false,
+                true if entry.name == ".." => self.above().is_some(),
+                true => self.show_hidden,
                 false => self.show_hidden || !entry.is_hidden(),
             };
             if !wanted {
@@ -1197,10 +1209,14 @@ impl Dired {
             let path = entry.path.clone();
             let next = self.ids.len() as i64 + 1;
             let id = *self.ids.entry(path.clone()).or_insert(next);
+            // `/a/b/.` is `/a/b` to a `PathBuf`, and over ssh `..` goes by its real
+            // name, so each shares a path with a file of some other listing. It
+            // must not share the number a verb would find that file by.
+            let id = if dot { -id } else { id };
             out.push(File { id, parent, entry });
             // One that can no longer be read is closed, rather than taking the
             // rest of the page with it.
-            if self.open.contains(&path) && self.read_into(&path, id, out).is_err() {
+            if !dot && self.open.contains(&path) && self.read_into(&path, id, out).is_err() {
                 self.open.remove(&path);
             }
         }
@@ -1280,6 +1296,8 @@ impl Dired {
 
     fn row(&self, f: &File) -> FileRow {
         let e = &f.entry;
+        // By path, and a dot has another file's: see `read_into`.
+        let file = !e.is_dot();
         let since = |t: SystemTime| match t.duration_since(SystemTime::UNIX_EPOCH) {
             Ok(d) => d.as_secs() as i64,
             Err(before) => -(before.duration().as_secs() as i64),
@@ -1295,9 +1313,9 @@ impl Dired {
             len: e.len,
             modified: e.modified.map(since),
             mode: e.mode,
-            mark: self.marks.get(&e.path).copied(),
-            git: (!e.is_dot()).then(|| self.git.said.letter(&e.path)).flatten(),
-            open: self.open.contains(&e.path),
+            mark: self.marks.get(&e.path).copied().filter(|_| file),
+            git: file.then(|| self.git.said.letter(&e.path)).flatten(),
+            open: file && self.open.contains(&e.path),
         }
     }
 
@@ -1332,7 +1350,7 @@ impl Dired {
             PageRow::default(),
         ];
         rows.extend(self.files.iter().map(|f| {
-            let mark = self.marks.get(&f.entry.path);
+            let mark = self.marks.get(&f.entry.path).filter(|_| !f.entry.is_dot());
             let depth = std::iter::successors(Some(f), |f| self.files.iter().find(|over| over.id == f.parent)).count();
             let (slash, face) = match f.entry.is_dir {
                 true => ("/", HlKind::Type),
@@ -1373,12 +1391,20 @@ impl Dired {
             .ok_or_else(|| anyhow::anyhow!("no directory — run dired first"))
     }
 
-    fn file_at_cursor(&self, editor: &Editor) -> Option<&File> {
+    /// What the row under the cursor is, `..` included: what `RET` opens, and
+    /// nothing else may ask.
+    fn row_at_cursor(&self, editor: &Editor) -> Option<&File> {
         if editor.buffer.id != self.buffer {
             return None;
         }
         let key = editor.buffer.row_key(editor.buffer.cursor_line_col().0);
         self.files.iter().find(|f| f.id == key)
+    }
+
+    /// The file under the cursor. Every verb that does something *to* a file asks
+    /// this, so on `..` there is none, and no key there can mean the directory above.
+    fn file_at_cursor(&self, editor: &Editor) -> Option<&File> {
+        self.row_at_cursor(editor).filter(|f| !f.entry.is_dot())
     }
 
     fn entry_at_cursor(&self, editor: &Editor) -> Option<&dired::Entry> {
@@ -1571,8 +1597,7 @@ mod tests {
         (dired, editor, dir)
     }
 
-    /// Park the cursor on the first real entry — past `.` and `..`, which every
-    /// verb refuses and which would otherwise make a fixture assert nothing.
+    /// Park the cursor on the first real entry, wherever the fixture left it.
     fn onto_a_file(dired: &Dired, editor: &mut Editor) {
         let shown = dired.shown(editor);
         onto(dired, editor, &shown.first().expect("the listing has a real entry").clone());
@@ -2384,6 +2409,141 @@ mod tests {
         dired.draw(&mut editor);
         assert_eq!(dired.selected(&editor), [sub.clone()]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The cursor on the row called `name`, `..` or `.`, and its number.
+    fn onto_the_dot(dired: &Dired, editor: &mut Editor, name: &str) -> i64 {
+        let id = dired.files.iter().find(|f| f.entry.name == name).unwrap_or_else(|| panic!("no {name}")).id;
+        let line = editor.buffer.row_of(id).unwrap_or_else(|| panic!("{name} is not on the page"));
+        editor.apply(EditorCommand::MoveTo(editor.buffer.row_start(line)));
+        id
+    }
+
+    /// The danger in a row that is a directory and not a file of this one: every
+    /// verb pressed on it, or on everything, must leave the directory above alone.
+    #[test]
+    fn no_verb_acts_on_the_directory_above_from_its_row() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_dots");
+        dired.run(&mut editor, "toggle-hidden"); // `.` is a row as well
+        for name in ["..", "."] {
+            let id = onto_the_dot(&dired, &mut editor, name);
+            assert!(id < 0, "{name} goes by a file's number");
+            for verb in ["delete", "rename", "copy", "copy-filename", "copy-path", "mark", "flag-delete"] {
+                onto_the_dot(&dired, &mut editor, name);
+                editor.apply(EditorCommand::Message(String::new()));
+                dired.run(&mut editor, verb);
+                assert_eq!(editor.status, "dired: no file on this line", "{verb} on {name}");
+                // The far side of a yes that was never asked for.
+                onto_the_dot(&dired, &mut editor, name); // marking steps down
+                dired.run_confirmed(&mut editor, verb);
+                assert!(editor.pending_confirm.is_none() && editor.prompt.is_none(), "{verb} on {name} asked");
+                assert!(!dired.awaiting_input() && dired.marks.is_empty(), "{verb} took {name}");
+            }
+            for verb in ["execute", "unmark", "toggle-open"] {
+                onto_the_dot(&dired, &mut editor, name);
+                dired.run(&mut editor, verb);
+                assert!(editor.pending_confirm.is_none() && dired.marks.is_empty(), "{verb} took {name}");
+                assert!(dired.open.is_empty(), "{verb} opened {name} in place");
+            }
+            // By number, as Lisp marks, and by the number its path has.
+            dired.run(&mut editor, &format!("mark-ids D {id} {}", -id));
+            assert!(dired.marks.is_empty(), "{name} was marked by number");
+        }
+
+        // Everything is the three files, and with some marked `D' on `..' is them.
+        dired.run(&mut editor, "toggle-marks");
+        let mut marked: Vec<_> = dired.marks.keys().cloned().collect();
+        marked.sort();
+        let three = ["a.txt", "b.txt", "c.txt"].map(|f| dir.join(f));
+        assert_eq!(marked, three);
+        onto_the_dot(&dired, &mut editor, "..");
+        dired.run(&mut editor, "delete");
+        assert!(editor.prompt.as_ref().unwrap().label.contains("Delete 3 files?"));
+        dired.run_confirmed(&mut editor, "delete");
+        assert!(dir.is_dir() && std::fs::read_dir(&dir).unwrap().next().is_none(), "{}", editor.status);
+
+        // Nothing left but the way up, and a file dropped on it lands in here.
+        dired.run(&mut editor, "toggle-hidden");
+        assert_eq!(dired.files.len(), 1);
+        onto_the_dot(&dired, &mut editor, "..");
+        dired.run(&mut editor, "delete");
+        assert!(editor.status.contains("no file on this line"), "{}", editor.status);
+        let outside = dir.with_extension("dropped");
+        std::fs::write(&outside, "x").unwrap();
+        dired.drop_file(&mut editor, &outside);
+        assert!(dir.join(outside.file_name().unwrap()).exists(), "{}", editor.status);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `RET` on `..` is `-`, which is by name: out of a link is to where the link
+    /// is. A listing opens on its first file and not on `..`, unless it has none.
+    #[test]
+    fn opening_the_row_above_the_files_is_going_up() {
+        let (mut dired, mut editor, dir) = listing_of_three("zemacs_dired_dots_up");
+        let (deep, link) = (dir.join("real/deep"), dir.join("link"));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::os::unix::fs::symlink(&deep, &link).unwrap();
+        for from in [dir.join("real"), link] {
+            dired.go(&mut editor, from.clone()).unwrap();
+            onto_the_dot(&dired, &mut editor, "..");
+            dired.run(&mut editor, "enter");
+            assert_eq!(dired.dir().unwrap(), dir, "{}", editor.status);
+            assert_eq!(dired.selected(&editor), [from], "not on what it came out of");
+        }
+
+        dired.go(&mut editor, deep).unwrap();
+        let on = |editor: &Editor| editor.buffer.row_key(editor.buffer.cursor_line_col().0);
+        assert!(on(&editor) < 0, "nowhere to be but `..`:\n{}", editor.buffer.text);
+        dired.go(&mut editor, dir.clone()).unwrap();
+        assert_eq!(on(&editor), dired.files.iter().find(|f| !f.entry.is_dot()).unwrap().id);
+        assert!(editor.buffer.row_of(dired.files[0].id).is_some_and(|line| line < editor.buffer.cursor_line_col().0));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Above `/` there is nothing, and no row that says there is.
+        dired.go(&mut editor, PathBuf::from("/")).unwrap();
+        assert!(dired.files.iter().all(|f| f.entry.name != ".."));
+        dired.run(&mut editor, "up");
+        assert_eq!(dired.dir().unwrap(), Path::new("/"));
+    }
+
+    /// The same over ssh, where `..` goes by the real name of the directory above,
+    /// which is that of a file in another listing.
+    #[test]
+    fn a_remote_listing_goes_up_by_its_row_and_shares_nothing_with_it() {
+        let etc = PathBuf::from("/ssh:host:/etc");
+        let (mut dired, mut editor) = remote_dired("/ssh:host:/etc/ssl", &[("a.pem", false)]);
+        let entry = |name: &str| tramp::RemoteEntry {
+            name: name.into(),
+            is_dir: true,
+            is_symlink: false,
+            len: 0,
+            mode: 0o755,
+            modified: None,
+        };
+        // Marked and opened in a listing of `/` in another window, say.
+        dired.remote_entries.insert("/ssh:host:/etc".into(), vec![entry("apt")]);
+        dired.marks.insert(etc.clone(), dired::MARK_DELETE);
+        dired.open.insert(etc.clone());
+        dired.run(&mut editor, "redraw");
+        dired.read().unwrap();
+        onto_the_dot(&dired, &mut editor, "..");
+        let up = dired.row(dired.row_at_cursor(&editor).unwrap());
+        assert_eq!((up.name.as_str(), up.mark, up.open), ("..", None, false));
+        assert_eq!(dired.files.len(), 2, "it was opened in place");
+        assert_eq!(up.id, -dired.ids[&etc]);
+        assert!(dired.selected(&editor).is_empty() && dired.flagged(&editor).is_empty());
+
+        dired.run(&mut editor, "enter");
+        let ops = sent(&mut dired);
+        assert!(matches!(&ops[..], [tramp::Op::List(dir)] if dir.to_string() == "/ssh:host:/etc"), "{ops:?}");
+        dired.listed(&mut editor, &tramp::parse("/ssh:host:/etc").unwrap(), vec![entry("apt"), entry("ssl")]);
+        assert_eq!(dired.selected(&editor), [etc.join("ssl")], "not on what it came out of");
+
+        // At the top, and in a home whose parent has no name, there is no row.
+        for top in ["/ssh:host:/", "/ssh:host:"] {
+            let (dired, _) = remote_dired(top, &[("x", true)]);
+            assert_eq!(dired.files.len(), 1, "{top}");
+        }
     }
 
     /// Up is onto the directory you came out of, and a file made is where the

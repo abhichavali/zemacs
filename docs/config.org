@@ -264,7 +264,7 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-directories-first*= | =T=.                                                          |
 | =*dired-group*=             | =NIL=. =:kind=, =:date= or =:extension= puts headings over the files; so does a function that answers a heading, or =(N . HEADING)= for the Nth. |
 | =*dired-omit*=              | =NIL=. Names to leave out, =("*.pyc" "__pycache__")=; =H= shows them with the dotfiles. |
-| =*dired-show-dots*=         | =NIL=. =T= gives =..= a row.                                      |
+| =*dired-show-dots*=         | =:parent=, a row for =..= above the files. =NIL= takes it away (=-= still goes up); =T= adds one for =.= while hidden files are shown. |
 | =*dired-icons*=             | =T=.                                                          |
 | =*dired-directory-suffix*=  | =""=. ="/"= after a directory's name.                           |
 | =*dired-name-width*=        | =48=. The most columns a name is shown in; a longer one loses its middle. |
@@ -272,7 +272,7 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-size-format*=       | =:human= ("1.2 MB"). =:bytes=, or a function of the number of bytes. |
 | =*dired-dim*=               | =(:face "comment" :slant :normal)=. The look of everything that is not a name. |
 | =*dired-git-faces*=         | Git's letter -> the face of the name and the mark.          |
-| =*dired-name-functions*=    | How a name looks: functions of a file, asked in turn until one answers a plist such as =(:face "warning" :weight :bold)=. |
+| =*dired-name-functions*=    | How a name looks: functions of a file, asked in turn until one answers a plist such as =(:face "warning" :weight :bold)=. Asked about =..= as well. |
 | =*dired-header*= =*dired-footer*= | =(dired-breadcrumbs dired-summary)= and =NIL=. Functions of nothing that each answer a line, as a list of cells, or =NIL=. |
 | =*dired-page-function*=     | =dired-page=. The whole page: a function of the files that answers =(KEY . CELLS)= rows. |
 | =*dired-after-draw-functions*= | =NIL=. Called when a page has been drawn.                  |

@@ -53,9 +53,10 @@ to say that it is the Nth; the rest are in order of their letters.")
   "Files to leave out, as `dired-filter' takes them: (\"*.pyc\" \"__pycache__\").
 `H' shows them, along with the dotfiles.")
 
-(defparameter *dired-show-dots* nil
-  "When true, `..' is a row, and `.' as well while hidden files are shown. `-' goes
-up either way.")
+(defparameter *dired-show-dots* :parent
+  "The rows above the files that are not files. :PARENT is `..', which goes up when
+you open it, as `-' does; T is `.' as well while hidden files are shown; NIL is
+neither.")
 
 (defparameter *dired-icons* t "Icons, or none.")
 
@@ -132,6 +133,7 @@ read, and NIL for a file that is no link."
     (and (plusp (length name)) (char= (char name 0) #\.) (not (%dired-dot-p file)))))
 
 (defun %dired-dot-p (file)
+  "True for `.' and `..', which are rows and not files."
   (member (dired-file-name file) '("." "..") :test #'string=))
 
 (defun dired-file-extension (file)
@@ -144,6 +146,7 @@ read, and NIL for a file that is no link."
 CURSOR BRANCH).")
 (defvar *dired-drawn* nil "The version of the listing the page was last drawn from.")
 (defvar *dired-shown* nil "The files on the page, top to bottom.")
+(defvar *dired-dots* nil "What is above them that is no file.")
 (defvar *dired-left-out* 0 "How many were left out of it.")
 (defvar *dired-depths* (make-hash-table) "Id -> how deep, for a file opened in place.")
 (defvar *dired-now* 0 "The time the page is being drawn at.")
@@ -154,9 +157,14 @@ CURSOR BRANCH).")
 (defun dired-branch () "The git branch it is on, or NIL." (eighth *dired-state*))
 (defun dired-remote-p () "True when the directory is on another machine." (fourth *dired-state*))
 (defun dired-files () "The files on the page, top to bottom." *dired-shown*)
+(defun dired-dots ()
+  "What goes above the files, for a page of your own: a list of `..', or of what
+else `*dired-show-dots*' wants, and of nothing at `/'. Not among `dired-files', so
+that nothing done to all of them is done to the directory above."
+  *dired-dots*)
 
 (defun dired-file ()
-  "The file the cursor is on, or NIL."
+  "The file the cursor is on, or NIL. On `..' there is none."
   (let ((id (%query "row-key" 0 0)))
     (and id (/= id 0) (find id *dired-shown* :key #'dired-file-id))))
 
@@ -236,9 +244,10 @@ KIND is its heading when files are grouped by kind."
 longest ending: `a.tar.gz' is a `.tar.gz' if somebody has said what that is, and a
 `.gz' if not."
   (let ((name (string-downcase (dired-file-name file))))
-    (cond ((dired-file-directory-p file)
-           (list (cond ((%dired-dot-p file) "up")
-                       ((dired-file-open-p file) "folder-open")
+    (cond ((string= name "..") '("up" "comment" "The directory above"))
+          ((string= name ".") '("folder" "comment" "This directory"))
+          ((dired-file-directory-p file)
+           (list (cond ((dired-file-open-p file) "folder-open")
                        ((dired-file-link file) "folder-link")
                        (t "folder"))
                  "function" "Folders"))
@@ -329,27 +338,38 @@ the whole name, `*.rs', and one that starts with `!' must not match."
              (split-string text #\Space)))))
 
 (defun %dired-wanted-p (file)
-  (cond ((%dired-dot-p file) *dired-show-dots*)
-        ((and (not (fifth *dired-state*))
+  (cond ((and (not (fifth *dired-state*))
               (some (lambda (pattern) (dired-match-p pattern file)) *dired-omit*))
          nil)
         ;; An open directory stays, or what matches in it would hang from nothing.
         ((dired-file-open-p file) t)
         (t (let ((text (dired-filter-text))) (or (null text) (dired-match-p text file))))))
 
+(defun %dired-dots (files)
+  "Those of FILES that `*dired-show-dots*' wants above the rest."
+  (when *dired-show-dots*
+    (remove-if-not (lambda (file)
+                     (or (string= (dired-file-name file) "..")
+                         (and (eq *dired-show-dots* t) (%dired-dot-p file))))
+                   files)))
+
 (defun dired-arrange (files)
   "The page's files in groups, `(HEADING . FILES)' each, filtered, sorted, and with
 what is in a directory opened in place below it. HEADING is NIL without
 `*dired-group*'. Everything that asks what is on the page is answered from here,
-so a page function of your own starts by calling it."
+so a page function of your own starts by calling it.
+
+`..' is in none of the groups. It is `dired-dots', whatever the order, the filter
+and the headings are, and there when there are no files at all."
   (let ((below (make-hash-table)) (groups nil)
         (heading (%dired-chosen *dired-group* *dired-groups*)))
     (clrhash *dired-depths*)
-    (setf *dired-left-out* 0)
+    (setf *dired-left-out* 0
+          *dired-dots* (%dired-dots files))
     (dolist (file files)
-      (if (%dired-wanted-p file)
-          (push file (gethash (%dired-parent file) below))
-          (unless (%dired-dot-p file) (incf *dired-left-out*))))
+      (cond ((%dired-dot-p file))
+            ((%dired-wanted-p file) (push file (gethash (%dired-parent file) below)))
+            (t (incf *dired-left-out*))))
     (maphash (lambda (id under) (setf (gethash id below) (%dired-sorted (nreverse under)))) below)
     (labels ((family (file depth)
                (when (plusp depth) (setf (gethash (dired-file-id file) *dired-depths*) depth))
@@ -559,8 +579,9 @@ directory keeps its own, and only an ignored one is dimmed."
       (if (string= git "!") *dired-dim* (list :face (%dired-git-face git))))))
 
 (defun dired-type-look (file)
-  "Directories stand out, dotfiles stand back."
-  (cond ((dired-file-directory-p file)
+  "Directories stand out, dotfiles stand back, and so does `..'."
+  (cond ((%dired-dot-p file) *dired-dim*)
+        ((dired-file-directory-p file)
          (if (dired-file-hidden-p file) '(:face "function") '(:face "function" :weight :bold)))
         ((dired-file-hidden-p file) *dired-dim*)
         (t '(:face "default"))))
@@ -612,8 +633,7 @@ directory keeps its own, and only an ignored one is dimmed."
   (let ((folders 0) (count 0) (bytes 0) (marked 0) (flagged 0) (parts nil)
         (hidden (+ (sixth *dired-state*) *dired-left-out*)) (filter (dired-filter-text)))
     (dolist (file *dired-shown*)
-      (cond ((%dired-dot-p file))
-            ((dired-file-directory-p file) (incf folders))
+      (cond ((dired-file-directory-p file) (incf folders))
             (t (incf count) (incf bytes (dired-file-size file))))
       (let ((mark (dired-file-mark file)))
         (cond ((equal mark "*") (incf marked)) (mark (incf flagged)))))
@@ -658,6 +678,15 @@ now `(WIDTH . CELLS)', since how wide each is is asked again when it is padded."
                     collect (cons (loop for cell in cells sum (%dired-cell-width cell)) cells))))
     (list* options (loop for row in rows maximize (car row)) rows)))
 
+(defun %dired-column-for-p (name file)
+  "Whether column NAME has anything to say about FILE. `..' has an icon and a name,
+and the room for a mark, which keeps them in line where it is alone. How old the
+directory above is says nothing about this one, and a column of yours is about files;
+but in a layout with no :NAME one of yours stands for it, so there all are asked."
+  (or (not (%dired-dot-p file))
+      (member name '(:mark :icon :name))
+      (not (member :name (dired-layout)))))
+
 (defun %dired-column (name files)
   "Column NAME for FILES, as `%dired-measured' answers one."
   (let ((column (gethash name *dired-columns*)))
@@ -669,7 +698,8 @@ now `(WIDTH . CELLS)', since how wide each is is asked again when it is padded."
           (%dired-measured
            (cdr column)
            (flet ((cells (file)
-                    (let ((shown (%dired-cells (funcall (car column) file))))
+                    (let ((shown (when (%dired-column-for-p name file)
+                                   (%dired-cells (funcall (car column) file)))))
                       (if look
                           (loop for cell in shown
                                 collect (cond ((stringp cell) (list* cell look))
@@ -760,17 +790,19 @@ window is left out from the right, but the name never is."
         when cells collect (list* 0 (if *dired-icons* "    " " ") cells)))
 
 (defun dired-page (files)
-  "The page as it is shipped: `*dired-header*', the files, `*dired-footer*'."
+  "The page as it is shipped: `*dired-header*', `..', the files, `*dired-footer*'."
   (let* ((groups (dired-arrange files))
          ;; Laid out together, so that a column is one column down the whole page.
-         (rows (dired-rows *dired-shown*))
+         (rows (dired-rows (append *dired-dots* *dired-shown*)))
+         (dots (loop repeat (length *dired-dots*) collect (pop rows)))
          (header (%dired-lines *dired-header*))
          (footer (%dired-lines *dired-footer*)))
     (append
      header
      (when header (list (list 0)))
+     dots
      (loop for (heading . files) in groups
-           for first = t then nil
+           for first = (null dots) then nil
            for here = (loop repeat (length files) collect (pop rows))
            when *dired-group*
              append (append (unless first (list (list 0)))
@@ -786,7 +818,14 @@ window is left out from the right, but the name never is."
     ;; A key held down asks for more pages than can be drawn, and the first of the
     ;; calls that have piled up has already drawn what the last one asked for.
     (when (and (first listing) (not (eql (second (first listing)) *dired-drawn*)))
-      (setf *dired-state* (first listing)
+      ;; With nothing on the page but `..' the cursor is there for want of a file,
+      ;; so when there are some, a filter having been put right, it is on the first.
+      (when (and *dired-dots* (null *dired-shown*)
+                 (equal (third (first listing)) (dired-directory))
+                 (null (seventh (first listing))))
+        (setf (seventh (first listing)) t))
+      (setf *dired-dots* nil            ; a page that does not ask for it has none
+            *dired-state* (first listing)
             *dired-drawn* (second *dired-state*)
             *dired-now* (get-universal-time)
             *dired-midnight* (multiple-value-bind (s mi h) (decode-universal-time *dired-now*)
@@ -796,7 +835,9 @@ window is left out from the right, but the name never is."
                     (error (e)
                       ;; A page there must be, or the keys have nothing to act on.
                       (message (format nil "dired: ~a: ~a" *dired-page-function* e))
-                      (loop for file in (setf *dired-shown* files)
+                      (setf *dired-dots* (%dired-dots files)
+                            *dired-shown* (remove-if #'%dired-dot-p files))
+                      (loop for file in (append *dired-dots* *dired-shown*)
                             collect (list (dired-file-id file) "  " (dired-file-name file)))))
                   (seventh *dired-state*))
       (dolist (f *dired-after-draw-functions*)
@@ -894,15 +935,18 @@ included. An empty answer shows them all again, and so does another directory."
 
 (defun dired-open-externally ()
   "Open the marked files, or this one, the way the desktop would."
-  (dolist (file (dired-marked)) (%dired-desktop (dired-file-path file))))
+  (let ((files (dired-marked)))
+    (unless files (message "no file on this line"))
+    (dolist (file files) (%dired-desktop (dired-file-path file)))))
 
 (defun dired-reveal ()
   "Show this file in the Finder."
   (let ((file (dired-file)))
-    (when file
-      (apply #'%dired-desktop
-             #+darwin (list (dired-file-path file) "-R")
-             #-darwin (list (dired-directory))))))
+    (if file
+        (apply #'%dired-desktop
+               #+darwin (list (dired-file-path file) "-R")
+               #-darwin (list (dired-directory)))
+        (message "no file on this line"))))
 
 (defun dired-help ()
   "Dired's keys, and how to change what it looks like."
@@ -960,7 +1004,7 @@ instead of opening it in a buffer."
       do (define-mode-key 'dired-mode (format nil "SPC m ~a" key) command)
          (when (fboundp 'which-key-describe) (which-key-describe command label)))
 
-(dolist (name '("dired-files" "dired-file" "dired-marked" "dired-directory" "dired-branch"
+(dolist (name '("dired-files" "dired-dots" "dired-file" "dired-marked" "dired-directory" "dired-branch"
                 "dired-remote-p" "dired-filter-text" "dired-layout" "dired-breadcrumbs"
                 "dired-summary"))
   (pushnew name *hidden-commands* :test #'string=))

@@ -21,7 +21,9 @@ use super::*;
 #[derive(Clone, Debug, Default)]
 pub struct PageRow {
     /// What the line is about, in the mode's own numbering. 0 is nothing: a
-    /// heading, a blank, a rule.
+    /// heading, a blank, a rule. A negative one is somewhere to be that is not
+    /// one of the things the page lists, as dired's `..` is, so a page opens
+    /// there only when it lists nothing.
     pub key: i64,
     pub cells: Vec<PageCell>,
 }
@@ -53,7 +55,7 @@ pub enum PageCursor {
     /// On the row it was on, by key; or on the same line, when that is gone.
     #[default]
     Keep,
-    /// On the first row that has a key: a page that has just been opened.
+    /// On the first thing it lists: a page that has just been opened.
     First,
     /// On the row with this key, and on the first when there is none.
     On(i64),
@@ -88,7 +90,10 @@ impl Buffer {
     /// The place a redraw should put the cursor, given that it was at `old`.
     fn page_target(&self, old: &[PageLine], at: (usize, usize), cursor: PageCursor) -> (usize, usize) {
         let home = |line: usize| (line, self.page.get(line).map_or(0, |l| l.home));
-        let first = || self.page.iter().position(|l| l.key != 0).unwrap_or(0);
+        let first = || {
+            let one = |is: fn(i64) -> bool| self.page.iter().position(|l| is(l.key));
+            one(|key| key > 0).or_else(|| one(|key| key != 0)).unwrap_or(0)
+        };
         match cursor {
             PageCursor::Keep => {}
             PageCursor::First => return home(first()),
@@ -304,6 +309,21 @@ mod tests {
         ed.apply(EditorCommand::MoveTo(ed.buffer.cursor + 2));
         ed.draw_page(ed.buffer.id, listing(&[(7, "alpha"), (8, "beta")]), PageCursor::Keep);
         assert_eq!(on(&ed), (7, 4));
+    }
+
+    /// Dired's `..` is above the files and is not where a listing opens.
+    #[test]
+    fn a_row_with_a_negative_key_is_where_a_page_opens_only_when_it_is_alone() {
+        let mut ed = page(&[(-3, ".."), (7, "alpha"), (8, "beta")]);
+        assert_eq!(on(&ed), (7, 2));
+        // One asked for that is not there is the same question.
+        ed.draw_page(ed.buffer.id, listing(&[(-3, ".."), (8, "beta")]), PageCursor::On(7));
+        assert_eq!(on(&ed), (8, 2));
+        // Moved onto by hand, it is kept like any other.
+        ed.apply(EditorCommand::MoveTo(ed.buffer.row_start(1)));
+        ed.draw_page(ed.buffer.id, listing(&[(-3, ".."), (6, "aaa"), (8, "beta")]), PageCursor::Keep);
+        assert_eq!(on(&ed), (-3, 2));
+        assert_eq!(on(&page(&[(-3, "..")])), (-3, 2));
     }
 
     /// Lisp may answer no rows at all, with the cursor on one of the old ones.

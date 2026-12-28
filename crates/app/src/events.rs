@@ -3,6 +3,8 @@
 //! box, which frame a window belongs to and closing one, a wheel notch over a
 //! scene, and the terminal cell a pixel lands on.
 
+use sdl3::keyboard::Scancode;
+
 use super::*;
 use zemacs_core::Cursors as EdCursors; // `Cursors` here is the pointer's shapes
 
@@ -641,6 +643,7 @@ impl App {
                     // somebody might be looking". See [`App::focused`].
                     WindowEvent::FocusLost => {
                         self.focused = false;
+                        self.held.stop();
                         // A window in hand goes back where it was. The button may
                         // come up over another application and never be heard of
                         // here, and until it is, every key but Escape is the
@@ -665,6 +668,7 @@ impl App {
             // focused frame is where they land.
             Event::KeyDown {
                 keycode: Some(kc),
+                scancode,
                 keymod,
                 timestamp,
                 repeat,
@@ -676,10 +680,14 @@ impl App {
                 if repeat && editor.playing() {
                     return ControlFlow::Continue(());
                 }
-                batch
-                    .keys
-                    .extend(key_from_keydown(kc, keymod, !self.text_input_on));
+                let key = key_from_keydown(kc, keymod, !self.text_input_on);
+                let every = Duration::from_millis(editor.settings.key_repeat.into());
+                let at = scancode.unwrap_or(Scancode::Unknown);
+                if self.held.pressed(key, at, repeat, every, Instant::now()) {
+                    batch.keys.extend(key);
+                }
             }
+            Event::KeyUp { scancode: Some(at), .. } => self.held.let_go(at),
             // The right button, whose one job is the menu. Deliberately not
             // sent to a terminal child even in Terminal mode: a right-click
             // is how you reach the *window manager* here, and there is no

@@ -159,6 +159,9 @@ pub struct Settings {
     /// for at once. The renderer's alone: the editor's
     /// [`Viewport`](crate::Viewport) and everything read off it always jump.
     pub scroll_animation: u32,
+    /// Milliseconds between presses of a movement key held down, 0 to leave it
+    /// to the system. The app's alone: here a repeat is a key like any other.
+    pub key_repeat: u32,
     /// Mark the lines git's index does not have, beside the text.
     pub git_gutter: bool,
     /// Say who last changed the cursor's line, after its end.
@@ -197,6 +200,9 @@ impl Default for Settings {
             // Short enough that a held key's lag stays under a row, long enough
             // for half a page to be seen going past.
             scroll_animation: 100,
+            // Twenty-five lines a second: fast enough to cross a screen in two,
+            // slow enough to let go on the line you meant.
+            key_repeat: 40,
             git_gutter: true,
             inline_blame: false,
             fill_column: 79, // PEP 8's
@@ -338,6 +344,16 @@ pub const SETTINGS: &[Setting] = &[
             max: 2000,
             get: |s| s.scroll_animation as i64,
             set: |s, v| s.scroll_animation = v as u32,
+        },
+    },
+    Setting {
+        name: "key-repeat",
+        doc: "Milliseconds between steps of a held arrow, h, j, k or l; never slower than the system's rate, 0 is exactly it.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 1000,
+            get: |s| s.key_repeat as i64,
+            set: |s, v| s.key_repeat = v as u32,
         },
     },
     Setting {

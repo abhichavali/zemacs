@@ -99,8 +99,10 @@ back in, and =⌘/= does this line and steps down. =g q= wraps text at the fill
 column, comments included. A web address is underlined wherever it is written:
 ⌘-click it, or =g x= on it, to open it.
 
-Holding a key repeats it. The mouse wheel scrolls without moving the cursor
-further than it must. =C-a= is the agent menu and =C-x= a prefix
+Holding a key repeats it. The arrows and =h= =j= =k= =l= go 25 steps a second, however
+slowly the Mac repeats other keys: =(set-key-repeat 25)= in your init is faster still,
+=60= slower, and =0= leaves it to the Mac. The mouse wheel scrolls without moving the
+cursor further than it must. =C-a= is the agent menu and =C-x= a prefix
 (=C-x C-s=, =C-x k=), so vim's increment and decrement are not on keys.
 
 * Smooth scrolling

@@ -248,9 +248,7 @@ impl Renderer {
                     cells = substitute(&cells, &subs);
                     // The blit needs a *column*, and the substitution is what
                     // decided which one, so this cannot be worked out earlier.
-                    for entry in &mut images {
-                        entry.0 = visual_col(&cells, entry.0);
-                    }
+                    images = placed_images(&cells, images);
                 }
             }
 

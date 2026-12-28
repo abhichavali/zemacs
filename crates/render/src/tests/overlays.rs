@@ -42,6 +42,20 @@ fn a_substitution_can_be_wider_or_narrower_than_what_it_hides() {
     assert_eq!(visual_col(&narrow, 9), 5);
 }
 
+/// `=so $x$ is=` is one string over the whole run, equation and all, so the
+/// equation's image was given no cells. It used to be blitted over the front of
+/// that string.
+#[test]
+fn an_image_another_overlay_drew_over_is_not_drawn() {
+    let cells = expand_line("=so $x$ is= $y$", 4);
+    let out = substitute(
+        &cells,
+        &[(0, 11, "so $x$ is".into()), (4, 7, "   ".into()), (12, 15, "    ".into())],
+    );
+    assert_eq!(text_of(&out), "so $x$ is     ");
+    assert_eq!(placed_images(&out, vec![(4, 1), (12, 2)]), [(10, 2)]);
+}
+
 #[test]
 fn an_empty_substitution_hides_the_text_entirely() {
     let cells = expand_line("secret", 4);

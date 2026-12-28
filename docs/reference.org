@@ -561,6 +561,16 @@ the cursor. Drawing the glyphs is the host's own job: =highlight= with ="org"=,
 then =%org-modern-scan= over the text and =%org-modern-draw= per hit. =notebook-mode=
 is the one host, for its markdown cells.
 
+** An equation in bold, italics or a link
+
+=org-modern= draws =*bold*= as one =display= string, and a string has no room for an
+image. A run that may hold a fragment (it has a =$= or a =\= in it) is hidden at its two
+ends instead, by an overlay of kind =:marker= on each, and the text between keeps its own
+cells for the previews: =%org-modern-ends= decides, =%org-modern-marked= adds the two.
+The cursor in the run opens both ends and leaves the equation drawn until it is on the
+equation itself. ~=verbatim=~ and =~code~= stay one string, their characters being
+themselves, and a preview the renderer finds another overlay drawn over is not drawn.
+
 ** Previewing without being asked
 
 An org buffer typesets itself. Two triggers, both policy in =runtime/modes/org-latex.lisp=

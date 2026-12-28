@@ -559,4 +559,49 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     wait_message(&shared, "a bare URL to be followed", |m| {
         m == "no opener for https://plain.example/a"
     });
+
+    // --- a run with an equation in it -----------------------------------------
+    //
+    // A `display` string has no room for a picture, so a run drawn as one spelled
+    // its equations out. One that may hold an equation is hidden at its two ends
+    // instead, and what is between them stays in the buffer's own cells, where
+    // `org-latex.lisp` can put an image. `\u{200b}` is a marker drawn as nothing.
+    const GONE: &str = "\u{200b}";
+    let source = "a *so $x$ is* and [[u][the $y$]] or =$z$= end\n";
+    load(&shared, source, 13);
+    lisp.eval("(progn (goto-char (point-max)) (org-mode-hook))".into());
+    lisp.eval("(progn (goto-char (search-forward \"end\" 0)) (org-modern-appear) (after-change-hook))".into());
+    settle();
+    let find = |needle: &str| source.find(needle).unwrap();
+    let hidden = |ed: &Editor| -> Vec<(usize, usize)> {
+        displays(ed).into_iter().filter(|d| d.2.as_deref() == Some(GONE)).map(|d| (d.0, d.1)).collect()
+    };
+    let (bold, link) = (find("*so"), find("[[u]"));
+    let ends = [(bold, bold + 1), (bold + 10, bold + 11), (link, link + 5), (link + 12, link + 14)];
+    {
+        let ed = shared.lock().unwrap();
+        assert_eq!(hidden(&ed), ends, "the four ends, and nothing between them");
+        assert!(bold_at(&ed, find("$x$")), "the words between are still bold");
+        // Verbatim says its characters are themselves, equation or not.
+        assert_eq!(display_at(&ed, find("=$z$=")).as_deref(), Some("$z$"));
+    }
+    assert_eq!(hook(&lisp), 0, "right already, so nothing is written");
+    // The cursor in a run opens both of its ends, and leaving closes them.
+    let visit = |at: usize| {
+        lisp.eval(format!("(progn (goto-char {at}) (org-modern-appear))"));
+        settle();
+        hidden(&shared.lock().unwrap())
+    };
+    assert_eq!(visit(bold + 2), ends[2..], "the bold run is open at both ends");
+    assert_eq!(hook(&lisp), 0, "and open is right too");
+    assert_eq!(visit(link + 7), ends[..2], "that one closed, and the link opened");
+    assert_eq!(visit(find("end") + 1), ends, "both closed");
+    // Drawn with the cursor already at one end, both are born open.
+    lisp.eval(format!("(progn (goto-char {bold}) (org-modern-refresh))"));
+    settle();
+    assert_eq!(hidden(&shared.lock().unwrap()), ends[2..]);
+    // Turning it off takes the markers too.
+    lisp.eval("(org-modern)".into());
+    settle();
+    assert_eq!(shared.lock().unwrap().buffer.overlays().len(), 0);
 }

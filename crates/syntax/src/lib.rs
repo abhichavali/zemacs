@@ -1946,6 +1946,17 @@ mod tests {
     }
 
     #[test]
+    fn a_fragment_may_end_where_a_bracket_or_an_emphasis_run_does() {
+        assert_eq!(fragments("in [$a$, $b$] and $c$\u{2014}then\n"), ["$a$", "$b$", "$c$"]);
+        assert_eq!(fragments("see [[u][about $d$]]\n"), ["$d$"]);
+        assert_eq!(fragments("*last $e$* and /$f$/, _$g$_ +$h$+\n"), ["$e$", "$f$", "$g$", "$h$"]);
+        // The marker has to close something: this one is a multiplication, and the
+        // run on the line before it is over.
+        assert_eq!(fragments("*bold*\n$i$*2 and $5*\n"), Vec::<String>::new());
+        assert_eq!(fragments("*it cost $5 and $10*\n"), Vec::<String>::new());
+    }
+
+    #[test]
     fn any_environment_counts_not_just_equation() {
         let src = "\\begin{align}\na &= b\n\\end{align}\n\
                    mid\n\\begin{equation*}\nx\n\\end{equation*}\n";

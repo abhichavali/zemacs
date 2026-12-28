@@ -479,8 +479,9 @@ fn fragment_at(c: &[char], i: usize) -> Option<(usize, bool)> {
 
 /// `$…$`. Org's body is `[^$\n]*?`, so the run may not cross a line and the
 /// first `$` after the opener is the only candidate closer; both delimiters
-/// have a border rule, and what follows the closer must be punctuation or
-/// whitespace. Together those are what keep prose out — see [`NO_CLOSE`].
+/// have a border rule, and what follows the closer must be punctuation, a bracket,
+/// whitespace or the end of the *bold* it is in. Together those are what keep prose
+/// out — see [`NO_CLOSE`].
 fn dollar_at(c: &[char], i: usize) -> Option<usize> {
     if i > 0 && c[i - 1] == '$' {
         return None; // the tail of a `$$…$$` that did not match
@@ -496,10 +497,29 @@ fn dollar_at(c: &[char], i: usize) -> Option<usize> {
     if c[close - 1].is_whitespace() || NO_CLOSE.contains(&c[close - 1]) {
         return None;
     }
-    match c.get(close + 1) {
-        Some(&after) if !after.is_whitespace() && !POST.contains(&after) => None,
-        _ => Some(close + 1),
+    let after = close + 1;
+    let ends = c.get(after).is_none_or(|&n| {
+        n.is_whitespace()
+            || POST.contains(&n)
+            || matches!(n, ']' | '(' | '{')
+            || !(n.is_ascii() || n.is_alphanumeric()) // `$x$—`, `$x$”`
+    });
+    (ends || closes_run(c, i, after)).then_some(after)
+}
+
+/// Whether the character at `at` closes an emphasis run that opened before `i`,
+/// so that a fragment ending there ends where the run's words do: `*so $x$*`. Org
+/// reads the inside of a run by itself, where that is the end of the text. Not in
+/// verbatim, which has no fragments.
+fn closes_run(c: &[char], i: usize, at: usize) -> bool {
+    if !matches!(c[at], '*' | '/' | '_' | '+') {
+        return false;
     }
+    let bol = c[..i].iter().rposition(|&n| n == '\n').map_or(0, |n| n + 1);
+    let eol = c[at..].iter().position(|&n| n == '\n').map_or(c.len(), |n| at + n);
+    let line = &c[bol..eol];
+    (0..i - bol)
+        .any(|k| line[k] == c[at] && emphasis_at(line, k).is_some_and(|(end, _)| end == at - bol))
 }
 
 /// `\begin{env}…\end{env}`, for any environment name — `align`, `gather`,

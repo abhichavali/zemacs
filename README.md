@@ -69,7 +69,8 @@ Pick the <code>arcade</code> theme with <code>SPC t t</code>, press <code>i</cod
 </table>
 
 There is more: several cursors, floating and docked windows, language servers, terminals, a file manager, Jupyter
-notebooks, PDFs, files over SSH, and an interactive tutorial. The [user guide](docs/guide.org) and the
+notebooks, PDFs, files over SSH, and an interactive tutorial. Videos play in a window like any other, and in place inside
+org files and notebooks that have a `<video>` in them. The [user guide](docs/guide.org) and the
 [reference](docs/reference.org) cover them all.
 
 ## Install

@@ -1,5 +1,4 @@
 /target
-Cargo.lock
 .DS_Store
 
 # What a math-code block builds for itself next to the document: a virtualenv,

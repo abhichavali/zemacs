@@ -662,7 +662,7 @@ Three readers came with it, and they are general:
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
 
-* Videos
+* Videos from Lisp
 
 =.mp4=, =.mov= and =.m4v= open in =video-mode= (=runtime/modes/video.lisp=). What the
 keys do is the guide's "Videos" (=SPC m ?=); this is how it is made.
@@ -2983,7 +2983,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
-| ="video"=                                    | what to do with a film: see [[*Videos][Videos]] | how much | overlay, 0 for the buffer's own |
+| ="video"=                                    | what to do with a film: see [[*Videos from Lisp][Videos from Lisp]] | how much | overlay, 0 for the buffer's own |
 | ="video-inline"=                             | path of a film to hang on it | overlay | width: pixels, −percent, 0 its own |
 | ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
 | ="theme-frames"=                            | frames, each after a form feed | the first one's number | how many there will be, 0 to give up |

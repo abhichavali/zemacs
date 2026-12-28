@@ -433,10 +433,10 @@ pub(crate) fn overlay_emphasis(runs: &[OverlayRun], src: usize, base: FaceStyle)
 /// left out: an equation in `=verbatim=`, whose run is one `display` string. Asked
 /// for its column anyway, [`visual_col`] answers the front of that string, and the
 /// equation was painted over the word there.
-pub(crate) fn placed_images(
+pub(crate) fn placed_images<T>(
     cells: &[zemacs_core::display::Cell],
-    images: Vec<(usize, ImageId)>,
-) -> Vec<(usize, ImageId)> {
+    images: Vec<(usize, T)>,
+) -> Vec<(usize, T)> {
     images
         .into_iter()
         .filter(|&(src, _)| cells.iter().any(|&(_, i)| i == src))

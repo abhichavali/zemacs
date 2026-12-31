@@ -13,6 +13,12 @@ use super::*;
 /// in it was a smear of the thin one, and it looked like nobody's choice.
 const SHIPPED_FONT: &str = "JetBrainsMono-Regular.ttf";
 
+/// And the one the editor's own words are set in: Inter, which was drawn for
+/// labels and menus on a screen. The Mac's own San Francisco is there on every
+/// Mac, but the weights its file names are all cut for headings, and too tight
+/// at the size of a tab.
+const SHIPPED_UI_FONT: &str = "Inter-Regular.ttf";
+
 /// The runtime directory's fonts. Read where [`SHIPPED_FONT`] is looked for and
 /// where the picker lists what there is.
 pub(crate) fn shipped_fonts() -> PathBuf {
@@ -123,7 +129,7 @@ impl Renderer {
     /// what keeps measuring and painting looking at the same font: they are the
     /// same two lines of decision, written once.
     pub(crate) fn cut_key(&self, cut: Cut) -> FaceKey {
-        on_this_box(face_key(self.point_size, cut), self.prose_path.as_deref())
+        on_this_box(face_key(self.point_size, cut), self.prose_path.as_deref(), self.ui_path.as_deref())
     }
 
     /// Whether `key` names one of the two faces the renderer holds as *fields*
@@ -279,6 +285,16 @@ impl FaceKey {
         self.style & 4 != 0
     }
 
+    /// Whether this is the face of the editor's own words.
+    pub(crate) fn ui(self) -> bool {
+        self.style & 8 != 0
+    }
+
+    /// Set word by word at its own widths, and not a cell to a character.
+    pub(crate) fn proportional(self) -> bool {
+        self.style & 12 != 0
+    }
+
     /// The same cut in the monospace family — same point size, same weight, same
     /// slant, one family over.
     ///
@@ -287,7 +303,7 @@ impl FaceKey {
     /// one face for another, and a substitution that minted a key would grow the
     /// cache past the [`MAX_FACES`] the whole design is bounded by.
     pub(crate) fn mono(self) -> Self {
-        Self { style: self.style & !4, ..self }
+        Self { style: self.style & !12, ..self }
     }
 }
 
@@ -306,7 +322,8 @@ pub(crate) fn face_key(body_point_size: u16, cut: Cut) -> FaceKey {
         point_size: scaled(i32::from(body_point_size), cut.pct).clamp(4, 400) as u16,
         style: u8::from(cut.bold)
             | (u8::from(cut.italic) << 1)
-            | (u8::from(cut.family == Family::Prose) << 2),
+            | (u8::from(cut.family == Family::Prose) << 2)
+            | (u8::from(cut.family == Family::Ui) << 3),
     }
 }
 
@@ -365,8 +382,8 @@ pub(crate) fn face_mut<'a>(
 ///
 /// Free rather than a method so it can be tested without a window, which is what
 /// the rest of the measuring path already manages.
-pub(crate) fn on_this_box(key: FaceKey, prose: Option<&std::path::Path>) -> FaceKey {
-    if key.prose() && prose.is_none() {
+pub(crate) fn on_this_box(key: FaceKey, prose: Option<&std::path::Path>, ui: Option<&std::path::Path>) -> FaceKey {
+    if (key.prose() && prose.is_none()) || (key.ui() && ui.is_none()) {
         return key.mono();
     }
     key
@@ -436,7 +453,7 @@ pub(crate) fn substituted<'a>(
     named: impl FnOnce(FaceKey) -> Option<&'a Font>,
     c: char,
 ) -> FaceKey {
-    if c.is_ascii() || !key.prose() {
+    if c.is_ascii() || !key.proportional() {
         return key;
     }
     match named(key) {
@@ -467,9 +484,11 @@ pub(crate) fn face_file<'a>(
     key: FaceKey,
     mono: &'a std::path::Path,
     prose: Option<&'a std::path::Path>,
+    ui: Option<&'a std::path::Path>,
 ) -> &'a std::path::Path {
-    match (key.prose(), prose) {
-        (true, Some(p)) => p,
+    match key {
+        k if k.ui() => ui.unwrap_or(mono),
+        k if k.prose() => prose.unwrap_or(mono),
         _ => mono,
     }
 }
@@ -484,7 +503,7 @@ pub(crate) fn face_file<'a>(
 /// config, so nothing a document can say moves this. A family named by *string*
 /// would have made the same product unbounded, which is the whole argument for
 /// the enum.
-pub(crate) const MAX_FACES: usize = SCALE_STEPS.len() * 8;
+pub(crate) const MAX_FACES: usize = SCALE_STEPS.len() * 12 + UI_STEPS.len() * 8;
 
 /// Glyph textures one [`Face`] will cache. At two hundred and fifty-six
 /// characters and a few kilobytes each this is a few megabytes across every
@@ -512,6 +531,9 @@ const MAX_FACE_WIDTHS: usize = 8192;
 /// refusal.
 pub(crate) fn open_face(path: &std::path::Path, key: FaceKey) -> anyhow::Result<Face> {
     let (bold, italic) = (key.style & 1 != 0, key.style & 2 != 0);
+    if let (true, Some(file)) = (key.ui() && bold, semibold(path, italic)) {
+        return open_cut(&file, false, false, f32::from(key.point_size)).map(Face::of);
+    }
     open_cut(path, bold, italic, f32::from(key.point_size)).map(Face::of)
 }
 
@@ -680,6 +702,12 @@ pub(crate) fn metrics(font: &Font) -> (i32, i32) {
 /// Retina windows report a drawable larger than the window; render at that
 /// scale so text is sharp instead of upscaled.
 pub(crate) fn dpi_scale(canvas: &WindowCanvas) -> f32 {
+    // The dummy driver's display has a pixel to a point, and most people's has
+    // four. A picture taken without a window can be of the second.
+    static PRETEND: OnceLock<Option<f32>> = OnceLock::new();
+    if let Some(n) = PRETEND.get_or_init(|| std::env::var("ZEMACS_DENSITY").ok()?.parse().ok()) {
+        return n.clamp(1.0, 4.0);
+    }
     let win = canvas.window();
     let (logical, _) = win.size();
     let (drawable, _) = win.size_in_pixels();
@@ -747,12 +775,19 @@ fn find_font_uncached() -> anyhow::Result<PathBuf> {
 /// meant it, and a typo that quietly drew the whole page in Menlo is exactly
 /// the sort of thing you spend an evening not finding.
 pub(crate) fn find_prose_font() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(p) = std::env::var_os("ZEMACS_PROSE_FONT") {
-        let p = PathBuf::from(p);
-        anyhow::ensure!(p.is_file(), "$ZEMACS_PROSE_FONT is not a file: {}", p.display());
-        return Ok(Some(p));
+    // Remembered, as [`find_font`] is: `sync` asks every frame.
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    if let Some(p) = FOUND.get() {
+        return Ok(p.clone());
     }
-    Ok(PROSE_CANDIDATES.iter().map(PathBuf::from).find(|p| p.is_file()))
+    let found = match std::env::var_os("ZEMACS_PROSE_FONT").map(PathBuf::from) {
+        Some(p) => {
+            anyhow::ensure!(p.is_file(), "$ZEMACS_PROSE_FONT is not a file: {}", p.display());
+            Some(p)
+        }
+        None => PROSE_CANDIDATES.iter().map(PathBuf::from).find(|p| p.is_file()),
+    };
+    Ok(FOUND.get_or_init(|| found).clone())
 }
 
 /// Every [`SYMBOL_CANDIDATES`] file this box has, in the order they are named.
@@ -761,6 +796,19 @@ pub(crate) fn find_prose_font() -> anyhow::Result<Option<PathBuf>> {
 /// "chain, not candidates" spent. No error and no `Option`: an empty chain is a
 /// box with none of them, and that is the picture there was before any of this
 /// existed rather than a reason to refuse to start.
+/// The face of the editor's own words where the look asks for a sans: the shipped
+/// one, or the nearest thing the machine has. `None` is the coding font.
+pub(crate) fn find_ui_font() -> Option<PathBuf> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FOUND.get_or_init(ui_font_uncached).clone()
+}
+
+fn ui_font_uncached() -> Option<PathBuf> {
+    std::iter::once(shipped_fonts().join(SHIPPED_UI_FONT))
+        .chain(["/System/Library/Fonts/HelveticaNeue.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].map(PathBuf::from))
+        .find(|p| p.is_file())
+}
+
 pub(crate) fn find_symbol_fonts() -> Vec<PathBuf> {
     SYMBOL_CANDIDATES
         .iter()

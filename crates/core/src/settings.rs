@@ -37,6 +37,7 @@
 //!   a path.
 
 use crate::query::lisp_string;
+use crate::look::*;
 use crate::{CompletionStyle, VideoControls};
 #[cfg(doc)]
 use crate::{Buffer, Editor};
@@ -87,6 +88,12 @@ pub struct Settings {
     /// font takes and core has no font library to resolve a name with — see
     /// `set-font` in `runtime/library.lisp`, which is where a name becomes one.
     pub font_path: Option<String>,
+    /// The files typeset pages and the editor's own words are set in, when a
+    /// theme or a config has named one: see [`FontRole`].
+    pub prose_path: Option<String>,
+    pub ui_path: Option<String>,
+    /// Shape, shadow, motion: what a theme may say besides its colours.
+    pub look: Look,
     pub background: [f32; 3],
     pub foreground: [f32; 3],
     pub line_numbers: bool,
@@ -190,6 +197,9 @@ impl Default for Settings {
         Self {
             font_size: 18.0,
             font_path: None,
+            prose_path: None,
+            ui_path: None,
+            look: Look::default(),
             background: [0.06, 0.06, 0.09],
             foreground: [0.86, 0.90, 1.00],
             line_numbers: true,
@@ -424,6 +434,215 @@ pub const SETTINGS: &[Setting] = &[
             max: 64,
             get: |s| s.modeline_pad as i64,
             set: |s, v| s.modeline_pad = v as i32,
+        },
+    },
+    // The look. A theme may say any of these: see `crate::look`.
+    Setting {
+        name: "corner-radius",
+        doc: "How round panels, tabs, selections and panes are, in points; 0 is square.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 24,
+            get: |s| s.look.radius as i64,
+            set: |s, v| s.look.radius = v as i32,
+        },
+    },
+    Setting {
+        name: "border-width",
+        doc: "The line round a panel, in points; 0 draws none.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 4,
+            get: |s| s.look.border as i64,
+            set: |s, v| s.look.border = v as i32,
+        },
+    },
+    Setting {
+        // Not `shadow`, whose reader would be `cl:shadow`.
+        name: "shadow-strength",
+        doc: "How strong a panel's shadow is, in percent; 0 casts none.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.look.shadow as i64,
+            set: |s, v| s.look.shadow = v as i32,
+        },
+    },
+    Setting {
+        name: "shadow-style",
+        doc: "What a panel casts: a blurred shadow, a solid one down and to the right, or the accent's light.",
+        kind: Kind::OneOf {
+            values: ShadowStyle::WORDS,
+            get: |s| s.look.shadow_style.name(),
+            set: |s, w| ShadowStyle::from_name(w).map(|v| s.look.shadow_style = v).is_some(),
+        },
+    },
+    Setting {
+        name: "density",
+        doc: "How much air there is around text, in the document's rows and in the chrome.",
+        kind: Kind::OneOf {
+            values: Density::WORDS,
+            get: |s| s.look.density.name(),
+            set: |s, w| Density::from_name(w).map(|v| s.look.density = v).is_some(),
+        },
+    },
+    Setting {
+        name: "page-margin",
+        doc: "Points between a window's edge and its text.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 96,
+            get: |s| s.look.page_margin as i64,
+            set: |s, v| s.look.page_margin = v as i32,
+        },
+    },
+    Setting {
+        name: "pane-gap",
+        doc: "Points between windows, which are then cards on a darker ground; 0 leaves a hairline between them.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 32,
+            get: |s| s.look.pane_gap as i64,
+            set: |s, v| s.look.pane_gap = v as i32,
+        },
+    },
+    Setting {
+        name: "tab-bar",
+        doc: "Whether the open files are tabs along the top of the frame: always, once there are two, or never.",
+        kind: Kind::OneOf {
+            values: TabBar::WORDS,
+            get: |s| s.look.tab_bar.name(),
+            set: |s, w| TabBar::from_name(w).map(|v| s.look.tab_bar = v).is_some(),
+        },
+    },
+    Setting {
+        name: "tab-style",
+        doc: "How the current tab is told from the others.",
+        kind: Kind::OneOf {
+            values: TabStyle::WORDS,
+            get: |s| s.look.tab_style.name(),
+            set: |s, w| TabStyle::from_name(w).map(|v| s.look.tab_style = v).is_some(),
+        },
+    },
+    Setting {
+        name: "modeline-style",
+        doc: "What the strip at the foot of a window is made of.",
+        kind: Kind::OneOf {
+            values: ModelineStyle::WORDS,
+            get: |s| s.look.modeline.name(),
+            set: |s, w| ModelineStyle::from_name(w).map(|v| s.look.modeline = v).is_some(),
+        },
+    },
+    Setting {
+        name: "cursor-style",
+        doc: "The cursor's shape in Normal state; Insert's is always a bar.",
+        kind: Kind::OneOf {
+            values: CursorStyle::WORDS,
+            get: |s| s.look.cursor.name(),
+            set: |s, w| CursorStyle::from_name(w).map(|v| s.look.cursor = v).is_some(),
+        },
+    },
+    Setting {
+        name: "cursor-animation",
+        doc: "Milliseconds the cursor takes to travel to where a key put it; 0 jumps.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 500,
+            get: |s| s.look.cursor_ms as i64,
+            set: |s, v| s.look.cursor_ms = v as u32,
+        },
+    },
+    Setting {
+        name: "cursor-blink",
+        doc: "Whether a cursor left alone stays lit, goes on and off, or fades in and out.",
+        kind: Kind::OneOf {
+            values: CursorBlink::WORDS,
+            get: |s| s.look.cursor_blink.name(),
+            set: |s, w| CursorBlink::from_name(w).map(|v| s.look.cursor_blink = v).is_some(),
+        },
+    },
+    Setting {
+        name: "motion",
+        doc: "How panels, tabs and hovers come and go.",
+        kind: Kind::OneOf {
+            values: Motion::WORDS,
+            get: |s| s.look.motion.name(),
+            set: |s, w| Motion::from_name(w).map(|v| s.look.motion = v).is_some(),
+        },
+    },
+    Setting {
+        name: "current-line-style",
+        doc: "How the line the cursor is on is marked, where highlight-line is on.",
+        kind: Kind::OneOf {
+            values: LineStyle::WORDS,
+            get: |s| s.look.line.name(),
+            set: |s, w| LineStyle::from_name(w).map(|v| s.look.line = v).is_some(),
+        },
+    },
+    Setting {
+        name: "indent-guides",
+        doc: "The lines down the indentation of code.",
+        kind: Kind::OneOf {
+            values: IndentGuides::WORDS,
+            get: |s| s.look.guides.name(),
+            set: |s, w| IndentGuides::from_name(w).map(|v| s.look.guides = v).is_some(),
+        },
+    },
+    Setting {
+        name: "scroll-bar",
+        doc: "When a window's scroll bar is drawn: while it is of use, always, or never.",
+        kind: Kind::OneOf {
+            values: ScrollBar::WORDS,
+            get: |s| s.look.scroll_bar.name(),
+            set: |s, w| ScrollBar::from_name(w).map(|v| s.look.scroll_bar = v).is_some(),
+        },
+    },
+    Setting {
+        name: "backdrop",
+        doc: "What is drawn behind the text.",
+        kind: Kind::OneOf {
+            values: Backdrop::WORDS,
+            get: |s| s.look.backdrop.name(),
+            set: |s, w| Backdrop::from_name(w).map(|v| s.look.backdrop = v).is_some(),
+        },
+    },
+    Setting {
+        name: "backdrop-strength",
+        doc: "How much of the backdrop there is, in percent.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.look.backdrop_strength as i64,
+            set: |s, v| s.look.backdrop_strength = v as i32,
+        },
+    },
+    Setting {
+        name: "ui-face",
+        doc: "What the editor's own words are set in: the system's font, the serif of a typeset page, or the coding font.",
+        kind: Kind::OneOf {
+            values: UiFace::WORDS,
+            get: |s| s.look.ui_face.name(),
+            set: |s, w| UiFace::from_name(w).map(|v| s.look.ui_face = v).is_some(),
+        },
+    },
+    Setting {
+        name: "ui-size",
+        doc: "The size of the editor's own words, in percent of the text's.",
+        kind: Kind::Integer {
+            min: 60,
+            max: 120,
+            get: |s| s.look.ui_size as i64,
+            set: |s, v| s.look.ui_size = v as i32,
+        },
+    },
+    Setting {
+        name: "font-scale",
+        doc: "The text's size in percent of font-size, for a font that is drawn small or large for its points.",
+        kind: Kind::Integer {
+            min: 50,
+            max: 200,
+            get: |s| s.look.font_scale as i64,
+            set: |s, v| s.look.font_scale = v as i32,
         },
     },
     Setting {

@@ -99,7 +99,7 @@ fn no_scene_style_can_name_a_face_outside_the_cache_bound() {
     for size in [0u16, 1, 99, 100, 101, 112, 137, 175, 200, 1000, u16::MAX] {
         for bold in [false, true] {
             for italic in [false, true] {
-                for family in [Family::Mono, Family::Prose] {
+                for family in [Family::Mono, Family::Prose, Family::Ui] {
                     let cut = scene_cut(Style {
                         bold,
                         italic,
@@ -114,12 +114,13 @@ fn no_scene_style_can_name_a_face_outside_the_cache_bound() {
     }
     assert!(keys.len() <= MAX_FACES, "{} faces, bound is {MAX_FACES}", keys.len());
     // And the bound is what it says it is: four steps, two weights, two
-    // slants, two families. Asserting the *number* and not only the
+    // slants, three families, and the chrome's own three sizes with the coding
+    // face behind each. Asserting the *number* and not only the
     // inequality is what turns "a family was added and `MAX_FACES` was not"
     // into a failing test rather than a cache that silently clears itself
     // every few frames.
-    assert_eq!(MAX_FACES, 32);
-    assert_eq!(keys.len(), MAX_FACES, "the whole key space should be reachable");
+    assert_eq!(MAX_FACES, 48 + 24);
+    assert_eq!(keys.len(), 48, "the whole key space of a scene should be reachable");
 }
 
 /// A face the cache would not open degrades to the body metric.
@@ -227,25 +228,25 @@ fn a_prose_face_with_no_font_behind_it_becomes_the_mono_face_and_not_nothing() {
     let elsewhere = PathBuf::from("/System/Library/Fonts/NoSuchProseFont.ttf");
 
     // With a proportional font, the two stay two.
-    assert_eq!(on_this_box(prose, Some(&elsewhere)), prose);
-    assert_eq!(on_this_box(mono, Some(&elsewhere)), mono);
+    assert_eq!(on_this_box(prose, Some(&elsewhere), None), prose);
+    assert_eq!(on_this_box(mono, Some(&elsewhere), None), mono);
     // Without one, prose *is* mono — the same key, so the same single entry
     // in the cache and the same `self.font` behind it.
-    assert_eq!(on_this_box(prose, None), mono);
-    assert_eq!(on_this_box(mono, None), mono);
+    assert_eq!(on_this_box(prose, None, None), mono);
+    assert_eq!(on_this_box(mono, None, None), mono);
     // And the size and weight survive the fold: it degrades the family and
     // nothing else, so a 200% bold heading is still a 200% bold heading.
     let big = face_key(18, scene_cut(Style { bold: true, ..in_family(200, Family::Prose) }));
-    let folded = on_this_box(big, None);
+    let folded = on_this_box(big, None, None);
     assert_eq!(folded.point_size, big.point_size);
     assert_eq!(folded.style, 1, "bold, mono, and nothing else");
 
     // The path follows the same rule one level down, for a key built by
     // hand rather than through `Renderer::cut_key`.
     let m = PathBuf::from("/mono.ttf");
-    assert_eq!(face_file(prose, &m, None), m.as_path());
-    assert_eq!(face_file(prose, &m, Some(&elsewhere)), elsewhere.as_path());
-    assert_eq!(face_file(mono, &m, Some(&elsewhere)), m.as_path());
+    assert_eq!(face_file(prose, &m, None, None), m.as_path());
+    assert_eq!(face_file(prose, &m, Some(&elsewhere), None), elsewhere.as_path());
+    assert_eq!(face_file(mono, &m, Some(&elsewhere), None), m.as_path());
 }
 
 /// The two families really are two different files, and the prose one really
@@ -471,7 +472,7 @@ fn the_face_that_measures_a_character_is_the_face_that_draws_it() {
 
         // The painter opens `face` from this file...
         assert_eq!(
-            face_file(face, &mono_path, Some(&prose_path)),
+            face_file(face, &mono_path, Some(&prose_path), None),
             file.as_path(),
             "{c:?} is drawn out of a different file than it is measured in"
         );
@@ -619,7 +620,7 @@ fn a_substitution_reuses_a_face_key_the_cache_bound_already_counted() {
     for &pct in &SCALE_STEPS {
         for bold in [false, true] {
             for italic in [false, true] {
-                for family in [Family::Mono, Family::Prose] {
+                for family in [Family::Mono, Family::Prose, Family::Ui] {
                     let cut = scene_cut(Style {
                         bold,
                         italic,
@@ -631,7 +632,7 @@ fn a_substitution_reuses_a_face_key_the_cache_bound_already_counted() {
             }
         }
     }
-    assert_eq!(keys.len(), MAX_FACES, "the closed key space is not what it was");
+    assert!(keys.len() <= MAX_FACES, "the closed key space is not what it was");
     for k in &keys {
         assert!(
             keys.contains(&k.mono()),
@@ -641,7 +642,7 @@ fn a_substitution_reuses_a_face_key_the_cache_bound_already_counted() {
         // key that was already counted rather than one that happens to fit.
         assert_eq!(k.mono().point_size, k.point_size);
         assert_eq!(k.mono().style, k.style & 3);
-        assert!(!k.mono().prose());
+        assert!(!k.mono().proportional());
     }
 }
 

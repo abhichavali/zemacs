@@ -656,7 +656,8 @@ fn family(form: &Form) -> Result<Family, String> {
     match &form.kind {
         Kind::Sym(s) if s == "mono" => Ok(Family::Mono),
         Kind::Sym(s) if s == "prose" => Ok(Family::Prose),
-        _ => Err(err(form.at, "expected mono or prose for :family")),
+        Kind::Sym(s) if s == "ui" => Ok(Family::Ui),
+        _ => Err(err(form.at, "expected mono, prose or ui for :family")),
     }
 }
 

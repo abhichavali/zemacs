@@ -169,7 +169,8 @@ and an unknown `%do` verb says `no such command: VERB` in the status line.
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
 `ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.md`), `ZEMACS_RESTORE`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
-the process it starts; cleared at startup), `ZEMACS_SSH` (ssh
+the process it starts; cleared at startup), `ZEMACS_DENSITY` (pixels to a point, for
+`--control` pictures as a Retina display would show them: `2`), `ZEMACS_SSH` (ssh
 client, for tramp and notebooks' `ssh HOST`), `ZEMACS_CLAUDE_MODEL` (what `SPC a c` asks), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CONFIG_DIR` (all
 three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent to a fake server), `LC_TOKEN` (the LeetCode server's token, when none is stored), `ZEMACS_DEBUGPY` (the Python whose `debugpy` `scripts/test_debugger.py` uses), `ZEMACS_DRAG_SHOTS`, `ZEMACS_DRAG_SESSION` (what `cargo test -p zemacs-drag` keeps, and whether it runs a real drag), `ZEMACS_BIN` (for `zemacs_ctl.py` and `scripts/test_claude.py`), `ZEMACS_SERVER`
 (the socket `Zemacs.attach()` and `zemacs_mcp.py` connect to), `ZEMACS_TRAMP_TEST_HOST` /

@@ -134,6 +134,14 @@ const WINDOW_W: u32 = 1100;
 
 const WINDOW_H: u32 = 760;
 
+/// The size of the first window. Under `ZEMACS_DENSITY` it is that many times as
+/// many pixels, which on the dummy driver is what makes it the same window on a
+/// denser display.
+fn first_size() -> (u32, u32) {
+    let n = std::env::var("ZEMACS_DENSITY").ok().and_then(|n| n.parse::<f32>().ok()).unwrap_or(1.0).clamp(1.0, 4.0);
+    ((WINDOW_W as f32 * n) as u32, (WINDOW_H as f32 * n) as u32)
+}
+
 // --- instrumentation -------------------------------------------------------
 
 /// Where the frame went. Off unless `ZEMACS_PERF` is set, in which case it is
@@ -345,7 +353,7 @@ fn main() -> anyhow::Result<()> {
     let (first_w, first_h) = arriving
         .as_ref()
         .and_then(|a| a.windows.first())
-        .map_or((WINDOW_W, WINDOW_H), |g| (g.w, g.h));
+        .map_or_else(first_size, |g| (g.w, g.h));
     let hidden = arriving.as_ref().is_some_and(|a| a.ready.is_some());
     let mut renderers = vec![Renderer::open(&sdl, "zemacs", first_w, first_h, hidden)?];
     if let Some(g) = arriving.as_ref().and_then(|a| a.windows.first()) {
@@ -765,7 +773,7 @@ fn main() -> anyhow::Result<()> {
                 let screens = app.term.screens(&editor);
                 let mut n = app.draw(&mut editor, &screens)?;
                 // A picture is of where the view is, not of a frame on the way.
-                if control.shooting_settled() && app.renderers.iter().any(Renderer::sliding) {
+                if control.shooting_settled() && app.renderers.iter().any(Renderer::moving) {
                     app.renderers.iter_mut().for_each(Renderer::finish_slides);
                     n += app.draw(&mut editor, &screens)?;
                 }

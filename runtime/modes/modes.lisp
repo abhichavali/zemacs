@@ -290,9 +290,23 @@ would store the wrapper as the raw function and recurse until the stack ran out.
   "SETTING -> what we last pushed at the editor, which is what keeps a refresh
 from re-sending values that have not moved.")
 
+;; `library.lisp's, which says what is in it; here too since this file can be
+;; loaded without that one.
+(defvar *theme-look* nil)
+
+(defvar *setting-owned* (make-hash-table)
+  "SETTING -> T once the config, or somebody at `M-x', has set it. A theme may say
+what the rest of them are (`theme-look'), and nothing about these.")
+
+(defun %base-setting (setting)
+  "SETTING's value under every mode's claim: what the config made it, or else what
+the theme asks for, or else the editor's default."
+  (let ((look (and (not (gethash setting *setting-owned*)) (assoc setting *theme-look*))))
+    (if look (cdr look) (gethash setting *setting-global*))))
+
 (defun %effective-setting (setting)
   "The value SETTING should have right now."
-  (let ((value (gethash setting *setting-global*)))
+  (let ((value (%base-setting setting)))
     (dolist (mode (append (%mode-chain *major-mode*) (minor-modes)) value)
       (let ((claim (assoc setting (gethash (%mode-name mode) *mode-locals*))))
         (when claim (setf value (cdr claim)))))))
@@ -325,11 +339,17 @@ the editor's value when this file loaded."
         (setf (gethash setting *setting-primitive*) (fdefinition primitive)
               (gethash setting *setting-global*) default
               (gethash setting *setting-applied*) default)
+        ;; Set before this file loaded, which an init may do: not the editor's
+        ;; default any more, so somebody's.
+        (let ((row (find setting (settings) :test #'string-equal :key (lambda (r) (getf r :name)))))
+          (when (and row (not (equal (getf row :value) (getf row :default))))
+            (setf (gethash setting *setting-owned*) t)))
         ;; LET so the closure captures its own binding rather than the loop's.
         (let ((setting setting))
           (setf (fdefinition primitive)
                 (lambda (value)
-                  (setf (gethash setting *setting-global*) value)
+                  (setf (gethash setting *setting-global*) value
+                        (gethash setting *setting-owned*) t)
                   (%refresh-settings))))))))
 
 (%wrap-setting-primitives)
@@ -696,3 +716,6 @@ other in silence."
 
 (when *load-truename*
   (load (merge-pathnames "library.lisp" *load-truename*) :verbose nil :print nil))
+
+;;; A theme loaded before this file has said what it wants, and nobody was here.
+(%refresh-settings)

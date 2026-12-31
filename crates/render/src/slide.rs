@@ -150,10 +150,13 @@ fn showing(win: &Window, at: (usize, usize, i32)) -> Window {
 }
 
 impl Renderer {
-    /// Whether any pane was last drawn short of where its view is, so the loop
-    /// owes it another frame whether or not the editor changes.
+    /// Whether anything was last drawn short of where it is going, a pane's view
+    /// or a panel or the cursor, so the loop owes it another frame whether or not
+    /// the editor changes. So is a frame whose time has come: [`Renderer::due`].
     pub fn sliding(&self) -> bool {
         self.slides.values().any(|s| s.off != 0.0)
+            || self.motions.moving()
+            || self.due().is_some_and(|at| Instant::now() >= at)
     }
 
     /// How many pixels short of its real top a window was last drawn, positive
@@ -162,8 +165,14 @@ impl Renderer {
         self.slides.get(&window).map_or(0, Slide::px)
     }
 
+    /// Whether something is on its way and not merely waiting for its time.
+    pub fn moving(&self) -> bool {
+        self.slides.values().any(|s| s.off != 0.0) || self.motions.moving()
+    }
+
     /// End every slide where it was going.
     pub fn finish_slides(&mut self) {
+        self.motions.settle();
         self.slides.values_mut().for_each(Slide::settle);
     }
 

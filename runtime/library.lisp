@@ -461,6 +461,77 @@ started with.")
   (clrhash *face-italic*)
   (reset-faces))
 
+;;; What a theme says besides its colours.
+;;;
+;;; The shape of a panel and its shadow, what the strip under a window is made of,
+;;; how the cursor travels, which font. Each is a setting like any other, and a
+;;; theme states the ones it has an opinion about in one form, `(theme-look ...)'.
+;;; So a theme can be a terminal of 1978 or a sheet of newsprint, and not the same
+;;; editor in amber and in grey.
+;;;
+;;; Two rules make that safe. *A config always wins*: a setting somebody has
+;;; called the writer of is theirs, and a theme that mentions it is not heard.
+;;; *Nothing is left behind*: what a theme does not mention goes back to the
+;;; default, as its faces do, so the look of a theme is the same whatever was worn
+;;; before it. Both are `%effective-setting's work in `modes.lisp', which already
+;;; layers a mode's claims over the config's own values; a theme is one more layer
+;;; under both.
+(defvar *theme-looks* t
+  "Whether a theme may change more than colours. NIL keeps the shapes, the motion
+and the font the same in every theme; set it before `load-theme'.")
+
+(defvar *theme-look* nil
+  "What the theme showing asked for: an alist of a setting's symbol and its value.")
+
+(defparameter *theme-fonts*
+  '(("JetBrains Mono" . "JetBrainsMono-Regular.ttf")
+    ("Inter" . "Inter-Regular.ttf"))
+  "The fonts that come with the editor, in `fonts/', by the name a theme calls
+them. A theme may also name a file the system has, by its whole path.")
+
+(defun %theme-font-file (name)
+  "The file NAME is in, or the first of a list of names that is anywhere."
+  (cond ((null name) nil)
+        ((consp name) (some #'%theme-font-file name))
+        (t (let* ((shipped (cdr (assoc name *theme-fonts* :test #'string-equal)))
+                  (path (if shipped (runtime-file (format nil "fonts/~a" shipped)) name))
+                  (path (and path (namestring path))))
+             (when (and path (find #\/ path) (probe-file path)) path)))))
+
+(defun theme-look (&rest look)
+  "Say how the theme being loaded looks, besides its colours: a setting's name as a
+keyword, and its value. For a theme's file, once.
+
+  (theme-look :corner-radius 0 :shadow-style \"hard\" :backdrop \"scanlines\"
+              :font \"IBM Plex Mono\")
+
+Any setting of the Look table in `docs/config.org' will do. Three more keys name a
+font: `:font' for text, `:prose-font' for typeset pages, `:ui-font' for the
+editor's own words. Each takes a name from `*theme-fonts*', a file's whole path,
+or a list of either, of which the first there is wins. `:font-scale' goes with
+`:font', and is not heard when a config has chosen the font itself."
+  (setf *theme-look*
+        (loop for (key value) on look by #'cddr
+              collect (cons (intern (symbol-name key) :zemacs) value))))
+
+(defun %look (name) (cdr (assoc name *theme-look*)))
+
+(defun %apply-theme-fonts ()
+  "Set the three faces to the theme's, where the config has not chosen one."
+  (let ((body (and (null *current-font*) (%theme-font-file (%look 'font)))))
+    ;; Without its font a font's own scale is a mistake.
+    (unless body (setf *theme-look* (remove 'font-scale *theme-look* :key #'car)))
+    (unless *current-font* (%do "font-path" (or body "") 0 0))
+    (%do "font-path" (or (%theme-font-file (%look 'prose-font)) "") 1 0)
+    (%do "font-path" (or (%theme-font-file (%look 'ui-font)) "") 2 0)))
+
+(defun %apply-theme-look ()
+  "Bring the editor to what `*theme-look*' says."
+  (unless *theme-looks* (setf *theme-look* nil))
+  (%apply-theme-fonts)
+  ;; `modes.lisp' may not be loaded yet: then it does this when it is.
+  (when (fboundp '%refresh-settings) (funcall '%refresh-settings)))
+
 ;;; What a theme says about itself, beyond its colours.
 ;;;
 ;;; The tagline is the first line of its file, `;;;; NAME — TAGLINE', and nowhere
@@ -536,8 +607,9 @@ declaration was generalised out of."
          (path (runtime-file (format nil "themes/~a.lisp" name))))
     (cond ((null path) (message "load-theme: cannot tell where the runtime lives"))
           ((probe-file path) (%forget-faces)
-                             (setf *theme-art* nil)
+                             (setf *theme-art* nil *theme-look* nil)
                              (load path :verbose nil :print nil)
+                             (%apply-theme-look)
                              (%apply-bold-constructs)
                              (setf *current-theme* name)
                              (dolist (f *theme-changed-functions*) (ignore-errors (funcall f)))
@@ -667,6 +739,10 @@ fresh scan instead of to a path that opens nothing."
 
 (defun %use-font (hit)
   (setf *current-font* (car hit))
+  ;; The size a theme gives its own font is not for this one.
+  (when (%look 'font-scale)
+    (setf *theme-look* (remove 'font-scale *theme-look* :key #'car))
+    (%apply-theme-look))
   (%do "font-path" (cdr hit) 0 0)
   (message (format nil "font: ~a" (car hit))))
 
@@ -675,13 +751,13 @@ fresh scan instead of to a path that opens nothing."
 
 The editor is handed a *path*: it has no font library to resolve a name with,
 and the name-to-path table is the scan this file already holds. NIL goes back to
-whichever font the editor finds for itself, which is what an empty path means.
+the theme's font, or the editor's own when the theme does not name one.
 
 Safe to call from an init file. The first time a family is asked for this
 fetches the scan and sets the font when it lands, a second or so later; where
 the family was is then remembered in `~/.zemacs.d/font-cache.lisp', so every
 later launch sets it at once, without scanning."
-  (cond ((null family) (setf *current-font* nil) (%do "font-path" "" 0 0))
+  (cond ((null family) (setf *current-font* nil) (%apply-theme-look))
         ;; Asked before the scan exists, which is every `(set-font ...)' in an
         ;; init file: the remembered answer if there is one, else fetch the
         ;; list and come back, rather than answering "no such font" about a

@@ -780,7 +780,7 @@ mod tests {
     /// rather than as a number nobody looks at.
     fn per_char(family: Family) -> i32 {
         match family {
-            Family::Prose => 8,
+            Family::Prose | Family::Ui => 8,
             Family::Mono => 12,
         }
     }

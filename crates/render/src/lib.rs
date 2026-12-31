@@ -124,6 +124,7 @@ mod font;
 mod frame;
 mod git_marks;
 mod hit;
+mod kit;
 mod ligature;
 mod lines;
 mod mode_line;
@@ -144,6 +145,7 @@ pub use mode_line::panel_colors;
 use boxes::*;
 use draw::*;
 use font::*;
+use kit::*;
 use ligature::*;
 use lines::*;
 use mode_line::*;
@@ -206,6 +208,23 @@ pub struct Renderer {
     /// prose cut back onto the mono face in [`Renderer::cut_key`], so a page on
     /// such a box is set in the coding font and draws.
     prose_path: Option<PathBuf>,
+    /// The face of the editor's own words, or `None` where the look wants them in
+    /// the coding font: [`find_ui_font`], unless a theme named a file.
+    ui_path: Option<PathBuf>,
+    /// The look as of the last [`Renderer::sync`], for everything that draws and
+    /// is not handed an editor.
+    look: zemacs_core::Look,
+    /// Physical pixels to a point.
+    density: f32,
+    /// What shadows and glows are drawn in: a dark drawn from the theme's ground,
+    /// and its accent.
+    shade: Color,
+    glow: Color,
+    /// How solid what is being drawn is: [`Renderer::faded`].
+    alpha: f32,
+    motions: Motions,
+    /// The spread boxes shadows are made of, by corner and spread.
+    blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
     /// The [`SYMBOL_CANDIDATES`] this box actually has, in order — the chain a
     /// character none of the chosen faces has a glyph for is looked up in. Empty
     /// on a box with none of them, which is exactly the behaviour this whole

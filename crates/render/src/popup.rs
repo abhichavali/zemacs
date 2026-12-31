@@ -852,9 +852,8 @@ impl Renderer {
     /// four corners of the shadow stick out past the curve as three little
     /// grey steps, which is more visible than the shadow itself.
     pub(crate) fn drop_shadow(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        for (i, a) in [(1, 40u8), (2, 26), (3, 14)] {
-            self.fill_rounded(x + i, y + i, w, h, PANEL_RADIUS, Color::RGBA(0, 0, 0, a));
-        }
+        let r = self.radius().min(w / 2).min(h / 2);
+        self.cast(Area { x, y, w, h }, r, 10);
     }
 
     /// The thumb down the inside of a popup's right edge. Nothing at all when

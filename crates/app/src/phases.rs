@@ -330,7 +330,7 @@ impl App {
         if zemacs_core::frame_held(LISP_HOLD) {
             return LISP_HOLD.as_millis() as u32;
         }
-        if self.glide != 0.0 || self.renderers.iter().any(Renderer::sliding) {
+        if self.glide != 0.0 || self.renderers.iter().any(Renderer::moving) {
             return 1; // mid-glide or mid-slide: the next frame is due now
         }
         let until = |since: Instant, every: Duration| every.saturating_sub(since.elapsed());
@@ -343,6 +343,10 @@ impl App {
             next = next.min(due.saturating_duration_since(Instant::now()));
         }
         if let Some(due) = self.picture.due {
+            next = next.min(due.saturating_duration_since(Instant::now()));
+        }
+        // The other half of a blink, or a scroll bar that has been up long enough.
+        if let Some(due) = self.renderers.iter().filter_map(Renderer::due).min() {
             next = next.min(due.saturating_duration_since(Instant::now()));
         }
         if let Some(due) = self.gutter.park() {

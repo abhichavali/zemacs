@@ -108,14 +108,17 @@ impl Renderer {
             .entry(id)
             .or_insert_with(|| image_texture(textures, image));
         let Some(tex) = slot else { return };
+        let solid = (self.alpha * 255.0) as u8;
+        tex.set_alpha_mod(solid);
         let _ = canvas.copy(tex, None, Rect::new(x, y, w, h));
-        self.mark([id, pack(x, y), pack(w as i32, h as i32), 0]);
+        self.mark([id, pack(x, y), pack(w as i32, h as i32), u64::from(solid)]);
         self.draws += 1;
     }
 
     /// The icon at `path`, `px` square, in `color`. Nothing at all when there is
     /// no such file: the cells under it are blanks, and stay blank.
     pub(crate) fn draw_icon(&mut self, path: &std::sync::Arc<str>, x: i32, y: i32, px: i32, color: Color) {
+        let color = self.tint(color);
         let Renderer { icons, textures, canvas, .. } = self;
         let px = px.max(1) as u32;
         let slot = icons.entry((path.clone(), px)).or_insert_with(|| {
@@ -127,6 +130,7 @@ impl Renderer {
         });
         let Some(tex) = slot else { return };
         tex.set_color_mod(color.r, color.g, color.b);
+        tex.set_alpha_mod(color.a);
         let _ = canvas.copy(tex, None, Rect::new(x, y, px, px));
         let named = path.bytes().fold(FNV_SEED, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME));
         self.mark([named, pack(x, y), u64::from(px), bits(color)]);
@@ -163,6 +167,9 @@ impl Renderer {
         color: Color,
         (top, bottom): (bool, bool),
     ) {
+        // Tinted by `fill`, for the parts that go through it, and here for the
+        // corners, which do not.
+        let ink = self.tint(color);
         if w <= 0 || h <= 0 {
             return;
         }
@@ -187,8 +194,8 @@ impl Renderer {
         let Some(tex) = corners.entry(r).or_insert_with(|| corner_texture(textures, r)) else {
             return self.fill(x, y, w, h, color);
         };
-        tex.set_color_mod(color.r, color.g, color.b);
-        tex.set_alpha_mod(color.a);
+        tex.set_color_mod(ink.r, ink.g, ink.b);
+        tex.set_alpha_mod(ink.a);
         let rw = r as u32;
         for (on, sx, sy, dx, dy) in [
             (top, 0, 0, x, y),                       // top-left
@@ -210,7 +217,7 @@ impl Renderer {
             pack(x, y),
             pack(w, h),
             r as u64,
-            u32::from_be_bytes([color.r, color.g, color.b, color.a]) as u64,
+            bits(ink),
         ]);
 
         // The three bands, after the corners so their own `mark` calls fold in
@@ -233,14 +240,15 @@ impl Renderer {
     /// is the same trick as knocking a glyph out of a pill: the outline is what
     /// is left of the larger shape.
     pub(crate) fn panel(&mut self, x: i32, y: i32, w: i32, h: i32, fill: Color, border: Color) {
-        self.fill_rounded(x, y, w, h, PANEL_RADIUS, border);
-        self.fill_rounded(x + 1, y + 1, w - 2, h - 2, PANEL_RADIUS - 1, fill);
+        let r = self.radius().min(w / 2).min(h / 2);
+        self.framed(Area { x, y, w, h }, r, fill, border);
     }
 
     pub(crate) fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: Color) {
         if w <= 0 || h <= 0 {
             return;
         }
+        let color = self.tint(color);
         self.canvas.set_draw_color(color);
         let _ = self.canvas.fill_rect(Rect::new(x, y, w as u32, h as u32));
         self.mark([TAG_FILL, pack(x, y), pack(w, h), bits(color)]);
@@ -319,7 +327,7 @@ impl Renderer {
             return self.draw_box(c, (x, y), cell, color);
         }
         let key = self.glyph_face(self.cut_key(cut), c);
-        let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
+        let y = y + self.lead * i32::from(cut.pct) / 100;
         self.draw_glyph_in(c, x, y, color, key);
     }
 
@@ -350,6 +358,7 @@ impl Renderer {
         // Asked before the destructure below, because it reads the renderer whole
         // and that borrow has to be finished before the fields are split out.
         let body = self.body_face(key);
+        let color = self.tint(color);
         // Split borrows: the cache needs `&mut` on a face while rasterising needs
         // `&` on its font, and blitting needs `&mut canvas`.
         let Renderer {
@@ -360,11 +369,12 @@ impl Renderer {
             symbol_paths,
             font_path,
             prose_path,
+            ui_path,
             textures,
             canvas,
             ..
         } = self;
-        let path = face_file(key, font_path, prose_path.as_deref());
+        let path = face_file(key, font_path, prose_path.as_deref(), ui_path.as_deref());
         let Some(face) = face_mut(body, plain, bold, faces, path, key) else {
             return;
         };
@@ -408,6 +418,7 @@ impl Renderer {
             return;
         };
         tex.set_color_mod(color.r, color.g, color.b);
+        tex.set_alpha_mod(color.a);
         let _ = canvas.copy(&*tex, None, Rect::new(x - *lean, y - *rise, *w, *h));
         // The key and not only the character, and that is what lets one word
         // shape serve all three faces: a glyph's pixels are a function of the
@@ -428,9 +439,10 @@ impl Renderer {
     /// at `x`, `y`. Answers how far it moves the pen, [`Face::word_width`].
     pub(crate) fn draw_word(&mut self, word: &str, x: i32, y: i32, color: Color, key: FaceKey) -> f32 {
         let held = self.body_face(key);
+        let color = self.tint(color);
         // Split borrows, as in [`Renderer::draw_glyph_in`].
-        let Renderer { body, bold, faces, font_path, prose_path, textures, canvas, .. } = self;
-        let path = face_file(key, font_path, prose_path.as_deref());
+        let Renderer { body, bold, faces, font_path, prose_path, ui_path, textures, canvas, .. } = self;
+        let path = face_file(key, font_path, prose_path.as_deref(), ui_path.as_deref());
         let Some(face) = face_mut(held, body, bold, faces, path, key) else {
             return 0.0;
         };
@@ -439,6 +451,7 @@ impl Renderer {
             return width;
         };
         tex.set_color_mod(color.r, color.g, color.b);
+        tex.set_alpha_mod(color.a);
         // One blank to the left: the texture opens with one, see [`Face::word`].
         let _ = canvas.copy(&*tex, None, Rect::new(x - space, y, *w, *h));
         for part in word.as_bytes().chunks(16) {
@@ -499,6 +512,8 @@ pub(crate) const TAG_RUN: u64 = 1 << 29;
 pub(crate) const TAG_SCENE: u64 = 1 << 30;
 /// A film's picture: its serial number stands for the pixels.
 pub(crate) const TAG_FILM: u64 = 1 << 31;
+
+pub(crate) const TAG_BLUR: u64 = 1 << 32;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]

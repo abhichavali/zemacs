@@ -223,6 +223,13 @@ fn designed(path: &Path, bold: bool, italic: bool) -> Option<(PathBuf, i64)> {
         .or_else(|| italic.then(|| named("Italic")).flatten().and_then(|file| wanted(&file)))
 }
 
+/// The semibold of the family at `path`, where it keeps one in a file of its own.
+/// A label is told from its neighbours by less than a word in a sentence is: a
+/// real bold in a tab or a menu shouts.
+pub(crate) fn semibold(path: &Path, italic: bool) -> Option<PathBuf> {
+    beside(path, if italic { "SemiBold Italic" } else { "SemiBold" })
+}
+
 /// `Family-Bold.ttf`, `Family Bold.ttf` or `FamilyBold.ttf`, for any of
 /// `Family.ttf`, `Family-Regular.ttf` and `Family Regular.ttf`.
 fn beside(path: &Path, cut: &str) -> Option<PathBuf> {

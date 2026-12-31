@@ -235,9 +235,11 @@ impl Renderer {
             Some(tex)
         });
         let Some(tex) = tex else { return };
-        tex.set_color_mod(color.r, color.g, color.b);
+        let ink = Color { a: (f32::from(color.a) * self.alpha) as u8, ..color };
+        tex.set_color_mod(ink.r, ink.g, ink.b);
+        tex.set_alpha_mod(ink.a);
         let _ = self.canvas.copy(&*tex, None, Rect::new(x, y, w as u32, h as u32));
-        self.mark([TAG_GLYPH ^ u64::from(c), pack(x, y), pack(w, h), bits(color)]);
+        self.mark([TAG_GLYPH ^ u64::from(c), pack(x, y), pack(w, h), bits(ink)]);
         self.draws += 1;
     }
 }

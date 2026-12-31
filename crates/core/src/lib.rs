@@ -52,6 +52,7 @@
 //!   do; `video_tags.rs`, where a document asks for one.
 //! - `theme.rs` — faces, and the colour and weight each is drawn in.
 //! - `settings.rs` — `Settings`, and the table Lisp writes it through.
+//! - `look.rs` — what a theme says besides its colours: shape, shadow, motion.
 //! - `query.rs` — the readers: what Lisp can ask about all of this.
 //! - `git_marks.rs`, `links.rs` — what git says about a buffer's lines; the links
 //!   in one.
@@ -67,6 +68,7 @@ pub mod fuzzy;
 pub mod git_marks;
 pub mod links;
 pub mod listing;
+pub mod look;
 pub mod marker;
 pub mod minibuffer;
 pub mod modeline;
@@ -108,6 +110,7 @@ pub use evil::Cursors;
 pub use frame::{BufferId, Frame, Rect, Viewport, Window, WindowId};
 pub use git_marks::{hunk_at, GitHunk, GitMarks, HunkKind};
 pub use listing::{FileRow, Listing};
+pub use look::Look;
 pub use keys::{normalize_keys, Direction, Key, Mode};
 pub use marker::{Insertion, MarkerId};
 pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt, PromptKind};

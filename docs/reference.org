@@ -1988,6 +1988,47 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 
 Anything =NIL= is false and only =NIL= is false, as in Lisp.
 
+** The look
+
+Shape, shadow, motion: rows of the settings table like the ones above, and what a
+theme may say besides its colours.
+
+| Write                                 | Read                        |                                   |
+|---------------------------------------+-----------------------------+-----------------------------------|
+| =(set-corner-radius n)=                 | =(corner-radius)=             | Points, 0–24, default =8=. How round panels, tabs, selections and panes are. 0 is square. |
+| =(set-border-width n)=                  | =(border-width)=              | Points, 0–4, default =1=. The line round a panel. 0 draws none. |
+| =(set-shadow-strength n)= | =(shadow-strength)= | Percent, 0–100, default =50=. How strong a panel's shadow is. 0 casts none. |
+| =(set-shadow-style word)=               | =(shadow-style)=              | ="soft"=, ="hard"=, ="glow"=; default ="soft"=. Blurred, solid and down to the right, or the accent's light. |
+| =(set-density word)=                    | =(density)=                   | ="compact"=, ="normal"=, ="roomy"=; default ="normal"=. Air round text, in the document and the chrome. It adds to =line-spacing= and does not replace it. |
+| =(set-page-margin n)=                   | =(page-margin)=               | Points, 0–96, default =8=. Between a window's edge and its text. |
+| =(set-pane-gap n)=                      | =(pane-gap)=                  | Points, 0–32, default =0=. More than 0 makes each window a card on a darker ground. |
+| =(set-tab-bar word)=                    | =(tab-bar)=                   | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
+| =(set-tab-style word)=                  | =(tab-style)=                 | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
+| =(set-modeline-style word)=             | =(modeline-style)=            | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
+| =(set-cursor-style word)=               | =(cursor-style)=              | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="soft"=. Its shape in Normal state. Insert's is always a bar. |
+| =(set-cursor-animation n)=              | =(cursor-animation)=          | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
+| =(set-cursor-blink word)=               | =(cursor-blink)=              | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
+| =(set-motion word)=                     | =(motion)=                    | ="none"=, ="quick"=, ="smooth"=, ="springy"=; default ="smooth"=. How panels, tabs and hovers come and go. ="none"= is at once. |
+| =(set-current-line-style word)=         | =(current-line-style)=        | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
+| =(set-indent-guides word)=              | =(indent-guides)=             | ="none"=, ="line"=, ="dots"=; default ="line"=. Down the indentation of code. |
+| =(set-scroll-bar word)=                 | =(scroll-bar)=                | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
+| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
+| =(set-backdrop-strength n)=             | =(backdrop-strength)=         | Percent, 0–100, default =50=. How much of it there is. |
+| =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
+| =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
+| =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points. A theme that names a font sets it. |
+| =(theme-look &rest look)=               | =*theme-look*=                | For a theme's file: a setting's name as a keyword and its value, and =:font=, =:prose-font=, =:ui-font=. |
+| =(setf *theme-looks* nil)=              | =*theme-looks*=               | Themes change colours and nothing else. Set it before =load-theme=. |
+| =(setf *theme-fonts* alist)=            | =*theme-fonts*=               | The name a theme calls a shipped font by, and its file in =runtime/fonts/=. |
+
+The value a setting has is, from the top: a mode's claim (=set-mode-local=), what
+the config set, what the theme asked for, the default. Loading a theme forgets all
+of what the last one asked for before it reads the next one's file.
+
+Lengths are points, so they are the same size on a Retina display and on the one
+beside it. =%do "font-path"= sets a face's file: 0 is the text's, 1 a typeset page's,
+2 the editor's own words'; an empty path is the editor's own choice.
+
 ** What the modeline says
 
 The strip's *shape* is yours. =default-modeline= in =runtime/library.lisp= builds
@@ -3209,7 +3250,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
 | ="modeline-clear"=                           | —     | —          | —   |
 | ="modeline-segment"=                         | template | side\vert bold\vert filled | face |
-| ="font-path"=                                | a font file, =""= for the renderer's own search | — | — |
+| ="font-path"=                                | a font file, =""= for the renderer's own search | 0 text, 1 typeset pages, 2 the editor's own words | — |
 | ="list-fonts"= ="clipboard-image"=             | —     | —          | —   |
 | ="term-key"=                                 | key token | —      | —   |
 | ="call"=                                     | command name | —   | —   |

@@ -128,7 +128,11 @@ impl Editor {
             // is not a font is the renderer's to refuse — and it refuses by
             // keeping the face it already has, which is the only failure mode
             // that leaves an editor you can still read.
-            EditorCommand::SetFontPath(p) => self.settings.font_path = p,
+            EditorCommand::SetFontPath(role, p) => match role {
+                crate::look::FontRole::Body => self.settings.font_path = p,
+                crate::look::FontRole::Prose => self.settings.prose_path = p,
+                crate::look::FontRole::Ui => self.settings.ui_path = p,
+            },
             EditorCommand::SetBackground(c) => self.settings.background = clamp3(c),
             EditorCommand::SetForeground(c) => {
                 self.settings.foreground = clamp3(c);

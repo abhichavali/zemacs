@@ -174,6 +174,9 @@ pub enum Family {
     /// run in a document is.
     #[default]
     Prose,
+    /// The face of the editor's own words, which a page may borrow for a label or
+    /// a button: a sans, unless the theme has the chrome in something else.
+    Ui,
 }
 
 /// How a run of text is set.

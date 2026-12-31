@@ -142,7 +142,7 @@ impl Measure for Renderer {
         let key = self.cut_key(cut);
         let (mut rest, mut w) = (text, 0.0);
         while let Some((face, part)) = stretch(rest, |c| self.glyph_face(key, c)) {
-            w += advance_in(self.face(face), face.prose(), self.cell_w, part, cut.pct);
+            w += advance_in(self.face(face), face.proportional(), self.cell_w, part, cut.pct);
             rest = &rest[part.len()..];
         }
         w
@@ -205,9 +205,9 @@ impl Renderer {
         // in it and asking which of the two a page needs would be a walk of the
         // arena to save a `PathBuf`.
         let path = self.font_path.clone();
-        let prose = self.prose_path.clone();
+        let (prose, ui) = (self.prose_path.clone(), self.ui_path.clone());
         for key in want {
-            let file = face_file(key, &path, prose.as_deref());
+            let file = face_file(key, &path, prose.as_deref(), ui.as_deref());
             cached_face(&mut self.faces, file, key);
         }
     }
@@ -536,8 +536,8 @@ impl Renderer {
                                     self.face_ascent(face, cut.pct)
                                 };
                             if part.starts_with(char::is_whitespace) {
-                                x += advance_in(self.face(face), face.prose(), self.cell_w, part, cut.pct);
-                            } else if face.prose() {
+                                x += advance_in(self.face(face), face.proportional(), self.cell_w, part, cut.pct);
+                            } else if face.proportional() {
                                 x += self.draw_word(part, x.round() as i32, top, c, face);
                             } else {
                                 for ch in part.chars() {

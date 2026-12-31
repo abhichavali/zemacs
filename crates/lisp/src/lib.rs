@@ -1175,7 +1175,7 @@ pub extern "C" fn rs_image_file(path: *const c_char, ems: c_long) -> c_long {
     // it can be recovered. A vector figure has to be rasterised at it or it
     // comes out at half size next to text that was not.
     let Some((px, scale)) = read_editor(|ed| {
-        let nominal = ed.settings.font_size.max(1.0);
+        let nominal = (ed.settings.font_size * ed.settings.look.font_scale as f32 / 100.0).max(1.0);
         (ed.font_px, (ed.font_px / nominal).clamp(0.25, 8.0))
     }) else {
         return 0;
@@ -1615,12 +1615,21 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // the lists — see [`EditorCommand::PromptSource`].
         "prompt-source" => EditorCommand::PromptSource(arg),
 
-        // The body font, by path. A string fits the `%do` envelope, so this
+        // A font, by path: the text's, or with 1 a typeset page's and with 2 the
+        // editor's own words'. A string fits the `%do` envelope, so this
         // needs no C primitive of its own.
         //
         // Empty means "back to the built-in search", which is the only spelling
         // available: the envelope carries a string and has no NIL.
-        "font-path" => EditorCommand::SetFontPath((!arg.is_empty()).then_some(arg)),
+        "font-path" => {
+            use zemacs_core::look::FontRole;
+            let role = match a {
+                1 => FontRole::Prose,
+                2 => FontRole::Ui,
+                _ => FontRole::Body,
+            };
+            EditorCommand::SetFontPath(role, (!arg.is_empty()).then_some(arg))
+        }
         "list-fonts" => EditorCommand::ListFonts,
         // The clipboard's picture, written down. See `EditorCommand::ClipboardImage`
         // — the answer comes back as a call to `%clipboard-image`, not as a value.

@@ -75,9 +75,10 @@ pub enum EditorCommand {
     /// spelled as text (`"4"`, `"t"`, `"center"`); the table parses and clamps
     /// it. A wrong name or shape reports in the status line.
     Set { name: String, value: String },
-    /// Set the body font by file path, or `None` to go back to the renderer's
-    /// own search. Takes effect on the next frame — see `Renderer::sync`.
-    SetFontPath(Option<String>),
+    /// Set one of the three faces by file path, or `None` to go back to the
+    /// renderer's own search. Takes effect on the next frame — see
+    /// `Renderer::sync`.
+    SetFontPath(crate::look::FontRole, Option<String>),
     /// Ask the app what fonts are installed. Answered asynchronously, by calling
     /// `(%fonts-listed ...)` in the image: core does no IO and has no font
     /// library, so this is a *request* rather than a query, in the shape

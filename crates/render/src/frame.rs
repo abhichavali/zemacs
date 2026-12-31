@@ -62,7 +62,8 @@ impl Renderer {
         let prose_path = find_prose_font()?;
         let symbol_paths = find_symbol_fonts();
         // Matches `Settings::default().font_size`; `sync` fixes it up on frame one.
-        let point_size = scale_point_size(18.0, dpi_scale(&canvas));
+        let density = dpi_scale(&canvas);
+        let point_size = scale_point_size(18.0, density);
         let body = open_face(&font_path, FaceKey::body(point_size, false))?;
         let bold = open_face(&font_path, FaceKey::body(point_size, true))?;
         let (cell_w, line_h) = metrics(&body.font);
@@ -83,6 +84,14 @@ impl Renderer {
             scenes: None,
             font_path,
             prose_path,
+            ui_path: find_ui_font(),
+            look: zemacs_core::Look::default(),
+            density,
+            shade: Color::RGB(0, 0, 0),
+            glow: Color::RGB(255, 255, 255),
+            alpha: 1.0,
+            motions: Motions::new(),
+            blurs: HashMap::new(),
             symbol_paths,
             point_size,
             drawn: FNV_SEED,
@@ -114,12 +123,33 @@ impl Renderer {
     /// down through — a file in one of the font directories that SDL_ttf cannot
     /// parse is a candidate you scroll past, not the end of the session.
     pub fn sync(&mut self, editor: &Editor) -> anyhow::Result<()> {
-        let want = scale_point_size(editor.settings.font_size, dpi_scale(&self.canvas));
+        let set = &editor.settings;
+        self.density = dpi_scale(&self.canvas);
+        self.shade = rgb(mix(set.background, [0.0; 3], 0.85));
+        self.glow = rgb(accent(editor));
+        let want = scale_point_size(set.font_size * set.look.font_scale as f32 / 100.0, self.density);
+        let prose = match &set.prose_path {
+            Some(p) => Some(PathBuf::from(p)),
+            None => find_prose_font()?,
+        };
+        let ui = match set.look.ui_face {
+            zemacs_core::look::UiFace::Mono => None,
+            zemacs_core::look::UiFace::Serif => prose.clone(),
+            zemacs_core::look::UiFace::Sans => set.ui_path.as_ref().map(PathBuf::from).or_else(find_ui_font),
+        };
+        // These two are only ever in the map, so letting go of what is in it is all
+        // a change of either takes.
+        if (&prose, &ui, set.look.ui_size) != (&self.prose_path, &self.ui_path, self.look.ui_size) {
+            (self.prose_path, self.ui_path) = (prose, ui);
+            self.faces.clear();
+            self.scenes = None;
+        }
+        self.look = set.look;
         let path = match editor.settings.font_path.as_deref() {
             Some(p) => PathBuf::from(p),
             None => find_font()?,
         };
-        let pct = editor.settings.line_spacing;
+        let pct = (editor.settings.line_spacing + self.look.leading()).clamp(85, 230);
         if want == self.point_size && path == self.font_path && pct == self.line_pct {
             return Ok(());
         }
@@ -164,7 +194,9 @@ impl Renderer {
         // every frame in a terminal looks dashed.
         self.line_pct = pct;
         self.line_h = (natural * pct / 100).max(1);
-        self.lead = (self.line_h - natural).max(0) / 2;
+        // Less than nothing in a compact look, whose rows are shorter than the
+        // font asks for: the text stays in the middle of them.
+        self.lead = (self.line_h - natural) / 2;
         self.ascent = self.body.font.ascent() + self.lead;
         // Images are rasterised to match the *text*, so a font change makes
         // every one of them the wrong size — but they are core's, produced by
@@ -280,6 +312,8 @@ impl Renderer {
         let (out_w, out_h) = self.canvas.output_size().unwrap_or((0, 0));
         self.drawn = FNV_SEED;
         self.draws = 0;
+        self.motions.begin(std::time::Instant::now());
+        self.open_ui_faces();
         // Per frame, not per session: a caret from the frame before is a caret
         // for a scroll position and a window layout that no longer exist.
         self.caret = None;
@@ -488,6 +522,7 @@ impl Renderer {
         // to draw in that second frame. `Tooltip::frame` is what says which.
         self.draw_tooltip(editor, frame_index, area.w, area.h);
 
+        self.motions.end();
         let placed = &self.placed;
         self.films.retain(|id, _| placed.iter().any(|p| p.film == *id));
         Ok(())

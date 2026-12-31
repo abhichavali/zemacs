@@ -139,10 +139,11 @@ impl Renderer {
     pub(crate) fn draw_operators(&mut self, run: &str, x: i32, y: i32, cw: i32, (color, cut): (Color, Cut)) {
         let key = self.cut_key(cut);
         let held = self.body_face(key);
-        let lead = if self.lead > 0 { scaled(self.lead, cut.pct) } else { 0 };
+        let lead = self.lead * i32::from(cut.pct) / 100;
+        let ink = self.tint(color);
         // Split borrows, as in `draw_glyph_in`.
-        let Renderer { body, bold, faces, font_path, prose_path, textures, canvas, .. } = self;
-        let path = face_file(key, font_path, prose_path.as_deref());
+        let Renderer { body, bold, faces, font_path, prose_path, ui_path, textures, canvas, .. } = self;
+        let path = face_file(key, font_path, prose_path.as_deref(), ui_path.as_deref());
         let joined = match face_mut(held, body, bold, faces, path, key) {
             Some(face) if run.len() > 1 => {
                 let advance = face.advance;
@@ -156,7 +157,8 @@ impl Renderer {
             }
             return;
         };
-        tex.set_color_mod(color.r, color.g, color.b);
+        tex.set_color_mod(ink.r, ink.g, ink.b);
+        tex.set_alpha_mod(ink.a);
         // One cell to the left: the texture opens with a blank, see `run_texture`.
         let w = *w as i32 * cw / advance;
         let _ = canvas.copy(&*tex, None, Rect::new(x - cw, y + lead, w as u32, *h));
@@ -170,7 +172,7 @@ impl Renderer {
             TAG_RUN,
             pack(x, y),
             pack(i32::from(key.point_size), i32::from(key.style)),
-            bits(color),
+            bits(ink),
         ]);
         self.draws += 1;
     }

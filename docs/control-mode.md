@@ -239,6 +239,9 @@ without a window ever appearing, and all scriptable from an agent loop.
   driver, whose idle loop does not behave like a real window's. Measure
   performance with `--control --show` (or the real app) with the window
   frontmost, and `ZEMACS_PERF=1` for frame timings on stderr.
+- Headless, the display has a pixel to a point. `ZEMACS_DENSITY=2` in the environment
+  pretends it is a Retina one: the window is twice as many pixels across and
+  everything in it twice as big, which is what a screenshot should be judged at.
 - **`mouse` takes pixels, not a line and column**, and that is the point of it:
   everything interesting about a pointer is the arithmetic between a pixel and a
   character (a gutter's width comes from the font, a wrapped line spends several

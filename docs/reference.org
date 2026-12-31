@@ -1588,11 +1588,14 @@ already finished the sequence (=g g=); =which-key-pressed= therefore calls
 ="SPC f"=, or =""= — is still =KEYS=.
 
 What it answers with can go two places. =(message ...)= is the status line;
-=(which-key-row "KEY LABEL")= appends one row to the *panel* the renderer draws
-in a grid above the status line, and =(which-key-row)= with no argument empties
-it. Rows go one at a time for the same reason completion candidates do — the
+=(which-key-row "KEY LABEL")= appends one row to the *panel* the renderer floats
+over the foot of the window, and =(which-key-row)= with no argument empties
+it. A =LABEL= that starts with =+= is a group, a key that leads to more keys, and is
+drawn as one. Rows go one at a time for the same reason completion candidates do — the
 write envelope carries a single string — and the renderer splits each at its
-first space, which a normalised key token never contains.
+first space, which a normalised key token never contains. Send every row there is:
+what does not fit is on another page, =C-h= turns to it (unless the keymap has
+=C-h= after those keys), and a click on a row presses its key.
 
 Nothing has to retire the panel: the editor empties it, and the status line its
 summary was on, the moment no key sequence is pending, so a binding that fired, an =Esc=, and a key that turned out
@@ -1618,6 +1621,8 @@ questions.
 
 A row is text, or =KIND=, a tab, =LABEL=, a tab and =DETAIL=. =KIND= is a face name, whose
 letter and colour make the badge in front; =keyword/§= is that face with a =§= in it.
+A click on a row calls =(lsp-complete-accept INDEX)=, and the wheel cycles as =C-n= and
+=C-p= do.
 
 =*completion-sources*= is how to offer something of your own while typing. Each is a
 function of no arguments, asked on every change in Insert mode and before any language
@@ -2237,7 +2242,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(dired-mark-when predicate &optional mark)= | H | Mark every file on the page that =predicate= is true of. |
 | =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
-| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
+| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are, here and in the file and buffer pickers. |
 | =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
 | =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
 | =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
@@ -2677,9 +2682,9 @@ would be aliases for the one that already is the clipboard.
 | =(completion-row &optional row)= | H | Append one candidate; no argument empties the list. |
 | =(completion-at)=   | R | Where the *live* popup is anchored, or NIL.              |
 | =(grab-key &optional function)= | H | The *next* keystroke goes to =function= as =(function "a")= instead of to the editor; no argument stops waiting. |
-| =(notice-show text &optional title)= | H | A floating box of =text= at the frame's bottom-right, =title= bold above it. Replaces any notice already up. |
+| =(notice-show text &optional title code)= | H | A floating box of =text= at the frame's bottom-right, =title= bold above it. Replaces any notice already up. With =code= true all of it is in the coding font. |
 | =(notice-hide)=     | H | Take the notice down.                                    |
-| =(notice-shown-p)=  | R | =T= while a notice is on screen — =Esc= takes it down without telling the image. |
+| =(notice-shown-p)=  | R | =T= while a notice is on screen — =Esc= and its × take it down without telling the image. |
 | =(quit)=            | P | Quit the editor.                                         |
 
 =message= takes a string, so =format= does the work:
@@ -2716,10 +2721,14 @@ script waits for it by polling =state()["status"]=, not with =wait_for_message=.
 bottom-right of the frame, above the modeline, in the =popup= / =popup-border=
 faces every other floating box uses. It is for an answer that does not fit the
 status line and does not deserve a buffer: nothing takes focus, typing goes on
-underneath, and =Esc= takes it down on its way to doing whatever =Esc= does.
+underneath, and =Esc= takes it down on its way to doing whatever =Esc= does. So does a
+click on its ×.
 
-The renderer wraps =text= to the panel (64 cells at most) and caps it at 14 rows;
-when the text is taller it shows the *tail*, with a thumb to say there is more
+Prose is set in the editor's own face (=ui-face=) and wrapped to the panel. What is
+between two lines of =```=, or indented by four spaces, is code: it keeps the coding
+font and its columns, and is cut rather than wrapped. =(notice-show text title t)= says
+that all of it is, which is right for a diff. The panel is capped at 14 rows; when the
+text is taller it shows the *tail*, with a thumb to say there is more
 above. Calling =notice-show= again replaces the whole notice in one step, so a
 streamed answer is redrawn by resending all of it — no clear between updates,
 and no frame with a new title over old text. A line keeps its indentation, on
@@ -3245,7 +3254,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="completion-row"= ="completion-doc"=          | one row / one doc line, =NIL= empties | — | — |
 | ="which-key"=                                | one ="KEY LABEL"= row, =NIL= empties | — | — |
 | ="grab-key"=                                 | function to call with the next key, =NIL= stops | — | — |
-| ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | — |
+| ="file-kind"=                                | icon, face, then the endings and names it is for, one per line; =/= is a directory and an empty line any other file | — | — |
+| ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | is it all code? |
 | ="status-message"=                           | status-line text, not logged | — | — |
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
 | ="modeline-clear"=                           | —     | —          | —   |
@@ -3262,7 +3272,7 @@ the value, spells the arguments and survives the envelope changing. The ones
 whose names differ: the =overlay-*= verbs are =overlay-put=; =scene-set=,
 =scene-set-in= and =scene-scroll= are the functions of those names in =runtime/gui.lisp=; =which-key=
 is =which-key-row=; =completion-*= are =completion-show=, =completion-row= and
-=completion-doc=; =font-path= is =set-font=; =indent-openers= is
+=completion-doc=; =file-kind= is =add-dired-type=; =font-path= is =set-font=; =indent-openers= is
 =set-indent-openers=; =set= is every =set-NAME= of =(settings)=; =clipboard-image= is reached
 through =org-paste-image=.
 

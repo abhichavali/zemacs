@@ -584,7 +584,9 @@ impl Control {
             //
             // `line` is what the pointer is over, so a client can move it
             // somewhere meaningful without knowing this build's font metrics;
-            // `tooltip` is what came up, or NIL.
+            // `tooltip` is what came up, or NIL. `over` is the row or the key of a
+            // floating surface that a click there would press: they are measured, so
+            // nobody outside can work out where they are.
             "mouse" => {
                 let at = |k: &str| req.get(k).and_then(Value::as_i64).map(|v| v as i32);
                 let x = at("x").ok_or("no \"x\"")?;
@@ -593,7 +595,23 @@ impl Control {
                 if app.renderers.get(i).is_none() {
                     return Err("no window to point at".into());
                 }
-                app.hover(editor, i, x, y);
+                if !app.rest_on_spot(editor, i, x, y) {
+                    app.hover(editor, i, x, y);
+                }
+                use zemacs_render::Spot;
+                let row = editor.context_menu.as_ref().and_then(|m| m.items.get(m.hover?));
+                let over = match (row, app.spot(editor, i, x, y)) {
+                    (Some(item), _) => json!({"menu": item.label}),
+                    (None, Some(spot)) => match spot {
+                        Spot::Panel(name) => json!({"panel": name}),
+                        Spot::Candidate(row) => json!({"candidate": row}),
+                        Spot::Completion(row) => json!({"completion": row}),
+                        Spot::Keys(keys) => json!({"keys": keys}),
+                        Spot::NextPage => json!({"keys": "C-h"}),
+                        Spot::CloseNotice => json!({"notice": "close"}),
+                    },
+                    (None, None) => Value::Null,
+                };
                 // ponytail: read off `editor.buffer`, so in a split this names the
                 // line as the *live* buffer counts it. Right for the focused pane
                 // and a lie for any other, and the fix is `buffer_by_id` on the
@@ -606,6 +624,7 @@ impl Control {
                     "y": y,
                     "line": line,
                     "tooltip": editor.tooltip.as_ref().map(|t| t.text.clone()),
+                    "over": over,
                 }))
             }
             // The left button: down at the first of `points`, moved through the
@@ -632,12 +651,16 @@ impl Control {
                 down.set(sdl3::keyboard::Mod::LALTMOD, asked("alt"));
                 keyboard.set_mod_state(down);
                 let clicks = req.get("clicks").and_then(Value::as_u64).unwrap_or(1) as u8;
-                let left = sdl3::mouse::MouseButton::Left;
+                // The button, and the bit SDL says it is held down with.
+                let (mouse_btn, bit) = match asked("right") {
+                    true => (sdl3::mouse::MouseButton::Right, 1 << 2),
+                    false => (sdl3::mouse::MouseButton::Left, 1),
+                };
                 let button = |(x, y): (f32, f32), down| {
                     let (x, y) = (x / px, y / px);
                     match down {
-                        true => Event::MouseButtonDown { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks, x, y },
-                        false => Event::MouseButtonUp { timestamp: 0, window_id, which: 0, mouse_btn: left, clicks, x, y },
+                        true => Event::MouseButtonDown { timestamp: 0, window_id, which: 0, mouse_btn, clicks, x, y },
+                        false => Event::MouseButtonUp { timestamp: 0, window_id, which: 0, mouse_btn, clicks, x, y },
                     }
                 };
                 let held = std::mem::replace(&mut self.button_down, asked("hold"));
@@ -646,7 +669,7 @@ impl Control {
                     timestamp: 0,
                     window_id,
                     which: 0,
-                    mousestate: sdl3::mouse::MouseState::from_sdl_state(1),
+                    mousestate: sdl3::mouse::MouseState::from_sdl_state(bit),
                     x: x / px,
                     y: y / px,
                     xrel: 0.0,
@@ -686,6 +709,9 @@ impl Control {
                 let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
                 let r = app.renderers.get(i).ok_or("no window to scroll")?;
                 let a = r.content_area();
+                // Where the pointer is, in pixels: the middle of the frame if not said.
+                let at = |n: usize, middle: i32| req.get("at").and_then(|at| at.get(n)?.as_f64()).unwrap_or(f64::from(middle)) as f32;
+                let px = r.to_pixels(1000, 0).0 as f32 / 1000.0;
                 let event = Event::MouseWheel {
                     timestamp: 0,
                     window_id: r.window_id(),
@@ -693,8 +719,8 @@ impl Control {
                     x: 0.0,
                     y: dy,
                     direction: sdl3::mouse::MouseWheelDirection::Normal,
-                    mouse_x: (a.x + a.w / 2) as f32,
-                    mouse_y: (a.y + a.h / 2) as f32,
+                    mouse_x: at(0, a.x + a.w / 2) / px,
+                    mouse_y: at(1, a.y + a.h / 2) / px,
                     integer_x: 0,
                     integer_y: dy as i32,
                 };

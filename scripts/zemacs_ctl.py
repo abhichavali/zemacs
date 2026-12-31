@@ -233,21 +233,23 @@ class Zemacs:
     def mouse(self, x, y):
         """Move the pointer to (x, y) in *pixels* of the focused frame.
 
-        Answers {"x","y","line","tooltip"}: which buffer line it landed on (or
-        None outside a pane) and what hovering there put on screen (or None).
+        Answers {"x","y","line","tooltip","over"}: which buffer line it landed on
+        (or None outside a pane), what hovering there put on screen (or None), and
+        what of a palette, a menu or another floating surface a click would press.
         Pixels, because everything interesting about a mouse is the arithmetic
         between a pixel and a character.
         """
         return self._send("mouse", x=x, y=y)
 
-    def drag(self, *points, hold=False, meta=False, alt=False, clicks=1):
-        """Press the left button at the first (x, y), move through the rest and
+    def drag(self, *points, hold=False, meta=False, alt=False, clicks=1, right=False):
+        """Press the left button (or the `right` one) at the first (x, y), move through the rest and
         let go at the last (not with `hold`, after which the next drag goes on
         with it). One point is a click, and `clicks=2` the second of a double one.
         Pixels of the focused frame, as for `mouse`; `meta` holds ⌘ down and
         `alt` ⌥. `state()["panes"]` says where the windows are."""
         return self._send(
-            "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks
+            "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks,
+            right=right,
         )
 
     def drop(self, x, y, *paths):
@@ -255,12 +257,13 @@ class Zemacs:
         if they had been dragged there from another application."""
         return self._send("drop", x=x, y=y, paths=[str(p) for p in paths])
 
-    def wheel(self, y):
-        """Turn the wheel `y` notches over the focused frame (positive: down).
+    def wheel(self, y, at=None):
+        """Turn the wheel `y` notches over the focused frame (positive: down), at
+        its middle or at the pixel `at`.
 
         A document glides rather than jumps, so give it a few hundred ms.
         """
-        return self._send("wheel", y=y)
+        return self._send("wheel", y=y, **({"at": list(at)} if at else {}))
 
     def screen(self):
         return self._send("screen")
@@ -326,7 +329,7 @@ USAGE = """usage: zemacs-ctl [--attach] <command> [args]
   state                    editor state as JSON
   text [buffer]            buffer contents
   messages [since]         *Messages* log entries
-  mouse <x> <y>            move the pointer (pixels); answers line + tooltip
+  mouse <x> <y>            move the pointer (pixels); answers line + tooltip + what floats there
   screen                   text rendering of the visible panes
   screenshot <path>        save a PNG (may fail headless; screen still works)
   repl                     interactive: type {"op": ..., ...} lines, watch events

@@ -79,6 +79,8 @@ fn a_pending_prefix_reaches_which_key_and_lands_in_the_status_line() {
         format!(
             r#"(in-package :zemacs)
 (load {:?} :verbose nil :print nil)
+(loop for c across "abcdefghijklmnopqrstuvwxy"
+      do (define-key "normal" (format nil "SPC Y ~a" c) "save-file"))
 (message "which-key test init loaded")
 "#,
             entry.display().to_string()
@@ -204,6 +206,22 @@ fn a_pending_prefix_reaches_which_key_and_lands_in_the_status_line() {
             "{mode:?}: and the panel is filled there too, not only the line"
         );
     }
+
+    // --- more than the status line can name ----------------------------------
+    //
+    // The line is cut and says by how many; the panel, which has pages, has them all.
+    press(&shared, &lisp, Key::Esc);
+    {
+        let mut ed = shared.lock().unwrap();
+        ed.mode = Mode::Normal;
+        ed.status.clear();
+    }
+    press(&shared, &lisp, Key::Char(' '));
+    press(&shared, &lisp, Key::Char('Y'));
+    let status = wait(&shared, "a long map", |ed| ed.status.contains("SPC Y-").then(|| ed.status.clone()));
+    assert!(status.contains("r save-file") && !status.contains("s save-file"), "18 of 25: {status:?}");
+    assert!(status.contains('7'), "and how many more: {status:?}");
+    assert_eq!(shared.lock().unwrap().which_key.len(), 25);
 
     // --- a prefix finished before the image got to it -----------------------
     //

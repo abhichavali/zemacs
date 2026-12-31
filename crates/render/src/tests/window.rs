@@ -96,6 +96,9 @@ fn a_scale_is_snapped_to_one_of_the_few_sizes_a_face_opens_at() {
     assert!(SCALE_STEPS.contains(&100), "body size must be a step");
 }
 
+/// The default `corner-radius`, at one pixel to a point.
+const RADIUS: i32 = 8;
+
 /// The corner mask has its round side facing out, in all four quadrants.
 ///
 /// `fill_rounded` blits the four quadrants of one disc into the four corners
@@ -110,7 +113,7 @@ fn a_scale_is_snapped_to_one_of_the_few_sizes_a_face_opens_at() {
 /// between them pin the orientation on both axes.
 #[test]
 fn a_corner_mask_is_round_on_the_outside_of_every_quadrant() {
-    let r = PANEL_RADIUS;
+    let r = RADIUS;
     let side = (r * 2) as usize;
     let mask = corner_mask(r);
     let alpha = |x: usize, y: usize| mask[(y * side + x) * 4 + 3];
@@ -164,14 +167,14 @@ fn a_corner_radius_is_clamped_to_half_the_shorter_side() {
     let clamp = |radius: i32, w: i32, h: i32| radius.min(w / 2).min(h / 2);
 
     // Wide enough for the full radius.
-    assert_eq!(clamp(PANEL_RADIUS, 200, 80), PANEL_RADIUS);
+    assert_eq!(clamp(RADIUS, 200, 80), RADIUS);
     // A strip shorter than two radii: the corners meet and stop there.
-    assert_eq!(clamp(PANEL_RADIUS, 200, 6), 3);
-    assert_eq!(clamp(PANEL_RADIUS, 5, 200), 2);
+    assert_eq!(clamp(RADIUS, 200, 6), 3);
+    assert_eq!(clamp(RADIUS, 5, 200), 2);
     // ...and the bands are never negative at the clamped value, which is the
     // property the clamp exists for.
     for (w, h) in [(200, 80), (200, 6), (5, 200), (1, 1), (13, 13)] {
-        let r = clamp(PANEL_RADIUS, w, h);
+        let r = clamp(RADIUS, w, h);
         assert!(h - 2 * r >= 0 && w - 2 * r >= 0, "{w}x{h} r={r}");
     }
 }

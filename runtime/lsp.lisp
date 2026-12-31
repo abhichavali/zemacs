@@ -2476,7 +2476,9 @@ documentation sends — an empty panel is not drawn at all."
     (completion-doc)
     (when (and doc (plusp (length doc)))
       (dolist (line (%lsp-first-n (%lsp-wrap doc *lsp-doc-columns*) *lsp-doc-lines*))
-        (completion-doc line))))
+        ;; An empty line is the clear, so the gap between a signature and what it
+        ;; does goes over as a blank: as itself it would take the signature with it.
+        (completion-doc (if (string= line "") " " line)))))
   nil)
 
 (defun %lsp-completion-hide ()
@@ -2689,8 +2691,9 @@ exactly why those are two verbs with two lifetimes."
   "Dismiss the popup, leaving what you typed alone."
   (%lsp-completion-hide))
 
-(defun lsp-complete-accept ()
-  "Replace the word being typed with the highlighted candidate.
+(defun lsp-complete-accept (&optional index)
+  "Replace the word being typed with the highlighted candidate, or with the one at
+INDEX, which is what a click on a row says.
 
 The anchor comes from the *editor* — `(completion-at)' — rather than from our own
 plist, because core hides a popup point has walked out of without saying so, and
@@ -2698,7 +2701,7 @@ completing a word whose box is not on screen is the one failure this command can
 have. NIL means there is nothing to accept."
   (let ((at (completion-at))
         (row (and *lsp-completion*
-                  (nth (getf *lsp-completion* :index)
+                  (nth (or index (getf *lsp-completion* :index))
                        (getf *lsp-completion* :shown)))))
     (cond ((or (null at) (null row)) (%lsp-completion-hide))
           ((functionp (first row))

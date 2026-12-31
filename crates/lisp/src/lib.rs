@@ -1709,8 +1709,17 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // frame showing the new title over the old text. Empty takes it down.
         "notice" => EditorCommand::Notice((!arg.is_empty()).then(|| {
             let cut = arg.char_indices().nth(a.max(0) as usize).map_or(arg.len(), |(i, _)| i);
-            zemacs_core::Notice { title: arg[..cut].to_string(), text: arg[cut..].to_string() }
+            zemacs_core::Notice { title: arg[..cut].to_string(), text: arg[cut..].to_string(), code: b != 0 }
         })),
+        // `ICON\nFACE\nNAME\nNAME…`, a row of dired's table of types. An icon that
+        // is not there leaves the row out, and those files are drawn as any other.
+        "file-kind" => {
+            let mut words = arg.split('\n');
+            let icon = words.next().and_then(icon_file)?;
+            let face = words.next().and_then(HlKind::from_name).unwrap_or(HlKind::Default);
+            let names = words.map(str::to_string).collect();
+            EditorCommand::FileKind { names, kind: zemacs_core::FileKind { icon, face } }
+        }
         // `message` without the log. See `EditorCommand::Status`.
         "status-message" => EditorCommand::Status(arg),
 

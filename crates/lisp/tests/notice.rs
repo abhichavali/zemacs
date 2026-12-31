@@ -54,13 +54,19 @@ fn a_notice_goes_up_with_its_title_and_comes_down_again() {
     assert!(shared.lock().unwrap().messages.iter().any(|m| m == "NOTICE-BEFORE NIL"));
     assert_eq!(
         shared.lock().unwrap().notice,
-        Some(Notice { title: "Ünïcode τitle".into(), text: "first line\nsecond line".into() }),
+        Some(Notice { title: "Ünïcode τitle".into(), text: "first line\nsecond line".into(), code: false }),
     );
 
     // A second show replaces the first whole; no title is an empty one.
     lisp.eval(r#"(notice-show "streamed further")"#.into());
     wait(&shared, "the replacement", |ed| {
-        (ed.notice == Some(Notice { title: String::new(), text: "streamed further".into() })).then_some(())
+        (ed.notice == Some(Notice { title: String::new(), text: "streamed further".into(), code: false })).then_some(())
+    });
+
+    // A diff says it is code, and the renderer keeps its columns.
+    lisp.eval(r#"(notice-show "- old" "Diff" t)"#.into());
+    wait(&shared, "the diff", |ed| {
+        (ed.notice == Some(Notice { title: "Diff".into(), text: "- old".into(), code: true })).then_some(())
     });
 
     lisp.eval(r#"(progn (notice-hide) (message (format nil "NOTICE-DOWN ~s" (notice-shown-p))))"#.into());

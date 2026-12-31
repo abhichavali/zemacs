@@ -73,7 +73,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Theme animation      | =(set-theme-animation t)=              | =(theme-animation-p)=       | On or off; default =t=. The theme's ASCII picture moving on the dashboard; off shows the logo there. |
 | Smooth scrolling     | =(set-scroll-animation 100)=           | =(scroll-animation)=        | Milliseconds the view slides for when a key moves it, 0–2000, default =100=. 0 jumps. The wheel and the trackpad are not affected. |
 | Held keys            | =(set-key-repeat 40)=                  | =(key-repeat)=              | Milliseconds between steps of an arrow, =h=, =j=, =k= or =l= held down, 0–1000, default =40=. Smaller is faster. How long before it starts is the Mac's setting. 0 leaves the rate to the Mac too; a Mac set to repeat faster than this keeps its own rate. |
-| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating panels after telescope.nvim, with a preview beside file, buffer, line and grep pickers), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
+| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (a panel near the top of the window, with a preview beside file, buffer, line and grep pickers), ="bottom"= (the same list docked above the status line), ="minibuffer"=; default ="bottom"=. |
 | Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
 | Git marks            | =(set-git-gutter t)=                   | =(git-gutter-p)=            | Bars beside lines git's index does not have, unsaved edits included; default =t=. |
@@ -332,7 +332,7 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-sorts*= =*dired-groups*= | What =s= and =SPC m g= offer: =(NAME . FUNCTION)= each.        |
 
 - =(add-dired-type '(".zig" "build.zig") :icon "code" :face "warning" :kind "Code")= says
-  what a kind of file is. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
+  what a kind of file is, in dired and in the file and buffer pickers. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
   =archive audio binary book braces c check chevron-down chevron-right clock code config
   cpp database dot file file-link filter folder folder-link folder-open font gear git
   image info key lambda license lock markdown notebook outline package pdf python style

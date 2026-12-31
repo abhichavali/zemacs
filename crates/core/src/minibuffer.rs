@@ -622,6 +622,11 @@ impl Prompt {
         }
     }
 
+    /// Highlight the match at `row` of the list, or its last.
+    pub fn select(&mut self, row: usize) {
+        self.selected = row.min(self.matches.len().saturating_sub(1));
+    }
+
     /// Replace the candidate set — used when the app recomputes file
     /// completions as the path is typed.
     pub fn set_items(&mut self, items: Vec<String>) {

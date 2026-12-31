@@ -108,6 +108,8 @@ impl Renderer {
             films: HashMap::new(),
             pictures: Vec::new(),
             placed: Vec::new(),
+            spots: Vec::new(),
+            pointer: None,
         })
     }
 
@@ -305,6 +307,7 @@ impl Renderer {
         evict_images(&mut self.images, editor);
         self.pictures = films;
         self.placed.clear();
+        self.spots.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
         // the canvas they land on. A resize that happens to leave the same

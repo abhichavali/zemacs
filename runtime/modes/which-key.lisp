@@ -27,9 +27,10 @@
 ;;; which-key
 
 (defparameter *which-key-limit* 18
-  "How many continuations to show before saying how many were left out. The
-status line is one line: past this many it is unreadable anyway, and letting
-the renderer truncate would cut a key in half rather than admit there is more.")
+  "How many continuations the status line names before saying how many were
+left out. It is one line: past this many it is unreadable anyway, and letting the
+renderer truncate would cut a key in half rather than admit there is more. The
+panel has them all, on more pages than one if need be.")
 
 (defparameter *which-key-groups*
   '(("SPC b" . "buffer") ("SPC f" . "file")    ("SPC g" . "git")
@@ -123,8 +124,9 @@ Normal-mode key in it."
     (sort (nreverse rows) #'string< :key #'car)))
 
 (defun which-key (prefix &optional maps)
-  "Show what continues PREFIX: a panel above the status line, and the same
-answer on one line inside it. MAPS, when given, names the keymaps to read
+  "Show what continues PREFIX: a panel floating above the status line, and the
+same answer on one line inside it. `C-h' turns the panel's page when there are more
+keys than it holds, and a click on a row presses its key. MAPS, when given, names the keymaps to read
 instead of the live buffer's — see `which-key-rows'.
 
 Called by the editor the moment a prefix key is pressed — that is the whole
@@ -177,14 +179,13 @@ leave a panel up for a prefix that is gone, since the editor cleared it already.
 for PREFIX, and the same on one line. The half of `which-key' that draws, on its
 own so a caller can choose the rows."
   (let* ((n (length rows))
-         (shown (subseq rows 0 (min n *which-key-limit*)))
-         (cells (mapcar (lambda (row) (format nil "~a ~a" (car row) (cdr row))) shown)))
+         (cells (mapcar (lambda (row) (format nil "~a ~a" (car row) (cdr row))) rows)))
     (which-key-row)                     ; retire the previous prefix's rows
     (when rows
       (dolist (cell cells) (which-key-row cell))
       (message
        (format nil "~@[~a-  ~]~{~a~^   ~}~@[   +~a more~]"
-               (and (plusp (length prefix)) prefix) cells
+               (and (plusp (length prefix)) prefix) (subseq cells 0 (min n *which-key-limit*))
                (when (> n *which-key-limit*) (- n *which-key-limit*)))))))
 
 (defun which-key-leader ()

@@ -218,6 +218,18 @@ fn a_completion_reply_becomes_a_popup_and_a_keystroke_puts_one_in_the_buffer() {
         "anchored at the start of the word, which the image found for itself"
     );
 
+    // A gap in the documentation is a gap in the panel. As an empty string it is the
+    // clear, and took the signature above it away.
+    lisp.eval(
+        r#"(let ((*lsp-completion* (list :index 0 :shown (list (list "f" "f" "f" (format nil "fn f()~%~%Says f."))))))
+             (%lsp-completion-doc-draw))"#
+            .into(),
+    );
+    wait(&shared, "both paragraphs", |ed| {
+        let doc = &ed.completion()?.doc;
+        (doc.iter().map(|l| l.trim()).eq(["fn f()", "", "Says f."])).then_some(())
+    });
+
     // A prefix that matches nothing takes the *box* down and keeps the
     // candidates. Both halves matter: dropping them here would make every
     // further keystroke re-ask the server about the same position, and — while

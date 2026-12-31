@@ -499,8 +499,14 @@ impl Editor {
             }
             EditorCommand::WhichKey(row) => match row {
                 Some(r) => self.which_key.push(r),
-                None => self.which_key.clear(),
+                None => {
+                    self.which_key.clear();
+                    self.which_key_page = 0;
+                }
             },
+            EditorCommand::FileKind { names, kind } => {
+                names.iter().for_each(|n| self.file_kinds.set(n, kind.clone()));
+            }
             EditorCommand::Transient(edit) => self.transients.edit(edit),
             EditorCommand::Notice(n) => self.notice = n,
             // Only reachable with no app under core, and so no socket to open.

@@ -234,20 +234,6 @@ impl Renderer {
         }
     }
 
-    /// A floating box: a rounded panel with a one-pixel rounded border.
-    ///
-    /// Two fills rather than a fill and a [`Renderer::stroke`], because a stroke
-    /// is four straight rectangles and would leave four square tabs sticking out
-    /// past a rounded fill's corners. Painting the border colour at the full
-    /// size and the panel colour one pixel inside it gives a border that follows
-    /// the curve, antialiased, for the price of one extra rounded fill — and it
-    /// is the same trick as knocking a glyph out of a pill: the outline is what
-    /// is left of the larger shape.
-    pub(crate) fn panel(&mut self, x: i32, y: i32, w: i32, h: i32, fill: Color, border: Color) {
-        let r = self.radius().min(w / 2).min(h / 2);
-        self.framed(Area { x, y, w, h }, r, fill, border);
-    }
-
     pub(crate) fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: Color) {
         if w <= 0 || h <= 0 {
             return;

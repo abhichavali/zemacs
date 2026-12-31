@@ -166,6 +166,10 @@ pub(crate) struct Mouse {
     /// what it meant when it started, even if the child turns mouse reporting
     /// on halfway through it.
     selecting: bool,
+    /// The press was for a menu or a floating surface, which has done what it does.
+    /// The rest of the gesture is nobody's: a hand that shakes on the way up would
+    /// otherwise be selecting text in the file the click has just opened.
+    pub(crate) spent: bool,
 }
 
 impl Mouse {
@@ -285,6 +289,7 @@ impl Mouse {
     /// would otherwise leave `selecting` latched for the next press.
     pub(crate) fn release(&mut self) -> bool {
         self.drag = None;
+        self.spent = false;
         std::mem::take(&mut self.selecting)
     }
 }
@@ -311,7 +316,7 @@ impl Cursors {
 
     /// The shape for what is under the pointer. Guarded on the current one
     /// because this runs on every motion event.
-    fn hover(&mut self, over: SystemCursor) {
+    pub(crate) fn hover(&mut self, over: SystemCursor) {
         if self.shown == over {
             return;
         }
@@ -910,6 +915,7 @@ impl App {
                 // takes it down, and so does a click that missed — which
                 // is what a click outside a menu means everywhere.
                 if editor.context_menu.is_some() {
+                    self.mouse.spent = true;
                     let row = self.renderers[i].context_menu_row(editor, x, y);
                     let picked = editor.pick_context_menu(row);
                     if let Some(verb) = picked {
@@ -920,6 +926,13 @@ impl App {
                             self.dispatch(editor, cmd);
                         }
                     }
+                    return ControlFlow::Continue(());
+                }
+                // What floats over the page takes the click, and the page under it
+                // hears nothing of it.
+                if let Some(spot) = self.spot(editor, i, x, y) {
+                    self.mouse.spent = true;
+                    self.press_spot(editor, spot, batch);
                     return ControlFlow::Continue(());
                 }
                 // A click anywhere in a window focuses its frame. The
@@ -1107,6 +1120,10 @@ impl App {
                     self.drop_held(editor, drag);
                     return ControlFlow::Continue(());
                 }
+                if self.mouse.spent {
+                    self.mouse.release();
+                    return ControlFlow::Continue(());
+                }
                 let selecting = self.mouse.release();
                 // A press with no release is half a gesture. SGR reporting
                 // makes the two separate events, so a program that only
@@ -1138,6 +1155,7 @@ impl App {
                     }
                 }
             }
+            Event::MouseMotion { mousestate, .. } if mousestate.left() && self.mouse.spent => {}
             Event::MouseMotion {
                 window_id,
                 x,
@@ -1159,6 +1177,9 @@ impl App {
                 None => {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
+                        if !mousestate.left() && self.rest_on_spot(editor, i, x, y) {
+                            return ControlFlow::Continue(());
+                        }
                         let on_a_link = self.bar_under(editor, i, x, y).is_none() && self.link_under(editor, i, x, y).is_some();
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
@@ -1166,14 +1187,7 @@ impl App {
                                 false => pointer_shape(&editor.frames[i], area, x, y),
                             });
                         }
-                        // A menu row lights up under the pointer, which is
-                        // the only thing that makes it read as clickable.
-                        if editor.context_menu.is_some() {
-                            let row = self.renderers[i].context_menu_row(editor, x, y);
-                            if let Some(m) = editor.context_menu.as_mut() {
-                                m.hover = row;
-                            }
-                        }
+                        self.menu_under(editor, i, x, y);
                         // ...and a mark in the gutter says what it is about.
                         // Not while a button is down: that is a drag, a
                         // gesture with a destination, and a box appearing
@@ -1274,6 +1288,13 @@ impl App {
                 // not moved, so nothing else will notice the box has gone stale.
                 editor.tooltip = None;
                 let frame = self.pointer(window_id, mouse_x as i32, mouse_y as i32);
+                if let Some((i, x, py)) = frame {
+                    // -y, for the sign a document scrolls by.
+                    let spot = self.spot(editor, i, x, py);
+                    if spot.is_some_and(|spot| self.wheel_spot(editor, &spot, -y)) {
+                        return ControlFlow::Continue(());
+                    }
+                }
                 // Over the tabs it goes along them, whichever way it is turned.
                 if let Some((i, _, _)) = frame.filter(|&(i, _, y)| self.renderers[i].on_strip(y)) {
                     let by = if across.abs() > fine.abs() { across } else { -fine };

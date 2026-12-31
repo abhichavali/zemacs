@@ -101,6 +101,22 @@ impl Editor {
         self.preview()
     }
 
+    /// Move the prompt's highlight to `row` of its matches, as the arrows would:
+    /// the wheel, and the click that is about to accept it.
+    pub fn point_at_candidate(&mut self, row: usize) -> Vec<EditorCommand> {
+        let Some(p) = self.prompt.as_mut() else { return vec![] };
+        if row == p.selected || p.matches.is_empty() {
+            return vec![];
+        }
+        p.select(row);
+        self.preview()
+    }
+
+    /// The keys of a sequence typed so far, spelled as a keymap spells them.
+    pub fn typed_keys(&self) -> String {
+        self.pending.keys.join(" ")
+    }
+
     /// File an accepted answer under its prompt's kind, for `M-p` to find.
     ///
     /// A repeat moves to the front rather than being appended, which is what

@@ -53,6 +53,20 @@ fn a_turn_of_the_loop_with_no_picker_open_looks_for_no_project() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `find-file` completes and opens from the directory the editor is in, so that is
+/// where it looks for what to show too: in a project's root the same name is another
+/// file, or none.
+#[test]
+fn a_file_being_found_is_previewed_from_where_it_would_be_opened() {
+    let mut ed = Editor::new();
+    let mut prompt = zemacs_core::Prompt::new(PromptKind::File, "Find file: ", vec!["src/tests/prompt.rs".into()]);
+    prompt.refilter();
+    ed.prompt = Some(prompt);
+    refresh_preview(&mut ed, |_| PathBuf::from("/nowhere"));
+    let first = ed.preview.as_ref().and_then(|p| p.lines.first()).cloned();
+    assert!(first.is_some_and(|l| l.starts_with("//!")), "this file, from the crate a test runs in");
+}
+
 #[test]
 fn file_prompt_completes_from_the_filesystem() {
     let dir = std::env::temp_dir().join(fixture("completion"));

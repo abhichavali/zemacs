@@ -43,7 +43,7 @@ impl Renderer {
         // the top of the window while the popup grows from the bottom. Ceiling:
         // a split with the prompt open. Upgrade path: an echo area of its own,
         // reserved out of `content_area`.
-        let prompting = is_active && editor.prompt.is_some() && !popup::popup_draws_input(editor);
+        let prompting = is_active && editor.prompt.is_some() && !popup_draws_input(editor);
         let color = rgb(if prompting {
             set.foreground
         } else {

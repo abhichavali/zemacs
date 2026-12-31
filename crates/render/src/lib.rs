@@ -64,6 +64,14 @@
 //! - `ligature.rs` — programming ligatures: which operators of a row are drawn
 //!   as one string, and the textures of the ones the font joins.
 //! - `git_marks.rs` — the bars beside changed lines and the inline blame.
+//! - `line_marks.rs` — what is behind a line because of where you are: the mark
+//!   on the cursor's, the selection as one shape, what a search found.
+//! - `guides.rs` — the lines down the indentation of code.
+//! - `cursor.rs` — the cursor's shapes, its way from place to place, its blink.
+//! - `backdrop.rs` — the ground of a page and the look's picture on it, behind
+//!   the one function that puts any part of it back.
+//! - `scroll_bar.rs` — the thumb over a window's right edge, and dragging it.
+//! - `shapes.rs` — boxes with a radius to each corner, and rings.
 //! - `lines.rs` — the arithmetic of a line with no window: the text
 //!   rectangle, wrapping and truncation, folds, the gutter, overlays and type
 //!   scale, and the rows an image claims.
@@ -116,20 +124,26 @@ use zemacs_gui::{
 };
 use zemacs_term::Screen;
 
+mod backdrop;
 mod boxes;
+mod cursor;
 mod dashboard;
 mod document;
 mod draw;
 mod font;
 mod frame;
 mod git_marks;
+mod guides;
 mod hit;
 mod kit;
 mod ligature;
+mod line_marks;
 mod lines;
 mod mode_line;
 mod popup;
 mod scene;
+mod scroll_bar;
+mod shapes;
 mod slide;
 mod transient;
 mod typeface;
@@ -225,6 +239,14 @@ pub struct Renderer {
     motions: Motions,
     /// The spread boxes shadows are made of, by corner and spread.
     blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
+    /// The corners `shapes.rs` puts its boxes together from.
+    pieces: HashMap<shapes::Piece, Option<Texture<'static>>>,
+    /// What is behind the text, and the page the pane being drawn is a part of.
+    grounds: backdrop::Grounds,
+    sheet: Area,
+    /// The cursors of the active pane, and the scroll bars of all of them.
+    carets: cursor::Carets,
+    bars: scroll_bar::Bars,
     /// The [`SYMBOL_CANDIDATES`] this box actually has, in order — the chain a
     /// character none of the chosen faces has a glyph for is looked up in. Empty
     /// on a box with none of them, which is exactly the behaviour this whole
@@ -453,6 +475,8 @@ impl Drop for Renderer {
         self.images.clear();
         self.icons.clear();
         self.films.clear();
+        self.pieces.clear();
+        self.grounds = backdrop::Grounds::default();
         // Read before the renderer goes: `window()` walks through the context we
         // are about to free.
         let window = self.canvas.window().raw();

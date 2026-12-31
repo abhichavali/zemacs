@@ -92,6 +92,11 @@ impl Renderer {
             alpha: 1.0,
             motions: Motions::new(),
             blurs: HashMap::new(),
+            pieces: HashMap::new(),
+            grounds: Default::default(),
+            sheet: Area { x: 0, y: 0, w: 0, h: 0 },
+            carets: Default::default(),
+            bars: Default::default(),
             symbol_paths,
             point_size,
             drawn: FNV_SEED,
@@ -127,6 +132,8 @@ impl Renderer {
         self.density = dpi_scale(&self.canvas);
         self.shade = rgb(mix(set.background, [0.0; 3], 0.85));
         self.glow = rgb(accent(editor));
+        (self.grounds.bg, self.grounds.fg) = (set.background, set.foreground);
+        self.grounds.accent = accent(editor);
         let want = scale_point_size(set.font_size * set.look.font_scale as f32 / 100.0, self.density);
         let prose = match &set.prose_path {
             Some(p) => Some(PathBuf::from(p)),
@@ -313,6 +320,7 @@ impl Renderer {
         self.drawn = FNV_SEED;
         self.draws = 0;
         self.motions.begin(std::time::Instant::now());
+        self.bars.begin();
         self.open_ui_faces();
         // Per frame, not per session: a caret from the frame before is a caret
         // for a scroll position and a window layout that no longer exist.
@@ -344,6 +352,7 @@ impl Renderer {
 
         let area = area_of(self.content_area());
         let status_h = modeline_h(self.line_h, &editor.settings);
+        let rim = self.rim(&editor.settings);
         let focused = frame_index == editor.focus_frame;
 
         let bg = editor.settings.background;
@@ -378,7 +387,7 @@ impl Renderer {
                 .window(p.window)
                 .map_or(100, |w| w.zoom.max(100));
             let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
-            let rows = doc_lines(pane, status_h, line_h);
+            let rows = doc_lines(pane, rim, line_h);
             // Wrapping breaks the one-row-per-line assumption this used to be a
             // division by, so the lines have to be laid out to be counted.
             let laid_out = editor.frames[frame_index]
@@ -387,7 +396,7 @@ impl Renderer {
                 .and_then(|(id, scroll)| {
                     let buf = editor.buffer_by_id(id)?;
                     let set = &editor.settings;
-                    let doc = doc_rect(pane, status_h, measure_px(buf, set, cell_w));
+                    let doc = doc_rect(pane, rim, measure_px(buf, set, cell_w));
                     let text_w = doc.w - gutter_w(buf, set, cell_w);
                     let cols = visible_cols(text_w, cell_w);
                     // The same `Metrics` the draw pass builds for this pane, so
@@ -428,7 +437,7 @@ impl Renderer {
                 editor.view.viewport_lines = lines;
                 editor.view.wrap_cols = cols;
                 // The box `scene_viewport` lays a scene out in, for the same pane.
-                let doc = doc_rect(pane, status_h, 0);
+                let doc = doc_rect(pane, rim, 0);
                 editor.viewport_px = (doc.w, doc.h);
                 editor.viewport_cols = visible_cols(doc.w, self.cell_w);
             }
@@ -523,6 +532,7 @@ impl Renderer {
         self.draw_tooltip(editor, frame_index, area.w, area.h);
 
         self.motions.end();
+        self.bars.end();
         let placed = &self.placed;
         self.films.retain(|id, _| placed.iter().any(|p| p.film == *id));
         Ok(())
@@ -555,6 +565,19 @@ impl Renderer {
         // selection or an overhanging glyph cannot paint into its
         // neighbour. Cheaper than teaching every primitive about the pane.
         self.set_clip(pane);
+        let rim = self.rim(&editor.settings);
+        // What the text is on. One page across a whole window whose panes touch,
+        // so that the light on it runs on from one to the next; a pane that
+        // stands clear of the others, or floats, is a page of its own.
+        let apart = frame.is_floating(p.window) || self.look.pane_gap > 0;
+        self.sheet = if apart { pane } else { area_of(frame.area) };
+        if self.look.backdrop != zemacs_core::look::Backdrop::Plain {
+            self.draw_ground(pane, self.sheet);
+        }
+        // The text's part of it. A tall last row must not reach the modeline,
+        // which some looks draw as words on this same ground.
+        let page = Area { h: (pane.h - modeline_rect(pane, status_h).h).max(0), ..pane };
+        self.set_clip(page);
         // A scene is asked for; a buffer's *kind* is merely what it is. So
         // the page wins over both special-cased renderers below, and the
         // dashboard in particular: it is the one buffer live at startup, so
@@ -566,7 +589,7 @@ impl Renderer {
             let area = video::screen(pane, status_h);
             self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
-            self.draw_pane_scene(editor, scene, doc_rect(pane, status_h, 0));
+            self.draw_pane_scene(editor, win, scene, doc_rect(pane, rim, 0), page);
         } else {
             // This pane's *own* grid, by buffer id — not "the" terminal.
             let grid = terminals
@@ -580,7 +603,7 @@ impl Renderer {
                 // narrowing either would be the setting reaching past the
                 // documents it is about.
                 (BufferKind::Dashboard, _) => {
-                    self.draw_dashboard(editor, doc_rect(pane, status_h, 0))
+                    self.draw_dashboard(editor, doc_rect(pane, rim, 0))
                 }
                 // A terminal is drawn from its live grid rather than from
                 // the rope, because per-cell colour and the block cursor are
@@ -588,14 +611,15 @@ impl Renderer {
                 // text. The rope is still what the buffer switcher reads.
                 (BufferKind::Terminal, Some(screen)) => {
                     let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-                    self.draw_terminal(screen, doc_rect(pane, status_h, 0), rgb(bg), rgb(fg));
+                    self.draw_terminal(screen, doc_rect(pane, rim, 0), rgb(bg), rgb(fg), active);
                 }
                 _ => {
                     let slide = slides.remove(&p.window);
-                    self.draw_sliding(editor, buf, win, slide, pane, status_h, active)
+                    self.draw_sliding(editor, buf, win, slide, pane, rim, active)
                 }
             }
         }
+        self.set_clip(pane);
         self.draw_modeline(editor, buf, modeline_rect(pane, status_h), active);
         self.clear_clip();
     }

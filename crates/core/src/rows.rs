@@ -836,6 +836,21 @@ impl Editor {
         self.view.scroll_px = (self.view.scroll, self.view.scroll_row, px);
     }
 
+    /// Put the top of the view `part` thousandths into line `line`, and drag point
+    /// only as far as keeps it drawn. A line and not a distance, because a hand
+    /// that is halfway down the track of a scroll bar means halfway down the text,
+    /// however much of it there is to lay out in between.
+    pub(crate) fn scroll_to(&mut self, line: usize, part: u32) {
+        if !self.rows_known() {
+            return;
+        }
+        let line = line.min(self.buffer.last_line());
+        self.set_top((line, 0));
+        self.view.scroll_px = (self.view.scroll, self.view.scroll_row, 0);
+        let tall = if self.view.scroll == line { self.rows_of(line) as i64 * i64::from(self.view.pane.line_h) } else { 0 };
+        self.scroll_pixels((tall * i64::from(part.min(999)) / 1000) as i32);
+    }
+
     /// Put the cursor's row at the top (`0`), middle (`1`) or bottom (`2`).
     pub(crate) fn recenter(&mut self, place: u8) {
         let (line, r0, r1) = self.cursor_rows();
@@ -969,6 +984,28 @@ mod tests {
         assert_eq!(px(&ed), 0);
         ed.apply(EditorCommand::ScrollPixels(5));
         assert_eq!(px(&ed), 0);
+    }
+
+    #[test]
+    fn a_hand_on_the_scroll_bar_puts_a_line_at_the_top_and_point_comes_along() {
+        let mut ed = wrapped();
+        let px = |ed: &Editor| sub_row_px(ed.view.scroll, ed.view.scroll_row, ed.view.scroll_px);
+        ed.apply(EditorCommand::ScrollTo(12, 0));
+        assert_eq!((ed.top(), px(&ed)), ((12, 0), 0));
+        let line = ed.buffer.cursor_line_col().0;
+        assert!((12..12 + ed.view.pane.rows).contains(&line), "point is at {line}, off the screen");
+        // Part of the way into a line, and the same place again is the same view.
+        let tall = ed.rows_of(12) as i32 * 20;
+        for _ in 0..2 {
+            ed.apply(EditorCommand::ScrollTo(12, 500));
+            let down = ed.top().1 as i32 * 20 + px(&ed);
+            assert_eq!((ed.top().0, down), (12, tall / 2));
+        }
+        // Past the end is the end, and back up is the start.
+        ed.apply(EditorCommand::ScrollTo(100_000, 0));
+        assert!(ed.top().0 <= ed.buffer.last_line());
+        ed.apply(EditorCommand::ScrollTo(0, 0));
+        assert_eq!((ed.top(), px(&ed)), ((0, 0), 0));
     }
 
     /// A pane with cells ten pixels wide, on `text`.

@@ -109,7 +109,7 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Cursor blink         | =(set-cursor-blink "fade")=            | =(cursor-blink)=            | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
 | Motion               | =(set-motion "none")=                  | =(motion)=                  | ="none"=, ="quick"=, ="smooth"=, ="springy"=; default ="smooth"=. How panels, tabs and hovers come and go. ="none"= is at once. |
 | Current line's mark  | =(set-current-line-style "edge")=      | =(current-line-style)=      | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
-| Indent guides        | =(set-indent-guides "none")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="line"=. Down the indentation of code. |
+| Indent guides        | =(set-indent-guides "line")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
 | Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |

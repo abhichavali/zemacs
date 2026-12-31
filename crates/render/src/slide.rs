@@ -10,6 +10,7 @@
 //! The wheel is not smoothed here. It already moves the view by pixels.
 
 use super::*;
+use crate::scroll_bar::Extent;
 use std::time::Instant;
 use zemacs_core::frame::WindowId;
 use zemacs_core::rows::{rows_back, rows_between, rows_fwd};
@@ -156,6 +157,7 @@ impl Renderer {
     pub fn sliding(&self) -> bool {
         self.slides.values().any(|s| s.off != 0.0)
             || self.motions.moving()
+            || self.carets.moving
             || self.due().is_some_and(|at| Instant::now() >= at)
     }
 
@@ -167,12 +169,13 @@ impl Renderer {
 
     /// Whether something is on its way and not merely waiting for its time.
     pub fn moving(&self) -> bool {
-        self.slides.values().any(|s| s.off != 0.0) || self.motions.moving()
+        self.slides.values().any(|s| s.off != 0.0) || self.motions.moving() || self.carets.moving
     }
 
     /// End every slide where it was going.
     pub fn finish_slides(&mut self) {
         self.motions.settle();
+        self.settle_cursor();
         self.slides.values_mut().for_each(Slide::settle);
     }
 
@@ -186,7 +189,7 @@ impl Renderer {
         win: &Window,
         slide: Option<Slide>,
         pane: Area,
-        status_h: i32,
+        rim: Rim,
         active: bool,
     ) {
         let (set, p, now) = (&editor.settings, win.view.pane, Instant::now());
@@ -200,10 +203,24 @@ impl Renderer {
         let drawn = slide.window(win);
         self.slides.insert(win.id, slide);
 
-        self.draw_document(editor, buf, drawn.as_ref().unwrap_or(win), pane, status_h, active);
-        if let (true, Some(drawn)) = (active, &drawn) {
-            self.pin_cursor(editor, buf, win, drawn, pane, status_h, rows_of);
+        let at = drawn.as_ref().unwrap_or(win);
+        if active {
+            self.seek_cursor(win, at, pane, editor.other_cursors().next().is_none());
         }
+        self.draw_document(editor, buf, at, pane, rim, active);
+        if let (true, Some(drawn)) = (active, &drawn) {
+            self.pin_cursor(editor, buf, win, drawn, pane, rim, rows_of);
+        }
+        let doc = doc_rect(pane, rim, 0);
+        if active {
+            self.draw_cursors(editor, win, pane, doc);
+        }
+
+        let sub = sub_row_px(at.view.scroll, at.view.scroll_row, at.view.scroll_px) as f32 / p.line_h.max(1) as f32;
+        let into = (at.view.scroll_row as f32 + sub) / rows_of(at.view.scroll).max(1) as f32;
+        let past = set.scroll_past_end && !buf.kind.is_generated();
+        let extent = Extent::of_text(last + 1, at.view.scroll, into, win.view.viewport_lines, past);
+        self.draw_bar(editor, win, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
     }
 
     /// Hold the row point is on at the pane's edge until the slide has brought
@@ -221,7 +238,7 @@ impl Renderer {
         win: &Window,
         drawn: &Window,
         pane: Area,
-        status_h: i32,
+        rim: Rim,
         rows_of: impl Fn(usize) -> usize,
     ) {
         let h = win.view.pane.line_h;
@@ -247,18 +264,18 @@ impl Renderer {
         if !(0..=floor).contains(&rest) || (0..=floor).contains(&y) || r0 > PIN_ROWS {
             return;
         }
-        let doc = doc_rect(pane, status_h, 0);
+        let doc = doc_rect(pane, rim, 0);
         let top = doc.y + y.clamp(0, floor);
         // At the bottom, down through the part row under the last whole one:
         // the text sliding by shows there, this row's own copy included.
         let under = if y > floor { doc.y + doc.h - top } else { tall };
-        self.fill(pane.x, top, pane.w, under, rgb(editor.settings.background));
+        self.draw_ground(Area { x: pane.x, y: top, w: pane.w, h: under }, self.sheet);
         self.set_clip(Area { x: pane.x, y: top, w: pane.w, h: tall });
         // The line from its first row, placed so the row wanted lands at `top`.
         let above = r0 as i32 * h;
-        let band = Area { x: pane.x, y: top - above - PAD, w: pane.w, h: PAD + above + tall + status_h };
+        let band = Area { x: pane.x, y: top - above - rim.top, w: pane.w, h: rim.top + above + tall + rim.foot };
         let at = showing(win, (line, 0, 0));
-        self.draw_document(editor, buf, &at, band, status_h, true);
+        self.draw_document(editor, buf, &at, band, rim, true);
         self.set_clip(pane);
     }
 }

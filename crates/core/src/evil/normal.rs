@@ -142,6 +142,7 @@ impl Editor {
         // applies in org buffers.
         if let Some(cmd) = self.mode_binding(&seq) {
             self.pending.clear();
+            self.transients.typed = seq;
             return self.run_action(&cmd);
         }
         // A mode-local *prefix* outranks a global exact binding, for exactly the
@@ -158,6 +159,7 @@ impl Editor {
                 // wants a path argument and has no way to prompt for one.
                 let action = cmd.clone();
                 self.pending.clear();
+                self.transients.typed = seq;
                 return self.run_action(&action);
             }
         }

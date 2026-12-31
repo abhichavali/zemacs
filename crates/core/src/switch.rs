@@ -84,6 +84,19 @@ impl Editor {
 
     // --- end of the term-agent block ------------------------------------------
 
+    /// Show `text` in a read-only buffer called `name`, making it the first time:
+    /// something to read that is in no file, as an old version of one is.
+    pub fn show_text(&mut self, name: &str, text: &str, language: Option<String>) -> BufferId {
+        self.create_buffer(name.to_string());
+        self.adopt_text(text);
+        self.buffer.read_only = true;
+        self.buffer.language = language;
+        self.buffer.modified = false;
+        self.revision += 1;
+        self.sync_window();
+        self.buffer.id
+    }
+
     /// The focused frame.
     pub fn frame(&self) -> &frame::Frame {
         &self.frames[self.focus_frame.min(self.frames.len() - 1)]

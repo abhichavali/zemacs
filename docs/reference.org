@@ -1855,6 +1855,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
 | =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
 | =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
+| =(set-commit-diff on)=                  | =(commit-diff-p)=             | The diff that a commit message is about, in a window beside it while it is written; default =t=. |
 | =(set-video-volume n)=                  | =(video-volume)=              | Percent of the system's volume, for every film. Clamped 0–100; default =100=. |
 | =(set-video-muted on)=                  | =(video-muted-p)=             | Films without their sound; default =nil=. |
 | =(set-video-controls when)=             | =(video-controls)=            | When the time and the bar are over a film: ="auto"= (while it stands still, and for two seconds after a key), ="always"=, ="never"=; default ="auto"=. |

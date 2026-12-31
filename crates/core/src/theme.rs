@@ -126,12 +126,21 @@ pub enum HlKind {
     GitAdded,
     GitChanged,
     GitRemoved,
+    /// The bands of a diff: an added line and a removed one, the words of each
+    /// that are what changed, and a hunk's heading. Backgrounds, all five, under
+    /// text that keeps its own colours. A theme need not name them: they are the
+    /// `git-` faces, thinned into its own ground. See [`Theme::color`].
+    DiffAdded,
+    DiffRemoved,
+    DiffAddedWord,
+    DiffRemovedWord,
+    DiffHunk,
 }
 
 impl HlKind {
     /// Every face, in `face-list` order — which is [`HlKind::face_id`] order,
     /// which is the order a scene numbers them in.
-    pub const ALL: [HlKind; 37] = [
+    pub const ALL: [HlKind; 42] = [
         HlKind::Keyword,
         HlKind::Function,
         HlKind::Type,
@@ -169,6 +178,11 @@ impl HlKind {
         HlKind::GitAdded,
         HlKind::GitChanged,
         HlKind::GitRemoved,
+        HlKind::DiffAdded,
+        HlKind::DiffRemoved,
+        HlKind::DiffAddedWord,
+        HlKind::DiffRemovedWord,
+        HlKind::DiffHunk,
     ];
 
     /// The faces a theme is *required* to name — the first 22, the ones about
@@ -223,6 +237,11 @@ impl HlKind {
             HlKind::GitAdded => "git-added",
             HlKind::GitChanged => "git-changed",
             HlKind::GitRemoved => "git-removed",
+            HlKind::DiffAdded => "diff-added",
+            HlKind::DiffRemoved => "diff-removed",
+            HlKind::DiffAddedWord => "diff-added-word",
+            HlKind::DiffRemovedWord => "diff-removed-word",
+            HlKind::DiffHunk => "diff-hunk",
         }
     }
 
@@ -270,6 +289,9 @@ pub struct Theme {
     /// to keep meaning "the default": a face with a colour and no style is the
     /// overwhelmingly common case and must not have to name one.
     styles: HashMap<HlKind, FaceStyle>,
+    /// What everything is drawn on: the `background` setting, copied here by
+    /// `apply` so that a face can be derived from it.
+    pub(crate) ground: [f32; 3],
 }
 
 impl Default for Theme {
@@ -292,13 +314,38 @@ impl Default for Theme {
         Self {
             map,
             styles: HashMap::new(),
+            ground: [0.0; 3],
         }
     }
 }
 
 impl Theme {
     pub fn color(&self, kind: HlKind, fallback: [f32; 3]) -> [f32; 3] {
-        self.map.get(&kind).copied().unwrap_or(fallback)
+        self.map.get(&kind).copied().or_else(|| self.derived(kind)).unwrap_or(fallback)
+    }
+
+    /// What a diff's bands are when the theme does not say. Worked out from the
+    /// theme's own colours rather than left to whoever draws them, because the
+    /// fallback everybody passes is the *text's* colour, and a band of that is a
+    /// line nobody can read.
+    fn derived(&self, kind: HlKind) -> Option<[f32; 3]> {
+        let named = |k: HlKind, or| self.map.get(&k).copied().unwrap_or(or);
+        let added = named(HlKind::GitAdded, [0.18, 0.63, 0.26]);
+        let removed = named(HlKind::GitRemoved, named(HlKind::Error, [0.97, 0.32, 0.29]));
+        let (of, much) = match kind {
+            // The marks beside a changed line have these defaults too, in the
+            // renderer. Here they are also what a diff's own text is written in.
+            HlKind::GitAdded => return Some(added),
+            HlKind::GitRemoved => return Some(removed),
+            HlKind::GitChanged => return Some([0.0, 0.47, 0.83]),
+            HlKind::DiffAdded => (added, 0.15),
+            HlKind::DiffRemoved => (removed, 0.15),
+            HlKind::DiffAddedWord => (added, 0.38),
+            HlKind::DiffRemovedWord => (removed, 0.38),
+            HlKind::DiffHunk => (named(HlKind::Accent, named(HlKind::Function, added)), 0.13),
+            _ => return None,
+        };
+        Some(std::array::from_fn(|i| self.ground[i] + (of[i] - self.ground[i]) * much))
     }
 
     pub fn set(&mut self, kind: HlKind, rgb: [f32; 3]) {

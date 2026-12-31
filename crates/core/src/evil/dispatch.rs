@@ -256,6 +256,11 @@ impl Editor {
         if self.prompt.is_some() {
             return self.prompt_key(key);
         }
+        // Under a prompt, which may be asking for one of its values, and over
+        // everything else: while it is up the keyboard is the transient's.
+        if self.transients.open.is_some() {
+            return self.transient_key(key);
+        }
         if self.mode == Mode::Dashboard {
             return self.dashboard_key(key);
         }
@@ -333,7 +338,7 @@ impl Editor {
     /// the Emacs precedence: a minor mode is something you switched on *for*
     /// this buffer, so it should be able to override the major mode's idea of a
     /// key.
-    pub(super) fn mode_binding(&self, seq: &str) -> Option<String> {
+    pub(crate) fn mode_binding(&self, seq: &str) -> Option<String> {
         self.buffer
             .minor_modes
             .iter()
@@ -352,7 +357,7 @@ impl Editor {
         std::iter::once(self.mode).chain(self.mode.layers_over_normal().then_some(Mode::Normal))
     }
 
-    pub(super) fn keymap_lookup(&self, seq: &str) -> Option<String> {
+    pub(crate) fn keymap_lookup(&self, seq: &str) -> Option<String> {
         self.keymaps()
             .find_map(|m| self.keymap.get(&(m, seq.to_string())).cloned())
     }
@@ -360,7 +365,7 @@ impl Editor {
     /// True when some binding in reach is still waiting on more keys — so a
     /// leader sequence typed in dired waits for the rest of itself rather than
     /// giving up after `SPC`.
-    pub(super) fn keymap_prefix(&self, seq: &str) -> bool {
+    pub(crate) fn keymap_prefix(&self, seq: &str) -> bool {
         let with_space = format!("{seq} ");
         self.keymaps().any(|mode| {
             self.keymap
@@ -370,7 +375,7 @@ impl Editor {
     }
 
     /// True when some mode binding is still waiting on more keys.
-    pub(super) fn mode_prefix(&self, seq: &str) -> bool {
+    pub(crate) fn mode_prefix(&self, seq: &str) -> bool {
         let with_space = format!("{seq} ");
         self.mode_keymap.keys().any(|(m, k)| {
             k.starts_with(&with_space)

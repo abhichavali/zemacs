@@ -135,7 +135,7 @@ fn a_later_binding_displaces_a_prefix_or_a_family_in_the_same_map() {
     let mut ed = fresh("x\n");
     ed.mode = Mode::Magit;
     bind(&mut ed, "c", "magit-commit");
-    bind(&mut ed, "c a", "magit-commit-amend");
+    bind(&mut ed, "c a", "magit-amend");
     bind(&mut ed, "c c", "magit-commit");
     // `c` alone now waits for the rest, instead of committing on the spot.
     let out = ed.handle_key(Key::Char('c'));
@@ -144,7 +144,7 @@ fn a_later_binding_displaces_a_prefix_or_a_family_in_the_same_map() {
         "`c` is a prefix now: {out:?}"
     );
     let out = ed.handle_key(Key::Char('a'));
-    assert_eq!(out, vec![EditorCommand::Git("commit-amend".into())]);
+    assert_eq!(out, vec![EditorCommand::Git("amend".into())]);
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c".to_string())));
 
     // The family goes the moment `c` is asked for whole again.

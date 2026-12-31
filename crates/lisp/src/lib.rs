@@ -775,7 +775,7 @@ static INIT_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// The file an icon's name stands for: your own `icons/NAME.svg` beside your
 /// init file, else the shipped one. A name with a separator in it is a path.
-fn icon_file(name: &str) -> Option<std::sync::Arc<str>> {
+pub fn icon_file(name: &str) -> Option<std::sync::Arc<str>> {
     if name.is_empty() {
         return None;
     }

@@ -280,7 +280,7 @@ pub fn blame_line(at: &Tracked, text: &str, line: usize, now: i64) -> Option<Str
 }
 
 /// `git log --date=relative` in one unit, which is all a margin note wants.
-fn ago(secs: i64) -> String {
+pub(crate) fn ago(secs: i64) -> String {
     const UNITS: [(i64, &str); 6] = [
         (365 * 86_400, "year"),
         (30 * 86_400, "month"),

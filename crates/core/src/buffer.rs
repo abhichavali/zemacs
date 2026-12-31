@@ -185,6 +185,8 @@ pub struct Buffer {
     pub line_overflow: Option<LineOverflow>,
     /// Minor modes, on top of the major one. Order is the order enabled.
     pub minor_modes: Vec<String>,
+    /// What the lines of a magit page belong to. See `section.rs`.
+    pub sections: Option<std::sync::Arc<crate::Sections>>,
     /// Scroll position, parked here while another buffer is on screen.
     pub saved_scroll: usize,
     /// Unix mode bits of the file behind this buffer, for the modeline. Set by
@@ -308,6 +310,7 @@ impl Buffer {
             text_width: None,
             major_mode: FUNDAMENTAL.into(),
             minor_modes: Vec::new(),
+            sections: None,
             saved_scroll: 0,
             file_mode: None,
             visited: None,

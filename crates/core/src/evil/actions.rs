@@ -208,13 +208,14 @@ impl Editor {
                     self.run_action("eval-buffer")
                 }
             }
+            // A command that is a menu of its own arguments.
+            other if self.transients.is(other) => self.open_transient(other),
             // Magit and dired. Core knows the verbs and nothing else; the app
-            // runs git and touches the filesystem.
-            other if other.starts_with("magit-") => {
+            // runs git and touches the filesystem. Only their own, for the reason
+            // given at `project-` below: most of magit's commands are Lisp.
+            other if other.starts_with("magit-") && BUILTIN_COMMANDS.contains(&other) => {
                 vec![EditorCommand::Git(other["magit-".len()..].to_string())]
             }
-            // Only its own, for the reason given at `project-` below: how a
-            // listing is drawn is Lisp, and so are the commands about that.
             other if other.starts_with("dired-") && BUILTIN_COMMANDS.contains(&other) => {
                 vec![EditorCommand::Dired(other["dired-".len()..].to_string())]
             }

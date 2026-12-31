@@ -45,16 +45,24 @@ fn a_remote_repository_is_found_read_and_staged_over_ssh() {
     assert_eq!(root, PathBuf::from(format!("/ssh:me@box:{}", repo.display())));
 
     let status = zemacs_git::status(&root).unwrap();
-    assert_eq!(status.untracked, [PathBuf::from("src/a.rs")]);
+    assert_eq!(status.untracked, [PathBuf::from("src/")]);
     // No marker files can be read over ssh, so nothing is claimed in flight.
-    assert_eq!(status.in_progress, None);
+    let page = zemacs_git::pages::load(&root, &zemacs_git::Page::Status { args: vec![] }).unwrap();
+    assert_eq!(page.context, ["remote"]);
 
-    zemacs_git::stage(&root, std::path::Path::new("src/a.rs")).unwrap();
+    let run = |argv: &[&str], stdin: Option<&str>| {
+        let step = zemacs_git::Step::Git { argv: argv.iter().map(|s| s.to_string()).collect(), stdin: stdin.map(str::to_string) };
+        let ran = zemacs_git::exec::step(&root, &step, None, &Default::default(), |_| {});
+        assert!(ran.ok(), "{ran:?}");
+    };
+    run(&["add", "--", "src/a.rs"], None);
     let status = zemacs_git::status(&root).unwrap();
     assert!(status.untracked.is_empty(), "{status:?}");
     assert_eq!(status.staged.len(), 1, "{status:?}");
-    zemacs_git::commit(&root, "first").unwrap();
-    assert_eq!(zemacs_git::status(&root).unwrap().recent.len(), 1);
+    // The message goes over on stdin: no editor on this side can reach a file
+    // on that one.
+    run(&["commit", "--file=-"], Some("it's the first\n"));
+    assert!(zemacs_git::status(&root).unwrap().staged.is_empty());
 
     // ...and the hostile directory name ran nothing on the way.
     assert!(!repo.join("pwned").exists() && !PathBuf::from("pwned").exists());

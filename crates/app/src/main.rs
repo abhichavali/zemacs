@@ -1099,6 +1099,24 @@ impl App {
         }
     }
 
+    /// What a git command leaves for this layer: files to open, which is what
+    /// `RET` on a line of a diff asks for, and Lisp to call.
+    fn after_magit(&mut self, editor: &mut Editor) {
+        for magit::Visit { path, line } in std::mem::take(&mut self.magit.open) {
+            match (line, tramp::parse(&path.to_string_lossy())) {
+                // The line travels with the request; the file arrives later.
+                (_, Some(there)) => self.remote.open(editor, there, line),
+                (_, None) => open_file(editor, &path, &self.init_path, &mut self.remote),
+            }
+            if let (Some(line), Some(_)) = (line, editor.buffer.path.as_ref().filter(|p| **p == path)) {
+                files::goto_hit_line(editor, line);
+            }
+        }
+        for cmd in std::mem::take(&mut self.magit.wants) {
+            self.dispatch(editor, cmd);
+        }
+    }
+
     /// The one place a command becomes an action. Everything the pure core can do
     /// goes to `apply`; the three effects it can't perform are handled here.
     ///
@@ -1200,10 +1218,12 @@ impl App {
                 open_at(editor, &root, &hit, pattern.as_deref(), &self.init_path, &mut self.remote);
             }
             EditorCommand::SaveFile(path) => {
-                save_file(editor, path, Save::Guarded, &mut self.remote)
+                save_file(editor, path, Save::Guarded, &mut self.remote);
+                self.magit.saved(editor);
             }
             EditorCommand::SaveText { buffer, path, text, at } => {
-                save_text(editor, buffer, path, text, at, &mut self.remote)
+                save_text(editor, buffer, path, text, at, &mut self.remote);
+                self.magit.saved(editor);
             }
             // Before the rest for `paste-image`'s reason: the buffer it acts on
             // is a file's and not the status buffer, so magit has nothing to
@@ -1211,12 +1231,7 @@ impl App {
             EditorCommand::Git(verb) if verb == "stage-hunk" => self.gutter.stage(editor),
             EditorCommand::Git(verb) => {
                 self.magit.run(editor, &verb);
-                // `RET` on a file in the status buffer leaves magit; opening a
-                // buffer is this layer's job, so magit asks rather than doing
-                // it — the same shape, and the same reason, as dired below.
-                if let Some(path) = self.magit.open_file.take() {
-                    open_file(editor, &path, &self.init_path, &mut self.remote);
-                }
+                self.after_magit(editor);
             }
             // The far side of a `yes`. Each arm goes to the *same* worker its
             // guarded twin does, with the guard spent — so the question is asked in
@@ -1227,7 +1242,10 @@ impl App {
                     save_file(editor, path, Save::Forced, &mut self.remote)
                 }
                 EditorCommand::RevertBuffer => revert_visited(editor, Save::Forced),
-                EditorCommand::Git(verb) => self.magit.run_confirmed(editor, &verb),
+                EditorCommand::Git(verb) => {
+                    self.magit.run_confirmed(editor, &verb);
+                    self.after_magit(editor);
+                }
                 EditorCommand::Dired(verb) => self.dired.run_confirmed(editor, &verb),
                 // Nothing else parks a command, so this is a confirmation for
                 // something that never asked — a bug in the caller, not in the

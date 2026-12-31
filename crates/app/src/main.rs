@@ -330,7 +330,15 @@ fn main() -> anyhow::Result<()> {
     // `term.sync`, the present — runs exactly as it does with a display
     // attached; the dummy driver just has nowhere to put the pixels. That is
     // what makes this a headless *editor* rather than a stub of one.
-    if args.control && !args.show {
+    //
+    // Except that the dummy driver has no graphics card either. Asked for that by
+    // name, the window is a real one that is never shown, of an application that
+    // is not in the dock: the way to a picture of what the card draws.
+    let headless = args.control && !args.show;
+    let unseen = headless && std::env::var("ZEMACS_RENDERER").is_ok_and(|r| r == "gpu");
+    if unseen {
+        sdl3::hint::set("SDL_MAC_BACKGROUND_APP", "1");
+    } else if headless {
         std::env::set_var("SDL_VIDEODRIVER", "dummy");
         sdl3::hint::set("SDL_VIDEO_DRIVER", "dummy");
     }
@@ -354,8 +362,15 @@ fn main() -> anyhow::Result<()> {
         .as_ref()
         .and_then(|a| a.windows.first())
         .map_or_else(first_size, |g| (g.w, g.h));
-    let hidden = arriving.as_ref().is_some_and(|a| a.ready.is_some());
+    let hidden = unseen || arriving.as_ref().is_some_and(|a| a.ready.is_some());
     let mut renderers = vec![Renderer::open(&sdl, "zemacs", first_w, first_h, hidden)?];
+    if unseen {
+        // As many pixels as the dummy driver's would have, so that the two can be
+        // laid one on the other.
+        let window = renderers[0].window_mut();
+        let n = window.size_in_pixels().0 as f32 / window.size().0.max(1) as f32;
+        let _ = window.set_size((first_w as f32 / n) as u32, (first_h as f32 / n) as u32);
+    }
     if let Some(g) = arriving.as_ref().and_then(|a| a.windows.first()) {
         g.apply(renderers[0].window_mut());
     }

@@ -46,7 +46,8 @@ pub type Point = [Num; 2];
 pub enum Paint {
     Solid(Ink),
     /// Along a line: by `angle` across the shape's own box, as CSS has it (0 is up,
-    /// 90 to the right), or from one point to another when `line` says so.
+    /// 90 to the right), or from one point of that box to another when `line` says
+    /// so, each a share of it both ways.
     Linear { angle: Num, line: Option<[Point; 2]>, stops: Vec<Stop>, spread: Spread },
     /// Out from `at`, a share of the shape's box each way, to `radius` of the way
     /// to its farthest corner. Round however long the box is, unless `fit`.

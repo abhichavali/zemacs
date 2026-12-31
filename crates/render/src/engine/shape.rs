@@ -1,0 +1,340 @@
+//! A shape written down as numbers, which is all a shader or `soft.rs` is told of
+//! it, and the calls that write layers, glass and programs down.
+//!
+//! A record is rows of four:
+//!
+//! | row | in it |
+//! |---|---|
+//! | 0 | form, paint, how many stops, pixels to one unit (0: ask the card) |
+//! | 1 | middle of the box, half its width and height (less than 0: no box) |
+//! | 2 | its corners from the top left |
+//! | 3 | the band of distances from the edge that is filled, blur, how solid |
+//! | 4 | the colour; or a gradient's geometry; or the part of a texture |
+//! | 5 | a gradient's spread; a shadow's box; a texture's repeat, kind and margin |
+//! | 6 | a shadow's corners; or a gradient's stops, and then where they are |
+
+use super::{List, Op, Patch, Texture, WindowCanvas};
+use sdl3::rect::Rect;
+use zemacs_paint::{fit_radii, Affine, Blend, Paint, Rgba, Spread, Stop};
+
+pub(crate) enum Form<'a> {
+    /// The part of a box from `band.0` to `band.1` out of its edge: from far
+    /// within to 0 for all of it, from -2 to 0 for a border two wide inside it.
+    Box { at: [f32; 4], radii: [f32; 4], band: (f32, f32) },
+    /// A blurred box, where `over` is not. Blur is the width of the curve.
+    Shadow { over: Option<([f32; 4], [f32; 4])>, at: [f32; 4], radii: [f32; 4], blur: f32 },
+    /// What is in `at` and not in the blurred `hole`.
+    Inset { at: [f32; 4], radii: [f32; 4], hole: [f32; 4], hole_radii: [f32; 4], blur: f32 },
+    /// As solid as the texture is, laid at a place in *pixels*.
+    Mask { tex: &'a Texture<'static>, at: [f32; 4] },
+}
+
+impl Form<'_> {
+    pub(crate) fn full(at: [f32; 4], radii: [f32; 4]) -> Self {
+        Form::Box { at, radii, band: (-FAR, 0.0) }
+    }
+}
+
+/// Further than any edge is from any point.
+pub(crate) const FAR: f32 = 1e6;
+
+pub(crate) enum Fill<'a> {
+    Ink(Rgba),
+    /// A paint, and the box it is measured on. Images and programs are the
+    /// caller's to turn into something else.
+    Paint(&'a Paint, [f32; 4]),
+    /// A texture: which place on the drawing the whole of it covers, whether it
+    /// goes on past that, and how solid it is.
+    Picture { tex: &'a Texture<'static>, at: [f32; 4], tile: bool, alpha: f32 },
+}
+
+/// A shape about to be drawn: what, with what, and where. `out` is from the
+/// units of the drawing to pixels.
+pub(crate) struct Stamp<'a> {
+    pub form: Form<'a>,
+    pub fill: Fill<'a>,
+    pub out: Affine,
+    pub alpha: f32,
+}
+
+/// How a layer goes back on what is under it.
+#[derive(Clone, Debug)]
+pub(crate) struct Back {
+    pub opacity: f32,
+    pub blend: Blend,
+    /// In pixels, the width of the curve.
+    pub blur: f32,
+    pub colours: Option<[f32; 20]>,
+    pub turn: Affine,
+    /// Not drawn at all: what is under it is as solid as this is.
+    pub mask: bool,
+    pub(super) rec: u32,
+}
+
+impl Default for Back {
+    fn default() -> Self {
+        Back { opacity: 1.0, blend: Blend::Normal, blur: 0.0, colours: None, turn: Affine::ID, mask: false, rec: 0 }
+    }
+}
+
+/// An author's shader filling a box: which one, and the numbers it is given.
+pub(crate) struct Program {
+    pub id: u64,
+    pub uniforms: Vec<f32>,
+}
+
+/// A matrix as `put` in `shapes.metal` wants it: four rows of four, and what is
+/// added.
+fn rows(m: &[f32; 20]) -> [[f32; 4]; 5] {
+    let row = |r: usize| [m[r * 5], m[r * 5 + 1], m[r * 5 + 2], m[r * 5 + 3]];
+    [row(0), row(1), row(2), row(3), [m[4], m[9], m[14], m[19]]]
+}
+
+pub(super) const PLAINLY: [f32; 20] = {
+    let mut m = [0.0; 20];
+    m[0] = 1.0;
+    m[6] = 1.0;
+    m[12] = 1.0;
+    m[18] = 1.0;
+    m
+};
+
+fn multiplied(c: Rgba) -> [f32; 4] {
+    [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+}
+
+fn middle([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0]
+}
+
+fn grown([x, y, w, h]: [f32; 4], by: f32) -> [f32; 4] {
+    [x - by, y - by, w + 2.0 * by, h + 2.0 * by]
+}
+
+/// From the square of side 1 to a box.
+fn onto([x, y, w, h]: [f32; 4]) -> Affine {
+    Affine([w, 0.0, 0.0, h, x, y])
+}
+
+fn spread_of(s: Spread) -> f32 {
+    match s {
+        Spread::Pad => 0.0,
+        Spread::Repeat => 1.0,
+        Spread::Reflect => 2.0,
+    }
+}
+
+/// A gradient's two rows of geometry, on the box `[x, y, w, h]`.
+fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32, &[Stop])> {
+    match paint {
+        Paint::Linear { angle, line, stops, spread } => {
+            let (from, to) = match line {
+                Some([a, b]) => ((x + w * a[0].v(), y + h * a[1].v()), (x + w * b[0].v(), y + h * b[1].v())),
+                None => {
+                    let (s, c) = angle.v().to_radians().sin_cos();
+                    // As far each way as puts the first and the last colour on the
+                    // corners that angle points at.
+                    let far = ((w * s).abs() + (h * c).abs()) / 2.0;
+                    let (mx, my) = (x + w / 2.0, y + h / 2.0);
+                    ((mx - s * far, my + c * far), (mx + s * far, my - c * far))
+                }
+            };
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let long = (dx * dx + dy * dy).max(1e-12);
+            Some((1.0, [dx / long, dy / long, -(from.0 * dx + from.1 * dy) / long, 0.0], spread_of(*spread), stops))
+        }
+        Paint::Radial { at, radius, fit, stops, spread } => {
+            let (cx, cy) = (w * at[0].v(), h * at[1].v());
+            let (dx, dy) = (cx.max(w - cx), cy.max(h - cy));
+            let (rx, ry) = match fit {
+                true => (dx * std::f32::consts::SQRT_2, dy * std::f32::consts::SQRT_2),
+                false => (dx.hypot(dy), dx.hypot(dy)),
+            };
+            let k = radius.v().max(1e-6);
+            Some((2.0, [x + cx, y + cy, 1.0 / (rx * k).max(1e-6), 1.0 / (ry * k).max(1e-6)], spread_of(*spread), stops))
+        }
+        Paint::Conic { at, from, stops, spread } => {
+            Some((3.0, [x + w * at[0].v(), y + h * at[1].v(), from.v() / 360.0, 0.0], spread_of(*spread), stops))
+        }
+        _ => None,
+    }
+}
+
+impl WindowCanvas {
+    /// Write one shape down.
+    pub(crate) fn stamp(&mut self, s: &Stamp) {
+        if let Some((patch, tex)) = self.patch(s) {
+            let tex = tex.unwrap_or_else(|| self.store.any_page());
+            let (list, clip) = self.list();
+            let at = list.patches.len();
+            list.patches.push(patch);
+            match list.ops.last_mut() {
+                Some(Op::Shapes { tex: t, clip: c, span }) if *t == tex && *c == clip && span.end == at => span.end += 1,
+                _ => list.ops.push(Op::Shapes { tex, clip, span: at..at + 1 }),
+            }
+        }
+    }
+
+    /// The picture that is under `s` so far, blurred by `blur` pixels and put
+    /// through `colours`, seen where `s` is. Its fill is not looked at.
+    pub(crate) fn glass(&mut self, s: &Stamp, blur: f32, colours: Option<&[f32; 20]>) {
+        let Some((patch, _)) = self.patch(s) else { return };
+        // All that a blurred pixel is made of, which is past the edge of the shape.
+        let [x, y, w, h] = Affine(patch.out).bounds([0.0, 0.0, 1.0, 1.0]);
+        let more = (blur * 3.0).ceil() + 1.0;
+        let area = Rect::new(
+            (x - more).floor() as i32,
+            (y - more).floor() as i32,
+            (w + 2.0 * more).ceil().max(1.0) as u32,
+            (h + 2.0 * more).ceil().max(1.0) as u32,
+        );
+        let (list, clip) = self.list();
+        let matrix = colours.map(|m| list.matrix(1.0, Blend::Normal, m));
+        list.ops.push(Op::Glass { patch, area, blur, matrix, clip });
+    }
+
+    /// Draw what follows on a picture of its own, until [`WindowCanvas::pop`].
+    /// `area` is all of it that is wanted, in pixels.
+    pub(crate) fn push(&mut self, area: Rect) {
+        self.list().0.ops.push(Op::Push { area });
+    }
+
+    pub(crate) fn pop(&mut self, mut back: Back) {
+        let (list, _) = self.list();
+        back.rec = list.matrix(back.opacity, back.blend, back.colours.as_ref().unwrap_or(&PLAINLY));
+        list.ops.push(Op::Pop(back));
+    }
+
+    /// The box `at` of the drawing, filled by a shader of somebody's own.
+    pub(crate) fn program(&mut self, program: Program, at: [f32; 4], radii: [f32; 4], out: Affine, alpha: f32) {
+        let s = Stamp { form: Form::full(at, radii), fill: Fill::Ink([1.0; 4]), out, alpha };
+        let Some((patch, _)) = self.patch(&s) else { return };
+        let (list, clip) = self.list();
+        list.ops.push(Op::Program { program: Box::new(program), patch, clip });
+    }
+
+    fn patch(&mut self, s: &Stamp) -> Option<(Patch, Option<super::Raw>)> {
+        if s.alpha <= 0.0 {
+            return None;
+        }
+        let [a, b, c, d, ..] = s.out.0;
+        let size = s.out.size();
+        if size <= 0.0 || !size.is_finite() {
+            return None;
+        }
+        // The same both ways and square on: a circle is a circle still.
+        let even = ((a * a + b * b) - (c * c + d * d)).abs() < 1e-3 * size * size && (a * c + b * d).abs() < 1e-3 * size * size;
+        // A pixel more than the shape, for the edge that is half in one.
+        let edge = 1.0 / if even { size } else { a.hypot(b).min(c.hypot(d)).max(1e-3) };
+        let mut row = [[0.0f32; 4]; 7];
+        row[0] = [0.0, 0.0, 0.0, if even { size } else { 0.0 }];
+        row[1] = [0.0, 0.0, -1.0, -1.0];
+        row[3] = [-FAR, 0.0, 0.0, s.alpha];
+        let mut tex = None;
+        // The box of the drawing that is touched, and where its pixels are.
+        let (unit, out, uv) = match &s.form {
+            Form::Box { at, radii, band } => {
+                if at[2] <= 0.0 || at[3] <= 0.0 {
+                    return None;
+                }
+                row[1] = middle(*at);
+                row[2] = fit_radii(*radii, at[2], at[3]);
+                (row[3][0], row[3][1]) = *band;
+                let unit = onto(grown(*at, band.1.max(0.0) + edge));
+                (unit, s.out.then_inside(unit), [0.0; 4])
+            }
+            Form::Shadow { over, at, radii, blur } => {
+                if at[2] <= 0.0 || at[3] <= 0.0 {
+                    return None;
+                }
+                row[0][0] = 1.0;
+                if let Some((over, corners)) = over {
+                    row[1] = middle(*over);
+                    row[2] = fit_radii(*corners, over[2], over[3]);
+                }
+                row[3][2] = blur.max(0.1 * edge);
+                row[5] = middle(*at);
+                row[6] = fit_radii(*radii, at[2], at[3]);
+                let unit = onto(grown(*at, blur * 3.0 + edge));
+                (unit, s.out.then_inside(unit), [0.0; 4])
+            }
+            Form::Inset { at, radii, hole, hole_radii, blur } => {
+                if at[2] <= 0.0 || at[3] <= 0.0 {
+                    return None;
+                }
+                row[0][0] = 2.0;
+                row[1] = middle(*at);
+                row[2] = fit_radii(*radii, at[2], at[3]);
+                row[3][2] = blur.max(0.1 * edge);
+                row[5] = middle([hole[0], hole[1], hole[2].max(0.0), hole[3].max(0.0)]);
+                row[6] = fit_radii(*hole_radii, hole[2].max(0.0), hole[3].max(0.0));
+                let unit = onto(grown(*at, edge));
+                (unit, s.out.then_inside(unit), [0.0; 4])
+            }
+            Form::Mask { tex: t, at } => {
+                row[0][0] = 3.0;
+                tex = Some(t.raw());
+                let out = onto(*at);
+                (s.out.inverse()?.then_inside(out), out, t.uv())
+            }
+        };
+        let mut patch = Patch { rec: 0, out: out.0, inn: unit.0, uv };
+        let (list, _) = self.list();
+        patch.rec = list.numbers.len() as u32;
+        match &s.fill {
+            Fill::Ink(c) => row[4] = multiplied(*c),
+            Fill::Picture { tex: t, at, tile, alpha } => {
+                // One texture to a draw: a mask filled with a picture is a layer,
+                // which is the caller's business.
+                debug_assert!(tex.is_none());
+                tex = Some(t.raw());
+                row[0][1] = 4.0;
+                let part = t.uv();
+                row[4] = part;
+                // Half a pixel in from its edge, so that nothing of its neighbour
+                // on the page is mixed in.
+                let (w, h) = t.size();
+                row[5] = [f32::from(*tile), 0.0, part[2] / w as f32 / 2.0, part[3] / h as f32 / 2.0];
+                row[3][3] *= alpha;
+                let [ux, uy] = [unit.0[4], unit.0[5]];
+                patch.uv = [(ux - at[0]) / at[2], (uy - at[1]) / at[3], unit.0[0] / at[2], unit.0[3] / at[3]];
+            }
+            Fill::Paint(Paint::Solid(ink), _) => row[4] = multiplied(ink.v()),
+            Fill::Paint(paint, frame) => {
+                let (kind, geometry, spread, stops) = gradient(paint, *frame)?;
+                if stops.is_empty() {
+                    return None;
+                }
+                row[0][1] = kind;
+                row[0][2] = stops.len() as f32;
+                row[4] = geometry;
+                row[5] = [spread, 0.0, 0.0, 0.0];
+                list.numbers.extend_from_slice(&row[..6]);
+                list.numbers.extend(stops.iter().map(|s| multiplied(s.ink.v())));
+                let mut last = f32::MIN;
+                let places: Vec<f32> = stops
+                    .iter()
+                    .map(|s| {
+                        last = last.max(s.at.v());
+                        last
+                    })
+                    .collect();
+                list.numbers.extend(places.chunks(4).map(|c| std::array::from_fn(|i| c.get(i).copied().unwrap_or(FAR))));
+                return Some((patch, tex));
+            }
+        }
+        list.numbers.extend_from_slice(&row);
+        Some((patch, tex))
+    }
+}
+
+impl List {
+    fn matrix(&mut self, opacity: f32, blend: Blend, m: &[f32; 20]) -> u32 {
+        let rec = self.numbers.len() as u32;
+        // By its place in the list of names, which the shader counts by too.
+        let how = Blend::NAMES.iter().position(|n| n.1 == blend).unwrap_or(0);
+        self.numbers.push([opacity, how as f32, 0.0, 0.0]);
+        self.numbers.extend(rows(m));
+        rec
+    }
+}

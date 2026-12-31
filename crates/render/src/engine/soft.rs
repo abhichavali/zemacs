@@ -1,0 +1,380 @@
+//! `shapes.metal`, in Rust, for a machine without a graphics card and for every
+//! test and headless picture. The arithmetic is the shader's, in its order, so
+//! that the two make the same picture; read the comments there.
+//!
+//! Slower by a hundred times, and it does not matter: a panel is a few thousand
+//! pixels at its corners and its edges, and what fills a window is drawn this way
+//! only where there is nothing better.
+
+use super::shape::Back;
+use super::Patch;
+use zemacs_paint::Affine;
+
+/// A picture: blue, green, red and alpha, as SDL has them, the colours already
+/// multiplied by the last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Pixels {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<[u8; 4]>,
+}
+
+type V4 = [f32; 4];
+
+fn add(a: V4, b: V4) -> V4 {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+fn times(a: V4, k: f32) -> V4 {
+    a.map(|v| v * k)
+}
+fn lerp(a: V4, b: V4, t: f32) -> V4 {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Red first, from 0 to 1, and back.
+fn seen(p: [u8; 4]) -> V4 {
+    [p[2], p[1], p[0], p[3]].map(|b| f32::from(b) * (1.0 / 255.0))
+}
+fn stored(c: V4) -> [u8; 4] {
+    let b = |v: f32| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    [b(c[2]), b(c[1]), b(c[0]), b(c[3])]
+}
+
+/// How many rows to a thread, or all of them where starting one costs more.
+fn shares(w: usize, h: usize) -> usize {
+    if w * h < 40_000 {
+        return h.max(1);
+    }
+    let n = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+    h.div_ceil(n).max(1)
+}
+
+impl Pixels {
+    /// The colour at (u, v), from 0 to 1, mixed from the four pixels about it.
+    fn at(&self, u: f32, v: f32) -> V4 {
+        let (x, y) = (u * self.w as f32 - 0.5, v * self.h as f32 - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let one = |dx: i32, dy: i32| {
+            let cx = (x0 as i32 + dx).clamp(0, self.w as i32 - 1) as usize;
+            let cy = (y0 as i32 + dy).clamp(0, self.h as i32 - 1) as usize;
+            seen(self.px[cy * self.w + cx])
+        };
+        // Most are looked at pixel on pixel.
+        if fx < 1e-3 && fy < 1e-3 {
+            return one(0, 0);
+        }
+        lerp(lerp(one(0, 0), one(1, 0), fx), lerp(one(0, 1), one(1, 1), fx), fy)
+    }
+
+    /// Both ways of `blur` in the shader.
+    pub(super) fn blur(&mut self, sigma: f32) {
+        let most = (sigma * 3.0).ceil() as usize;
+        let curve: Vec<f32> = (0..=most).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
+        let all = curve[0] + 2.0 * curve[1..].iter().sum::<f32>();
+        let curve: Vec<f32> = curve.iter().map(|c| c / all).collect();
+        let (w, h) = (self.w, self.h);
+        // Along the rows into a picture on its side, twice, which is there and back.
+        let pass = |from: &[V4], w: usize, h: usize| {
+            let mut out = vec![[0.0f32; 4]; w * h];
+            let part = shares(h, w);
+            std::thread::scope(|s| {
+                for (i, rows) in out.chunks_mut(part * h).enumerate() {
+                    let curve = &curve;
+                    s.spawn(move || {
+                        for (j, o) in rows.iter_mut().enumerate() {
+                            let (x, y) = (i * part + j / h, j % h);
+                            let row = &from[y * w..(y + 1) * w];
+                            let mut sum = times(row[x], curve[0]);
+                            for (d, k) in curve.iter().enumerate().skip(1) {
+                                sum = add(sum, times(add(row[x.saturating_sub(d)], row[(x + d).min(w - 1)]), *k));
+                            }
+                            *o = sum;
+                        }
+                    });
+                }
+            });
+            out
+        };
+        let from: Vec<V4> = self.px.iter().map(|p| seen(*p)).collect();
+        let across = pass(&from, w, h);
+        let down = pass(&across, h, w);
+        self.px = down.into_iter().map(stored).collect();
+    }
+
+    /// Every pixel through a matrix: `put` with nothing under it.
+    pub(super) fn through(&mut self, r: &[V4]) {
+        for p in &mut self.px {
+            *p = stored(laid(seen(*p), None, r));
+        }
+    }
+}
+
+fn box_(p: [f32; 2], half: [f32; 2], r: V4) -> f32 {
+    let side = if p[0] > 0.0 { [r[1], r[2]] } else { [r[0], r[3]] };
+    let c = if p[1] > 0.0 { side[1] } else { side[0] };
+    let q = [p[0].abs() - half[0] + c, p[1].abs() - half[1] + c];
+    let (ox, oy) = (q[0].max(0.0), q[1].max(0.0));
+    q[0].max(q[1]).min(0.0) + (ox * ox + oy * oy).sqrt() - c
+}
+
+fn erf(x: f32) -> f32 {
+    let a = x.abs();
+    let t = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    let t = t * t;
+    x.signum() * (1.0 - 1.0 / (t * t))
+}
+
+fn row(x: f32, y: f32, sigma: f32, half: [f32; 2], r: V4) -> f32 {
+    let c = if y > 0.0 { [r[3], r[2]] } else { [r[0], r[1]] };
+    let reach = c.map(|c| {
+        let d = (half[1] - c - y.abs()).min(0.0);
+        half[0] - c + (c * c - d * d).max(0.0).sqrt()
+    });
+    let k = 0.707_106_8 / sigma;
+    0.5 * (erf((x + reach[0]) * k) - erf((x - reach[1]) * k))
+}
+
+fn spread(p: [f32; 2], half: [f32; 2], r: V4, sigma: f32) -> f32 {
+    if p[1].abs() > half[1] + 3.0 * sigma || half[0] <= 0.0 || half[1] <= 0.0 {
+        return 0.0;
+    }
+    let within = |v: f32| v.max(p[1] - half[1]).min(p[1] + half[1]);
+    let (lo, hi) = (within(-3.0 * sigma), within(3.0 * sigma));
+    let step = (hi - lo) / 6.0;
+    let sum: f32 = (0..6)
+        .map(|i| {
+            let y = lo + step * (i as f32 + 0.5);
+            row(p[0], p[1] - y, sigma, half, r) * (-(y * y) / (2.0 * sigma * sigma)).exp() * step
+        })
+        .sum();
+    (sum * 0.398_942_28 / sigma).clamp(0.0, 1.0)
+}
+
+fn fract(v: f32) -> f32 {
+    v - v.floor()
+}
+
+fn along(kind: i32, p: [f32; 2], a: V4, b: V4) -> f32 {
+    let t = match kind {
+        1 => p[0] * a[0] + p[1] * a[1] + a[2],
+        2 => ((p[0] - a[0]) * a[2]).hypot((p[1] - a[1]) * a[3]),
+        _ => fract((p[0] - a[0]).atan2(a[1] - p[1]) / std::f32::consts::TAU - a[2]),
+    };
+    match b[0] as i32 {
+        1 => fract(t),
+        2 => 1.0 - (fract(t * 0.5) * 2.0 - 1.0).abs(),
+        _ => t.clamp(0.0, 1.0),
+    }
+}
+
+fn stops(s: &[V4], count: usize, t: f32) -> V4 {
+    let at = |i: usize| s[count + (i >> 2)][i & 3];
+    if t <= at(0) {
+        return s[0];
+    }
+    for i in 1..count {
+        let hi = at(i);
+        if t < hi {
+            return lerp(s[i - 1], s[i], (t - at(i - 1)) / (hi - at(i - 1)).max(1e-6));
+        }
+    }
+    s[count - 1]
+}
+
+fn grain(x: i32, y: i32) -> f32 {
+    (fract(52.982_918 * fract(x as f32 * 0.067_110_56 + y as f32 * 0.005_837_15)) - 0.5) / 255.0
+}
+
+/// How solid the shape of a record is at `p`. `step` is how far it is to the next
+/// pixel across, and the next one down, for a record that says to find out.
+fn cover(r: &[V4], p: [f32; 2], step: [[f32; 2]; 2], mask: impl FnOnce() -> f32) -> f32 {
+    let form = r[0][0] as i32;
+    if form == 3 {
+        return mask() * r[3][3];
+    }
+    let half = [r[1][2], r[1][3]];
+    let q = [p[0] - r[1][0], p[1] - r[1][1]];
+    let d = box_(q, half, r[2]);
+    let mut scale = r[0][3];
+    if scale <= 0.0 {
+        let far = |s: [f32; 2]| box_([q[0] + s[0], q[1] + s[1]], half, r[2]) - d;
+        scale = 1.0 / far(step[0]).hypot(far(step[1])).max(1e-6);
+    }
+    let mut c = (0.5 - (d - r[3][1]) * scale).clamp(0.0, 1.0);
+    let away = || spread([p[0] - r[5][0], p[1] - r[5][1]], [r[5][2], r[5][3]], r[6], r[3][2]);
+    match form {
+        0 => c -= (0.5 - (d - r[3][0]) * scale).clamp(0.0, 1.0),
+        1 if half[0] < 0.0 => c = away(),
+        1 => c = if c < 1.0 { away() * (1.0 - c) } else { 0.0 },
+        _ => c = if c > 0.0 { c * (1.0 - away()) } else { 0.0 },
+    }
+    c * r[3][3]
+}
+
+/// Draw one shape onto `to`, whose first pixel is `at` of the frame's and which is
+/// part of a picture whose first is `on`.
+pub(super) fn fill(to: &mut Pixels, at: (i32, i32), on: (i32, i32), p: &Patch, numbers: &[V4], tex: Option<&Pixels>) {
+    let Some(back) = Affine(p.out).inverse() else { return };
+    let r = &numbers[p.rec as usize..];
+    let [bx, by, bw, bh] = Affine(p.out).bounds([0.0, 0.0, 1.0, 1.0]);
+    let (w, h) = (to.w as i32, to.h as i32);
+    let (x0, x1) = (((bx.floor() as i32) - at.0).clamp(0, w), (((bx + bw).ceil() as i32) - at.0).clamp(0, w));
+    let (y0, y1) = (((by.floor() as i32) - at.1).clamp(0, h), (((by + bh).ceil() as i32) - at.1).clamp(0, h));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let to_drawing = Affine(p.inn).then_inside(back);
+    let [a, b, c, d, ..] = to_drawing.0;
+    let step = [[a, b], [c, d]];
+    let (form, paint, count) = (r[0][0] as i32, r[0][1] as i32, r[0][2] as usize);
+    // The whole of a plain box but its edge is one colour, and is most of it.
+    let deep = (form == 0 && paint == 0 && r[0][3] > 0.0).then(|| r[3][0] + 1.0 / r[0][3]);
+    let one = |x: i32, y: i32, under: &mut [u8; 4]| {
+        let (fx, fy) = ((x + at.0) as f32 + 0.5, (y + at.1) as f32 + 0.5);
+        let (ux, uy) = back.apply(fx, fy);
+        if !(0.0..=1.0).contains(&ux) || !(0.0..=1.0).contains(&uy) {
+            return;
+        }
+        let (lx, ly) = to_drawing.apply(fx, fy);
+        let uv = [p.uv[0] + ux * p.uv[2], p.uv[1] + uy * p.uv[3]];
+        let look = |u: f32, v: f32| tex.map_or([0.0; 4], |t| t.at(u, v));
+        let c = cover(r, [lx, ly], step, || look(uv[0], uv[1])[3]);
+        if c <= 0.0 {
+            return;
+        }
+        let (gx, gy) = (x + at.0 - on.0, y + at.1 - on.1);
+        let out = match paint {
+            0 => {
+                let g = if form == 1 || form == 2 { grain(gx, gy) * r[4][3] } else { 0.0 };
+                times(r[4], c).map(|v| v + g)
+            }
+            4 => {
+                let u = if r[5][0] > 0.0 { uv.map(fract) } else { uv };
+                let (m, z) = ([r[5][2], r[5][3]], r[4]);
+                let t = look((z[0] + u[0] * z[2]).max(z[0] + m[0]).min(z[0] + z[2] - m[0]), (z[1] + u[1] * z[3]).max(z[1] + m[1]).min(z[1] + z[3] - m[1]));
+                let t = if r[5][1] > 0.0 { t } else { [t[0] * t[3], t[1] * t[3], t[2] * t[3], t[3]] };
+                times(t, c)
+            }
+            kind => {
+                let s = stops(&r[6..], count, along(kind, [lx, ly], r[4], r[5]));
+                let g = grain(gx, gy) * s[3] * c;
+                times(s, c).map(|v| v + g)
+            }
+        };
+        let below = seen(*under);
+        *under = stored(add(out, times(below, 1.0 - out[3].clamp(0.0, 1.0))));
+    };
+    let part = shares((x1 - x0) as usize, (y1 - y0) as usize);
+    let rows = &mut to.px[y0 as usize * w as usize..y1 as usize * w as usize];
+    let work = |first: i32, rows: &mut [[u8; 4]]| {
+        for (i, line) in rows.chunks_mut(w as usize).enumerate() {
+            let y = first + i as i32;
+            let line = &mut line[x0 as usize..x1 as usize];
+            let mut i = 0;
+            while i < line.len() {
+                // Deep inside, skip to where it is not.
+                if let Some(edge) = deep.filter(|e| *e < -1.0) {
+                    let (lx, ly) = to_drawing.apply((x0 + i as i32 + at.0) as f32 + 0.5, (y + at.1) as f32 + 0.5);
+                    let d = box_([lx - r[1][0], ly - r[1][1]], [r[1][2], r[1][3]], r[2]);
+                    if d < -2.0 / r[0][3] && d > edge {
+                        // That far from any edge is that far along the row as well.
+                        let n = (((-d) * r[0][3]) as usize).min(line.len() - i).max(1);
+                        let (ink, solid) = (times(r[4], r[3][3]), r[4][3] * r[3][3]);
+                        for u in &mut line[i..i + n] {
+                            *u = stored(if solid >= 1.0 { ink } else { add(ink, times(seen(*u), 1.0 - solid)) });
+                        }
+                        i += n;
+                        continue;
+                    }
+                }
+                one(x0 + i as i32, y, &mut line[i]);
+                i += 1;
+            }
+        }
+    };
+    if part >= (y1 - y0) as usize {
+        return work(y0, rows);
+    }
+    std::thread::scope(|s| {
+        for (i, rows) in rows.chunks_mut(part * w as usize).enumerate() {
+            let work = &work;
+            s.spawn(move || work(y0 + (i * part) as i32, rows));
+        }
+    });
+}
+
+/// `blend` in the shader, for one colour of the three.
+fn blend(how: i32, b: f32, s: f32) -> f32 {
+    match how {
+        1 => b * s,
+        2 => b + s - b * s,
+        3 if b <= 0.5 => 2.0 * b * s,
+        3 => 1.0 - 2.0 * (1.0 - b) * (1.0 - s),
+        4 => b.min(s),
+        5 => b.max(s),
+        6 if b <= 0.0 => 0.0,
+        6 => (b / (1.0 - s).max(1e-5)).min(1.0),
+        7 if b >= 1.0 => 1.0,
+        7 => 1.0 - ((1.0 - b) / s.max(1e-5)).min(1.0),
+        8 if s <= 0.5 => 2.0 * b * s,
+        8 => 1.0 - 2.0 * (1.0 - b) * (1.0 - s),
+        9 if s <= 0.5 => b - (1.0 - 2.0 * s) * b * (1.0 - b),
+        9 => {
+            let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() };
+            b + (2.0 * s - 1.0) * (d - b)
+        }
+        10 => (b - s).abs(),
+        11 => b + s - 2.0 * b * s,
+        12 => (b + s).min(1.0),
+        _ => s,
+    }
+}
+
+/// `put` in the shader. `r` is its record.
+fn laid(c: V4, under: Option<V4>, r: &[V4]) -> V4 {
+    let k = if c[3] > 0.0 { 1.0 / c[3] } else { 0.0 };
+    let u = [c[0] * k, c[1] * k, c[2] * k, c[3]];
+    let dot = |a: V4| a.iter().zip(u).map(|(a, b)| a * b).sum::<f32>();
+    let mut u: V4 = std::array::from_fn(|i| (dot(r[1 + i]) + r[5][i]).clamp(0.0, 1.0));
+    u[3] *= r[0][0];
+    let Some(b) = under else { return [u[0] * u[3], u[1] * u[3], u[2] * u[3], u[3]] };
+    let how = r[0][1] as i32;
+    let mut out: V4 = std::array::from_fn(|i| {
+        let bc = if b[3] > 0.0 { b[i] / b[3] } else { 0.0 };
+        let mixed = (1.0 - b[3]) * u[i] + b[3] * blend(how, bc, u[i]);
+        mixed * u[3] + b[i] * (1.0 - u[3])
+    });
+    out[3] = u[3] + b[3] * (1.0 - u[3]);
+    out
+}
+
+/// Put a layer back on `to`, whose first pixel is `at` of the frame's, the layer's
+/// being `from`.
+pub(super) fn put(to: &mut Pixels, at: (i32, i32), layer: &Pixels, from: (i32, i32), back: &Back, r: &[V4]) {
+    let Some(inverse) = back.turn.inverse() else { return };
+    let (lw, lh) = (layer.w as f32, layer.h as f32);
+    let w = to.w;
+    let turned = back.turn != Affine::ID;
+    for (y, line) in to.px.chunks_mut(w).enumerate() {
+        for (x, under) in line.iter_mut().enumerate() {
+            let (px, py) = inverse.apply((x as i32 + at.0) as f32 + 0.5, (y as i32 + at.1) as f32 + 0.5);
+            let (lx, ly) = (px - from.0 as f32, py - from.1 as f32);
+            let outside = lx < 0.0 || ly < 0.0 || lx > lw || ly > lh;
+            if outside && !back.mask {
+                continue;
+            }
+            let c = match (outside, turned) {
+                (true, _) => [0.0; 4],
+                (_, false) => seen(layer.px[ly as usize * layer.w + lx as usize]),
+                _ => layer.at(lx / lw, ly / lh),
+            };
+            let below = seen(*under);
+            *under = stored(match back.mask {
+                true => times(below, c[3]),
+                false if c[3] <= 0.0 && back.colours.is_none() => continue,
+                false => laid(c, Some(below), r),
+            });
+        }
+    }
+}

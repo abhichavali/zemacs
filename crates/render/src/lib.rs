@@ -57,6 +57,9 @@
 //! - `typeface.rs` — one open font, and where a family keeps its regular, its
 //!   bold and its italic.
 //! - `boxes.rs` — box drawing and block elements, drawn to the cell they fill.
+//! - `engine/` — what all of it is drawn on: the frame as a list, drawn by a
+//!   graphics card or without one, with the shapes, layers and shaders neither
+//!   rectangles nor glyphs are. Its files are listed in its `mod.rs`.
 //! - `draw.rs` — the primitives everything is drawn with: the frame digest,
 //!   the clip, fills and rounded panels, glyph and image blits, and the
 //!   textures behind them.
@@ -91,7 +94,6 @@ use std::sync::OnceLock;
 
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::rect::Rect;
-use sdl3::render::{BlendMode, Texture, TextureCreator, WindowCanvas};
 use sdl3::surface::Surface;
 use sdl3::ttf::Sdl3TtfContext;
 use sdl3::video::WindowContext;
@@ -120,6 +122,7 @@ mod boxes;
 mod dashboard;
 mod document;
 mod draw;
+mod engine;
 mod font;
 mod frame;
 mod git_marks;
@@ -144,6 +147,7 @@ pub use lines::gutter_on;
 pub use mode_line::panel_colors;
 use boxes::*;
 use draw::*;
+use engine::{BlendMode, Texture, TextureCreator, WindowCanvas};
 use font::*;
 use kit::*;
 use ligature::*;
@@ -183,19 +187,9 @@ const FOLD_MARKER: char = '…';
 pub struct Renderer {
     canvas: WindowCanvas,
 
-    // ponytail: the `TextureCreator` is leaked so `Texture` gets a `'static`
-    // lifetime instead of forcing a self-referential struct (it normally borrows
-    // from the canvas we would have to store beside it). Ceiling: a closed frame
-    // leaves its creator — one `Rc` and a pointer — behind for good, and it is
-    // *because* nothing will ever drop that `Rc` that [`Drop`] has to take the
-    // SDL renderer and window down by hand. Upgrade path: `self_cell`/
-    // `ouroboros`, or the sdl3 `unsafe_textures` feature (which would also leak
-    // into the app crate).
-    //
-    // The TTF context was leaked the same way and per renderer, which is what
-    // made "one `Renderer` per process" a ceiling of a C library that is global
-    // whatever we do. It is one [`ttf`] for the whole process now, so a second
-    // frame costs a refcount rather than a documented restriction.
+    // Leaked, one `Rc` for each window ever opened, so that what makes textures
+    // can be handed about as a plain `&'static`. The textures themselves do not
+    // hold the window up: see `engine/atlas.rs`.
     textures: &'static TextureCreator<WindowContext>,
 
     font_path: PathBuf,
@@ -428,43 +422,6 @@ struct Caret {
     /// beside its caret has to measure in the same ones.
     cw: i32,
     row_h: i32,
-}
-
-/// Take the window down by hand, because nothing else will.
-///
-/// [`Renderer::new`] leaks its `TextureCreator` to get `Texture<'static>`, and
-/// that handle holds an `Rc` on the renderer context, which holds one on the
-/// window context. So dropping this struct drops neither: `SDL_DestroyRenderer`
-/// and `SDL_DestroyWindow` never run, and a frame closed with the red button
-/// vanishes from `editor.frames` while its window sits on screen, drawn by
-/// nobody and routed to nothing. That is the whole of "close does nothing when a
-/// second frame is open" — with one frame the close is an `SDL_QUIT` and the
-/// process exits before anyone notices.
-///
-/// Textures first. Destroying a renderer invalidates every texture made from
-/// it, and the caches below outlive this call by one field-drop each.
-impl Drop for Renderer {
-    fn drop(&mut self) {
-        self.body.glyphs.clear();
-        self.bold.glyphs.clear();
-        self.body.runs.clear();
-        self.bold.runs.clear();
-        self.faces.clear();
-        self.images.clear();
-        self.icons.clear();
-        self.films.clear();
-        // Read before the renderer goes: `window()` walks through the context we
-        // are about to free.
-        let window = self.canvas.window().raw();
-        let renderer = self.canvas.raw();
-        // Safe to do once, precisely *because* of the leak: the `Rc`s that would
-        // free these are in a `Box::leak` that never drops, so no destructor can
-        // run behind us and double-free.
-        unsafe {
-            sdl3::sys::render::SDL_DestroyRenderer(renderer);
-            sdl3::sys::video::SDL_DestroyWindow(window);
-        }
-    }
 }
 
 /// A *cut* of the typeface: one family, one size, one weight, one slant — the

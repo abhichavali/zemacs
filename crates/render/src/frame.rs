@@ -7,13 +7,9 @@ use std::sync::Arc;
 use zemacs_core::frame::{Button, BUTTONS};
 
 impl Renderer {
-    /// The SDL render backend actually in use — `"metal"` on macOS, `"opengl"`
-    /// or `"vulkan"` elsewhere.
-    ///
-    /// SDL3 has no "ask for acceleration" flag to check the result of: it picks
-    /// the best driver it has and falls back to `"software"` only when there is
-    /// nothing else. So this went from confirming a request to reporting what
-    /// happened, which is the only thing it was ever read for.
+    /// What is doing the drawing: `"gpu"` for the graphics card with our shaders
+    /// (`engine/gpu.rs`), and otherwise the SDL renderer that was to be had:
+    /// `"metal"`, `"opengl"`, and `"software"` where there is no display.
     pub fn backend(&self) -> String {
         self.canvas.renderer_name.clone()
     }
@@ -41,19 +37,7 @@ impl Renderer {
             builder.hidden();
         }
         let window = builder.build()?;
-        // `into_canvas` in SDL3 is infallible-by-panic; the fallible spelling is
-        // what keeps the `?` this function is built on.
-        let mut canvas = sdl3::render::create_renderer(window, None)?;
-        // **Vsync is off by default in SDL3** and is no longer part of creating
-        // the renderer. Without this the editor spins at unbounded frame rate
-        // and `present` stops pacing the loop — see the note on `present`, which
-        // is only true because of this line.
-        if !unsafe { sdl3::sys::render::SDL_SetRenderVSync(canvas.raw(), 1) } {
-            // Not fatal: a display or driver that refuses vsync still draws.
-            // The loop's own timeout keeps it from becoming a busy spin.
-            eprintln!("zemacs: vsync unavailable, falling back to the frame timer");
-        }
-        canvas.set_blend_mode(BlendMode::Blend);
+        let canvas = WindowCanvas::open(window)?;
 
         let textures: &'static TextureCreator<WindowContext> =
             Box::leak(Box::new(canvas.texture_creator()));
@@ -716,9 +700,8 @@ impl Renderer {
     /// gets a reason instead of a black rectangle it cannot distinguish from a
     /// hung editor.
     pub fn save_png(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        // `read_pixels` flushes the command list on its way in, so this sees the
-        // frame `render` queued even though nothing has touched the GPU yet.
-        let shot = self.canvas.read_pixels(None).map_err(|e| {
+        // Draws the frame first: until now it was a list.
+        let shot = self.canvas.read_pixels().map_err(|e| {
             anyhow::anyhow!(
                 "the {} backend refused a pixel readback ({e}); \
                  screenshot the window some other way",
@@ -756,31 +739,13 @@ impl Renderer {
         Ok(())
     }
 
-    /// Throw the frame just drawn away instead of putting it on screen.
-    ///
-    /// **The other half of [`Renderer::changed`], and not optional.** Nothing in
-    /// `render` talks to the GPU: every `fill` and every glyph blit is appended
-    /// to a command list inside SDL, and that list is drained only when the
-    /// renderer is *flushed* — which `present` does on its way to the swap.
-    /// Skipping the present therefore does not skip the work; it leaves it
-    /// queued, and the next frame appends to the same list. Nothing ever drops
-    /// it, so an editor sitting still and drawing frames it decides not to show
-    /// grows by a whole frame's worth of commands per display frame.
-    ///
-    /// Measured before this existed, on an untouched window: 3 MB a second, a
-    /// 96-byte command per glyph plus the vertex buffer they index — reallocated
-    /// ever larger because SDL resets its high-water mark only on a flush. An
-    /// idle hour was 11 GB.
-    ///
-    /// So the list is executed and dropped. That spends the GPU the frame we
-    /// just decided nobody wanted, which is a real cost and exactly why this is
-    /// not simply a `present`: what a present *also* does is block until the
-    /// next vertical blank, and that blank is the 14 ms the skip exists to save.
+    /// Throw the frame just drawn away instead of putting it on screen: the other
+    /// half of [`Renderer::changed`]. It costs nothing, having never been more than
+    /// a list, see `engine/mod.rs`. Until there was one it was four thousand
+    /// commands in SDL's own queue, which had to be sent to the graphics card to be
+    /// got rid of, and which grew by 3 MB a second when they were not.
     pub fn discard(&mut self) {
-        // Safe in spite of the signature. `SDL_RenderFlush` takes the renderer
-        // and answers a status; `sdl3` marks the entry points it added late as
-        // `unsafe` rather than auditing them.
-        unsafe { self.canvas.flush_renderer() };
+        self.canvas.discard();
     }
 
     /// Whether the frame [`Renderer::render`] just drew differs from the one on
@@ -812,7 +777,11 @@ impl Renderer {
 
     /// Take the keyboard. macOS does not reliably send `FocusGained` for a
     /// window the application opened itself, so a new frame has to ask.
+    /// One that is not on screen has no use for it.
     pub fn focus(&mut self) {
+        if self.canvas.window().window_flags() & sdl3::sys::video::SDL_WINDOW_HIDDEN != 0 {
+            return;
+        }
         self.canvas.window_mut().raise();
     }
 

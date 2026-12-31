@@ -18,7 +18,7 @@ below. It is kept true by the rule in
 |---|---|---|---|
 | `crates/app` | `zemacs-app` (bin `zemacs`) | `src/main.rs` | SDL3 loop; owns the `Editor`; `App::dispatch` (in `main.rs`) performs app-only effects (files, git, dired, terminals, projects); `--control` (`src/control.rs`); one file per concern (map of its files in `main.rs`) |
 | `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand` (`src/command.rs`), `Editor::apply` (`src/apply.rs`); vim grammar in `src/evil/` (map of its files in `mod.rs`); Lisp readers in `src/query.rs`; one file per concern (map of its files in `lib.rs`) |
-| `crates/render` | `zemacs-render` | `src/lib.rs` | Draws a frame with SDL3 + SDL3_ttf: glyphs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`) |
+| `crates/render` | `zemacs-render` | `src/lib.rs` | Draws a frame with SDL3 + SDL3_ttf: glyphs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`). What it draws on, a graphics card or without one, is `src/engine/` |
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
 | `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree and pixel layout (`src/layout.rs`); no dependencies |
@@ -168,7 +168,9 @@ warns only for the names it lists; an unknown `%query` answers `NIL` silently,
 and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
-`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.md`), `ZEMACS_RESTORE`,
+`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.md`), `ZEMACS_RENDERER` (what draws: `gpu`,
+the graphics card with our shaders and the default, or an SDL renderer by name, `metal` or
+`software`; `gpu` under a bare `--control` draws in a window that is never shown), `ZEMACS_RESTORE`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_DENSITY` (pixels to a point, for
 `--control` pictures as a Retina display would show them: `2`), `ZEMACS_SSH` (ssh
@@ -227,6 +229,8 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
   a bare `"ESC"` is split into the letters `E S C`.
 - It loads the owner's real `~/.zemacs.d/init.lisp`; set
   `ZEMACS_INIT=$PWD/runtime/init.lisp` to test the shipped defaults.
+- Bare `--control` has no graphics card and draws with the processor, to the same
+  picture; `ZEMACS_RENDERER=gpu` gives it one, for a picture of what the card draws.
 - Bare `--control` runs SDL's dummy video driver, which polls: fine for
   behaviour, wrong for timing. Measure with `--control --show` (window
   frontmost, script in the foreground) and `ZEMACS_PERF=1`.

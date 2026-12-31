@@ -1335,10 +1335,12 @@ dependencies = [
  "anyhow",
  "png",
  "sdl3",
+ "tiny-skia",
  "unicode-width",
  "zemacs-core",
  "zemacs-figure",
  "zemacs-gui",
+ "zemacs-paint",
  "zemacs-term",
  "zemacs-video",
 ]

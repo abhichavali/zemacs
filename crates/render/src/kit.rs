@@ -113,6 +113,10 @@ impl Renderer {
 
     /// How wide `s` is drawn by [`Renderer::ui_text`].
     pub(crate) fn ui_w(&self, s: &str, ui: Ui) -> i32 {
+        self.ui_advance(s, ui).ceil() as i32
+    }
+
+    fn ui_advance(&self, s: &str, ui: Ui) -> f32 {
         let key = self.ui_key(ui);
         let mut w = 0.0;
         let mut rest = s;
@@ -120,7 +124,25 @@ impl Renderer {
             rest = &rest[part.len()..];
             w += advance_in(self.face(face), face.proportional(), self.cell_w, part, 100);
         }
-        w.ceil() as i32
+        w
+    }
+
+    /// [`Renderer::ui_text`] for a number that counts, a character at a time, from
+    /// `x`. A word is a texture made once and kept, and `1204:17` would be a new one
+    /// at every step of the cursor.
+    pub(crate) fn ui_count(&mut self, s: &str, x: i32, y: i32, color: Color, ui: Ui) {
+        let (mut pen, mut buf) = (x as f32, [0u8; 4]);
+        for c in s.chars() {
+            let c = c.encode_utf8(&mut buf);
+            self.ui_text(c, pen.round() as i32, y, color, ui);
+            pen += self.ui_advance(c, ui);
+        }
+    }
+
+    /// How wide that is.
+    pub(crate) fn ui_count_w(&self, s: &str, ui: Ui) -> i32 {
+        let mut buf = [0u8; 4];
+        s.chars().map(|c| self.ui_advance(c.encode_utf8(&mut buf), ui)).sum::<f32>().ceil() as i32
     }
 
     /// `s` in the editor's own face, its line's top at `y`. Answers the x after it.

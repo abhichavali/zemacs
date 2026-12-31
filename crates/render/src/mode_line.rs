@@ -414,9 +414,9 @@ impl Renderer {
             _ if p.is('k') => self.caps_w(pressed(&p.text)),
             // A place in the file is as wide as its widest digits, so that going
             // down a line does not move what stands beside it.
-            _ if p.is('l') || p.is('c') || p.is('p') => {
+            _ if counts(p) => {
                 let wide: String = p.text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-                self.ui_w(&wide, self.part_ui(p)).max(self.ui_w(&p.text, self.part_ui(p)))
+                self.ui_count_w(&wide, self.part_ui(p)).max(self.ui_count_w(&p.text, self.part_ui(p)))
             }
             text => self.part_sign(p).map_or(0, |(_, w)| w) + self.ui_w(text, self.part_ui(p)),
         }
@@ -439,15 +439,17 @@ impl Renderer {
             _ if p.is('k') => {
                 self.keycaps(pressed(&p.text), p.x, mid, ink.ground, ink.strong);
             }
+            text if counts(p) => {
+                // In the middle of the room its widest digits would have.
+                let x = p.x + (p.w - self.ui_count_w(text, ui)) / 2;
+                self.ui_count(text, x, y, rgb(color), ui);
+            }
             text => {
                 let mut x = p.x;
                 if let Some((shape, w)) = self.part_sign(p) {
                     let d = self.sign();
                     self.draw_shape(shape, Area { x, y: mid - d / 2, w: d, h: d }, rgb(color));
                     x += w;
-                } else if p.is('l') || p.is('c') || p.is('p') {
-                    // In the middle of the room its widest digits would have.
-                    x += (p.w - self.ui_w(text, ui)) / 2;
                 }
                 let fresh = self.freshness(std::slice::from_ref(p));
                 self.faded(fresh, |r| r.ui_text(text, x, y, rgb(color), ui));
@@ -523,6 +525,11 @@ impl Renderer {
         let (parts, blocks) = self.strip_parts(editor, buf, &st);
         part_at(&parts, &blocks, x).map(|p| (p.template.to_string(), p.text.clone()))
     }
+}
+
+/// Whether a part is a number that goes with the cursor.
+fn counts(p: &Part) -> bool {
+    p.is('l') || p.is('c') || p.is('p')
 }
 
 /// The keys in what `%k` says, which has them in brackets: a cap says as much.

@@ -87,6 +87,7 @@ impl Editor {
             EditorCommand::ReplaceBefore { len, text } => self.replace_before(len, text),
             EditorCommand::ScrollLines(d) => self.scroll_lines(d),
             EditorCommand::ScrollPixels(d) => self.scroll_pixels(d),
+            EditorCommand::ScrollTo(line, part) => self.scroll_to(line, part),
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
 

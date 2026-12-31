@@ -226,6 +226,14 @@ impl Texture<'_> {
         self.ink[3] = a;
     }
 
+    /// Whole pixels where it is stretched. Only for one too big for a page, whose
+    /// other textures would be drawn that way too; a small one stays as it is.
+    pub(crate) fn set_nearest(&mut self) {
+        if let Kind::Own { raw } = self.kind {
+            unsafe { r::SDL_SetTextureScaleMode(raw, sdl3::sys::surface::SDL_SCALEMODE_NEAREST) };
+        }
+    }
+
     pub(crate) fn set_blend_mode(&mut self, blend: BlendMode) {
         self.blend = blend;
     }

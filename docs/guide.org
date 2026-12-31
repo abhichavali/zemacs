@@ -57,7 +57,10 @@ reference, for writing commands of your own.
 
 Normal mode is vim's grammar, =[count] operator motion=: =d2w=, =3j=, =c$=, =dfx=,
 =ci(= all work, and =.= repeats the last change. The cursor is a block in Normal
-and a bar in Insert.
+and a bar in Insert, and hollow in a window that does not have the keyboard. It
+travels to where a key puts it, in a sixteenth of a second:
+=(set-cursor-animation 0)= has it jump, =(set-cursor-style "bar")= gives it another
+shape in Normal, and =(set-cursor-blink "fade")= has it breathe while you rest.
 
 | Keys (Normal)                          | Does                                              |
 |----------------------------------------+---------------------------------------------------|
@@ -113,6 +116,12 @@ it there in about a tenth of a second instead of jumping, and holding the key
 down makes one steady motion. A jump of more than a screenful is still a jump.
 =(set-scroll-animation 0)= in your init turns the slide off, and a larger number
 of milliseconds slows it down.
+
+While a view moves there is a slim scroll bar at the right edge of its window, in
+files, listings and pages alike. It goes when the view has stopped, and comes back
+when the pointer is beside it. Drag it to go anywhere; a press above or below the
+thumb brings it there. =(set-scroll-bar "always")= keeps it and
+=(set-scroll-bar "never")= is without.
 
 * Several cursors
 
@@ -979,6 +988,12 @@ Every theme has a tagline, shown beside its name in the list, and an animation
 of its own on the dashboard (=SPC b d=). Some take the whole dashboard: =arcade= is
 two fighters and a menu to fight on, and you can be one of them (The arcade, below). Typing part of a tagline finds the theme
 too. =(set-theme-animation nil)= holds the logo there instead, at its full size.
+
+A theme is more than its colours: it can set the room round the text, the shape of
+the cursor and of the line it is on, how round a selection is, guides down the
+indentation, and a backdrop behind it all, from a faint grid to a sheet of paper.
+Each is a setting of yours as well, and yours wins: =(set-backdrop "glow")=,
+=(set-page-margin 24)=, =(set-density "roomy")=, =(set-indent-guides "line")=.
 
 To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
 =(set-font "Menlo")=, =(set-line-spacing 120)=,

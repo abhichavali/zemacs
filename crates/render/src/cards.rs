@@ -80,16 +80,6 @@ impl Renderer {
         }
     }
 
-    /// What `draw` draws, and only as much of it as is in `a`.
-    fn within(&mut self, a: Area, draw: impl FnOnce(&mut Self)) {
-        let was = self.canvas.clip_rect();
-        let Some(clip) = self.clip_within(a) else { return };
-        self.canvas.set_clip_rect(Rect::new(clip.x, clip.y, clip.w as u32, clip.h as u32));
-        self.mark([TAG_CLIP, pack(clip.x, clip.y), pack(clip.w, clip.h), 1]);
-        draw(self);
-        self.canvas.set_clip_rect(was);
-    }
-
     /// What a quarter circle leaves of the square of `r` pixels it is drawn in. The
     /// corner is on the left or the right (`h`) and at the top or the bottom (`v`).
     pub(crate) fn notch(&mut self, x: i32, y: i32, r: i32, (h, v): (i32, i32), color: Color) {
@@ -113,10 +103,10 @@ impl Renderer {
         }
     }
 
-    /// Take the corners off something painted square: `ground` back over them, under
-    /// what is there of the shadow `cast` gave the box. `ends` is which, top and
-    /// bottom.
-    pub(crate) fn round_off(&mut self, a: Area, r: i32, lift: i32, ground: Color, ends: (bool, bool)) {
+    /// Take the corners off something painted square: `ground` back over them, on the
+    /// left and on the right, under what is there of the shadow `cast` gave the box.
+    /// `ends` is which, top and bottom.
+    pub(crate) fn round_off(&mut self, a: Area, r: i32, lift: i32, ground: [Color; 2], ends: (bool, bool)) {
         let r = r.min(a.w / 2).min(a.h / 2);
         if r <= 0 {
             return;
@@ -127,7 +117,7 @@ impl Renderer {
                 continue;
             }
             let (x, y) = (a.x + h * (a.w - r), a.y + v * (a.h - r));
-            self.notch(x, y, r, (h, v), ground);
+            self.notch(x, y, r, (h, v), ground[h as usize]);
             self.within(Area { x, y, w: r, h: r }, |me| {
                 for s in &shadows {
                     let color = me.tint(s.color);
@@ -181,7 +171,7 @@ impl Renderer {
     /// The edge of a card, after it.
     pub(crate) fn finish_card(&mut self, editor: &Editor, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
-        self.round_off(a, r, CARD_LIFT, rgb(frame_ground(editor)), (true, true));
+        self.round_off(a, r, CARD_LIFT, [rgb(frame_ground(editor)); 2], (true, true));
         let line = self.card_line(editor, active);
         self.outline(a, r, self.pt(self.look.border), line);
     }
@@ -278,15 +268,27 @@ impl Renderer {
         }
     }
 
-    /// What is under a float is not known, only what it is likely to be: the page.
+    /// What is under a float is not known, only what it is likely to be: the page of
+    /// the window there, or the ground between two.
     ///
     /// ponytail: so a float over a picture has a pixel or two of page in the tips of
     /// its lower corners. The way out is to draw it into a texture of its own.
-    pub(crate) fn finish_float(&mut self, editor: &Editor, a: Area, active: bool) {
+    pub(crate) fn finish_float(&mut self, editor: &Editor, frame: &Frame, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
-        self.round_off(a, r, FLOAT_LIFT, rgb(editor.settings.background), (false, true));
+        let ground = [a.x, a.x + a.w - 1].map(|x| rgb(self.behind_float(editor, frame, x, a.y + a.h - 1)));
+        self.round_off(a, r, FLOAT_LIFT, ground, (false, true));
         let line = self.card_line(editor, active);
         self.outline(a, r, self.pt(self.look.border), line);
+    }
+
+    fn behind_float(&self, editor: &Editor, frame: &Frame, x: i32, y: i32) -> [f32; 3] {
+        if self.look.pane_gap == 0 {
+            return self.ground_at((x, y), area_of(frame.area));
+        }
+        let on = |r: Area| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y);
+        let panes = frame.panes(frame.area);
+        let card = panes.iter().filter(|p| !frame.is_floating(p.window)).map(|p| area_of(p.rect)).find(|&r| on(r));
+        card.map_or(frame_ground(editor), |sheet| self.ground_at((x, y), sheet))
     }
 
     /// How big an icon beside the editor's own words is.

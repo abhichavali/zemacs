@@ -89,8 +89,8 @@ pub(super) enum Op {
     Glass { patch: Patch, area: Rect, blur: f32, matrix: Option<u32>, clip: Clip },
     /// What follows goes on a picture of its own, this much of the one under it.
     Push { area: Rect },
-    /// And back again.
-    Pop(Back),
+    /// And back again, within the clip there was before it.
+    Pop(Back, Clip),
     Program { program: Box<Program>, patch: Patch, clip: Clip },
 }
 
@@ -102,6 +102,10 @@ pub(super) struct List {
     patches: Vec<Patch>,
     /// What the shapes are, four at a time: `shape.rs`.
     numbers: Vec<[f32; 4]>,
+    /// The layers not yet put back: where each began, and the masks of it that are
+    /// to be as large as it.
+    open: Vec<(usize, Vec<usize>)>,
+    digest: u64,
 }
 
 pub(crate) struct WindowCanvas {
@@ -333,6 +337,10 @@ impl WindowCanvas {
     pub(super) fn list(&mut self) -> (&mut List, Clip) {
         (&mut self.list, self.clip)
     }
+
+    pub(super) fn peek(&self) -> &List {
+        &self.list
+    }
 }
 
 impl List {
@@ -341,6 +349,8 @@ impl List {
         self.quads.clear();
         self.patches.clear();
         self.numbers.clear();
+        self.open.clear();
+        self.digest = 0;
     }
 }
 

@@ -60,6 +60,12 @@ impl Font {
         Ok(font)
     }
 
+    /// Draw only the outline of the letters from now on, reaching `px` pixels to
+    /// each side of it.
+    pub(crate) fn outlined(&mut self, px: i32) {
+        unsafe { ttf_sys::TTF_SetFontOutline(self.raw(), px) };
+    }
+
     pub(crate) fn raw(&self) -> *mut ttf_sys::TTF_Font {
         self.raw.as_ptr()
     }

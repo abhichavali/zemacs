@@ -38,6 +38,7 @@ pub(crate) struct Store {
     /// Textures dropped while the list may still say to draw them.
     grave: RefCell<Vec<Raw>>,
     open: Cell<bool>,
+    made: Cell<u64>,
     /// Whether the pixels are kept for the processor to draw with, and those of
     /// the textures that are not on a page.
     keep: bool,
@@ -46,7 +47,7 @@ pub(crate) struct Store {
 
 impl Store {
     pub(super) fn new(raw: *mut r::SDL_Renderer, keep: bool) -> Self {
-        Store { raw, pages: RefCell::default(), grave: RefCell::default(), open: Cell::new(true), keep, kept: RefCell::default() }
+        Store { raw, pages: RefCell::default(), grave: RefCell::default(), open: Cell::new(true), made: Cell::new(0), keep, kept: RefCell::default() }
     }
 
     pub(super) fn is_page(&self, raw: Raw) -> bool {
@@ -203,6 +204,8 @@ pub(crate) struct Texture<'a> {
     pub(super) kind: Kind,
     store: Rc<Store>,
     size: (u32, u32),
+    /// Its own number, never used again: its place on a page may be.
+    serial: u64,
     ink: [u8; 4],
     blend: BlendMode,
     lives: PhantomData<&'a ()>,
@@ -237,6 +240,10 @@ impl Texture<'_> {
 
     pub(crate) fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    pub(super) fn serial(&self) -> u64 {
+        self.serial
     }
 
     /// Where it is on its texture, in pixels.
@@ -313,7 +320,9 @@ impl<T> TextureCreator<T> {
     }
 
     fn wrap(&self, kind: Kind, size: (u32, u32)) -> Texture<'static> {
-        Texture { kind, store: self.store.clone(), size, ink: [255; 4], blend: BlendMode::Blend, lives: PhantomData }
+        let serial = self.store.made.get() + 1;
+        self.store.made.set(serial);
+        Texture { kind, store: self.store.clone(), size, serial, ink: [255; 4], blend: BlendMode::Blend, lives: PhantomData }
     }
 }
 

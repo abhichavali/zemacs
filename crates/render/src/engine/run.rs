@@ -142,7 +142,7 @@ impl<'a> Run<'a> {
                 }
                 Op::Glass { patch, area, blur, matrix, clip } => self.glass(patch, *area, *blur, *matrix, *clip),
                 Op::Push { area } => self.push(*area),
-                Op::Pop(back) => self.pop(back),
+                Op::Pop(back, clip) => self.pop(back, *clip),
                 Op::Program { program, patch, clip } => {
                     self.cut(*clip);
                     if let Some(state) = self.card.as_mut().and_then(|c| c.program(program)) {
@@ -152,7 +152,7 @@ impl<'a> Run<'a> {
             }
         }
         while self.on.len() > 1 {
-            self.pop(&Back::default());
+            self.pop(&Back::default(), None);
         }
         unsafe {
             r::SDL_SetRenderClipRect(self.sdl, std::ptr::null());
@@ -351,7 +351,7 @@ impl<'a> Run<'a> {
         self.clip = None;
     }
 
-    fn pop(&mut self, back: &Back) {
+    fn pop(&mut self, back: &Back, clip: Clip) {
         let Some(top) = self.on.pop() else { return };
         if self.on.is_empty() {
             return self.on.push(top);
@@ -359,6 +359,7 @@ impl<'a> Run<'a> {
         let mut held: Vec<usize> = top.spare.into_iter().collect();
         if self.card.is_none() {
             self.aim();
+            self.cut(clip);
             self.pop_softly(&top, back);
         } else {
             let (mut tex, mut size) = (top.raw, top.size);
@@ -368,6 +369,7 @@ impl<'a> Run<'a> {
                 (tex, size) = (raw, s);
             }
             self.aim();
+            self.cut(clip);
             let under = self.here();
             let from = [0.0, 0.0, top.w as f32, top.h as f32];
             let to = [(top.x - under.x) as f32, (top.y - under.y) as f32, top.w as f32, top.h as f32];
@@ -388,7 +390,7 @@ impl<'a> Run<'a> {
             } else if back.blend == Blend::Normal && back.colours.is_none() && back.turn == Affine::ID {
                 self.over(tex, size, from, to, SDL_BLENDMODE_BLEND_PREMULTIPLIED, None, [back.opacity; 4]);
             } else {
-                self.put(tex, size, back, &top, &mut held);
+                self.put(tex, size, back, &top, &mut held, clip);
             }
         }
         for which in held {
@@ -398,7 +400,7 @@ impl<'a> Run<'a> {
     }
 
     /// A layer put back through `put` in `shapes.metal`.
-    fn put(&mut self, tex: Raw, size: (u32, u32), back: &Back, top: &On, held: &mut Vec<usize>) {
+    fn put(&mut self, tex: Raw, size: (u32, u32), back: &Back, top: &On, held: &mut Vec<usize>, clip: Clip) {
         let under = self.here();
         let mixes = back.blend != Blend::Normal;
         let mut below = (tex, (1u32, 1u32));
@@ -413,6 +415,7 @@ impl<'a> Run<'a> {
             let all = [0.0, 0.0, under.w as f32, under.h as f32];
             self.over(under.raw, under.size, all, all, SDL_BLENDMODE_NONE, None, [1.0; 4]);
             self.aim();
+            self.cut(clip);
             below = (raw, s);
         }
         let Some(card) = &mut self.card else { return };
@@ -569,6 +572,9 @@ impl<'a> Run<'a> {
         let [x, y, w, h] = back.turn.bounds([top.x as f32, top.y as f32, top.w as f32, top.h as f32]);
         let (x0, y0) = ((x.floor() as i32).max(under.x), (y.floor() as i32).max(under.y));
         let (x1, y1) = (((x + w).ceil() as i32).min(under.x + under.w as i32), ((y + h).ceil() as i32).min(under.y + under.h as i32));
+        let clip = self.clip.flatten();
+        let (x0, y0) = clip.map_or((x0, y0), |c| (x0.max(c.x()), y0.max(c.y())));
+        let (x1, y1) = clip.map_or((x1, y1), |c| (x1.min(c.x() + c.width() as i32), y1.min(c.y() + c.height() as i32)));
         if x1 <= x0 || y1 <= y0 {
             return;
         }

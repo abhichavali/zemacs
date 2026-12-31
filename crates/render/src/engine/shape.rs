@@ -27,6 +27,8 @@ pub(crate) enum Form<'a> {
     Inset { at: [f32; 4], radii: [f32; 4], hole: [f32; 4], hole_radii: [f32; 4], blur: f32 },
     /// As solid as the texture is, laid at a place in *pixels*.
     Mask { tex: &'a Texture<'static>, at: [f32; 4] },
+    /// The same at a place on the drawing, and so turned and stretched with it.
+    Print { tex: &'a Texture<'static>, at: [f32; 4] },
 }
 
 impl Form<'_> {
@@ -191,19 +193,72 @@ impl WindowCanvas {
             (h + 2.0 * more).ceil().max(1.0) as u32,
         );
         let matrix = colours.map(|m| list.matrix(1.0, Blend::Normal, m));
+        list.note(u64::from(blur.to_bits()));
+        colours.into_iter().flatten().for_each(|n| list.note(u64::from(n.to_bits())));
         list.ops.push(Op::Glass { patch, area, blur, matrix, clip });
     }
 
-    /// Draw what follows on a picture of its own, until [`WindowCanvas::pop`].
-    /// `area` is all of it that is wanted, in pixels.
-    pub(crate) fn push(&mut self, area: Rect) {
-        self.list().0.ops.push(Op::Push { area });
+    /// Draw what follows on a picture of its own, until [`WindowCanvas::pop`], which
+    /// finds out how large that has to be from what was drawn on it.
+    pub(crate) fn push(&mut self) {
+        let (list, _) = self.list();
+        list.open.push((list.ops.len(), Vec::new()));
+        list.ops.push(Op::Push { area: Rect::new(0, 0, 1, 1) });
+        list.note(1);
     }
 
+    /// Put it back on what is under it. Within the clip in force when it was pushed
+    /// and is again now.
     pub(crate) fn pop(&mut self, mut back: Back) {
-        let (list, _) = self.list();
+        let whole = self.window().size_in_pixels();
+        let (list, clip) = self.list();
+        let Some((at, masks)) = list.open.pop() else { return };
+        let whole = Rect::new(0, 0, whole.0.max(1), whole.1.max(1));
+        // A layer turned on its way back may have been drawn where nothing shows.
+        let within = if back.turn == Affine::ID { clip.map_or(Some(whole), |c| c.intersection(whole)) } else { None };
+        let mut area = list.covered(at + 1);
+        let more = (back.blur * 3.0).ceil() as i32;
+        if let (Some(a), true) = (area, more > 0) {
+            area = Some(Rect::new(a.x() - more, a.y() - more, a.width() + 2 * more as u32, a.height() + 2 * more as u32));
+        }
+        // What a blur draws in from just outside is wanted too.
+        let within = within.map(|w| Rect::new(w.x() - more, w.y() - more, w.width() + 2 * more as u32, w.height() + 2 * more as u32));
+        let area = match (area, within) {
+            (Some(a), Some(w)) => a.intersection(w),
+            (a, None) if back.turn != Affine::ID => a,
+            _ => None,
+        };
+        if back.mask {
+            // As large as what it is a mask of, which is not known until that ends:
+            // nothing of it where this is not.
+            if let Some(under) = list.open.last_mut() {
+                under.1.push(at);
+            }
+        } else {
+            let Some(area) = area else {
+                // Nothing on it that shows.
+                return list.ops.truncate(at);
+            };
+            for i in masks.into_iter().chain([at]) {
+                list.ops[i] = Op::Push { area };
+            }
+        }
         back.rec = list.matrix(back.opacity, back.blend, back.colours.as_ref().unwrap_or(&PLAINLY));
-        list.ops.push(Op::Pop(back));
+        for i in back.rec as usize..list.numbers.len() {
+            let [a, b, c, d] = list.numbers[i].map(|n| u64::from(n.to_bits()));
+            list.note(a << 32 | b);
+            list.note(c << 32 | d);
+        }
+        for n in back.turn.0.into_iter().chain([back.blur, f32::from(u8::from(back.mask))]) {
+            list.note(u64::from(n.to_bits()));
+        }
+        list.ops.push(Op::Pop(back, clip));
+    }
+
+    /// Everything shapes, layers and programs have drawn in this frame, as one
+    /// number: they are too many numbers to be marked by hand.
+    pub(crate) fn digest(&self) -> u64 {
+        self.peek().digest
     }
 
     /// The box `at` of the drawing, filled by a shader of somebody's own.
@@ -211,13 +266,78 @@ impl WindowCanvas {
         let s = Stamp { form: Form::full(at, radii), fill: Fill::Ink([1.0; 4]), out, alpha };
         let (list, clip) = self.list();
         let Some((patch, _)) = list.patch(&s) else { return };
+        list.note(program.id);
+        program.uniforms.iter().for_each(|n| list.note(u64::from(n.to_bits())));
         list.ops.push(Op::Program { program: Box::new(program), patch, clip });
     }
 }
 
 impl List {
+    /// The box round everything drawn since `from` that is on the same picture.
+    fn covered(&self, from: usize) -> Option<Rect> {
+        let mut all: Option<Rect> = None;
+        let mut take = |[x, y, w, h]: [f32; 4], clip: &super::Clip| {
+            let (x0, y0) = (x.floor().max(-1e6) as i32, y.floor().max(-1e6) as i32);
+            let (x1, y1) = ((x + w).ceil().min(1e6) as i32, (y + h).ceil().min(1e6) as i32);
+            if x1 <= x0 || y1 <= y0 {
+                return;
+            }
+            let r = Rect::new(x0, y0, (x1 - x0) as u32, (y1 - y0) as u32);
+            if let Some(r) = clip.map_or(Some(r), |c| r.intersection(c)) {
+                all = Some(all.map_or(r, |a| a.union(r)));
+            }
+        };
+        let rect = |r: &Rect| [r.x() as f32, r.y() as f32, r.width() as f32, r.height() as f32];
+        let square = [0.0, 0.0, 1.0, 1.0];
+        let mut deep: Vec<Rect> = Vec::new();
+        for op in &self.ops[from..] {
+            match op {
+                Op::Push { area } => deep.push(*area),
+                Op::Pop(back, clip) => {
+                    let area = deep.pop();
+                    if let (true, false, Some(a)) = (deep.is_empty(), back.mask, area) {
+                        take(back.turn.bounds(rect(&a)), clip);
+                    }
+                }
+                _ if !deep.is_empty() => {}
+                Op::Clear(_) => {}
+                Op::Quads { clip, span, .. } => self.quads[span.clone()].iter().for_each(|q| take(q.to, clip)),
+                Op::Turned { quad, clip, .. } => {
+                    let [x, y, w, h] = quad.to;
+                    let r = w.hypot(h) / 2.0;
+                    take([x + w / 2.0 - r, y + h / 2.0 - r, 2.0 * r, 2.0 * r], clip);
+                }
+                Op::Shapes { clip, span, .. } => {
+                    self.patches[span.clone()].iter().for_each(|p| take(Affine(p.out).bounds(square), clip));
+                }
+                Op::Glass { patch, clip, .. } | Op::Program { patch, clip, .. } => take(Affine(patch.out).bounds(square), clip),
+            }
+        }
+        all
+    }
+
     /// One shape in numbers, and the texture it wants.
     pub(super) fn patch(&mut self, s: &Stamp) -> Option<(Patch, Option<super::Raw>)> {
+        let from = self.numbers.len();
+        let made = self.write(s)?;
+        let p = &made.0;
+        for n in p.out.iter().chain(&p.inn).chain(&p.uv).copied().collect::<Vec<_>>() {
+            self.note(u64::from(n.to_bits()));
+        }
+        for i in from..self.numbers.len() {
+            let [a, b, c, d] = self.numbers[i].map(|n| u64::from(n.to_bits()));
+            self.note(a << 32 | b);
+            self.note(c << 32 | d);
+        }
+        Some(made)
+    }
+
+    /// Fold something that decides a pixel into what [`WindowCanvas::digest`] says.
+    pub(super) fn note(&mut self, word: u64) {
+        self.digest = (self.digest ^ word).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    fn write(&mut self, s: &Stamp) -> Option<(Patch, Option<super::Raw>)> {
         if s.alpha <= 0.0 {
             return None;
         }
@@ -275,9 +395,19 @@ impl List {
                 let unit = onto(grown(*at, edge));
                 (unit, s.out.then_inside(unit), [0.0; 4])
             }
+            Form::Print { tex: t, at } => {
+                if at[2] <= 0.0 || at[3] <= 0.0 {
+                    return None;
+                }
+                row[0][0] = 3.0;
+                tex = Some(t.raw());
+                self.note(t.serial());
+                (onto(*at), s.out.then_inside(onto(*at)), t.uv())
+            }
             Form::Mask { tex: t, at } => {
                 row[0][0] = 3.0;
                 tex = Some(t.raw());
+                self.note(t.serial());
                 let out = onto(*at);
                 (s.out.inverse()?.then_inside(out), out, t.uv())
             }
@@ -291,6 +421,7 @@ impl List {
                 // which is the caller's business.
                 debug_assert!(tex.is_none());
                 tex = Some(t.raw());
+                self.note(t.serial());
                 row[0][1] = 4.0;
                 let part = t.uv();
                 row[4] = part;

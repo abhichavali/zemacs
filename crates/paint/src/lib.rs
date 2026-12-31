@@ -116,8 +116,9 @@ pub struct Shader {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
-    /// `NAME.metal`, the user's before the one that ships.
-    Named(Arc<str>),
+    /// A file, by its whole path. Read again when it changes, so that a shader can
+    /// be written with its picture on the screen.
+    File(Arc<str>),
     Text(Arc<str>),
 }
 

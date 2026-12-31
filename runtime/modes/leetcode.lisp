@@ -828,7 +828,9 @@ the one that is shown."
 
 ;;; --- the problem's page -----------------------------------------------------------------------
 
-(defun %lc-tabs (problem icons)
+(defun %lc-tabs (problem room)
+  "The parts of PROBLEM's page. With `:plenty' of ROOM each has its icon and its name, with
+`:some' its name, and with `:little' only the one shown has: the others are icons."
   (let ((tabs (append '((:problem "Description" leetcode-problem "book" "p")
                         (:result "Result" leetcode-result "test" "r")
                         (:history "Submissions" leetcode-history "history" "h")
@@ -837,8 +839,10 @@ the one that is shown."
                         '((:interview "Interview" leetcode-interview "chat" "v"))))))
     (ui-tabs (or (position *lc-page-view* tabs :key #'first) 0)
              (loop for (view words command icon key) in tabs
-                   collect (append (list words (if (eq view :solution) '%lc-show-solution command) :key key)
-                                   (when icons (list :icon icon)))))))
+                   for bare = (and (eq room :little) (not (eq view *lc-page-view*)))
+                   collect (append (list (unless bare words) (if (eq view :solution) '%lc-show-solution command)
+                                         :help (if bare (format nil "~a  ~a" words key) key))
+                                   (when (or bare (eq room :plenty)) (list :icon icon)))))))
 
 (defun %lc-header (problem)
   "What stays at the top: which problem it is, what can be done with it, and its parts."
@@ -862,8 +866,9 @@ the one that is shown."
               (apply #'block :dir :row :gap 8 :above 420 (run-buttons t))
               (apply #'block :dir :row :gap 8 :below 420 (run-buttons nil)))
        (block :width :fill
-              (block :above 600 :pad '(0 10) (%lc-tabs problem t))
-              (block :below 600 :pad '(0 10) (%lc-tabs problem nil)))))))
+              (block :above 600 :pad '(0 10) (%lc-tabs problem :plenty))
+              (block :above 420 :below 600 :pad '(0 10) (%lc-tabs problem :some))
+              (block :below 420 :pad '(0 10) (%lc-tabs problem :little)))))))
 
 (defun %lc-about (problem)
   "The topics PROBLEM is of, and for one of a track where it is, what it adds and what it

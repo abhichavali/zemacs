@@ -377,7 +377,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, a keycap for each part of it, as which-key draws them |
 | =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a tint of its tone; several that wrap |
 | =(ui-button words :tag :icon :key :kind :help :busy)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help= |
-| =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key)=. The mark glides when =CURRENT= changes, and is what =tab-style= says |
+| =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key :help)=, and =WORDS= may be =NIL= with an icon, for a narrow window. The mark glides when =CURRENT= changes, and is what =tab-style= says |
 | =(ui-field ...)=                                | The page's filter, for =/=                 |
 | =(ui-card ...)= =(ui-divider)=                    | A panel; a hairline                      |
 | =(ui-item ... :tag f)=                          | A row the keyboard goes to               |

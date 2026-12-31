@@ -832,33 +832,36 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
            (when key (ui-key key)))))
 
 (defun %ui-choice (choice current face)
-  "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON TONE COUNT KEY)."
-  (destructuring-bind (words tag &key icon tone count key) choice
+  "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON TONE COUNT KEY HELP)."
+  (destructuring-bind (words tag &key icon tone count key (help key)) choice
     (values (list (when icon
                     (text (icon icon :face (cond (tone (%ui-tone tone)) (current face) (t "tertiary")))))
-                  (text :lines 1 (run words :bold current :face (if current "text" "secondary")))
+                  (when words
+                    (text :lines 1 (run words :bold current :face (if current "text" "secondary"))))
                   (when count (text (run (princ-to-string count) :size 80 :ground :chip))))
-            tag key)))
+            tag help)))
 
 (defun ui-tabs (current choices)
   "The parts of a page, CURRENT being the one shown, counted from 0. Each of CHOICES is
-(WORDS TAG), with `:icon' and its `:tone', `:count' and `:key', the key that goes there. The theme says
-what marks the current one."
+(WORDS TAG), with `:icon' and its `:tone', `:count' and `:key', the key that goes there,
+which its tooltip says unless there is a `:help'. WORDS may be NIL where there is an icon.
+The theme says what marks the current one."
   (apply #'block :dir :row :gap 2 :strip (list :tabs current)
          (loop for choice in choices for n from 0
-               collect (multiple-value-bind (words tag key) (%ui-choice choice (= n current) "accent")
+               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "accent")
                          (block :dir :row :align :center :gap 6 :pad '(8 11 10 11) :corners :control
-                                ;; The words of one that is not looked at go first.
-                                :shrink (/= n current) :tag tag :help (or key "")
+                                ;; Where there is no room, what is not looked at
+                                ;; is cut short first.
+                                :shrink (/= n current) :min-width 44 :tag tag :help (or help "")
                                 words)))))
 
 (defun ui-segments (current choices)
   "One of a few, side by side in one control: CURRENT and CHOICES as `ui-tabs' has them."
   (apply #'block :dir :row :corners :control :background "control" :pad 2 :strip (list :segments current)
          (loop for choice in choices for n from 0
-               collect (multiple-value-bind (words tag key) (%ui-choice choice (= n current) "accent")
+               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "accent")
                          (block :dir :row :align :center :gap 6 :pad '(4 11) :corners :control
-                                :tag tag :help (or key "")
+                                :tag tag :help (or help "")
                                 words)))))
 
 (defun ui-field (&rest args)

@@ -240,8 +240,12 @@ pub(crate) fn picture(recipe: &Recipe) -> ((i32, i32), Vec<u8>) {
 }
 
 /// How bright a colour looks, which decides what "lighter" can mean on it.
+fn level(c: [f32; 3]) -> f32 {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+}
+
 fn is_dark(c: [f32; 3]) -> bool {
-    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 0.5
+    level(c) < 0.5
 }
 
 const BLACK: [f32; 3] = [0.0; 3];
@@ -257,16 +261,21 @@ fn light(r: &Recipe) -> ((i32, i32), Paint) {
     // 1 at the strength the setting starts at, 2 at full.
     let k = r.strength as f32 / 50.0;
     let (bg, fg, accent, dark) = (r.bg, r.fg, r.accent, is_dark(r.bg));
+    // How far a dark ground can go down: one that is nearly black needs most of
+    // the way for it to show at all, and one that is slate would be left with a
+    // hole in it.
+    let fall = (0.44 - level(bg)).clamp(0.2, 0.42) * k;
     let at = move |x: i32, y: i32| ((x as f32 + 0.5) / size.0 as f32, (y as f32 + 0.5) / size.1 as f32);
     let paint: Paint = match r.kind {
         Backdrop::Gradient => {
             // With a little of the accent in it, or a dark theme's goes to grey.
             let top = match dark {
                 true => mix(bg, mix(fg, accent, 0.45), 0.055 * k),
-                false => mix(bg, WHITE, (0.5 * k).min(1.0)),
+                // Not all the way, or a cream page is a white one at the top.
+                false => mix(bg, WHITE, 0.25 * k),
             };
             let foot = match dark {
-                true => mix(bg, BLACK, 0.32 * k),
+                true => mix(bg, BLACK, 0.8 * fall),
                 false => mix(bg, mix(fg, accent, 0.5), 0.06 * k),
             };
             Box::new(move |x, y| mix(top, foot, at(x, y).1))
@@ -274,8 +283,8 @@ fn light(r: &Recipe) -> ((i32, i32), Paint) {
         Backdrop::Vignette => {
             // The middle comes up as well as the corners going down: a ground
             // that is nearly black has no room to go down in.
-            let middle = if dark { mix(bg, fg, 0.03 * k) } else { mix(bg, WHITE, (0.4 * k).min(1.0)) };
-            let corner = if dark { mix(bg, BLACK, 0.42 * k) } else { mix(bg, fg, 0.09 * k) };
+            let middle = if dark { mix(bg, fg, 0.03 * k) } else { mix(bg, WHITE, 0.2 * k) };
+            let corner = if dark { mix(bg, BLACK, fall) } else { mix(bg, fg, 0.09 * k) };
             Box::new(move |x, y| {
                 let (u, v) = at(x, y);
                 let d = (2.0 * u - 1.0).hypot(2.0 * v - 1.0) / std::f32::consts::SQRT_2;

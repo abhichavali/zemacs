@@ -433,7 +433,7 @@ impl Renderer {
                 if editor.view.pane.text_w != measured.text_w {
                     editor.pending_hooks.push("text-width-changed-hook".into());
                 }
-                editor.view.pane = measured;
+                editor.set_pane(measured);
                 editor.view.viewport_lines = lines;
                 editor.view.wrap_cols = cols;
                 // The box `scene_viewport` lays a scene out in, for the same pane.

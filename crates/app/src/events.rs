@@ -551,6 +551,15 @@ impl App {
         }
     }
 
+    /// The scroll bar at pixel `(x, y)` of frame `i`, unless that is a divider's:
+    /// one is taken hold of a little either side of where it is drawn, and there is
+    /// more of a thumb than that to miss it by.
+    fn bar_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<(WindowId, i32)> {
+        let renderer = &self.renderers[i];
+        let divider = editor.frames[i].divider_at(renderer.content_area(), x, y);
+        renderer.bar_at(x, y).filter(|_| divider.is_none())
+    }
+
     /// The thumb of `window`'s scroll bar has been dragged to `to`. Its window has
     /// the keyboard, since the press on it gave it that, and so is the live one.
     fn drag_bar(&mut self, editor: &mut Editor, i: usize, window: WindowId, grip: i32, to: (i32, i32)) {
@@ -891,7 +900,7 @@ impl App {
                 }
                 // Then a scroll bar, which lies over whatever its window shows and
                 // beside the divider at its edge.
-                if let Some((window, grip)) = self.renderers[i].bar_at(x, y) {
+                if let Some((window, grip)) = self.bar_under(editor, i, x, y) {
                     self.dispatch(editor, EditorCommand::FocusWindow(window));
                     self.glide = 0.0; // or what is left of a notch would pull against the hand
                     self.renderers[i].hold_bar(Some(window));
@@ -1099,11 +1108,10 @@ impl App {
                 None => {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
-                        let on_a_link = self.link_under(editor, i, x, y).is_some();
+                        let on_a_link = self.bar_under(editor, i, x, y).is_none() && self.link_under(editor, i, x, y).is_some();
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
                                 true => SystemCursor::Hand,
-                                false if self.renderers[i].bar_at(x, y).is_some() => SystemCursor::Arrow,
                                 false => pointer_shape(&editor.frames[i], area, x, y),
                             });
                         }

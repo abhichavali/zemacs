@@ -676,6 +676,21 @@ impl Editor {
         if self.rows_known() { self.view.pane.rows } else { self.view.viewport_lines }
     }
 
+    /// Take the live pane's measurements, from the frame that is about to draw it.
+    ///
+    /// A pane can hold fewer rows than it did a frame ago without anybody having
+    /// moved: a theme with wider margins, a taller row, a window dragged smaller.
+    /// Point then stays on screen if that is where it was. Where it was not, the
+    /// view had been wheeled away from it, and is left alone.
+    pub fn set_pane(&mut self, pane: Pane) {
+        let shrank = self.rows_known() && pane.rows > 0 && pane.rows < self.view.pane.rows;
+        let shown = shrank && self.point_shown(self.cursor_rows(), self.top());
+        self.view.pane = pane;
+        if shown {
+            self.ensure_cursor_rows_visible();
+        }
+    }
+
     fn metrics(&self) -> Metrics<'_> {
         let p = self.view.pane;
         Metrics { editor: self, cell_w: p.cell_w, line_h: p.line_h, ascent: p.ascent }
@@ -984,6 +999,26 @@ mod tests {
         assert_eq!(px(&ed), 0);
         ed.apply(EditorCommand::ScrollPixels(5));
         assert_eq!(px(&ed), 0);
+    }
+
+    #[test]
+    fn a_pane_that_gets_shorter_keeps_point_in_it_unless_it_was_already_out_of_sight() {
+        let mut ed = wrapped();
+        let pane = ed.view.pane;
+        ed.apply(EditorCommand::ScrollTo(0, 0));
+        let last = ed.rows_fwd(0, 0, pane.rows - 1).0;
+        ed.apply(EditorCommand::MoveTo(ed.buffer.line_start(last)));
+        assert_eq!(ed.top(), (0, 0));
+        ed.set_pane(Pane { rows: pane.rows / 2, ..pane });
+        assert!(ed.point_shown(ed.cursor_rows(), ed.top()), "point went off the bottom");
+        let top = ed.top();
+        ed.set_pane(pane);
+        assert_eq!(ed.top(), top, "nothing moves when there is more room");
+        // Out of sight by the wheel: not dragged back by a window's edge.
+        ed.set_top((0, 0));
+        ed.buffer.cursor = ed.buffer.line_start(ed.buffer.last_line());
+        ed.set_pane(Pane { rows: pane.rows / 2, ..pane });
+        assert_eq!(ed.top(), (0, 0));
     }
 
     #[test]

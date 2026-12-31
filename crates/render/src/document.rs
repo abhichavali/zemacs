@@ -412,7 +412,8 @@ impl Renderer {
                     // Pane-sized like the numbers beside it, not line-sized: the
                     // gutter is chrome, and a mark next to a 1.5× heading is
                     // still a mark in the same column as every other one.
-                    let x = doc.x + digits as i32 * cell_w;
+                    // A little off the number, which it would otherwise touch.
+                    let x = doc.x + digits as i32 * cell_w + cell_w / 4;
                     self.draw_run(&truncate(g, 1), x, y, c, Cut::plain(scale_step(zoom)));
                 }
 

@@ -1099,6 +1099,14 @@ fn screen(editor: &mut Editor) -> String {
     for row in &editor.which_key {
         let _ = writeln!(out, "which-key: {row}");
     }
+    // ...and of a transient, which waits for a key in the same way. An argument
+    // that is on has a `*`.
+    for (title, rows) in editor.transient_panel().into_iter().flat_map(|p| p.groups) {
+        let _ = writeln!(out, "transient: {title}");
+        for r in rows {
+            let _ = writeln!(out, "transient:  {}{} {} {}", if r.on { "*" } else { " " }, r.key, r.label, r.arg);
+        }
+    }
     // Same argument, one surface along: drawn over the frame, so a client that
     // cannot see it cannot otherwise tell that the pointer is being answered.
     if let Some(tip) = &editor.tooltip {

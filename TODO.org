@@ -15,6 +15,26 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE Magit, near enough Emacs' that a hand does not notice
+Every page is a tree of sections, every verb's letter opens a panel of git's own
+switches, and git runs off the main thread. The guide's "Git with magit" has the keys and
+the ones that differ; [[file:docs/boundary.org][boundary.org]] has where the line is.
+
+- A command is a list of git's arguments in =runtime/modes/magit-commands.lisp=. The
+  question before one that loses work reads those arguments, so nobody has to remember to
+  ask it: =crates/git/src/danger.rs=.
+- git asks this editor for a message, as it would ask any: =crates/git/src/exec.rs= gives it
+  four lines of =sh= for an editor. Templates, =commit.verbose=, hooks and every switch
+  work because nothing is imitated. The todo-list composer that was =rebase.rs= is gone.
+- A panel's keys are core's (=crates/core/src/transient.rs=), so =P - f p= at speed never
+  reaches the page underneath.
+- A digit that a keymap has claimed is its command when it comes first. In a magit page a
+  count begins with 5 to 9, or comes after =v=.
+
+Open: =A h= and =A d= (moving commits between branches in one step), work-in-progress
+refs, =git absorb=, =git shortlog=, an Ediff for conflicts, words marked one by one in a
+changed line, and over =/ssh:= a rebase's list and the marks of one stopped halfway.
+
 * DONE Videos in a buffer, an org file or a notebook
 =.mp4=, =.mov= and =.m4v= play in a window like any other: =runtime/modes/video.lisp= has the
 keys, =crates/video= the player.
@@ -95,8 +115,6 @@ filter, headings. Every part is a variable, a function or a column a config can 
 Open: a listing over =/ssh:= does not refresh by itself and says nothing about git, and the
 first key in one you come back to may find no file, until the host has answered. The path at
 the top cannot be clicked. Files are drawn all at once, however many are on screen.
-Magit's =discard= still works out its file at the =yes=: its page does not redraw by itself, so
-only a click made while the question is open can move it, but it should keep what it named too.
 A login's home, =/ssh:host:=, has no =..= and =-= does nothing there, since
 =RemotePath::parent= has no name for what is above it.
 

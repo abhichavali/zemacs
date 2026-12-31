@@ -473,12 +473,16 @@ impl App {
         if sweep {
             self.revert_watch.also = self.gutter.indexes();
             self.revert_watch.also.extend(self.dired.watched());
+            self.revert_watch.also.extend(self.magit.watched());
             self.revert_watch.poll(editor);
             self.gutter.check_indexes();
+            self.magit.sweep();
             self.last_revert = Instant::now();
         }
         // After the sweep, so a file it just reread is asked about as it now is.
         self.gutter.poll(editor);
+        self.magit.poll(editor);
+        self.after_magit(editor);
 
         // After the whole batch, so a yank and the delete before it push once
         // rather than twice — the register only has to be right by the time

@@ -212,6 +212,11 @@ impl HlKind {
             HlKind::GitAdded => 34,
             HlKind::GitChanged => 35,
             HlKind::GitRemoved => 36,
+            HlKind::DiffAdded => 37,
+            HlKind::DiffRemoved => 38,
+            HlKind::DiffAddedWord => 39,
+            HlKind::DiffRemovedWord => 40,
+            HlKind::DiffHunk => 41,
         }
     }
 

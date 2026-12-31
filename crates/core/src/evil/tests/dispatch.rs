@@ -134,26 +134,26 @@ fn a_later_binding_displaces_a_prefix_or_a_family_in_the_same_map() {
     };
     let mut ed = fresh("x\n");
     ed.mode = Mode::Magit;
-    bind(&mut ed, "c", "magit-commit");
-    bind(&mut ed, "c a", "magit-commit-amend");
-    bind(&mut ed, "c c", "magit-commit");
-    // `c` alone now waits for the rest, instead of committing on the spot.
+    bind(&mut ed, "c", "magit-refresh");
+    bind(&mut ed, "c a", "magit-stage");
+    bind(&mut ed, "c c", "magit-refresh");
+    // `c` alone now waits for the rest, instead of running on the spot.
     let out = ed.handle_key(Key::Char('c'));
     assert!(
         out.iter().all(|c| !matches!(c, EditorCommand::Git(_))),
         "`c` is a prefix now: {out:?}"
     );
     let out = ed.handle_key(Key::Char('a'));
-    assert_eq!(out, vec![EditorCommand::Git("commit-amend".into())]);
+    assert_eq!(out, vec![EditorCommand::Git("stage".into())]);
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c".to_string())));
 
     // The family goes the moment `c` is asked for whole again.
-    bind(&mut ed, "c", "magit-commit");
+    bind(&mut ed, "c", "magit-refresh");
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c a".to_string())));
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c c".to_string())));
     assert_eq!(
         ed.handle_key(Key::Char('c')),
-        vec![EditorCommand::Git("commit".into())]
+        vec![EditorCommand::Git("refresh".into())]
     );
     // Another map's `c` family is nobody's business here.
     ed.apply(EditorCommand::BindKey {
@@ -161,7 +161,7 @@ fn a_later_binding_displaces_a_prefix_or_a_family_in_the_same_map() {
         keys: "c x".into(),
         command: "elsewhere".into(),
     });
-    bind(&mut ed, "c", "magit-commit");
+    bind(&mut ed, "c", "magit-refresh");
     assert!(ed.keymap.contains_key(&(Mode::Normal, "c x".to_string())));
 
     // Insert is the exception in one direction: `C-c` evaluates while you
@@ -800,4 +800,23 @@ fn a_game_on_the_dashboard_takes_the_plain_keys_until_escape() {
         hint: String::new(),
     });
     assert_eq!(ed.handle_key(Key::Char('i')), [EditorCommand::CallLisp("(inbox)".into())]);
+}
+
+#[test]
+fn a_digit_a_keymap_has_claimed_is_its_command_and_counts_everywhere_else() {
+    let mut ed = fresh("a\nb\nc\nd\ne\nf\ng\nh\n");
+    ed.mode = Mode::Magit;
+    ed.apply(EditorCommand::BindKey { mode: "magit".into(), keys: "2".into(), command: "level-two".into() });
+    let cmds = ed.handle_key(Key::Char('2'));
+    assert!(matches!(&cmds[..], [EditorCommand::CallLisp(f)] if f.contains("level-two")), "{cmds:?}");
+    // One that is not bound begins a count, and any goes on with one.
+    for c in "3j".chars() {
+        for cmd in ed.handle_key(Key::Char(c)) {
+            ed.apply(cmd);
+        }
+    }
+    assert_eq!(ed.buffer.cursor_line_col().0, 3);
+    ed.apply(EditorCommand::MoveTo(0));
+    ed.handle_key(Key::Char('3'));
+    assert!(ed.handle_key(Key::Char('2')).is_empty(), "the second digit of a count");
 }

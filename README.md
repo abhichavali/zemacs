@@ -51,7 +51,7 @@ Breakpoints, stepping, variables and a console for Python, C and C++, through <c
 <td valign="top">
 <img src="assets/readme/git.png" alt="A Rust file with changed lines marked at the left edge, beside a magit-style status buffer showing the diff">
 <h3>Git, the magit way</h3>
-Stage a file or a hunk, commit, rebase and stash from <code>SPC g g</code>. Changed lines are marked in the file as you type.
+Magit's keys, panels and pages from <code>SPC g g</code>: stage a line, fix up an older commit, rebase, bisect, blame. Changed lines are marked in the file as you type.
 </td>
 </tr>
 <tr>

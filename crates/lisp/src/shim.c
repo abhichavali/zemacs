@@ -69,6 +69,7 @@ extern long rs_latex_preview(const char *source, long scale);
 extern long rs_image_file(const char *path, long ems);
 /* Returns Rust-owned memory, like rs_query: rs_free_string, never free(3). */
 extern char *rs_highlight(const char *lang, const char *text);
+extern char *rs_git(const char *args);
 /* Same ownership. Blocks for one ssh round trip; see rs_remote_probe. */
 extern char *rs_remote_probe(const char *start, const char *names);
 /* --- JSON-RPC subprocesses (see the block near the bottom of this file) --- */
@@ -748,6 +749,19 @@ static cl_object f_highlight(cl_object lang, cl_object text) {
   cl_object form = read_utf8(src);
   rs_free_string(src);
   return form;
+}
+
+/* What a git command prints, as text and not as source: a log or a config value
+ * is somebody else's words, and READ is no place for those. NIL when it failed. */
+static cl_object f_git(cl_object args) {
+  char *a = dup_utf8_or_empty(args);
+  char *text = rs_git(a);
+  free(a);
+  if (!text)
+    return ECL_NIL;
+  cl_object s = utf8_string(text);
+  rs_free_string(text);
+  return s;
 }
 
 /* Which project markers sit above a remote file: `((DIR NAME) ...)', or the
@@ -2008,6 +2022,7 @@ void zemacs_boot(void) {
   /* Internal, like the `%RPC-' ones: `%project-at' is the caller a config
    * sees, in `runtime/plugins/project.lisp'. */
   defprim("%REMOTE-PROBE", (cl_objectfn_fixed)f_remote_probe, 2);
+  defprim("%GIT", (cl_objectfn_fixed)f_git, 1);
   /* --- end of the overlay defprims --- */
 
   cl_safe_eval(ecl_read_from_cstring(HELPERS_FORM), ECL_NIL, ECL_NIL);

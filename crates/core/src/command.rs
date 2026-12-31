@@ -454,6 +454,9 @@ pub enum EditorCommand {
     /// panel describing the keyboard is not about the document at all.
     WhichKey(Option<String>),
 
+    /// Declare a transient, or change the one that is open. See `transient.rs`.
+    Transient(crate::TransientEdit),
+
     /// Append one segment to the modeline's format, or — with `None` — empty
     /// both sides of it.
     ///

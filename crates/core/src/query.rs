@@ -93,6 +93,36 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
             buf.row_start(line).to_string()
         }),
         "dired-state" => ed.listing.state_form(),
+        // The sections the cursor is in, or line `a - 1`, innermost first, each
+        // `(KIND VALUE)`; and the siblings a selection covers, or that one.
+        "sections" => match &buf.sections {
+            Some(o) => {
+                let line = if a > 0 { a as usize - 1 } else { buf.text.char_to_line(buf.cursor.min(buf.len_chars())) };
+                list(o.chain(line).map(|s| format!("({} {})", string(&s.kind), string(&s.value))))
+            }
+            None => "nil".into(),
+        },
+        "selected-sections" => match &buf.sections {
+            Some(o) => {
+                let line = |at: usize| buf.text.char_to_line(at.min(buf.len_chars()));
+                let (from, to) = match ed.selection() {
+                    Some((a, b)) => (line(a), line(b.saturating_sub(1).max(a))),
+                    None => (line(buf.cursor), line(buf.cursor)),
+                };
+                list(o.between(from, to).iter().map(|s| format!("({} {})", string(&s.kind), string(&s.value))))
+            }
+            None => "nil".into(),
+        },
+        // `(VIEW ROOT OF)`: which magit page this is, of what repository.
+        "magit-page" => match &buf.sections {
+            Some(o) => format!("({} {} {})", string(&o.view), string(&o.root.to_string_lossy()), string(&o.of)),
+            None => "nil".into(),
+        },
+        // `(NAME ARG…)`: the transient that is open, and what is on in it.
+        "transient-open" => match &ed.transients.open {
+            Some(o) => list(std::iter::once(&o.def.name).chain(&o.args).map(|s| string(s))),
+            None => "nil".into(),
+        },
         "dired-listing" => ed.listing.form(),
         // The URL of the link the character at `a` is in, by the finder that
         // underlines them.

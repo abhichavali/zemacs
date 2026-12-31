@@ -15,27 +15,11 @@
 //! hunk's changes has to be written from scratch — see [`rewrite`], which is
 //! also where the difference between staging a region and unstaging one lives.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-use crate::{run_with, Section};
-
-/// One file's diff on one side of the index, cut into hunks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileDiff {
-    /// Path relative to the repository root, matching [`crate::FileChange`].
-    pub path: PathBuf,
-    /// Which diff this is: [`Section::Unstaged`] is the working tree against
-    /// the index, [`Section::Staged`] the index against HEAD. No other section
-    /// has a diff.
-    pub section: Section,
-    /// The `diff --git`/`index`/`---`/`+++` lines. Not interesting to look at,
-    /// but every hunk needs it in front to be a patch git will apply.
-    pub preamble: String,
-    /// Empty for a binary file, which has a preamble and nothing to show.
-    pub hunks: Vec<Hunk>,
-}
+use crate::{run_with, FileDiff};
 
 impl FileDiff {
     /// The `index`th hunk as a standalone patch, or `None` if there is no such
@@ -46,8 +30,14 @@ impl FileDiff {
         Some(format!("{}{}", self.preamble, hunk.body))
     }
 
+    /// The whole file's part of the diff as one patch, a change with no hunks —
+    /// a mode, a rename — included.
+    pub fn whole(&self) -> String {
+        self.hunks.iter().fold(self.preamble.clone(), |all, h| all + &h.body)
+    }
+
     /// The same, carrying only *some* of that hunk's changed lines: `lines`
-    /// numbers the hunk's body the way [`crate::Line::Hunk`] does, so 0 is the
+    /// numbers the hunk's body the way [`crate::Line::at`] does, so 0 is the
     /// `@@` header and never a change.
     ///
     /// `reverse` is whether the patch is bound for `git apply -R`, which decides
@@ -56,125 +46,40 @@ impl FileDiff {
         let Some(hunk) = self.hunks.get(index) else {
             bail!("no hunk {index} in {}", self.path.display());
         };
-        Ok(format!(
-            "{}{}",
-            self.preamble,
-            rewrite(hunk, lines, reverse)?
-        ))
+        let body = rewrite(hunk, lines, reverse)?;
+        let (_, old, _, new, _) = header(&body)?;
+        // Part of a file being created or deleted is not a creation or a
+        // deletion: some of the file is on both sides, and a patch that still
+        // said `/dev/null` for one of them would contradict itself.
+        let both = (self.what == "new file" && old > 0) || (self.what == "deleted" && new > 0);
+        Ok(if both { self.modifies() + &body } else { self.preamble.clone() + &body })
+    }
+}
+
+impl FileDiff {
+    /// The preamble of an ordinary change to this file.
+    fn modifies(&self) -> String {
+        let named = self.preamble.lines().find_map(|l| {
+            l.strip_prefix("+++ ").or(l.strip_prefix("--- ")).filter(|n| *n != "/dev/null")
+        });
+        // `a/name` or `b/name`, inside quotes when git quoted it.
+        let named = named.unwrap_or_default();
+        let side = |s: char| match named.strip_prefix('"') {
+            Some(rest) => format!("\"{s}{}", &rest[1..]),
+            None => format!("{s}{}", named.get(1..).unwrap_or_default()),
+        };
+        format!("--- {}\n+++ {}\n", side('a'), side('b'))
     }
 }
 
 /// One `@@` hunk.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Hunk {
     /// The `@@ -a,b +c,d @@ ...` line without its newline — the fold line the
     /// status buffer shows above the body.
     pub header: String,
     /// Header line included, newline-terminated: a patch body as git wrote it.
     pub body: String,
-}
-
-/// Read `path`'s diff on one side of the index and split it into hunks.
-///
-/// Errors for any section other than staged or unstaged: an untracked file has
-/// no diff, and a stash or a commit is not a working-tree change.
-pub fn file_diff(repo: &Path, path: &Path, section: Section) -> Result<FileDiff> {
-    let staged = match section {
-        Section::Staged => true,
-        Section::Unstaged => false,
-        other => bail!("{other:?} has no per-file diff"),
-    };
-    let (preamble, hunks) = split(&crate::diff(repo, path, staged)?);
-    Ok(FileDiff {
-        path: path.to_path_buf(),
-        section,
-        preamble,
-        hunks,
-    })
-}
-
-/// Add exactly one hunk of a working-tree diff to the index, leaving the rest of
-/// the file unstaged.
-pub fn stage_hunk(repo: &Path, diff: &FileDiff, index: usize) -> Result<()> {
-    apply(repo, diff, index, Section::Unstaged, &["--cached"])
-}
-
-/// Take exactly one hunk of a staged diff back out of the index. The working
-/// tree keeps the change either way.
-pub fn unstage_hunk(repo: &Path, diff: &FileDiff, index: usize) -> Result<()> {
-    apply(repo, diff, index, Section::Staged, &["--cached", "-R"])
-}
-
-/// **Destroys work.** Reverses one hunk of a working-tree diff *in the working
-/// tree*: those added lines are deleted from the file and those removed lines
-/// come back, with no copy kept anywhere — the change was never committed, never
-/// staged, and is not recoverable through git afterwards. Stash instead if there
-/// is any doubt.
-pub fn discard_hunk(repo: &Path, diff: &FileDiff, index: usize) -> Result<()> {
-    apply(repo, diff, index, Section::Unstaged, &["-R"])
-}
-
-/// Add only some of one hunk's changed lines to the index — Magit's `s` over a
-/// region, or on the single line under the cursor.
-pub fn stage_lines(repo: &Path, diff: &FileDiff, index: usize, lines: &[usize]) -> Result<()> {
-    apply_lines(repo, diff, index, Section::Unstaged, &["--cached"], lines)
-}
-
-/// Take only some of one staged hunk's lines back out of the index.
-pub fn unstage_lines(repo: &Path, diff: &FileDiff, index: usize, lines: &[usize]) -> Result<()> {
-    apply_lines(
-        repo,
-        diff,
-        index,
-        Section::Staged,
-        &["--cached", "-R"],
-        lines,
-    )
-}
-
-/// **Destroys work.** [`discard_hunk`] for part of a hunk: exactly those added
-/// lines are deleted from the file in the working tree and exactly those removed
-/// lines come back, with no copy kept anywhere.
-pub fn discard_lines(repo: &Path, diff: &FileDiff, index: usize, lines: &[usize]) -> Result<()> {
-    apply_lines(repo, diff, index, Section::Unstaged, &["-R"], lines)
-}
-
-fn apply(
-    repo: &Path,
-    diff: &FileDiff,
-    index: usize,
-    wanted: Section,
-    flags: &[&str],
-) -> Result<()> {
-    expect(diff, wanted)?;
-    let Some(patch) = diff.patch(index) else {
-        bail!("no hunk {index} in {}", diff.path.display());
-    };
-    send(repo, &patch, flags)
-}
-
-fn apply_lines(
-    repo: &Path,
-    diff: &FileDiff,
-    index: usize,
-    wanted: Section,
-    flags: &[&str],
-    lines: &[usize],
-) -> Result<()> {
-    expect(diff, wanted)?;
-    // `-R` in the flags *is* the question the rewriter has to answer — which
-    // side of the patch git will read as the pre-image — so it is read off them
-    // rather than passed a second time and left free to disagree with them.
-    send(repo, &diff.partial(index, lines, flags.contains(&"-R"))?, flags)
-}
-
-/// Applying a staged diff to the working tree, or a working-tree diff to the
-/// index, would half-succeed and leave a mess: refuse rather than guess.
-fn expect(diff: &FileDiff, wanted: Section) -> Result<()> {
-    if diff.section != wanted {
-        bail!("expected a {wanted:?} diff, got {:?}", diff.section);
-    }
-    Ok(())
 }
 
 pub(crate) fn send(repo: &Path, patch: &str, flags: &[&str]) -> Result<()> {
@@ -211,14 +116,6 @@ pub(crate) fn send(repo: &Path, patch: &str, flags: &[&str]) -> Result<()> {
 ///
 /// Context lines are on both sides and are never touched. A `\ No newline at end
 /// of file` describes the line above it, so it lives and dies with that line.
-///
-/// ponytail: the preamble is passed through as git wrote it, so part of a file
-/// being *created* or *deleted* cannot be picked at — the surviving side
-/// contradicts the `/dev/null` above it and git refuses with "new file … depends
-/// on old contents". That refusal is the acceptable half of not handling it: the
-/// index is untouched and the user is told. The upgrade is rewriting the
-/// preamble to an ordinary modify (`--- a/p`, `+++ b/p`, no `new file mode`)
-/// whenever the rewritten hunk leaves the empty side non-empty.
 fn rewrite(hunk: &Hunk, selected: &[usize], reverse: bool) -> Result<String> {
     let context = if reverse { b'+' } else { b'-' };
     let (mut old, mut new, mut picked) = (0usize, 0usize, 0usize);
@@ -326,7 +223,7 @@ fn start(at: usize, was: usize, now: usize) -> usize {
 /// with `@@` in column zero is always a hunk header and never content — `+@@`
 /// is what content would look like. `split_inclusive` keeps the newlines, which
 /// is what makes reassembly byte-exact.
-fn split(text: &str) -> (String, Vec<Hunk>) {
+pub(crate) fn split(text: &str) -> (String, Vec<Hunk>) {
     let mut preamble = String::new();
     let mut hunks: Vec<Hunk> = Vec::new();
     for line in text.split_inclusive('\n') {
@@ -366,9 +263,9 @@ mod tests {
 
         let diff = FileDiff {
             path: "a.txt".into(),
-            section: Section::Unstaged,
             preamble,
             hunks,
+            ..Default::default()
         };
         assert!(diff.patch(0).unwrap().contains("+TWO"));
         assert!(!diff.patch(0).unwrap().contains("ELEVEN"));

@@ -75,8 +75,10 @@ pub mod page;
 pub mod query;
 pub mod rows;
 pub mod scene;
+pub mod section;
 pub mod session;
 pub mod settings;
+pub mod transient;
 pub mod video;
 mod video_tags;
 
@@ -114,8 +116,10 @@ pub use overlay::{
 };
 pub use page::{PageCell, PageCursor, PageLine, PageRow};
 pub use popup::{Completion, ContextMenu, Notice, Tooltip};
+pub use section::{Section, Sections};
 pub use settings::{LineOverflow, Settings};
 pub use theme::{FaceStyle, HlKind, Span, Theme};
+pub use transient::{TransientEdit, Transients};
 pub use video::{Film, Room, Video, VideoControls, VideoEdit};
 pub use video_tags::{video_tags, VideoTag};
 
@@ -413,6 +417,8 @@ pub struct Editor {
     /// is pending any more. Filling it is the image's job, because what a prefix
     /// means is Lisp's opinion and not core's.
     pub which_key: Vec<String>,
+    /// The menus commands are, and the one that is up. See `transient.rs`.
+    pub transients: Transients,
     /// What the modeline says, as a list of templates the image set.
     ///
     /// Filed beside `which_key` and `dashboard`, which are the other two
@@ -547,6 +553,7 @@ impl Editor {
             visual_anchor: None,
             ace: None,
             which_key: Vec::new(), // which-key panel
+            transients: Transients::default(),
             // Almost nothing until `runtime/init.lisp` says otherwise — see
             // `modeline::Format::default`.
             modeline: modeline::Format::default(),

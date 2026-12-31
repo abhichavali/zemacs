@@ -1,15 +1,21 @@
-//! `runtime/modes/magit.lisp`: the half of magit that is a question.
+//! `runtime/modes/magit.lisp` and `magit-commands.lisp`: the half of magit that
+//! is a question, and the half that is a key.
 //!
 //! The interesting claim is the round trip, and it is the one a reader cannot
-//! check by eye. A branch name is *data*, so it is asked for in the image with
-//! `read-string`; the verb it is handed to is Rust's, and it gets there as one
-//! `EditorCommand::Git` carrying the verb and the answer in a single string. If
-//! the two halves ever disagree about that spelling — a missing space, an
-//! argument dropped on the floor — `b b` silently checks out nothing, and this
-//! is the test that notices.
+//! check by eye. A branch name is *data*, so it is asked for in the image; the
+//! git command it goes into is run by Rust, and gets there as one
+//! `EditorCommand::Git` carrying every argument in a string, with the ones a
+//! person typed marked so that git never takes one for a switch. If the two
+//! halves ever disagree about that spelling, `b b` checks out nothing.
 //!
-//! Nothing here runs git. The command channel is the boundary being asserted,
-//! and what happens on the far side of it is `crates/git/tests/repo.rs`.
+//! The other claim is about the tables: that a panel has no row with nothing
+//! behind it, and that Magit's letters are on Magit's commands.
+//!
+//! The command channel is the boundary being asserted, so no command sent down it
+//! is run; what is past it is `crates/app/src/magit/tests.rs`, and both together
+//! `scripts/test_magit.py`. The *questions* do run git, and one of them is a
+//! command that would lose work if its guard were broken, so the whole test
+//! happens in a repository made for it and says so before it goes that far.
 //!
 //! Deliberately a single `#[test]`: `cl_boot` initialises a process-wide image.
 
@@ -129,31 +135,50 @@ fn wait_git(
     }
 }
 
-fn runtime(name: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../runtime")
-        .join(name)
-        .canonicalize()
-        .expect("the runtime directory ships with the source")
+/// What the image sends for a git command: its options, then its arguments, with
+/// `~` for the mark on one that was typed.
+fn argv(verb: &str) -> String {
+    verb.replace('\u{1e}', "~").replace(['\u{1f}', '\u{1d}', '\u{1c}'], "|")
+}
+
+/// git by hand, in the repository made for this test.
+fn git(repo: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(repo)
+        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 #[test]
-fn a_branch_name_is_asked_for_in_lisp_and_arrives_as_one_git_verb() {
-    let init = std::env::temp_dir()
-        .join(format!("zemacs_test_magit_init-{}.lisp", std::process::id()));
-    // `modes.lisp` first, as the editor loads it: `git-rebase-mode` is a
-    // `define-derived-mode`, and which-key is what the labels are for.
+fn what_is_typed_reaches_git_as_a_name_and_every_key_has_a_command() {
+    let dir = std::env::temp_dir().join(format!("zemacs_test_magit-{}", std::process::id()));
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(dir.join(".zemacs.d")).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+    std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+    git(&repo, &["stash", "push", "-q"]);
+    let runtime = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime").canonicalize().unwrap();
+    // The arguments somebody keeps for their panels are not this test's, and
+    // neither is the repository it is compiled in.
+    std::env::set_var("HOME", &dir);
+    std::env::set_var("ZEMACS_RUNTIME", &runtime);
+    std::env::set_current_dir(&repo).unwrap();
+    let init = dir.join("init.lisp");
+    let library = runtime.join("library.lisp");
     std::fs::write(
         &init,
         format!(
-            "(in-package :zemacs)\n\
-             (load {:?} :verbose nil :print nil)\n\
-             (load {:?} :verbose nil :print nil)\n\
-             (load {:?} :verbose nil :print nil)\n\
-             (message \"magit test init loaded\")\n",
-            runtime("modes/modes.lisp"),
-            runtime("modes/which-key.lisp"),
-            runtime("modes/magit.lisp"),
+            "(in-package :zemacs)\n(load {library:?} :verbose nil :print nil)\n(load-runtime-modules)\n\
+             (message \"magit test init loaded\")\n"
         ),
     )
     .unwrap();
@@ -163,127 +188,125 @@ fn a_branch_name_is_asked_for_in_lisp_and_arrives_as_one_git_verb() {
     let lisp = zemacs_lisp::spawn(tx, shared.clone(), init);
     let mut seen = Vec::new();
     wait_message(&shared, "the init file", |m| m == "magit test init loaded");
+    let broken: Vec<String> = shared.lock().unwrap().messages.iter().filter(|m| m.contains("not loaded")).cloned().collect();
+    assert!(broken.is_empty(), "{broken:?}");
+    // Everything below is about this repository and no other.
+    says(&shared, &lisp, r#"(magit-git "rev-parse" "--show-toplevel")"#, repo.to_str().unwrap());
 
     // --- the round trip -----------------------------------------------------
     //
-    // A revision is asked for with a *picker* over the refs — the reader
-    // answers `()` here, there being no repository behind a test buffer, and a
-    // picker over nothing takes what was typed, which is the whole reason a
-    // hash can be typed into it.
-    lisp.eval("(git-checkout)".into());
+    // A revision is asked for with a *picker*, and one that takes what was typed
+    // when nothing in it matches, which is how a hash can be typed into it.
+    lisp.eval("(magit-checkout)".into());
     assert!(wait_prompt(&shared, "Checkout: "), "a revision completes over the refs");
-    type_text(&shared, &lisp, "feature/x");
+    type_text(&shared, &lisp, "zq-nowhere");
     feed(&shared, &lisp, &[Key::Enter]);
-    assert_eq!(wait_git(&rx, &mut seen, "the checkout"), "checkout feature/x");
+    assert_eq!(argv(&wait_git(&rx, &mut seen, "the checkout")), "run||checkout|~zq-nowhere");
 
-    // A stash message is prose, and the verb keeps all of it: only the *first*
-    // space separates the verb from its argument. Prose is not completed over.
-    lisp.eval("(git-stash-named)".into());
-    assert!(!wait_prompt(&shared, "Stash message: "), "a message is free text");
-    type_text(&shared, &lisp, "work in progress");
-    feed(&shared, &lisp, &[Key::Enter]);
-    assert_eq!(
-        wait_git(&rx, &mut seen, "the stash"),
-        "stash work in progress"
-    );
+    // A name beginning with a dash stays a name: it goes marked.
+    lisp.eval(r#"(magit-run (list "branch" "-m" (typed " --force ")))"#.into());
+    assert_eq!(argv(&wait_git(&rx, &mut seen, "the rename")), "run||branch|-m|~--force");
+
+    // Lists are spliced and what is not there is left out, so that a command
+    // reads as it runs; options for the running come before it.
+    lisp.eval(r#"(magit-run-all (list (list "push" (list "-n" nil "-v") nil "origin") (list "gc")) :quiet t :ask "Sure?")"#.into());
+    assert_eq!(argv(&wait_git(&rx, &mut seen, "two commands")), "run|quiet|ask=Sure?|push|-n|-v|origin|gc");
 
     // --- and the two ways of answering nothing ------------------------------
     //
-    // Cancelling calls the continuation with NIL, and an empty answer is an
-    // answer: neither may reach git, because `(magit "checkout")` with no
-    // argument would check out whatever the cursor happened to be on.
-    //
-    // The empty answer is typed into a *free-text* prompt. In a picker, Enter
-    // takes the highlighted candidate whatever was typed — that is what a
-    // picker is — and the candidates here are real: the reader finds the
-    // repository this test is running in.
-    lisp.eval("(git-merge)".into());
+    // Escape and an empty answer: neither may reach git, because a command
+    // without its argument is another command.
+    lisp.eval("(magit-merge-plain)".into());
     wait_prompt(&shared, "Merge: ");
     feed(&shared, &lisp, &[Key::Esc]);
-    lisp.eval("(git-branch-new)".into());
-    wait_prompt(&shared, "Create branch: ");
+    lisp.eval("(magit-branch-orphan)".into());
+    wait_prompt(&shared, "Name for the branch with no history: ");
     type_text(&shared, &lisp, "   ");
     feed(&shared, &lisp, &[Key::Enter]);
     // Something that *does* answer, behind both of them in the queue: if either
-    // had sent a verb it would be ahead of this one. A name no ref of this
-    // repository can match, so the text itself is the answer.
-    lisp.eval("(git-rebase-onto)".into());
-    wait_prompt(&shared, "Rebase onto: ");
-    type_text(&shared, &lisp, "zq-nowhere");
-    feed(&shared, &lisp, &[Key::Enter]);
-    assert_eq!(wait_git(&rx, &mut seen, "the rebase"), "rebase zq-nowhere");
+    // had sent a command it would be ahead of this one.
+    lisp.eval(r#"(magit-run (list "gc"))"#.into());
+    assert_eq!(argv(&wait_git(&rx, &mut seen, "the last one")), "run||gc");
 
-    // --- the keymap ---------------------------------------------------------
+    // --- asking git ----------------------------------------------------------
     //
-    // The popup is which-key over this table, so a missing binding is a missing
-    // entry in the panel as well as a key that does nothing. `c' is the one
-    // that has to be a *prefix*: core resolves an exact binding before it asks
-    // whether a sequence is a prefix, so a bare `c' would make `c a' dead.
-    // Discard is on `x', not on magit's own `k'. `k' is *up*, and the whole
-    // reason the magit keymap layers over Normal is that the motions keep
-    // working — so this assertion is the guard on the motion, not on the verb.
-    says(
-        &shared,
-        &lisp,
-        r#"(second (first (where-is "magit-discard")))"#,
-        "x",
-    );
-    says(
-        &shared,
-        &lisp,
-        r#"(second (first (where-is "magit-commit")))"#,
-        "c c",
-    );
-    says(
-        &shared,
-        &lisp,
-        r#"(second (first (where-is "git-checkout")))"#,
-        "b b",
-    );
-    // Nothing may claim `c', `P' or `F' whole in the magit map.
-    says(
-        &shared,
-        &lisp,
-        r#"(length (remove-if-not
-                    (lambda (b) (and (string= (first b) "magit")
-                                     (member (second b) '("c" "P" "F" "r" "b" "t") :test #'string=)))
-                    (key-bindings)))"#,
-        "0",
-    );
-    // Magit's own letters, where the verb behind them is new.
-    says(&shared, &lisp, r#"(second (first (where-is "magit-rebase-interactive")))"#, "r i");
-    says(&shared, &lisp, r#"(second (first (where-is "magit-commit-instant-fixup")))"#, "c F");
-    says(&shared, &lisp, r#"(second (first (where-is "git-dispatch")))"#, "?");
+    // `magit-git` waits for an answer, and is no way round the question that a
+    // command which loses work is owed: it does not run one at all.
+    says(&shared, &lisp, r#"(list :no (magit-git "rev-parse" "--verify" "zq-nowhere"))"#, "(NO NIL)");
+    says(&shared, &lisp, r#"(list :refused (magit-git "stash" "clear"))"#, "(REFUSED NIL)");
+    assert_eq!(git(&repo, &["stash", "list"]).lines().count(), 1, "the stash is still there");
 
-    // --- which-key says what Magit's transient says -------------------------
+    // --- the tables ---------------------------------------------------------
     //
-    // The panel beside `b' has to read "Checkout", not "git-checkout": a verb
-    // name is a spelling nobody chose, and the whole point of the popup is that
-    // it can be read at the speed a hand moves.
-    says(&shared, &lisp, r#"(which-key-label "git-checkout")"#, "Checkout");
-    says(&shared, &lisp, r#"(which-key-label "magit-commit-instant-fixup")"#, "Instant fixup");
-    // ...and a prefix is a group with a name, from the whole table (`?').
+    // Every row of every panel, and every key of the page, has something behind
+    // it: a function, another panel, or a verb core knows.
+    let known: Vec<String> = zemacs_core::evil::BUILTIN_COMMANDS.iter().map(|c| format!("{c:?}")).collect();
+    let known = known.join(" ");
     says(
         &shared,
         &lisp,
-        r#"(cdr (assoc "b" (which-key-rows "" '("magit-mode" "magit")) :test #'string=))"#,
-        "+branch",
+        &format!(
+            r#"(let ((bad nil) (n 0))
+                 (flet ((look (where name)
+                          (incf n)
+                          (unless (or (fboundp (intern (string-upcase name) :zemacs))
+                                      (gethash name *transients*)
+                                      (member name '({known}) :test #'string=))
+                            (push (list where name) bad))))
+                   (maphash (lambda (panel def)
+                              (dolist (group (cddr def))
+                                (dolist (row (remove-if-not #'consp (rest group)))
+                                  (unless (stringp (third row)) (look panel (string-downcase (string (third row))))))))
+                            *transients*)
+                   (dolist (b (key-bindings))
+                     (when (and (member (first b) '("magit" "magit-mode") :test #'string=)
+                                (every (lambda (c) (or (alphanumericp c) (find c "-%"))) (third b)))
+                       (look (second b) (third b)))))
+                 (list :rows (> n 300) :nothing-behind bad))"#
+        ),
+        "(ROWS T NOTHING-BEHIND NIL)",
     );
-    says(
-        &shared,
-        &lisp,
-        r#"(cdr (assoc "b" (which-key-rows "b" '("magit")) :test #'string=))"#,
-        "Checkout",
-    );
-    // `git-dispatch` fills the panel with the whole table, past the limit a
-    // passing prefix is capped at.
-    lisp.eval("(git-dispatch)".into());
-    wait(&shared, "the dispatch panel", |ed| {
-        (ed.which_key.len() > 18).then_some(())
-    });
-    let panel = shared.lock().unwrap().which_key.clone();
-    assert!(panel.iter().any(|r| r == "c +commit"), "{panel:?}");
-    assert!(panel.iter().any(|r| r == "x Discard"), "{panel:?}");
+    // Magit's letters, on Magit's commands, by Magit's names. The keys that are
+    // not Magit's are the ones vim's motions have, and are listed in the guide.
+    for (key, command) in [
+        ("A", "magit-cherry-pick"),
+        ("b", "magit-branch"),
+        ("B", "magit-bisect"),
+        ("c", "magit-commit"),
+        ("d", "magit-diff"),
+        ("f", "magit-fetch"),
+        ("F", "magit-pull"),
+        ("l", "magit-log"),
+        ("m", "magit-merge"),
+        ("M", "magit-remote"),
+        ("o", "magit-submodule"),
+        ("P", "magit-push"),
+        ("r", "magit-rebase"),
+        ("t", "magit-tag"),
+        ("T", "magit-notes"),
+        ("V", "magit-revert"),
+        ("W", "magit-patch"),
+        ("w", "magit-am"),
+        ("X", "magit-reset"),
+        ("z", "magit-stash"),
+        ("Z", "magit-worktree"),
+        ("!", "magit-run-command"),
+        ("?", "magit-dispatch"),
+        ("s", "magit-stage"),
+        ("u", "magit-unstage"),
+        ("x", "magit-discard"),
+        ("$", "magit-process"),
+        ("y r", "magit-show-refs"),
+    ] {
+        says(
+            &shared,
+            &lisp,
+            &format!(
+                r#"(list {key:?} (third (find-if (lambda (b) (and (search "magit" (first b)) (string= (second b) {key:?}))) (key-bindings))))"#
+            ),
+            &format!("({key} {command})"),
+        );
+    }
 
     // --- git-rebase-mode edits the todo list ---------------------------------
     //

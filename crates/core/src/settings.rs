@@ -166,6 +166,8 @@ pub struct Settings {
     pub git_gutter: bool,
     /// Say who last changed the cursor's line, after its end.
     pub inline_blame: bool,
+    /// Show the diff a commit message is about beside it.
+    pub commit_diff: bool,
     /// The longest a line of code may be. Not [`Settings::text_width`], which
     /// is a measure the text is *drawn* at, and wins for `gq` when it is set.
     pub fill_column: usize,
@@ -215,6 +217,7 @@ impl Default for Settings {
             key_repeat: 40,
             git_gutter: true,
             inline_blame: false,
+            commit_diff: true,
             fill_column: 79, // PEP 8's
             smart_keys: true,
             continue_lists: false,
@@ -437,6 +440,14 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Boolean {
             get: |s| s.inline_blame,
             set: |s, v| s.inline_blame = v,
+        },
+    },
+    Setting {
+        name: "commit-diff",
+        doc: "Show the diff that a commit message is about beside it while it is written.",
+        kind: Kind::Boolean {
+            get: |s| s.commit_diff,
+            set: |s, v| s.commit_diff = v,
         },
     },
     Setting {

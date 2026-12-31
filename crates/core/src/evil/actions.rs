@@ -26,16 +26,40 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     "zoom-reset",
     "new-frame",
     "delete-frame",
+    // The half of magit that is about the page in front of you. What a command
+    // runs git for — a commit, a push, a branch — is Lisp, in
+    // `runtime/modes/magit-commands.lisp`, and is not listed here for the reason
+    // `project-forget` gives below.
     "magit-status",
+    "magit-refresh",
+    "magit-toggle",
+    "magit-cycle",
+    "magit-cycle-all",
+    "magit-next",
+    "magit-previous",
+    "magit-next-sibling",
+    "magit-previous-sibling",
+    "magit-up",
+    "magit-visit",
+    "magit-visit-worktree",
+    "magit-quit",
+    "magit-back",
+    "magit-forward",
     "magit-stage",
     "magit-unstage",
     "magit-stage-all",
     "magit-unstage-all",
-    "magit-commit",
+    "magit-discard",
+    "magit-reverse",
+    "magit-apply",
     "magit-commit-finish",
-    "magit-push",
-    "magit-pull",
-    "magit-refresh",
+    "magit-commit-cancel",
+    "magit-rebase-finish",
+    "magit-rebase-cancel",
+    "magit-message-older",
+    "magit-message-newer",
+    "magit-blame-parent",
+    "magit-kill",
     "dired",
     "dired-up",
     "dired-enter",
@@ -68,14 +92,6 @@ pub const BUILTIN_COMMANDS: &[&str] = &[
     // `refresh-commands` publishes every zero-argument function in the ZEMACS
     // package — so the only thing that changed is which side answers.
     "project-forget",
-    "magit-toggle",
-    "magit-amend",
-    "magit-fetch",
-    "magit-stash",
-    "magit-stash-pop",
-    "magit-rebase-continue",
-    "magit-rebase-skip",
-    "magit-rebase-abort",
     "cursors-next",
     "cursors-all",
     "cursors-skip",
@@ -208,13 +224,14 @@ impl Editor {
                     self.run_action("eval-buffer")
                 }
             }
+            // A command that is a menu of its own arguments.
+            other if self.transients.is(other) => self.open_transient(other),
             // Magit and dired. Core knows the verbs and nothing else; the app
-            // runs git and touches the filesystem.
-            other if other.starts_with("magit-") => {
+            // runs git and touches the filesystem. Only their own, for the reason
+            // given at `project-` below: most of magit's commands are Lisp.
+            other if other.starts_with("magit-") && BUILTIN_COMMANDS.contains(&other) => {
                 vec![EditorCommand::Git(other["magit-".len()..].to_string())]
             }
-            // Only its own, for the reason given at `project-` below: how a
-            // listing is drawn is Lisp, and so are the commands about that.
             other if other.starts_with("dired-") && BUILTIN_COMMANDS.contains(&other) => {
                 vec![EditorCommand::Dired(other["dired-".len()..].to_string())]
             }

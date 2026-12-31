@@ -586,15 +586,14 @@ yours — here, nothing but names. =(dired-dots)= is the row for =..=; without i
 #+begin_src lisp
 (defun stage-and-commit ()
   "Stage everything and open a commit message."
-  (magit "stage-all")
-  (magit "commit"))
+  (magit-run-all '(("add" "-A") ("commit"))))
 
-(define-leader "SPC g c" "stage-and-commit")
+(define-leader "SPC g C" "stage-and-commit")
 #+end_src
 
-Both land on the next turn of the main loop, in the order sent, so this works —
-but anything reading the result has to happen in a later command, not on the
-next line.
+The two run in that order and the second not at all if the first fails. Both are
+off this thread, so anything that reads the result belongs in a later command and
+not on the next line. More of these functions are in [[file:reference.org][reference.org]], "Magit from Lisp".
 
 * A language server
 

@@ -234,7 +234,7 @@ impl Editor {
         }
     }
 
-    pub(crate) fn ensure_cursor_visible(&mut self) {
+    pub fn ensure_cursor_visible(&mut self) {
         if self.rows_known() {
             return self.ensure_cursor_rows_visible();
         }

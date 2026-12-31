@@ -32,6 +32,9 @@ impl Editor {
             self.status = format!("{} is read-only", self.buffer.name());
             return;
         }
+        // One copy, of three numbers, so that no path to the background setting has
+        // to remember that a face may be mixed from it.
+        self.theme.ground = self.settings.background;
         let (before, from) = (self.revision, self.buffer.cursor);
         // Undo/redo move the revision too, but must not wipe the stack they feed.
         let history = matches!(cmd, EditorCommand::Undo | EditorCommand::Redo);
@@ -347,6 +350,10 @@ impl Editor {
                 command,
             } => {
                 let keys = normalize_keys(&keys);
+                // A transient reads the keys after its own, and hands the ones
+                // it has no row for back to this table. So it hides nothing
+                // bound under it, and what is bound under it does not hide it.
+                let menu = self.transients.is(&command);
                 match Mode::from_name(&mode) {
                     Some(m) => {
                         // Insert is the one map where a whole key stays whole:
@@ -355,14 +362,19 @@ impl Editor {
                         // precisely because `(define-key "insert" "C-c" ...)`
                         // says so — while `define-key-everywhere "C-c d"`
                         // lands in this map too, later, meaning nothing here.
-                        displace(&mut self.keymap, &m, &keys, m != Mode::Insert);
+                        let menus = &self.transients;
+                        if !menu {
+                            displace(&mut self.keymap, &m, &keys, m != Mode::Insert, menus);
+                        }
                         self.keymap.insert((m, keys), command);
                     }
                     // Not an editing mode, so it names a major or minor mode.
                     // Unknown names are *not* an error: a binding may be made
                     // before the mode it belongs to is ever entered.
                     None => {
-                        displace(&mut self.mode_keymap, &mode, &keys, true);
+                        if !menu {
+                            displace(&mut self.mode_keymap, &mode, &keys, true, &self.transients);
+                        }
                         self.mode_keymap.insert((mode, keys), command);
                     }
                 }
@@ -483,6 +495,7 @@ impl Editor {
                 Some(r) => self.which_key.push(r),
                 None => self.which_key.clear(),
             },
+            EditorCommand::Transient(edit) => self.transients.edit(edit),
             EditorCommand::Notice(n) => self.notice = n,
             // Only reachable with no app under core, and so no socket to open.
             EditorCommand::Server(_) => self.status = "no server here".into(),
@@ -617,10 +630,12 @@ fn displace<K: Eq + std::hash::Hash>(
     owner: &K,
     keys: &str,
     prefix_too: bool,
+    menus: &Transients,
 ) {
     let under = format!("{keys} ");
-    map.retain(|(m, bound), _| {
+    map.retain(|(m, bound), command| {
         m != owner
+            || menus.is(command)
             || !(bound.starts_with(&under)
                 || (prefix_too && keys.starts_with(&format!("{bound} "))))
     });

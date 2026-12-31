@@ -1407,6 +1407,28 @@ after a split. Splitting a float splits what is under it. The mouse needs no Lis
 one step each; the verbs under them take a number of steps, =(%do "window-move" nil -3 0)=.
 What cannot be done is said in the status line, and is not an error.
 
+** Tabs
+
+| Form                       |    | Effect / answer                                      |
+|----------------------------+----+------------------------------------------------------|
+| =(next-tab)= =(previous-tab)=  | H  | The tab to the right (=g t=) or left (=g T=), round the ends. |
+| =(move-tab-right)= =(move-tab-left)= | H | Move the current one a place.                  |
+| =(close-tab)=                | H  | Kill its buffer, asking first when there is something in it unsaved. =kill-buffer= does not ask. |
+| =(add-tab-type names label &key icon passing)= | H | What the tab of a page says. =names= is a major mode or a buffer's own name, or a list of either; =label= may be =NIL=, for the buffer's name without its stars. |
+
+#+begin_src lisp
+;; A page of your own, called what it is, with a tab only while it is shown.
+(add-tab-type "standup-mode" "Standup" :icon "clock" :passing t)
+#+end_src
+
+A file has a tab whatever its mode, and its icon is dired's, from =add-dired-type=. A
+buffer with a name of its own (=*foo*=) that nobody has given a type, by its mode or its
+name, has one only while a window shows it, so what a command writes for itself out of
+sight never turns up there. =:passing= asks for the same. The tabs belong to the frame,
+and =load-new-build= keeps their order. The settings are =tab-bar= and =tab-style=.
+
+** Splits
+
 The split names describe the *result*, not the divider, because "horizontal
 split" means opposite things in vim and Emacs.
 
@@ -2237,7 +2259,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(dired-mark-when predicate &optional mark)= | H | Mark every file on the page that =predicate= is true of. |
 | =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
-| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. |
+| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. A file's tab has the icon too. |
 | =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
 | =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
 | =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
@@ -3191,6 +3213,10 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="window-full"= ="window-swap"= ="window-balance"= ="next-float"= | — | — | — |
 | ="select-window"=                            | —     | window id  | —   |
 | ="new-frame"= ="delete-frame"=                 | —     | —          | —   |
+| ="tab-go"= ="tab-move"=                        | —     | tabs to the right, signed | — |
+| ="tab-close"=                                | —     | buffer id, or 0 for this one | — |
+| ="tab-type"=                                 | mode or buffer name, label and icon, with a tab between each | passing? | — |
+| ="file-icon"=                                | a file name or =.ending=, a tab, and an icon | — | — |
 | ="select-frame"=                             | —     | frame index | —  |
 | ="scroll"=                                   | —     | screen rows, signed | — |
 | ="yank"= / ="yank-lines"=                      | —     | beg        | end |

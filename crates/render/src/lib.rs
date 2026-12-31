@@ -57,6 +57,11 @@
 //! - `typeface.rs` — one open font, and where a family keeps its regular, its
 //!   bold and its italic.
 //! - `boxes.rs` — box drawing and block elements, drawn to the cell they fill.
+//! - `titlebar.rs`, `titlebar.m` — on macOS, the window's title bar made ours: the
+//!   strip runs under it, and its three lights stand in the middle of that.
+//! - `tabs.rs` — the strip along the top: the tabs, or the name of the buffer.
+//! - `cards.rs` — the ground a frame's windows stand on, a window as a rounded
+//!   card, the divider between two, and the bar and buttons of a float.
 //! - `draw.rs` — the primitives everything is drawn with: the frame digest,
 //!   the clip, fills and rounded panels, glyph and image blits, and the
 //!   textures behind them.
@@ -117,6 +122,7 @@ use zemacs_gui::{
 use zemacs_term::Screen;
 
 mod boxes;
+mod cards;
 mod dashboard;
 mod document;
 mod draw;
@@ -131,6 +137,8 @@ mod mode_line;
 mod popup;
 mod scene;
 mod slide;
+mod tabs;
+mod titlebar;
 mod transient;
 mod typeface;
 mod video;
@@ -143,6 +151,7 @@ pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
 use boxes::*;
+use cards::*;
 use draw::*;
 use font::*;
 use kit::*;
@@ -151,6 +160,7 @@ use lines::*;
 use mode_line::*;
 use popup::*;
 use scene::*;
+use tabs::*;
 use typeface::*;
 
 /// Outer margin, in pixels, around the text area and inside the modeline.
@@ -225,6 +235,10 @@ pub struct Renderer {
     motions: Motions,
     /// The spread boxes shadows are made of, by corner and spread.
     blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
+    /// The other shapes chrome is cut from.
+    stamps: HashMap<Stamp, Option<Texture<'static>>>,
+    /// The tabs, where they were last drawn.
+    strip: TabStrip,
     /// The [`SYMBOL_CANDIDATES`] this box actually has, in order — the chain a
     /// character none of the chosen faces has a glyph for is looked up in. Empty
     /// on a box with none of them, which is exactly the behaviour this whole
@@ -455,6 +469,7 @@ impl Drop for Renderer {
         self.films.clear();
         // Read before the renderer goes: `window()` walks through the context we
         // are about to free.
+        titlebar::drop(self.native_window());
         let window = self.canvas.window().raw();
         let renderer = self.canvas.raw();
         // Safe to do once, precisely *because* of the leak: the `Rc`s that would

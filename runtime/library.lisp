@@ -2218,6 +2218,10 @@ buffer."
 ;;;                   and the verbs are `crates/app/src/dired.rs', which asks for
 ;;;                   a page whenever there is something new to show. Nothing
 ;;;                   here waits on another module.
+;;;   tabs.lisp       what each kind of page is called in the tabs along the top of a
+;;;                   frame, with its icon, and the keys that go between them. After
+;;;                   `which-key.lisp', which describes those, and for no other
+;;;                   reason: a mode is named here and need not be there yet.
 ;;;   pdf.lisp        PDFs as pages: mutool draws one fitted to the window and
 ;;;                   a scene shows it. `j'/`k' scroll and turn the page, `/'
 ;;;                   searches, `m' inverts. After `gui.lisp', which it is
@@ -2354,7 +2358,7 @@ buffer."
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
     "modes/transient.lisp" "modes/magit.lisp" "modes/magit-commands.lisp"
-    "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
+    "modes/git-gutter.lisp" "modes/dired.lisp" "modes/tabs.lisp" "modes/pdf.lisp"
     "modes/video.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-document.lisp"

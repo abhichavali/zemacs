@@ -333,11 +333,15 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 
 - =(add-dired-type '(".zig" "build.zig") :icon "code" :face "warning" :kind "Code")= says
   what a kind of file is. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
-  =archive audio binary book braces c check chevron-down chevron-right clock code config
-  cpp database dot file file-link filter folder folder-link folder-open font gear git
-  image info key lambda license lock markdown notebook outline package pdf python style
-  table terminal test tex text trash up video web=. Only the shape of an icon counts; its
+  =archive audio binary book braces bug c chat check chevron-down chevron-right clock code
+  config cpp database dot file file-link filter folder folder-link folder-open font gear
+  git help image info key lambda license lock markdown notebook outline package pdf puzzle
+  python style table terminal test tex text trash up video web=. Only the shape of an icon counts; its
   colour is the face's.
+  A file's tab has the same one.
+- =(add-tab-type "magit-log-mode" "Log" :icon "git" :passing t)= says what the tab of a
+  page is, by its major mode or by a buffer's own name. With =:passing= it has a tab only
+  while a window shows it, as has any page nobody has said this of.
 - =(add-dired-opener ".mp4" (lambda (path) ...))= says what =RET= does on one.
 - Keys go in the ="dired"= map: =(define-key "dired" "z" "my-command")=. A letter you have
   bound there yourself is never taken by a new one of ours.

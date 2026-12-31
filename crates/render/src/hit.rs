@@ -239,7 +239,7 @@ impl Renderer {
     /// [`Renderer::spot_at`]: a menu is pressed in the same moment it opens.
     pub fn context_menu_row(&self, editor: &Editor, x: i32, y: i32) -> Option<usize> {
         let menu = editor.context_menu.as_ref()?;
-        let area = self.content_area();
+        let area = self.window_area();
         let (_, rows) = self.menu_layout(menu, area.w, area.h);
         rows.iter().position(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
     }

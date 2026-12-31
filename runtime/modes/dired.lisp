@@ -188,12 +188,13 @@ command about files should act on."
   "Say what files called NAMES are. Each is an ending, \".rs\" or \".tar.gz\", or a
 whole name, \"Makefile\"; case does not matter. ICON is a file in `icons/' beside
 your config, or a shipped one, without its `.svg'; or a path. FACE colours it, and
-KIND is its heading when files are grouped by kind."
+KIND is its heading when files are grouped by kind. The file and buffer pickers and
+a file's tab have the icon too."
   (let ((names (if (listp names) names (list names))))
     (dolist (name names)
       (setf (gethash (string-downcase name) *dired-types*) (list icon face kind)))
-    ;; The pickers mark their files with the same shapes and are drawn without
-    ;; asking the image: see `crates/core/src/file_kind.rs'.
+    ;; The pickers and the tabs mark their files with the same shapes, and are drawn
+    ;; without asking the image: see `crates/core/src/file_kind.rs'.
     (%do "file-kind" (format nil "~a~%~a~{~%~a~}" icon face names) 0 0))
   names)
 

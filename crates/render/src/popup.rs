@@ -315,7 +315,9 @@ impl Renderer {
             }
             me.thumb(b, list, first, rows.len(), c.rows.len(), &tones);
         });
-        self.draw_completion_doc(editor, c, placed, w, h, status_h);
+        let up = b.y < caret.y;
+        let deep = if up { placed.y + placed.h } else { h - status_h - placed.y };
+        self.draw_completion_doc(editor, c, placed, (w, deep), up);
     }
 
     /// What kind of thing a candidate is: a letter on a square of its kind's own
@@ -333,48 +335,59 @@ impl Renderer {
 
     /// The documentation of the chosen candidate, in a second box beside the first.
     ///
-    /// To the right of the list when there is room and to its left otherwise, and
-    /// never above or below: the two have to read as one object. It has its own
-    /// height, since a candidate with a paragraph to it is the ordinary case.
+    /// Beside the list and never above or below it: the two have to read as one object
+    /// ([`beside`]). It has its own height, up to `deep`, since a candidate with a
+    /// paragraph to it is the ordinary case, and grows away from the caret: down from
+    /// the list's top, or `up` from its foot where the list stands over the line being
+    /// typed.
     ///
     /// In the coding font, whose columns it was wrapped in, and coloured through
-    /// `doc_spans`, which the app fills in: see [`Completion::doc_spans`].
-    fn draw_completion_doc(&mut self, editor: &Editor, c: &Completion, list: Area, w: i32, h: i32, status_h: i32) {
+    /// `doc_spans`, which the app fills in: see [`Completion::doc_spans`]. Only down to
+    /// the first gap, where there is one. That much is a signature, and in the prose
+    /// after it a parser finds keywords that are only words.
+    fn draw_completion_doc(&mut self, editor: &Editor, c: &Completion, list: Area, (w, deep): (i32, i32), up: bool) {
         if c.doc.is_empty() {
             return;
         }
         let tones = Tones::of(editor, 0.01);
         let (cw, lh) = (self.cell_w, self.line_h);
         let (px, py) = (self.air(12), self.air(8));
-        let cols = c.doc.iter().map(|s| str_cells(s)).max().unwrap_or(0).clamp(1, DOC_COLS);
-        let box_w = cols as i32 * cw + 2 * px;
-        let gap = self.pt(6);
-        let right = list.x + list.w + gap;
-        let x = if right + box_w <= w { right } else { (list.x - gap - box_w).max(0) };
-        let room = ((h - status_h - list.y - 2 * py) / lh.max(1)).max(0) as usize;
-        let rows = c.doc.len().min(POINT_ROWS).min(room);
-        if rows == 0 {
+        let cols = c.doc.iter().map(|s| str_cells(s)).max().unwrap_or(0).clamp(1, DOC_COLS) as i32;
+        let Some((x, box_w)) = beside(list, cols * cw + 2 * px, 20 * cw + 2 * px, w, self.pt(6)) else {
+            return;
+        };
+        let cols = ((box_w - 2 * px) / cw.max(1)).max(1);
+        let room = ((deep - 2 * py) / lh.max(1)).max(0) as usize;
+        let signature = c.doc.iter().position(|l| l.trim().is_empty()).unwrap_or(c.doc.len());
+        // Each row with where it starts in the lines joined by newlines, which is what
+        // the parser was handed and so what `doc_spans` are offsets into.
+        let mut rows: Vec<(usize, &str, bool)> = Vec::new();
+        let mut at = 0;
+        for (i, line) in c.doc.iter().enumerate() {
+            for (from, to) in wrap_typed(line, cols, |s| str_cells(s) as i32) {
+                rows.push((at + line[..from].chars().count(), line[from..to].trim_end(), i < signature));
+            }
+            at += line.chars().count() + 1;
+        }
+        rows.truncate(POINT_ROWS.min(room));
+        if rows.is_empty() {
             return;
         }
-        let b = Area { x, y: list.y, w: box_w, h: 2 * py + rows as i32 * lh };
+        let box_h = 2 * py + rows.len() as i32 * lh;
+        let y = if up { list.y + list.h - box_h } else { list.y };
+        let b = Area { x, y, w: box_w, h: box_h };
         let fg = editor.settings.foreground;
         self.floating("completion-doc", b, 8, &tones, |me, b| {
-            // `doc_spans` are offsets into the lines joined by newlines, which is
-            // what the parser was handed, so the running total is what turns one
-            // back into a column on a row.
-            let (mut at, mut si) = (0usize, 0usize);
+            let mut si = 0usize;
             let spans = c.doc_spans.as_deref().unwrap_or(&[]);
-            for (i, line) in c.doc.iter().take(rows).enumerate() {
-                let y = b.y + py + i as i32 * lh;
-                let n = line.chars().count();
-                let (next, runs) = spans_for_line(spans, si, at, at + n);
+            for (i, &(at, text, code)) in rows.iter().enumerate() {
+                let (next, runs) = spans_for_line(spans, si, at, at + text.chars().count());
                 si = next;
                 let style = |i: usize| {
-                    let run = runs.iter().find(|&&(s, e, _)| (s..e).contains(&i));
+                    let run = runs.iter().find(|&&(s, e, _)| code && (s..e).contains(&i));
                     (run.map_or(tones.second, |&(_, _, k)| rgb(editor.theme.color(k, fg))), false)
                 };
-                me.draw_styled(&truncate(line, cols), b.x + px, y, style);
-                at += n + 1; // the newline the parser saw
+                me.draw_styled(text, b.x + px, b.y + py + i as i32 * lh, style);
             }
         });
     }
@@ -643,6 +656,20 @@ pub(crate) fn point_popup(
     let box_h = 2 * pad + rows as i32 * row_h;
     let y = if rows <= below { below_y } else { (caret.y - box_h).max(0) };
     (Area { x: x.min(w - box_w).max(0), y, w: box_w, h: box_h }, rows)
+}
+
+/// Where a box goes beside `list`, `gap` from it, in a window `w` wide, and how wide it
+/// is: `want` if either side has that, the right one first, and otherwise as much as
+/// the roomier side has. None when that is under `least`, since a box over the list is
+/// over the thing it is about.
+pub(crate) fn beside(list: Area, want: i32, least: i32, w: i32, gap: i32) -> Option<(i32, i32)> {
+    let right = list.x + list.w + gap;
+    let (on_right, on_left) = (w - right, list.x - gap);
+    let width = want.min(on_right.max(on_left));
+    if width < least.min(want) {
+        return None;
+    }
+    Some(if width <= on_right { (right, width) } else { (on_left - width, width) })
 }
 
 /// Where a box hung off the pointer sits, clamped into the window.

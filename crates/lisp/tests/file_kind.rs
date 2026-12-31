@@ -37,6 +37,8 @@ fn kind(ed: &Editor, name: &str) -> Option<(String, HlKind)> {
 fn the_pickers_know_a_file_by_what_dired_was_told() {
     let entry = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/init.lisp"))
         .expect("runtime/init.lisp must exist");
+    // Where the shipped icons are looked for, which the app says and this has to.
+    std::env::set_var("ZEMACS_RUNTIME", entry.parent().unwrap());
     let init = std::env::temp_dir().join(format!("zemacs_file_kind-{}.lisp", std::process::id()));
     std::fs::write(
         &init,

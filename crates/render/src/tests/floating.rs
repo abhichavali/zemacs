@@ -335,6 +335,27 @@ fn a_completion_box_with_no_room_either_side_asks_for_no_rows_at_all() {
     assert_eq!(point_popup(caret_at(0), 0, 200, (80 * CW, LH), LH, 6, 5).1, 0);
 }
 
+/// A caret in the middle of a window leaves neither side the width the text was wrapped
+/// for, and the box used to be drawn over the list.
+#[test]
+fn the_documentation_stands_beside_the_list_and_never_over_it() {
+    let list = |x| Area { x, y: 0, w: 400, h: 300 };
+    assert_eq!(beside(list(20), 500, 200, 1200, 6), Some((426, 500)), "on the right");
+    assert_eq!(beside(list(700), 500, 200, 1200, 6), Some((194, 500)), "or on the left, against it");
+    assert_eq!(beside(list(450), 500, 200, 1200, 6), Some((0, 444)), "narrower where neither has room");
+    assert_eq!(beside(list(100), 500, 200, 640, 6), None, "or not at all");
+    // A short note needs no more than it needs.
+    assert_eq!(beside(list(20), 90, 200, 540, 6), Some((426, 90)));
+    for x in (0..800).step_by(7) {
+        for want in [50, 300, 900] {
+            if let Some((at, w)) = beside(list(x), want, 200, 1200, 6) {
+                assert!(at >= 0 && at + w <= 1200, "{at} {w}");
+                assert!(at + w <= x || at >= x + 400, "over the list at {x}: {at} {w}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_candidate_row_splits_into_three_columns_and_degrades_to_one() {
     let r = Row::parse("function\tformat!\tmacro");

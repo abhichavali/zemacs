@@ -37,13 +37,15 @@
 //! - `marker.rs`, `overlay.rs` — one buffer's table of each.
 //! - `page.rs` — a whole page drawn in one go, and what each of its lines is.
 //! - `listing.rs` — what dired has on screen, where Lisp can read it.
-//! - `file_kind.rs` — the icon and the colour a file's name gets in a list.
+//! - `file_kind.rs` — the icon and the colour a file's name gets, in a list and on a tab.
 //! - `keys.rs` — `Key` and its tokens, `Mode`, how a sequence is spelled.
 //! - `evil/` — what a key does. It has a map of its own.
 //! - `minibuffer.rs`, `fuzzy.rs` — the prompt and its candidates, and the matcher
 //!   behind them.
 //! - `frame.rs` — OS windows, the windows inside one, and their layout;
 //!   `frame/moving.rs` moves them about in it, by the pointer or a key.
+//! - `tabs.rs` — which buffers a frame has a tab for, their order, and what each
+//!   is called.
 //! - `popup.rs` — the completion popup, the right-click menu, the hover box and
 //!   the notice.
 //! - `modeline.rs`, `dashboard.rs` — what the modeline and the startup screen
@@ -82,6 +84,7 @@ pub mod scene;
 pub mod section;
 pub mod session;
 pub mod settings;
+pub mod tabs;
 pub mod transient;
 pub mod video;
 mod video_tags;
@@ -298,6 +301,8 @@ pub struct Editor {
     /// drains this and asks the Lisp image to run each one, since core cannot
     /// call Lisp itself.
     pub pending_hooks: Vec<String>,
+    /// What a tab is called and which icon it has, by mode and by file name.
+    pub tab_types: tabs::Types,
     /// Buffers whose text was replaced under them and which want a fresh parse.
     /// The same division of labour as [`Editor::pending_hooks`] one line up, and
     /// for the same reason: highlighting happens on a thread core does not own,
@@ -538,6 +543,7 @@ impl Editor {
             commands: Vec::new(),
             prompt_history: Vec::new(),
             pending_hooks: Vec::new(),
+            tab_types: Default::default(),
             pending_highlight: Vec::new(),
             pending_lisp: Vec::new(),
             codec_saves: 0,

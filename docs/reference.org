@@ -1407,6 +1407,28 @@ after a split. Splitting a float splits what is under it. The mouse needs no Lis
 one step each; the verbs under them take a number of steps, =(%do "window-move" nil -3 0)=.
 What cannot be done is said in the status line, and is not an error.
 
+** Tabs
+
+| Form                       |    | Effect / answer                                      |
+|----------------------------+----+------------------------------------------------------|
+| =(next-tab)= =(previous-tab)=  | H  | The tab to the right (=g t=) or left (=g T=), round the ends. |
+| =(move-tab-right)= =(move-tab-left)= | H | Move the current one a place.                  |
+| =(close-tab)=                | H  | Kill its buffer, asking first when there is something in it unsaved. =kill-buffer= does not ask. |
+| =(add-tab-type names label &key icon passing)= | H | What the tab of a page says. =names= is a major mode or a buffer's own name, or a list of either; =label= may be =NIL=, for the buffer's name without its stars. |
+
+#+begin_src lisp
+;; A page of your own, called what it is, with a tab only while it is shown.
+(add-tab-type "standup-mode" "Standup" :icon "clock" :passing t)
+#+end_src
+
+A file has a tab whatever its mode, and its icon is dired's, from =add-dired-type=. A
+buffer with a name of its own (=*foo*=) that nobody has given a type, by its mode or its
+name, has one only while a window shows it, so what a command writes for itself out of
+sight never turns up there. =:passing= asks for the same. The tabs belong to the frame,
+and =load-new-build= keeps their order. The settings are =tab-bar= and =tab-style=.
+
+** Splits
+
 The split names describe the *result*, not the divider, because "horizontal
 split" means opposite things in vim and Emacs.
 
@@ -1972,7 +1994,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-line-overflow mode)=              | =(line-overflow)=             | ="truncate"= or ="wrap"=; ="wrap"= at start. Stamped on the buffer as well as the editor, as =set-text-width= is. |
 | =(set-line-spacing percent)=            | =(line-spacing)=              | Row height as a percentage of the font's own line spacing — CSS =line-height=. Clamped 100–200, default =100=; the extra is split above and below the glyphs. Box-drawing and block characters (U+2500–U+259F) fill the whole row: the editor draws those itself, whatever the font, so a bordered TUI always joins. |
 | =(set-ligatures on)=                    | =(ligatures-p)=               | Draw a run of 2–16 ASCII operators (=->=, =!==, =::=, =<!--=) the way the font joins them; default =t=. A run covers the cells its characters did, so nothing moves. It breaks at a change of colour, weight or slant and at a wrapped row's edge, and comes apart while a cursor is in it. Documents only: terminals, the modeline, popups and scenes draw every character on its own. A font without ligatures looks the same either way. |
-| =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own: =$ZEMACS_FONT=, then the JetBrains Mono in =runtime/fonts/=, then the system's. Regular, bold and italic are the family's own, whether it keeps them in separate files, in one =.ttc= or as the weights of a variable font; what it lacks is imitated. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. Where the family was found is remembered in =~/.zemacs.d/font-cache.lisp=, so later launches set it at once without the scan. |
+| =(set-font family)=                     | =*current-font*=              | A monospace family from =(list-fonts)=, =NIL= for the editor's own: =$ZEMACS_FONT=, then the JetBrains Mono in =runtime/fonts/=, then the system's. Regular, bold and italic are the family's own, whether it keeps them in separate files, in one =.ttc= or as the weights of a variable font; what it lacks is imitated, a bold by striking the regular twice. A character it lacks is JetBrains Mono's, or else the system's. Safe in an init file: before the font scan exists it asks for one and sets the font when it lands. Where the family was found is remembered in =~/.zemacs.d/font-cache.lisp=, so later launches set it at once without the scan. |
 | =(set-fill-column n)=                   | =(fill-column)=               | Clamped 20–400; default =79=. Where =Enter= splits a line of code that is too long, and where =g q= wraps. =ide.lisp= claims it for a mode from the project's formatter settings. |
 | =(set-smart-keys on)=                   | =(smart-keys-p)=              | On or off; default =t=. What =Enter=, =Tab=, =Backspace=, brackets, quotes and =:= do in Python, C and C++; off, they type themselves. See [[*The Python and C++ modes][The Python and C++ modes]]. |
 | =(set-continue-lists on)=               | =(continue-lists-p)=          | On or off; default =nil=, and org claims =t=. While typing: =Enter= in a list item starts the next one and in an empty one ends the list, =S-Enter= goes on in the same item, =TAB= and =S-TAB= nest it, =Backspace= against the bullet takes it off; in a table =TAB= is the next cell and =Enter= the next row. |
@@ -2021,10 +2043,10 @@ theme may say besides its colours.
 | =(set-backdrop-strength n)=             | =(backdrop-strength)=         | Percent, 0–100, default =50=. How much of it there is. |
 | =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
-| =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points. A theme that names a font sets it. |
+| =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
 | =(theme-look &rest look)=               | =*theme-look*=                | For a theme's file: a setting's name as a keyword and its value, and =:font=, =:prose-font=, =:ui-font=. |
 | =(setf *theme-looks* nil)=              | =*theme-looks*=               | Themes change colours and nothing else. Set it before =load-theme=. |
-| =(setf *theme-fonts* alist)=            | =*theme-fonts*=               | The name a theme calls a shipped font by, and its file in =runtime/fonts/=. |
+| =(setf *theme-fonts* alist)=            | =*theme-fonts*=               | A row for each font in =runtime/fonts/=: the name a theme calls it by, its file, and its =font-scale=. |
 
 The value a setting has is, from the top: a mode's claim (=set-mode-local=), what
 the config set, what the theme asked for, the default. Loading a theme forgets all
@@ -2242,7 +2264,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(dired-mark-when predicate &optional mark)= | H | Mark every file on the page that =predicate= is true of. |
 | =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
-| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are, here and in the file and buffer pickers. |
+| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are, here, in the file and buffer pickers and on their tabs. |
 | =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
 | =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
 | =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
@@ -3200,6 +3222,9 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="window-full"= ="window-swap"= ="window-balance"= ="next-float"= | — | — | — |
 | ="select-window"=                            | —     | window id  | —   |
 | ="new-frame"= ="delete-frame"=                 | —     | —          | —   |
+| ="tab-go"= ="tab-move"=                        | —     | tabs to the right, signed | — |
+| ="tab-close"=                                | —     | buffer id, or 0 for this one | — |
+| ="tab-type"=                                 | mode or buffer name, label and icon, with a tab between each | passing? | — |
 | ="select-frame"=                             | —     | frame index | —  |
 | ="scroll"=                                   | —     | screen rows, signed | — |
 | ="yank"= / ="yank-lines"=                      | —     | beg        | end |

@@ -18,7 +18,15 @@ use std::sync::Mutex;
 /// An open font. Only what the renderer asks of one.
 pub(crate) struct Font {
     raw: NonNull<ttf_sys::TTF_Font>,
+    /// How far to the right it is struck a second time, in pixels, where the
+    /// family has no bold. Nothing for every other cut.
+    second_strike: f32,
 }
+
+/// How far apart the two strikes of an imitated bold are, in ems. The bolds people
+/// draw are half as heavy again as their regular, which is nearer 0.045; at that
+/// the `m` of a pixel face, whose gaps are two of its dots at the most, fills in.
+const STRIKE: f32 = 0.03;
 
 /// Where a cut's outlines are, and what has to be done to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +35,7 @@ pub(crate) struct Source {
     /// The face's number in its file, with a variable font's named instance in
     /// the upper sixteen bits, counted from one. That is FreeType's own numbering.
     pub(crate) face: i64,
-    /// The family has no such cut, so FreeType thickens or slants this one.
+    /// The family has no such cut, so this one is struck twice or leaned over.
     pub(crate) fake_bold: bool,
     pub(crate) fake_italic: bool,
 }
@@ -50,7 +58,7 @@ impl Font {
             props::SDL_DestroyProperties(p);
             raw
         };
-        let font = Self { raw: NonNull::new(raw).ok_or_else(failed)? };
+        let font = Self { raw: NonNull::new(raw).ok_or_else(failed)?, second_strike: 0.0 };
         // macOS does not hint: CoreText draws the outline where it falls and lets
         // the resolution carry it. Snapping stems or heights to the pixel grid,
         // which is what every other setting does some of, is a font that looks
@@ -64,16 +72,19 @@ impl Font {
         self.raw.as_ptr()
     }
 
-    /// Have FreeType thicken or slant the outlines, for a family without the cut.
-    fn fake(&mut self, bold: bool, italic: bool) {
-        let mut style = ttf_sys::TTF_STYLE_NORMAL;
+    /// Imitate a cut the family does not have: FreeType leans the outlines, and a
+    /// bold is the regular struck twice.
+    ///
+    /// Which is how a typewriter and a terminal made theirs. FreeType's own bold
+    /// moves the outline out on every side: the counters of an `m` or an `e` close
+    /// at the size of code, and the letters come out wider than their cells.
+    fn fake(&mut self, bold: bool, italic: bool, size: f32) {
         if bold {
-            style |= ttf_sys::TTF_STYLE_BOLD;
+            self.second_strike = size * STRIKE;
         }
         if italic {
-            style |= ttf_sys::TTF_STYLE_ITALIC;
+            unsafe { ttf_sys::TTF_SetFontStyle(self.raw(), ttf_sys::TTF_STYLE_ITALIC) };
         }
-        unsafe { ttf_sys::TTF_SetFontStyle(self.raw(), style) };
     }
 
     /// `text` in white on nothing. Not refused for a character the font lacks:
@@ -81,10 +92,11 @@ impl Font {
     pub(crate) fn white(&self, text: &str) -> Option<Surface<'static>> {
         let white = sdl3::sys::pixels::SDL_Color { r: 255, g: 255, b: 255, a: 255 };
         // SAFETY: the text is handed over with its length, and the surface is ours.
-        unsafe {
+        let once = unsafe {
             let s = ttf_sys::TTF_RenderText_Blended(self.raw(), text.as_ptr().cast(), text.len(), white);
             (!s.is_null()).then(|| Surface::from_ll(s))
-        }
+        }?;
+        if self.second_strike > 0.0 { struck_twice(&once, self.second_strike) } else { Some(once) }
     }
 
     /// The width of `text` as one string, ink that leans out of it included.
@@ -153,13 +165,39 @@ fn text_of(s: *const std::ffi::c_char) -> Option<String> {
     (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned())
 }
 
+/// `text`, white on nothing, and itself again `by` pixels to the right.
+///
+/// The two are apart by less than any stroke is wide, so between them there is
+/// never a gap. The part of a pixel in `by` is a share of the pixel beside it.
+fn struck_twice(text: &Surface, by: f32) -> Option<Surface<'static>> {
+    use sdl3::pixels::PixelFormat;
+    let text = text.convert_format(PixelFormat::ARGB8888).ok()?;
+    let (whole, part) = (by as usize, by.fract());
+    let width = text.width() as usize;
+    let mut both = Surface::new(text.width() + by.ceil() as u32, text.height(), PixelFormat::ARGB8888).ok()?;
+    let (from_pitch, to_pitch) = (text.pitch() as usize, both.pitch() as usize);
+    text.with_lock(|from| {
+        both.with_lock_mut(|to| {
+            for (from, to) in from.chunks_exact(from_pitch).zip(to.chunks_exact_mut(to_pitch)) {
+                // A pixel is blue, green, red and then its coverage.
+                let ink = |x: Option<usize>| x.filter(|&x| x < width).map_or(0.0, |x| f32::from(from[x * 4 + 3]));
+                for (x, pixel) in to.chunks_exact_mut(4).enumerate() {
+                    let second = ink(x.checked_sub(whole)) * (1.0 - part) + ink(x.checked_sub(whole + 1)) * part;
+                    pixel.copy_from_slice(&[255, 255, 255, ink(Some(x)).max(second).round() as u8]);
+                }
+            }
+        })
+    });
+    Some(both)
+}
+
 /// The cut of the family at `path` that is this bold and this italic, opened.
 pub(crate) fn open_cut(path: &Path, bold: bool, italic: bool, size: f32) -> anyhow::Result<Font> {
     let from = source(path, bold, italic);
     let mut font = Font::open(&from.path, from.face, size)
         .map_err(|e| anyhow::anyhow!("cannot open font {} at {size}pt: {e}", from.path.display()))?;
     if from.fake_bold || from.fake_italic {
-        font.fake(from.fake_bold, from.fake_italic);
+        font.fake(from.fake_bold, from.fake_italic, size);
     }
     Ok(font)
 }
@@ -167,9 +205,8 @@ pub(crate) fn open_cut(path: &Path, bold: bool, italic: bool, size: f32) -> anyh
 /// Where the cut of the family at `path` that is this bold and this italic is.
 ///
 /// The designed one wherever the family keeps it, and an imitation of the nearest
-/// only when there is none. FreeType's bold smears the regular's outline outwards,
-/// which at a heading's size is blotchy rather than bold, and its cells come out
-/// wider; its italic is the upright leaned over.
+/// only when there is none: a bold that is the regular struck twice, an italic
+/// that is the upright leaned over. See [`Font::fake`].
 ///
 /// Remembered, since finding out opens every face of up to three files.
 pub(crate) fn source(path: &Path, bold: bool, italic: bool) -> Source {

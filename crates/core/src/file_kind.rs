@@ -2,9 +2,9 @@
 //!
 //! The table is Lisp's (`add-dired-type` in `runtime/modes/dired.lisp`), where a
 //! config adds to it, and dired draws from it there. This is a copy, pushed here a
-//! type at a time as it is written, for the lists that Rust draws: the file and
-//! buffer pickers mark their rows with the same shapes, and could not ask the image
-//! about each one on the way to the screen.
+//! type at a time as it is written, for what Rust draws: the file and buffer pickers
+//! and the tabs mark a file with the same shape, and could not ask the image about
+//! each one on the way to the screen.
 
 use std::collections::HashMap;
 use std::sync::Arc;

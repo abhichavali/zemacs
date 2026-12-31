@@ -32,6 +32,9 @@ impl App {
                 _ => SystemCursor::Hand,
             });
         }
+        // Nor is anything of the frame's own lit, where the pointer was a moment ago.
+        let frame = &mut editor.frames[i];
+        (frame.hover, frame.hover_divider, frame.hover_tab) = (None, None, None);
         editor.tooltip = None;
         true
     }

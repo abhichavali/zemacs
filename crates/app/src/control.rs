@@ -538,6 +538,8 @@ impl Control {
                     "windows": editor.frames.iter().map(|f| f.windows.len()).sum::<usize>(),
                     // Where the focused frame's are, in the pixels `drag` takes.
                     "panes": panes(editor),
+                    // The tabs along its top, left to right, where they are drawn.
+                    "tabs": tabs(app, editor),
                     // Where the view starts, as line, row of it and pixel of
                     // that, and how many pixels short of there it was drawn.
                     "top": [
@@ -652,9 +654,10 @@ impl Control {
                 keyboard.set_mod_state(down);
                 let clicks = req.get("clicks").and_then(Value::as_u64).unwrap_or(1) as u8;
                 // The button, and the bit SDL says it is held down with.
-                let (mouse_btn, bit) = match asked("right") {
-                    true => (sdl3::mouse::MouseButton::Right, 1 << 2),
-                    false => (sdl3::mouse::MouseButton::Left, 1),
+                let (mouse_btn, bit) = match req.get("button").and_then(Value::as_str) {
+                    Some("middle") => (sdl3::mouse::MouseButton::Middle, 1 << 1),
+                    Some("right") => (sdl3::mouse::MouseButton::Right, 1 << 2),
+                    _ => (sdl3::mouse::MouseButton::Left, 1),
                 };
                 let button = |(x, y): (f32, f32), down| {
                     let (x, y) = (x / px, y / px);
@@ -700,7 +703,7 @@ impl Control {
                 }
                 ok(json!({"ok": true}))
             }
-            // A wheel turn over the middle of the focused frame, through
+            // A wheel turn over the middle of the focused frame, or `at` a point, through
             // `route_event` like the real one, so the glide it starts is the
             // glide a mouse starts. `y` is in notches as SDL reports them
             // with no flip: positive scrolls toward the end of the buffer.
@@ -709,9 +712,8 @@ impl Control {
                 let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
                 let r = app.renderers.get(i).ok_or("no window to scroll")?;
                 let a = r.content_area();
-                // Where the pointer is, in pixels: the middle of the frame if not said.
-                let at = |n: usize, middle: i32| req.get("at").and_then(|at| at.get(n)?.as_f64()).unwrap_or(f64::from(middle)) as f32;
-                let px = r.to_pixels(1000, 0).0 as f32 / 1000.0;
+                let at = |k: usize| req.get("at").and_then(|p| p.get(k)?.as_f64()).map(|v| v as f32);
+                let (px, x, y) = (r.to_pixels(1000, 0).0 as f32 / 1000.0, at(0), at(1));
                 let event = Event::MouseWheel {
                     timestamp: 0,
                     window_id: r.window_id(),
@@ -719,8 +721,8 @@ impl Control {
                     x: 0.0,
                     y: dy,
                     direction: sdl3::mouse::MouseWheelDirection::Normal,
-                    mouse_x: at(0, a.x + a.w / 2) / px,
-                    mouse_y: at(1, a.y + a.h / 2) / px,
+                    mouse_x: x.unwrap_or((a.x + a.w / 2) as f32) / px,
+                    mouse_y: y.unwrap_or((a.y + a.h / 2) as f32) / px,
                     integer_x: 0,
                     integer_y: dy as i32,
                 };
@@ -772,7 +774,7 @@ impl Control {
                 self.send_to(client, &json!({"id": id, "ok": false, "error": "no window to photograph"}));
                 continue;
             };
-            let area = renderer.content_area();
+            let area = renderer.window_area();
             let reply = match renderer.save_png(&path) {
                 Ok(()) => json!({"id": id, "ok": true, "result": {
                     "path": path.display().to_string(), "w": area.w, "h": area.h,
@@ -984,6 +986,26 @@ fn appended(seen: &[String], now: &[String]) -> usize {
     (n.saturating_sub(s)..=n)
         .find(|&k| seen[s - (n - k)..] == now[..n - k])
         .unwrap_or(n)
+}
+
+/// The tabs of the focused frame as `state` reports them: what each says, whether it
+/// is the current one or has something unsaved, and `[x, y, w, h]` of it and of the
+/// cross on it.
+fn tabs(app: &App, editor: &Editor) -> Vec<Value> {
+    let frame = editor.frame();
+    let Some(r) = app.renderers.get(editor.focus_frame) else { return Vec::new() };
+    let tabs = editor.tabs(frame);
+    r.tab_places()
+        .into_iter()
+        .filter_map(|(buffer, at, close)| {
+            let t = tabs.iter().find(|t| t.buffer == buffer)?;
+            let current = editor.buffer.id == buffer;
+            Some(json!({
+                "label": t.label, "detail": t.detail, "current": current, "unsaved": t.unsaved,
+                "at": [at.x, at.y, at.w, at.h], "close": [close.x, close.y, close.w, close.h],
+            }))
+        })
+        .collect()
 }
 
 /// The windows on screen in the focused frame, in the order they are drawn: a

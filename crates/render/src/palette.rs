@@ -289,8 +289,12 @@ impl Renderer {
 
     /// The `bottom` style: the same surface standing on the status strip, round only
     /// where it does not touch the window.
-    fn draw_sheet(&mut self, editor: &Editor, p: &Prompt, w: i32, avail: i32, tones: &Tones) {
+    fn draw_sheet(&mut self, editor: &Editor, p: &Prompt, whole: i32, avail: i32, tones: &Tones) {
         let (row_h, edge) = (self.list_row_h(p), self.air(6));
+        // As wide as the strip it stands on, which panes that are cards bring in from
+        // the sides of the window.
+        let side = self.pt(self.look.pane_gap);
+        let w = (whole - 2 * side).max(1);
         let asked = self.asked(p, w - 2 * self.air(16), true);
         let hair = self.hair();
         // A line of the document stays in sight above it.
@@ -298,11 +302,11 @@ impl Renderer {
         let rows = p.matches.len().clamp(1, ROWS).min(room);
         let box_h = (asked.h + if rows > 0 { hair + 2 * edge + rows as i32 * row_h } else { 0 }).min(avail);
         let t = self.entrance(Moving::Panel("palette"));
-        self.fill(0, 0, w, avail, rgba(editor.settings.background, (70.0 * t.clamp(0.0, 1.0)) as u8));
+        self.fill(0, 0, whole, avail, rgba(editor.settings.background, (70.0 * t.clamp(0.0, 1.0)) as u8));
         let up = (self.pt(6) as f32 * (1.0 - t)).round().max(0.0) as i32;
-        let b = Area { x: 0, y: avail - box_h + up, w, h: box_h };
+        let b = Area { x: side, y: avail - box_h + up, w, h: box_h };
         self.faded(t, |me| {
-            me.set_clip(Area { x: 0, y: 0, w, h: avail });
+            me.set_clip(Area { x: 0, y: 0, w: whole, h: avail });
             me.spot(b, Spot::Panel("palette"));
             let r = me.radius();
             me.cast(b, r, 12);

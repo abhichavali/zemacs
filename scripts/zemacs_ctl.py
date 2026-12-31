@@ -241,15 +241,15 @@ class Zemacs:
         """
         return self._send("mouse", x=x, y=y)
 
-    def drag(self, *points, hold=False, meta=False, alt=False, clicks=1, right=False):
-        """Press the left button (or the `right` one) at the first (x, y), move through the rest and
+    def drag(self, *points, hold=False, meta=False, alt=False, clicks=1, button="left"):
+        """Press a button at the first (x, y), move through the rest and
         let go at the last (not with `hold`, after which the next drag goes on
         with it). One point is a click, and `clicks=2` the second of a double one.
         Pixels of the focused frame, as for `mouse`; `meta` holds ⌘ down and
-        `alt` ⌥. `state()["panes"]` says where the windows are."""
+        `alt` ⌥; `button` is "left", "middle" or "right". `state()["panes"]` says where the windows
+        are, and `state()["tabs"]` the tabs."""
         return self._send(
-            "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks,
-            right=right,
+            "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks, button=button
         )
 
     def drop(self, x, y, *paths):
@@ -258,8 +258,8 @@ class Zemacs:
         return self._send("drop", x=x, y=y, paths=[str(p) for p in paths])
 
     def wheel(self, y, at=None):
-        """Turn the wheel `y` notches over the focused frame (positive: down), at
-        its middle or at the pixel `at`.
+        """Turn the wheel `y` notches over the focused frame (positive: down), or at
+        the pixel (x, y) `at` of it.
 
         A document glides rather than jumps, so give it a few hundred ms.
         """

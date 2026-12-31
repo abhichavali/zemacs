@@ -2429,11 +2429,11 @@ so nothing arrives with `$1' in it either way."
 ;;; well enough that stripping them would lose more than it hides.
 
 (defparameter *lsp-doc-columns* 56
-  "Where a documentation line is wrapped. Matches `DOC_POPUP_COLS' in the
-renderer — wrapping wider only means the box truncates what this already fitted.")
+  "Where a documentation line is wrapped. Matches `DOC_COLS' in the
+renderer — wrapping wider only means that the box wraps it again.")
 
 (defparameter *lsp-doc-lines* 10
-  "Most lines of documentation shown. Matches `POPUP_ROWS': past this the panel
+  "Most lines of documentation shown. Matches `POINT_ROWS': past this the panel
 is a manual page hanging off your cursor.")
 
 ;;; `split-string' is `modes.lisp''s. It used to be spelled out here *and* in

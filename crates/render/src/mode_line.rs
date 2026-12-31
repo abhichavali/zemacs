@@ -140,7 +140,7 @@ impl Renderer {
         let (mut parts, mut blocks) = lay_strip(left, right, room, gaps);
         for p in &mut parts {
             p.x += from;
-            if p.w < self.part_w(p) {
+            if p.w < p.full {
                 p.text = self.ui_fit(&p.text, p.w, self.part_ui(p));
             }
         }

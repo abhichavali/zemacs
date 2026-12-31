@@ -27,6 +27,8 @@ pub(crate) struct Part<'a> {
     /// use by halves.
     pub w: i32,
     pub least: i32,
+    /// How wide it was measured to be, whatever `w` is cut to.
+    pub full: i32,
     pub x: i32,
 }
 
@@ -68,6 +70,7 @@ impl<'a> Part<'a> {
             filled: seg.filled,
             w: 0,
             least: 0,
+            full: 0,
             x: 0,
         })
     }
@@ -130,6 +133,7 @@ pub(crate) fn parts<'a>(
             Some(mut p) => {
                 p.before += std::mem::take(&mut blanks);
                 (p.w, p.least) = measure(&p);
+                p.full = p.w;
                 out.push(p);
             }
             // One that is only blanks is more of the gap it is in.

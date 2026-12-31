@@ -841,14 +841,10 @@ reads a tick as done wherever a `- [X]' appears, so a problem's status needs no
 legend beside it.
 
 They are `✓' and `□' rather than the `☑' and `☐' this table shipped with, and
-the reason is not taste. `SFNSMono' is the first entry of the renderer's
-`FONT_CANDIDATES' on a current macOS and its `cmap' does not carry `☑', `☐' or
-`☒' — so those drew *nothing at all*, and a missing glyph reads as a space,
-which is why `☐ todo' looked like a stray indent rather than like a bug. Every
-glyph named here is present in both `SFNSMono' and `Menlo'. Check that before
-changing one: until the renderer falls back to another face for a character the
-first one lacks, a bullet its font does not carry is silently invisible and
-nothing anywhere says why.
+the reason is not taste. No coding font has `☑', `☐' or `☒'. They come out of a
+symbol font instead, whose boxes are another size and weight from the letters
+beside them. Every glyph named here is in the font the editor comes with, and in
+`SFNSMono' and `Menlo'. Check that before changing one.
 
 A status this table does not list still draws — see `%math-page-mark'.")
 

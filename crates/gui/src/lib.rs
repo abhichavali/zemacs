@@ -430,17 +430,17 @@ impl Scene {
 /// parameter — but an implementation that ignores it will lay a document out
 /// in one face and paint it in another, and nothing downstream can notice.
 pub trait Measure {
-    /// Advance width of `text` set in `style`, in pixels.
+    /// Advance width of `text` set in `style`, in pixels and fractions of one:
+    /// a line is added up exactly and rounded where something on it is drawn.
     ///
-    /// **Must equal the sum of the advances of `text`'s characters**, because
-    /// that is how the renderer's draw loop steps the pen: one glyph at a time,
-    /// by this function asked one character at a time. An implementation that
-    /// measured a whole string through a shaper would answer narrower than its
-    /// own characters summed — side bearings tucked together, which a
-    /// proportional face has far more of than the grid ever did — and the
-    /// symptom is not a loose line but a *broken* one, the next piece placed at
-    /// the short width and drawn over the tail of this one.
-    fn advance(&self, text: &str, style: Style) -> i32;
+    /// **Must equal the sum of the advances of its words and of the blanks
+    /// between them**, because that is what a line is put together from here: the
+    /// layout measures those one at a time, joins neighbours into one piece, and
+    /// the painter has to end that piece where the layout said. It does by
+    /// stepping over the same parts. *Within* a word the letters need not add up,
+    /// and in a proportional face they do not, since a designer tucks some of them
+    /// together.
+    fn advance(&self, text: &str, style: Style) -> f32;
     /// Line height and ascent for `style`, in pixels — in that order.
     fn line(&self, style: Style) -> (i32, i32);
 }

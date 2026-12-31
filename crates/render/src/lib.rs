@@ -13,7 +13,7 @@
 //! The cache is thrown away when the font size (or the display's DPI) changes.
 //!
 //! Everything is measured in *cells*: `cell_w` is the font's advance for `'M'`
-//! and `line_h` is `recommended_line_spacing()`. Layout therefore assumes a
+//! and `line_h` is the font's own line spacing. Layout therefore assumes a
 //! monospace font; the font search below only offers monospace faces.
 //!
 //! A *character* is not a cell. `漢` and `😀` are two cells wide, a combining
@@ -54,6 +54,9 @@
 //!   `present`, `save_png`, and whether the frame changed.
 //! - `font.rs` — finding fonts, opening faces, the face cache's bound, and
 //!   which face a cut or a single character is set in.
+//! - `typeface.rs` — one open font, and where a family keeps its regular, its
+//!   bold and its italic.
+//! - `boxes.rs` — box drawing and block elements, drawn to the cell they fill.
 //! - `draw.rs` — the primitives everything is drawn with: the frame digest,
 //!   the clip, fills and rounded panels, glyph and image blits, and the
 //!   textures behind them.
@@ -81,7 +84,7 @@
 //! - `video.rs` — a film in a pane: the picture, and the time over its foot.
 //! - `tests/` — the unit tests, by topic.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -90,7 +93,7 @@ use sdl3::pixels::{Color, PixelFormat};
 use sdl3::rect::Rect;
 use sdl3::render::{BlendMode, Texture, TextureCreator, WindowCanvas};
 use sdl3::surface::Surface;
-use sdl3::ttf::{Font, Hinting, Sdl3TtfContext};
+use sdl3::ttf::Sdl3TtfContext;
 use sdl3::video::WindowContext;
 use zemacs_core::display::{
     char_cells, on_line, str_cells, visual_col, wrap_breaks, wrap_row_of, wrap_row_range,
@@ -113,6 +116,7 @@ use zemacs_gui::{
 };
 use zemacs_term::Screen;
 
+mod boxes;
 mod dashboard;
 mod document;
 mod draw;
@@ -127,6 +131,7 @@ mod popup;
 mod scene;
 mod slide;
 mod transient;
+mod typeface;
 mod video;
 #[cfg(test)]
 mod tests;
@@ -136,6 +141,7 @@ pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
+use boxes::*;
 use draw::*;
 use font::*;
 use ligature::*;
@@ -143,6 +149,7 @@ use lines::*;
 use mode_line::*;
 use popup::*;
 use scene::*;
+use typeface::*;
 
 /// Outer margin, in pixels, around the text area and inside the modeline.
 const PAD: i32 = 8;
@@ -299,6 +306,9 @@ pub struct Renderer {
     /// frame — and a box whose mask is missing draws square rather than not at
     /// all, which is the same failure contract [`Renderer::blit_image`] has.
     corners: HashMap<i32, Option<Texture<'static>>>,
+    /// Box drawing characters by the size of cell each was made for. See
+    /// [`Renderer::draw_box`].
+    boxes: HashMap<(char, i32, i32), Option<Texture<'static>>>,
     /// One alpha mask per icon and size, white like a corner's and inked at blit
     /// time, so a listing of a thousand folders is one texture. `None` records a
     /// file that is not there or is not an SVG, so it is not read every frame.
@@ -356,10 +366,6 @@ pub struct Renderer {
     /// baseline (images, LaTeX) moves with the text.
     line_pct: i32,
     lead: i32,
-    /// All of that extra, `line_h` minus the font's own height — what a box-
-    /// drawing glyph is stretched by so that it still meets the next row. Not
-    /// `2 * lead`, which is a pixel short whenever the extra is odd.
-    grow: i32,
     /// Pixels from the top of a cell down to the text baseline. Only images need
     /// it — a glyph is blitted at the cell origin — but an inline LaTeX preview
     /// is *positioned* against the baseline, which is what makes `$x_1$` hang
@@ -467,20 +473,38 @@ struct Cut {
 /// cached from one `Font` is meaningless against another, so anything that drops
 /// the font must drop the glyphs in the same move.
 struct Face {
-    font: Font<'static>,
-    /// Each texture with its width and height. The size is needed on every
-    /// blit, and asking SDL for it is four property lookups — each validating
-    /// the handle in a hash table — per glyph per frame, which sampled at
-    /// close to a millisecond of a keystroke's draw on a full screen of text.
-    /// A glyph's size is fixed the moment it is rasterised, so it is kept then.
-    glyphs: HashMap<char, Option<(Texture<'static>, u32, u32)>>,
+    font: Font,
+    glyphs: HashMap<char, Option<Glyph>>,
     /// The same for the runs of operators it has been asked to join, `None` for
     /// one it draws as plain characters. See [`MAX_FACE_RUNS`].
     runs: HashMap<Box<str>, Option<(Texture<'static>, u32, u32)>>,
     /// [`Face::ligates`]'s answer, once it has been asked.
     ligates: OnceCell<bool>,
-    /// Its advance in pixels, which is what a run's texture is measured in.
+    /// The words of typeset text it has set, each behind a blank. See
+    /// [`Face::word`].
+    words: HashMap<Box<str>, Option<(Texture<'static>, u32, u32)>>,
+    /// How wide each word it has measured is. See [`Face::word_width`].
+    widths: RefCell<HashMap<Box<str>, f32>>,
+    /// Its advance in whole pixels: the cell of a monospace face, which is what a
+    /// run's texture is measured in.
     advance: i32,
+    /// A blank's, in fractions of one.
+    space: f32,
+}
+
+/// A character's texture, with its width and height.
+///
+/// The size is needed on every blit, and asking SDL for it is four property
+/// lookups — each validating the handle in a hash table — per glyph per frame,
+/// which sampled at close to a millisecond of a keystroke's draw on a full
+/// screen of text. It is fixed the moment a glyph is rasterised, so it is kept.
+struct Glyph {
+    tex: Texture<'static>,
+    w: u32,
+    h: u32,
+    /// How far left of the cell its ink begins, and how far above the line.
+    lean: i32,
+    rise: i32,
 }
 
 /// What identifies a [`Face`]: an absolute point size — already through the

@@ -51,21 +51,12 @@
 ;;; Five tables, all `defparameter' so a config can set them and re-run
 ;;; `org-modern-refresh' without reloading anything.
 ;;;
-;;; **Every glyph in them has to be in the editor's own font.** That reads as an
-;;; obvious constraint and was not obeyed: this file was written against Emacs's
-;;; org-modern, whose glyphs come from whatever font your Emacs falls back
-;;; through, and this editor falls back through nothing at all. `FONT_CANDIDATES'
-;;; in `crates/render/src/font.rs' picks the first monospace face that exists
-;;; and draws every
-;;; character out of it; SFNSMono is first on every modern macOS, and SFNSMono has
-;;; no `◉', no `✸', no `✿', no `❀', no `✜' and no `☐'. Six of the eleven glyphs
-;;; below drew *nothing* — a blank where the bullet should be, on every heading
-;;; of every org buffer — and it went unnoticed for as long as it did because a
-;;; missing glyph looks like indentation.
-;;;
-;;; So the tables below are chosen from what SFNSMono and Menlo both have, which
-;;; is the first two entries of that list and therefore every Mac. The bullets
-;;; lost some of their variety and gained the property of existing.
+;;; **Every glyph in them should be in the editor's own font.** One that is not
+;;; is drawn out of a symbol font, at another size and weight from the words beside
+;;; it, or on a machine without one not at all. Emacs's org-modern does not have to
+;;; care, and its `◉', `✸', `✿', `❀' and `✜' are in no coding font. So the tables
+;;; below are chosen from what JetBrains Mono, which the editor comes with, and
+;;; SFNSMono and Menlo all have.
 ;;;
 ;;; ponytail: the coverage is checked by hand, once, by whoever edits these — a
 ;;; config that sets its own bullets can still pick a glyph its font does not
@@ -77,7 +68,7 @@
 ;;; stack on the machine does and what would also rescue the `☐' that
 ;;; `math.lisp' draws its status pills out of.
 
-(defparameter *org-modern-stars* '("●" "○" "■" "□" "▸" "‣")
+(defparameter *org-modern-stars* '("●" "○" "■" "□" "▸" "◊")
   "One bullet per heading level, cycling past the end.
 
 A level-N heading substitutes its bullet and then N-1 spaces for its N stars, so
@@ -88,8 +79,8 @@ the level made a `**' sit one column past a `*', and depth is already readable
 from the shape.
 
 Filled and hollow alternating, and a shape change every two levels, so the depth
-is readable at a glance rather than by counting. Every one of them is in both
-SFNSMono and Menlo — see the note above, which is what this list used to fail.")
+is readable at a glance rather than by counting. Every one of them is in the
+shipped font, SFNSMono and Menlo; see the note above.")
 
 (defparameter *org-modern-heading-scale* '(1.5 1.25)
   "Type size per heading level, as a multiple of the body's.
@@ -117,8 +108,8 @@ Three cells become one, so the item text does shift left — which is what
 org-modern does too, and what makes a checkbox read as one thing.
 
 An empty box, a tick and a cross rather than the ballot boxes `☐ ☑ ☒' Emacs's
-org-modern uses: those three are the clearer set and *none of them is in
-SFNSMono*, so all three drew nothing. See the note at the head of this section.")
+org-modern uses: those three are the clearer set and *no coding font has them*.
+See the note at the head of this section.")
 
 (defparameter *org-todo-keywords* '("TODO" "DONE")
   "The keywords a headline may carry, in the order `C-c C-t' walks them before

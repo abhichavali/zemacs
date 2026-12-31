@@ -40,7 +40,8 @@ below. It is kept true by the rule in
   the opponent of the game on the `arcade` theme's dashboard, loaded when it is first
   played), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
-  `~/.zemacs.d/icons/`), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
+  `~/.zemacs.d/icons/`), `fonts/` (JetBrains Mono, which the editor is set in unless a
+  config or `ZEMACS_FONT` says otherwise, with its licence), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
   `mathsync_transcribe.py`, `claude_agent.py` (the child behind `SPC a c`: a
   tool loop over Anthropic's `ant` command, which holds the sign-in; standard

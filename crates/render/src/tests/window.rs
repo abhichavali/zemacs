@@ -276,8 +276,8 @@ fn a_scaled_face_opens_and_is_bigger_than_the_body() {
     // assertion, since a style FreeType refused would draw nothing at all.
     //
     // Their advance is deliberately *not* asserted equal to the plain one.
-    // It is not: SDL_ttf's synthetic bold smears the outline and gains a
-    // pixel on this font, and the italic shears it. That it does not matter
+    // It need not be: where a family has no bold SDL_ttf smears the regular
+    // and gains a pixel, and an italic is sheared. That it does not matter
     // is the design — `draw_run` and `draw_weighted` step by the grid's cell
     // and never by the face's advance, so a bold run occupies the columns a
     // plain one would and overhangs its last one by a pixel, exactly as the
@@ -289,20 +289,133 @@ fn a_scaled_face_opens_and_is_bigger_than_the_body() {
     }
 }
 
-/// A family that ships its bold and italic beside its regular is drawn in
-/// them, not in FreeType's smeared regular; one that does not falls back.
+/// A terminal's bold and slanted cells are drawn in those cuts, and a frame that
+/// differs only in that is a different frame.
+///
+/// The cell always said which it was and the draw loop did not ask, so whatever a
+/// program printed in bold was only a brighter colour, and not that where it had
+/// chosen the colour itself. Ignored for the reason the test above is, and run by
+/// itself too, since SDL stays on the thread that first started it:
+///
+/// ```text
+/// cargo test -p zemacs-render --lib -- --ignored terminal_draws
+/// ```
 #[test]
-fn a_bold_face_opens_the_familys_own_bold_file_when_it_has_one() {
+#[ignore]
+fn a_terminal_draws_bold_and_italic_cells_in_those_cuts() {
+    std::env::set_var("SDL_VIDEODRIVER", "dummy");
+    let sdl = sdl3::init().expect("SDL init under the dummy video driver");
+    let mut r = Renderer::new(&sdl, "zemacs-terminal-test", 320, 200).expect("a dummy-driver window");
+    let mut picture = |bold, italic| {
+        let cell = zemacs_term::Cell { c: 'g', fg: [255; 3], bg: [0; 3], bold, italic, underline: false };
+        let screen = Screen { rows: 1, cols: 4, cells: vec![cell; 4], cursor: None };
+        let path = std::env::temp_dir().join(format!("zemacs-terminal-{bold}-{italic}-{}.png", std::process::id()));
+        r.fill(0, 0, 320, 200, Color::RGB(0, 0, 0));
+        r.draw_terminal(&screen, Area { x: 0, y: 0, w: 320, h: 200 }, Color::RGB(0, 0, 0), Color::RGB(255, 255, 255));
+        r.save_png(&path).expect("a picture");
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        bytes
+    };
+    let all = [picture(false, false), picture(true, false), picture(false, true), picture(true, true)];
+    for i in 0..all.len() {
+        for j in 0..i {
+            assert!(all[i] != all[j], "cuts {i} and {j} came out the same");
+        }
+    }
+}
+
+/// The editor is set in the font it ships, wherever it runs, and every cut of
+/// that font is one somebody drew.
+#[test]
+fn the_shipped_font_is_the_one_used_and_brings_its_own_bold_and_italic() {
+    if std::env::var_os("ZEMACS_FONT").is_some() {
+        return; // somebody asked for another
+    }
+    let path = find_font().expect("a font");
+    assert!(path.starts_with(shipped_fonts()), "{} is not the shipped font", path.display());
+    for (bold, italic, file) in [(false, false, "Regular"), (true, false, "Bold"), (false, true, "Italic"), (true, true, "BoldItalic")] {
+        let from = source(&path, bold, italic);
+        assert_eq!(from.path, shipped_fonts().join(format!("JetBrainsMono-{file}.ttf")));
+        assert!(!from.fake_bold && !from.fake_italic, "{file} is imitated");
+    }
+    assert!(monospace_fonts().iter().any(|(family, _)| family == "JetBrains Mono"), "the picker does not offer it");
+}
+
+/// A font file is a family, and its first face is not always the regular.
+///
+/// SF Mono's is Light, and was what every Mac without a coding font of its own
+/// showed the whole editor in. Menlo and Charter keep four and six faces in one
+/// file, and had their bolds and italics imitated from the first.
+#[test]
+fn a_family_kept_in_one_file_is_opened_at_the_cut_that_was_asked_for() {
+    for file in ["SFNSMono.ttf", "Menlo.ttc", "Supplemental/Charter.ttc", "NewYork.ttf"] {
+        let path = PathBuf::from("/System/Library/Fonts").join(file);
+        if !path.is_file() {
+            continue; // not a Mac, or not this one
+        }
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let from = source(&path, bold, italic);
+            assert!(!from.fake_bold && !from.fake_italic, "{file} has a real one: {from:?}");
+            let style = Font::open(&from.path, from.face, 12.0).expect("the face it names opens").style();
+            assert_eq!(cut_named(&style), Some((bold, italic)), "{file}: {style}");
+        }
+    }
+}
+
+/// A family without the cut gets the nearest one it has, thickened or slanted.
+#[test]
+fn a_cut_a_family_lacks_is_imitated_from_the_nearest() {
     let dir = std::env::temp_dir().join(format!("zemacs-cuts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let regular = dir.join("Mono-Regular.ttf");
-    for f in ["Mono-Regular.ttf", "Mono-Bold.ttf", "Mono-BoldItalic.ttf"] {
-        std::fs::write(dir.join(f), b"").unwrap();
-    }
-    assert_eq!(designed_cut(&regular, true, false), Some(dir.join("Mono-Bold.ttf")));
-    assert_eq!(designed_cut(&regular, true, true), Some(dir.join("Mono-BoldItalic.ttf")));
-    assert_eq!(designed_cut(&regular, false, true), None, "no italic file: synthetic");
-    assert_eq!(designed_cut(&regular, false, false), None, "the regular is the regular");
-    assert_eq!(designed_cut(&dir.join("Menlo.ttc"), true, false), None, "no -Regular in the name");
+    let put = |from: &str, to: &str| std::fs::copy(shipped_fonts().join(from), dir.join(to)).unwrap();
+    put("JetBrainsMono-Regular.ttf", "Mono Regular.ttf");
+    put("JetBrainsMono-Bold.ttf", "Mono Bold.ttf");
+    let regular = dir.join("Mono Regular.ttf");
+    let fakes = |bold, italic| {
+        let s = source(&regular, bold, italic);
+        (s.path.file_name().unwrap().to_str().unwrap().to_string(), s.fake_bold, s.fake_italic)
+    };
+    assert_eq!(fakes(true, false), ("Mono Bold.ttf".into(), false, false));
+    assert_eq!(fakes(false, true), ("Mono Regular.ttf".into(), false, true));
+    assert_eq!(fakes(true, true), ("Mono Bold.ttf".into(), false, true), "its real bold, leaned over");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_styles_name_says_which_cut_it_is_or_that_it_is_neither() {
+    for (name, cut) in [
+        ("Regular", Some((false, false))),
+        ("Roman", Some((false, false))),
+        ("Bold", Some((true, false))),
+        ("Regular Italic", Some((false, true))),
+        ("Oblique", Some((false, true))),
+        ("BoldItalic", Some((true, true))),
+        ("Bold Oblique", Some((true, true))),
+        ("Light", None),
+        ("Semibold", None),
+        ("Condensed Bold", None),
+    ] {
+        assert_eq!(cut_named(name), cut, "{name}");
+    }
+}
+
+/// A cell is the font's own advance to the nearest pixel, not the next one up.
+#[test]
+fn a_cell_is_the_fonts_advance_rounded_once() {
+    let font = Font::open(&shipped_fonts().join("JetBrainsMono-Regular.ttf"), 0, 32.0).expect("the shipped font");
+    assert!((font.pitch('M') - 19.2).abs() < 0.05, "{}", font.pitch('M'));
+    assert_eq!(metrics(&font).0, 19);
+}
+
+/// A stroke gets a little wider on both sides, and what was solid or empty and
+/// not beside one stays as it was.
+#[test]
+fn a_stroke_is_widened_on_both_sides_alike() {
+    let plain: [u8; 256] = std::array::from_fn(|i| i as u8);
+    let mut row: Vec<u8> = [0, 0, 255, 255, 0, 0].iter().flat_map(|a| [255, 255, 255, *a]).collect();
+    widen(&mut row, &plain);
+    let alpha: Vec<u8> = row.iter().skip(3).step_by(4).copied().collect();
+    assert_eq!(alpha, [0, 41, 255, 255, 41, 0]);
+    assert!(row.chunks(4).all(|p| p[..3] == [255; 3]), "the colour is not coverage");
 }

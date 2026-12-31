@@ -198,19 +198,20 @@ impl Face {
         run: &str,
     ) -> Option<&mut (Texture<'static>, u32, u32)> {
         let font = &self.font;
-        bounded(&mut self.runs, run, || run_texture(textures, font, run)).as_mut()
+        bounded(&mut self.runs, MAX_FACE_RUNS, run, || run_texture(textures, font, run)).as_mut()
     }
 }
 
 /// The entry for `run`, made if it is missing, in a cache that never holds more
-/// than [`MAX_FACE_RUNS`].
+/// than `most`.
 pub(crate) fn bounded<'a, V>(
     cache: &'a mut HashMap<Box<str>, V>,
+    most: usize,
     run: &str,
     make: impl FnOnce() -> V,
 ) -> &'a mut V {
     if !cache.contains_key(run) {
-        if cache.len() >= MAX_FACE_RUNS {
+        if cache.len() >= most {
             cache.clear();
         }
         cache.insert(run.into(), make());

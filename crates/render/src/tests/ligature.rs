@@ -82,12 +82,12 @@ fn operators_come_apart_under_a_caret_and_rejoin_beside_it() {
 fn a_faces_run_cache_empties_itself_instead_of_growing_past_its_bound() {
     let mut cache: HashMap<Box<str>, usize> = HashMap::new();
     for i in 0..MAX_FACE_RUNS * 2 + 3 {
-        assert_eq!(*bounded(&mut cache, &i.to_string(), || i), i);
+        assert_eq!(*bounded(&mut cache, MAX_FACE_RUNS, &i.to_string(), || i), i);
         assert!(cache.len() <= MAX_FACE_RUNS);
     }
     // A run it has is found rather than made again.
     let last = (MAX_FACE_RUNS * 2 + 2).to_string();
-    bounded(&mut cache, &last, || panic!("made a run that was cached"));
+    bounded(&mut cache, MAX_FACE_RUNS, &last, || panic!("made a run that was cached"));
 }
 
 /// A font with no ligatures must draw exactly what it drew before there was any
@@ -106,10 +106,9 @@ fn only_a_font_with_ligatures_joins_anything() {
             assert!(!face.ligates());
         }
     }
-    // And one that has them does, where it is installed.
-    let fonts = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Fonts");
-    let jetbrains = fonts.join("JetBrainsMonoNerdFontMono-Regular.ttf");
-    if jetbrains.is_file() {
+    // And the shipped one has them, in every cut.
+    let jetbrains = shipped_fonts().join("JetBrainsMono-Regular.ttf");
+    {
         for style in 0..4 {
             let face = open(&jetbrains, style).expect("JetBrains Mono");
             for op in ["->", "=>", "!=", "===", "::", "//", "<!--"] {

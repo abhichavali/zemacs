@@ -61,50 +61,37 @@ pub(crate) fn scene_cut(style: Style) -> Cut {
     }
 }
 
-/// Advance of `text` in `font`, or the grid's own arithmetic when there is no
-/// face to ask.
+/// The next part of `text` that is measured and drawn in one go, given the face
+/// each character is set in: a word or the blanks after one, and only as far as
+/// one face goes.
 ///
-/// `None` is a face [`open_face`] refused — a font file that will not open at
-/// that point size — and the fallback is deliberately the *body* metric scaled,
-/// not zero: a paragraph measured at zero wraps every word onto one line and
-/// stacks the whole document in one place, which is a great deal harder to
-/// recognise as a missing font than text that is merely spaced like the grid.
+/// The blanks are kept apart because that is where `crates/gui` cuts a run to
+/// wrap it. It measures the parts and draws several as one piece, and the two
+/// come out the same width only if the piece is taken apart again where they met.
+pub(crate) fn stretch(text: &str, face: impl Fn(char) -> FaceKey) -> Option<(FaceKey, &str)> {
+    let of = |c: char| (face(c), c.is_whitespace());
+    let first = of(text.chars().next()?);
+    let end = text.char_indices().find(|&(_, c)| of(c) != first).map_or(text.len(), |(at, _)| at);
+    Some((first.0, &text[..end]))
+}
+
+/// How far one [`stretch`] moves the pen in `face`, or the grid's own arithmetic
+/// when there is no face to ask.
 ///
-/// One face for the whole string, which is why [`Measure::advance`] hands it one
-/// character at a time: the face is a per-character answer once a symbol the
-/// prose font lacks can be substituted into the mono one. That costs nothing —
-/// the sum below is already per character — and it keeps the rule below the one
-/// rule rather than two.
-pub(crate) fn advance_in(font: Option<&Font>, cell_w: i32, text: &str, pct: u16) -> i32 {
-    match font {
-        // Summed per character, *not* `size_of` of the whole string, and the
-        // difference is not pedantry. `draw_text_frame` blits one glyph at a
-        // time and steps the pen by this same function asked one character at a
-        // time, so the only measure that can agree with what lands on screen is
-        // the one added up the same way. `size_of` of a whole string is narrower
-        // than its own characters summed whenever a face has side bearings the
-        // shaper would tuck together — a sheared italic most of all — and the
-        // symptom is not a loose line but a *broken* one: the run measures short,
-        // the next piece is placed at that short width, and an italic quote
-        // renders its neighbour as `sidesrather`.
-        //
-        // A proportional face makes this class of bug the *norm* rather than the
-        // exception — kerning pairs and side bearings are what a text face is
-        // for — so the rule hardens into an invariant here: **this function is
-        // defined as the sum of its characters' advances, and the draw loop is
-        // defined as stepping by this function per character.** Neither can be
-        // rewritten in terms of a whole string without rewriting the other in
-        // the same edit, and `a_prose_face_measures_a_string_as_exactly_the_sum
-        // _of_its_characters` is the assertion of it against a real font.
-        Some(f) => {
-            let mut buf = [0u8; 4];
-            text.chars()
-                .map(|c| f.size_of(c.encode_utf8(&mut buf)).map_or(0, |(w, _)| w as i32))
-                .sum()
-        }
-        // Cells rather than characters, so a wide character still measures two
-        // of them — the same rule `draw_weighted` follows on the grid.
-        None => str_cells(text) as i32 * scaled(cell_w, pct),
+/// A proportional face sets it as a word ([`Face::word_width`]). A monospace one
+/// is cells, as it is on the grid, so that the columns of a listing stand under
+/// each other; cells rather than characters, since a wide one still takes two.
+///
+/// `None` is a face [`open_face`] refused, a font file that will not open at that
+/// point size, and the fallback is deliberately the *body* metric scaled, not
+/// zero: a paragraph measured at zero wraps every word onto one line and stacks
+/// the whole document in one place, which is a great deal harder to recognise as
+/// a missing font than text that is merely spaced like the grid.
+pub(crate) fn advance_in(face: Option<&Face>, prose: bool, cell_w: i32, text: &str, pct: u16) -> f32 {
+    match face {
+        Some(f) if prose => f.word_width(text),
+        Some(f) => (str_cells(text) as i32 * f.advance) as f32,
+        None => (str_cells(text) as i32 * scaled(cell_w, pct)) as f32,
     }
 }
 
@@ -118,7 +105,7 @@ pub(crate) fn advance_in(font: Option<&Font>, cell_w: i32, text: &str, pct: u16)
 /// same call layout got its metrics from is what stops the two disagreeing.
 pub(crate) fn line_in(font: Option<&Font>, line_h: i32, ascent: i32, pct: u16) -> (i32, i32) {
     match font {
-        Some(f) => (f.recommended_line_spacing().max(1), f.ascent().max(0)),
+        Some(f) => (f.line_spacing().max(1), f.ascent().max(0)),
         None => (scaled(line_h, pct), scaled(ascent, pct)),
     }
 }
@@ -144,27 +131,19 @@ pub(crate) fn line_in(font: Option<&Font>, line_h: i32, ascent: i32, pct: u16) -
 /// pre-pass gets a document spaced like the grid instead of a document collapsed
 /// into a single point.
 impl Measure for Renderer {
-    /// Summed one character at a time **through the same substitution the
-    /// painter uses**, because the face is a per-character answer: a `□` in a
-    /// paragraph of Charter is set in the coding face, and measuring the run as
-    /// one string in one face would reserve Charter's `.notdef` for it and then
-    /// blit the coding face's box into that space. [`advance_in`] is still the definition of "the
-    /// sum of a string's characters in one face" and is still what does the
-    /// arithmetic; this loop is what decides which face each character's turn
-    /// belongs to, and [`Renderer::glyph_face`] is where that is decided.
-    fn advance(&self, text: &str, style: Style) -> i32 {
+    /// Summed a [`stretch`] at a time **through the same substitution the painter
+    /// uses**, because the face is a per-character answer: a `□` in a paragraph of
+    /// Charter is set in the coding face, and measuring the run as one string in
+    /// one face would reserve Charter's `.notdef` for it and then blit the coding
+    /// face's box into that space. [`Renderer::glyph_face`] is where that is
+    /// decided, and [`Renderer::draw_text_frame`] walks the same stretches.
+    fn advance(&self, text: &str, style: Style) -> f32 {
         let cut = scene_cut(style);
         let key = self.cut_key(cut);
-        // Found once for the run rather than per character: a substitution is a
-        // handful of symbols in a page of prose, and everything else wants this
-        // same font.
-        let named = self.face_font(key);
-        let mut buf = [0u8; 4];
-        let mut w = 0;
-        for c in text.chars() {
-            let face = self.glyph_face(key, c);
-            let font = if face == key { named } else { self.face_font(face) };
-            w += advance_in(font, self.cell_w, c.encode_utf8(&mut buf), cut.pct);
+        let (mut rest, mut w) = (text, 0.0);
+        while let Some((face, part)) = stretch(rest, |c| self.glyph_face(key, c)) {
+            w += advance_in(self.face(face), face.prose(), self.cell_w, part, cut.pct);
+            rest = &rest[part.len()..];
         }
         w
     }
@@ -537,50 +516,40 @@ impl Renderer {
                         // and the box's baseline is `ascent` down from there.
                         let ascent = self.face_ascent(key, cut.pct);
                         let c = colour(style.face);
-                        let mut x = left;
-                        for ch in s.chars() {
-                            // ponytail: one `advance` per character, so the pen
-                            // steps by exactly what the layout engine measured
-                            // and a piece cannot end somewhere other than where
-                            // its `width` said. That is a font call per visible
-                            // character per frame — cheap against the blit next
-                            // to it, and it assumes advances add, which the
-                            // wrapper already assumes for the same fonts.
-                            //
-                            // The prose family is where that assumption stops
-                            // being free: a text face has kerning pairs, and a
-                            // pen stepped per glyph sets "AV" a pixel or two
-                            // wider than a shaper would. Ceiling: prose that is
-                            // very slightly loose in the pairs a designer
-                            // tightened — never a piece that overruns its
-                            // neighbour, because the *measure* is the same sum.
-                            // Upgrade path is one shaped run per piece, which
-                            // needs a shaper this editor does not have; the
-                            // measure would have to move with it in the same
-                            // edit or the sum and the shape disagree and the
-                            // overlap comes back.
-                            let mut buf = [0u8; 4];
-                            let w = self.advance(ch.encode_utf8(&mut buf), *style);
-                            // Resolved here rather than left to `draw_glyph`,
-                            // because a substituted character is rasterised by a
-                            // *different* face and SDL_ttf puts the baseline of a
-                            // glyph texture that face's own ascent below its top.
-                            // Blitting every glyph against the run's ascent would
-                            // hang each `□` the difference between two faces'
-                            // ascents below the line it belongs to — which reads
-                            // as a checkbox that has fallen off the sentence, not
-                            // as a font substitution. The measure above went
-                            // through the same call, so the two cannot disagree
-                            // about which face this is.
-                            let face = self.glyph_face(key, ch);
+                        let (mut rest, mut x) = (s, left as f32);
+                        // The stretches the layout engine measured, each moving
+                        // the pen by what it measured, so a piece cannot end
+                        // somewhere other than where its `width` said.
+                        while let Some((face, part)) = stretch(rest, |c| self.glyph_face(key, c)) {
+                            rest = &rest[part.len()..];
+                            // Asked of the face it is really in, because SDL_ttf
+                            // puts the baseline of a texture that face's own
+                            // ascent below its top. Blitting everything against
+                            // the run's ascent would hang each `□` the difference
+                            // between two faces' ascents below its line, which
+                            // reads as a checkbox that has fallen off the
+                            // sentence, not as a font substitution.
                             let top = baseline
                                 - if face == key {
                                     ascent
                                 } else {
                                     self.face_ascent(face, cut.pct)
                                 };
-                            self.draw_glyph_in(ch, x, top, c, face, 0);
-                            x += w;
+                            if part.starts_with(char::is_whitespace) {
+                                x += advance_in(self.face(face), face.prose(), self.cell_w, part, cut.pct);
+                            } else if face.prose() {
+                                x += self.draw_word(part, x.round() as i32, top, c, face);
+                            } else {
+                                for ch in part.chars() {
+                                    let mut buf = [0u8; 4];
+                                    let at = x.round() as i32;
+                                    match self.face(face).map(|f| (f.advance, f.font.line_spacing())) {
+                                        Some(cell) if is_box(ch) => self.draw_box(ch, (at, top), cell, c),
+                                        _ => self.draw_glyph_in(ch, at, top, c, face),
+                                    }
+                                    x += advance_in(self.face(face), false, self.cell_w, ch.encode_utf8(&mut buf), cut.pct);
+                                }
+                            }
                         }
                     }
                 }

@@ -78,6 +78,7 @@ impl Renderer {
             symbols: HashMap::new(),
             images: HashMap::new(),
             corners: HashMap::new(),
+            boxes: HashMap::new(),
             icons: HashMap::new(),
             scenes: None,
             font_path,
@@ -92,7 +93,6 @@ impl Renderer {
             stage: None,
             line_pct: 100,
             lead: 0,
-            grow: 0,
             ascent,
             caret: None,
             slides: HashMap::new(),
@@ -159,13 +159,12 @@ impl Renderer {
         let (cell_w, natural) = metrics(&self.body.font);
         self.cell_w = cell_w;
         // The row grows and most glyphs do not, which is what centres text in
-        // it. Box drawing and block elements are the exception, stretched over
-        // the extra in `draw_glyph` — otherwise a TUI's borders stop joining
-        // past 100 and every frame in a terminal looks dashed.
+        // it. Box drawing and block elements are the exception, made for the row
+        // in `draw_box`: otherwise a TUI's borders stop joining past 100 and
+        // every frame in a terminal looks dashed.
         self.line_pct = pct;
         self.line_h = (natural * pct / 100).max(1);
-        self.grow = (self.line_h - natural).max(0);
-        self.lead = self.grow / 2;
+        self.lead = (self.line_h - natural).max(0) / 2;
         self.ascent = self.body.font.ascent() + self.lead;
         // Images are rasterised to match the *text*, so a font change makes
         // every one of them the wrong size — but they are core's, produced by

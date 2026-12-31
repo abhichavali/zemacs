@@ -140,10 +140,10 @@
 (setf *font-size* 16)
 (set-font-size *font-size*)
 
-;;; The face itself is whichever monospace font the editor finds first. To pick
-;;; one, `M-x choose-font' scrolls every family installed with the editor set in
-;;; each as you go, and the name it shows is what goes here:
-;;;   (set-font "JetBrains Mono")
+;;; The face itself is JetBrains Mono, which comes with the editor. To pick
+;;; another, `M-x choose-font' scrolls every family installed with the editor set
+;;; in each as you go, and the name it shows is what goes here:
+;;;   (set-font "Menlo")
 
 ;;; Row height, as a percentage of the font's own line spacing. 100 is what a
 ;;; terminal draws and reads as cramped in an editor; most of the difference

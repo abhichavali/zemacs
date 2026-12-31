@@ -261,7 +261,7 @@ The Rust lives in `crates/` and the Lisp in `runtime/`. [architecture.org](docs/
 |---|---|
 | `ZEMACS_INIT` | An init file to use in place of `~/.zemacs.d/init.lisp` |
 | `ZEMACS_RUNTIME` | The `runtime/` directory to read, in place of the one in the clone it was built from |
-| `ZEMACS_FONT` | A monospace `.ttf` or `.ttc` |
+| `ZEMACS_FONT` | A monospace `.ttf` or `.ttc`, in place of the JetBrains Mono it comes with |
 | `ZEMACS_PROSE_FONT` | The proportional font for typeset pages |
 | `ZEMACS_PERF` | Seconds between frame-timing reports on stderr. [How to read them](docs/testing.org) |
 | `ZEMACS_CLAUDE_MODEL` | The model `SPC a c` asks, in place of `claude-opus-5-6` |

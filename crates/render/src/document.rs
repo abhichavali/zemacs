@@ -695,7 +695,8 @@ impl Renderer {
                     self.fill(x, y, self.cell_w, self.line_h, cell_bg);
                 }
                 let cell_fg = Color::RGB(cell.fg[0], cell.fg[1], cell.fg[2]);
-                self.draw_char(cell.c, x, y, cell_fg);
+                let cut = Cut { bold: cell.bold, italic: cell.italic, ..Cut::plain(100) };
+                self.draw_glyph(cell.c, x, y, cell_fg, cut);
                 // The *foreground*. It was `cell_bg`, which drew every underline
                 // in the colour of the thing behind it — and since almost every
                 // cell keeps the pane's own background, that is an underline

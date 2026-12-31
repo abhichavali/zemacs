@@ -15,6 +15,22 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE Text as smooth as a native application's
+On a Mac without a coding font the whole editor was set in SF Mono opened at the variable
+font's default, which is Light, with a bold smeared from it and a slanted italic. Beside
+Typora or VS Code it looked thin and uneven.
+
+- JetBrains Mono comes with the editor, in =runtime/fonts/=, and is the default.
+- A family's own regular, bold and italic are opened wherever it keeps them: files, a
+  =.ttc=, or the named weights of a variable font (=crates/render/src/typeface.rs=).
+- Strokes are widened as CoreText widens them (=widen_strokes=, with the measurements).
+- Typeset pages set a word as one string, so letters are spaced by the font and not by the
+  pixel. It is also about five times faster to draw.
+- Box drawing is geometry made for the cell (=boxes.rs=), and a symbol from a fallback font
+  stands on the line's baseline. A terminal shows bold and italic, which it never had.
+
+Open: one pair of stroke numbers serves light on dark and dark on light; CoreText has two.
+
 * DONE Org, written the way it looks
 An org file is drawn as the document it is while it is being written, and what is in it is
 put there by name. The guide's "Org" has the keys, [[file:docs/reference.org][the reference]] the parts.

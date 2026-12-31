@@ -946,9 +946,13 @@ two fighters and a menu to fight on, and you can be one of them (The arcade, bel
 too. =(set-theme-animation nil)= holds the logo there instead, at its full size.
 
 To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
-=(set-font "JetBrainsMono NFM")=, =(set-line-spacing 120)=,
+=(set-font "Menlo")=, =(set-line-spacing 120)=,
 =(set-relative-line-numbers t)=. =(settings)= lists every such setting;
 [[file:config.org][config.org]] is the full list.
+
+The editor comes with JetBrains Mono and is set in it until you choose something
+else, so nothing has to be installed. =M-x choose-font= lists it with every monospace
+font you have. Bold and italic are the font's own where it has them.
 
 * The arcade
 
@@ -987,8 +991,8 @@ selection. Put the cursor on one and it comes apart into its characters, so you
 can see which you are on; move off and it joins again. While you type, it comes
 apart only when the cursor is between two of its characters.
 
-JetBrains Mono, Fira Code, Iosevka and Maple Mono have ligatures; JetBrains Mono
-NL is the same font without them. Terminals always draw plain characters.
+JetBrains Mono, which the editor comes with, has ligatures, and so do Fira Code,
+Iosevka and Maple Mono. JetBrains Mono NL is the same font without them. Terminals always draw plain characters.
 
 =(set-ligatures nil)= in your init turns them off, and
 =(set-mode-local 'org-mode 'ligatures nil)= turns them off in one mode.

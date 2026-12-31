@@ -132,15 +132,15 @@ fn no_scene_style_can_name_a_face_outside_the_cache_bound() {
 #[test]
 fn a_size_the_face_cache_refuses_measures_on_the_body_metric_instead_of_zero() {
     // Four characters at a 10-pixel cell, doubled.
-    assert_eq!(advance_in(None, 10, "abcd", 200), 80);
-    assert_eq!(advance_in(None, 10, "abcd", 100), 40);
+    assert_eq!(advance_in(None, false, 10, "abcd", 200), 80.0);
+    assert_eq!(advance_in(None, false, 10, "abcd", 100), 40.0);
     // A wide character is two cells here exactly as it is on the grid.
-    assert_eq!(advance_in(None, 10, "漢", 100), 20);
+    assert_eq!(advance_in(None, false, 10, "漢", 100), 20.0);
     // Nothing to set is nothing wide, which is not the same failure.
-    assert_eq!(advance_in(None, 10, "", 100), 0);
+    assert_eq!(advance_in(None, false, 10, "", 100), 0.0);
     // Never zero for text that exists, even where the arithmetic would
     // round to it — `scaled` has a one-pixel floor for this reason.
-    assert!(advance_in(None, 0, "a", 100) > 0);
+    assert!(advance_in(None, false, 0, "a", 100) > 0.0);
     assert_eq!(line_in(None, 20, 16, 150), (30, 24));
     assert_eq!(line_in(None, 20, 16, 100), (20, 16));
 }
@@ -159,23 +159,23 @@ fn a_real_face_measures_a_string_wider_than_nothing_and_larger_sizes_wider_still
     };
     let (body, big) = (open(100), open(200));
     let (bw, bh) = (
-        advance_in(Some(&body.font), 0, "measure", 100),
+        advance_in(Some(&body), true, 0, "measure", 100),
         line_in(Some(&body.font), 0, 0, 100),
     );
-    assert!(bw > 0, "a real face measured 'measure' as nothing");
+    assert!(bw > 0.0, "a real face measured 'measure' as nothing");
     assert!(bh.0 > 0 && bh.1 > 0, "a real face has no line box: {bh:?}");
     // The fallback's `cell_w` and `line_h` are passed as zero above on
     // purpose: if the real face were being ignored those calls would answer
     // the one-pixel floor, and the assertions above would have caught it.
     let (gw, gh) = (
-        advance_in(Some(&big.font), 0, "measure", 200),
+        advance_in(Some(&big), true, 0, "measure", 200),
         line_in(Some(&big.font), 0, 0, 200),
     );
     assert!(gw > bw, "200% measured {gw}, no wider than the body's {bw}");
     assert!(gh.0 > bh.0, "200% is no taller than the body: {gh:?} vs {bh:?}");
     // An empty string is nothing wide in a real face too, which is what
     // lets a paragraph hold an empty run without reserving a pixel for it.
-    assert_eq!(advance_in(Some(&body.font), 8, "", 100), 0);
+    assert_eq!(advance_in(Some(&body), true, 8, "", 100), 0.0);
 }
 
 /// A box with no proportional font sets its prose in the coding face, and
@@ -270,7 +270,7 @@ fn the_prose_face_opens_and_sets_the_same_words_unlike_the_mono_one() {
     // Proportional means an `i` is narrower than an `m`. On the grid they
     // are the same width by definition, which is what makes this the one
     // assertion that cannot pass by accident on the mono face.
-    let w = |f: &Face, s: &str| advance_in(Some(&f.font), 0, s, 100);
+    let w = |f: &Face, s: &str| f.font.width(s);
     assert_eq!(w(&mono, "i"), w(&mono, "m"), "the coding font is not monospace");
     assert!(
         w(&prose, "i") < w(&prose, "m"),
@@ -288,98 +288,94 @@ fn the_prose_face_opens_and_sets_the_same_words_unlike_the_mono_one() {
     );
 }
 
-/// **What a run measures is exactly where the pen lands, and exactly how
-/// wide the ink is** — checked in the face where it is hardest to be true.
+/// How wide `text` is by the parts it is measured and drawn in, all in `face`.
+fn by_stretches(face: &Face, key: FaceKey, text: &str) -> f32 {
+    let (mut rest, mut w) = (text, 0.0);
+    while let Some((_, part)) = stretch(rest, |_| key) {
+        w += advance_in(Some(face), key.prose(), 0, part, 100);
+        rest = &rest[part.len()..];
+    }
+    w
+}
+
+/// **What a run measures is exactly where the pen lands**, in every cut of the
+/// proportional face, and that is where the font puts it.
 ///
 /// Three facts, and together they are the whole agreement:
 ///
-/// 1. [`advance_in`] is the sum of its characters' widths, taken from the
-///    font one character at a time. Asserted against the raw `size_of` calls
-///    rather than against itself, so rewriting it in terms of a whole string
-///    fails here rather than on somebody's screen.
-/// 2. `draw_text_frame` steps the pen by that same per-character number.
-///    That one is not testable without a canvas; it is one line, and it is
-///    the line this test exists to protect.
-/// 3. The *texture* blitted for a character is precisely that many pixels
-///    wide, since `glyph_texture` renders it as a one-character string and
-///    that is what `size_of` measures. So a character's ink cannot leave the
-///    cell the pen reserved for it, and a piece's ink cannot leave the piece.
-///
-/// Which is why the interesting comparison is *not* against the face's own
-/// measurement of the whole string. That number differs in both directions —
-/// narrower where a kern pair pulls `AV` together, wider where the final
-/// glyph's ink overhangs its advance — and the renderer never asks for it.
-/// The last time measuring and drawing disagreed, the cause was exactly
-/// that: a whole-string `size_of` against a per-character draw, which
-/// rendered an italic run's neighbour as `sidesrather`.
+/// 1. A word is measured as wide as the string that is drawn for it, to a pixel or
+///    two: SDL_ttf sizes a texture in whole ones, and for the ink, which leans.
+/// 2. A line cut anywhere the layout cuts one, at an edge of the blanks between
+///    two words, is as wide as its halves. That is what lets the layout measure
+///    parts and the painter draw them joined.
+/// 3. The whole is as wide as the font sets the same line in one go. Measured a
+///    letter at a time it was three per cent wider upright and *half as wide
+///    again* slanted, and no assertion about agreement noticed, because both
+///    sides agreed about it.
 #[test]
-fn a_prose_run_measures_the_pixels_its_glyphs_will_actually_cover() {
+fn a_line_of_prose_is_as_wide_as_the_font_sets_it_and_so_are_its_parts() {
     let Ok(Some(path)) = find_prose_font() else {
         return; // no proportional font on this box
     };
-    // Every cut a document actually uses, since a sheared italic is where
-    // the bearings are worst.
+    let line = "A small stretch of the AV string, if pulled — naïvely — is \u{201c}off\u{201d} by f) (j.";
     for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
-        let cut = scene_cut(Style { bold, italic, ..in_family(100, Family::Prose) });
-        let face = open_face(&path, face_key(18, cut)).expect("the prose face opens");
-        let font = &face.font;
-        // Pairs a designer would have kerned, an ascender-descender clash,
-        // and text with punctuation and accents in it.
-        let mut ever_differed = false;
-        for s in ["AV", "To", "Way", "Yo.", "rank-nullity", "naïve — café", "f) (g"] {
-            let mut per_char = 0;
-            for c in s.chars() {
-                let mut buf = [0u8; 4];
-                let t = c.encode_utf8(&mut buf);
-                let step = font.size_of(t).map_or(0, |(w, _)| w as i32);
-                // The ink of this character is this wide, so stepping the pen
-                // by it leaves the next character clear of it. A space has no
-                // ink and is skipped by the painter, which is why it is the
-                // one character not asserted about.
-                if c != ' ' {
-                    let ink = font
-                        .render(t)
-                        .blended(Color::RGB(255, 255, 255))
-                        .expect("the prose face rasterises its own characters");
-                    assert_eq!(
-                        ink.width() as i32,
-                        step,
-                        "{c:?} is {} pixels of ink in a {step}-pixel step",
-                        ink.width()
-                    );
-                }
-                per_char += step;
+        for size in [16, 32] {
+            let key = face_key(size, scene_cut(Style { bold, italic, ..in_family(100, Family::Prose) }));
+            let face = open_face(&path, key).expect("the prose face opens");
+            for word in line.split_whitespace() {
+                let drawn = face.font.white(&format!(" {word} ")).expect("a word rasterises");
+                let (drawn, measured) = (drawn.width() as f32 - 2.0 * face.space, face.word_width(word));
+                assert!((drawn - measured).abs() <= 2.0, "{word:?} at {size}: {drawn} against {measured}");
             }
-            assert_eq!(
-                advance_in(Some(font), 0, s, 100),
-                per_char,
-                "{s:?} is not measured as the sum of its characters"
-            );
-            // And the distinction is a real one in this face rather than a
-            // rule about nothing: somewhere in this list the whole string
-            // measures differently from its own characters summed.
-            ever_differed |= font.size_of(s).map_or(0, |(w, _)| w as i32) != per_char;
+            let whole = by_stretches(&face, key, line);
+            for (at, _) in line.match_indices(' ') {
+                let halves = by_stretches(&face, key, &line[..at]) + by_stretches(&face, key, &line[at..]);
+                assert!((halves - whole).abs() < 0.01, "cut at {at}: {halves} against {whole}");
+            }
+            let set = face.font.width(line) as f32;
+            assert!((whole - set).abs() * 100.0 <= set, "{whole} pixels for a line the font sets in {set}");
         }
-        assert!(
-            ever_differed,
-            "no string measured differently whole — is this face really proportional?"
-        );
+    }
+}
+
+/// A stretch is one word or one gap, and stops where the face changes.
+#[test]
+fn a_run_comes_apart_at_its_blanks_and_where_the_face_changes() {
+    let prose = face_key(18, scene_cut(in_family(100, Family::Prose)));
+    let face = |c| if c == '□' { prose.mono() } else { prose };
+    let (mut rest, mut parts) = ("ab  c□d ", Vec::new());
+    while let Some((key, part)) = stretch(rest, face) {
+        parts.push((part, key.prose()));
+        rest = &rest[part.len()..];
+    }
+    assert_eq!(parts, [("ab", true), ("  ", true), ("c", true), ("□", false), ("d", true), (" ", true)]);
+}
+
+/// A listing in a scene stands in columns: every character of the coding face is
+/// one cell of whole pixels wide, whatever cut it is in.
+#[test]
+fn a_listing_in_a_scene_keeps_its_columns() {
+    let Ok(path) = find_font() else { return };
+    for style in 0..4 {
+        let key = FaceKey { point_size: 32, style };
+        let face = open_face(&path, key).expect("the coding face opens");
+        assert_eq!(by_stretches(&face, key, "let x  = 1;"), (11 * face.advance) as f32);
+        assert_eq!(face.advance, open_face(&path, FaceKey { point_size: 32, style: 0 }).unwrap().advance);
     }
 }
 
 /// The glyphs the modes actually draw a page's furniture out of. Every one
 /// of them was chosen by `org-modern.lisp` and `math.lisp` for being in both
 /// `SFNSMono` and `Menlo`, because the *grid* had this same bug first and
-/// those tables are the workaround — which is precisely what makes them the
-/// right characters to test the substitution with: the coding face is
-/// guaranteed to carry them, so a substitution into it buys a real glyph
-/// rather than one `.notdef` for another.
+/// those tables are the workaround — which is what makes them the right
+/// characters to test the substitution with: the coding face carries them, so a
+/// substitution buys a real glyph rather than one `.notdef` for another.
 ///
 /// Not `☐`, `☑` or `◉`, which is the trap. They are what Emacs draws and what
 /// the bug report says, and no font this renderer opens on a current macOS
 /// has any of them — a test written against those asserts a thing the fix
 /// cannot deliver, and the fix is not the one at fault.
-const PAGE_FURNITURE: &[char] = &['□', '✓', '✗', '●', '○', '■', '▸', '‣', '→'];
+const PAGE_FURNITURE: &[char] = &['□', '✓', '✗', '●', '○', '■', '▸', '◊', '→'];
 
 /// A character the prose face has no glyph for is set in the coding face of
 /// the same cut, and one it *has* is left alone.
@@ -417,11 +413,11 @@ fn a_symbol_the_prose_face_has_no_glyph_for_is_set_in_the_mono_face_of_the_same_
         let mono = open_face(&mono_path, key.mono()).expect("the coding face opens");
         let mut ever_substituted = false;
         for &c in PAGE_FURNITURE {
-            if prose.font.find_glyph(c).is_none() {
+            if !prose.font.has(c) {
                 ever_substituted = true;
                 assert_eq!(at(c), key.mono(), "{c:?} was left in a face that cannot set it");
                 assert!(
-                    mono.font.find_glyph(c).is_some(),
+                    mono.font.has(c),
                     "{} cannot set {c:?} either — substituting into it buys nothing",
                     mono_path.display()
                 );
@@ -434,7 +430,7 @@ fn a_symbol_the_prose_face_has_no_glyph_for_is_set_in_the_mono_face_of_the_same_
         );
 
         // A letter every text face has stays in the face the run named.
-        assert!(prose.font.find_glyph('é').is_some(), "a text face with no é");
+        assert!(prose.font.has('é'), "a text face with no é");
         assert_eq!(at('é'), key, "a character the prose face has was substituted away");
     }
 }
@@ -479,17 +475,8 @@ fn the_face_that_measures_a_character_is_the_face_that_draws_it() {
             file.as_path(),
             "{c:?} is drawn out of a different file than it is measured in"
         );
-        // ...the pen steps by that same font's advance for the character...
-        let mut buf = [0u8; 4];
-        let t = c.encode_utf8(&mut buf);
-        let step = advance_in(Some(font), 0, t, 100);
-        // ...and that is exactly the ink the blit puts down, so a substituted
-        // glyph cannot overhang the space the measure reserved for it.
-        let ink = font
-            .render(t)
-            .blended(Color::RGB(255, 255, 255))
-            .expect("the resolved face rasterises the character it was chosen for");
-        assert_eq!(ink.width() as i32, step, "{c:?} is {} of ink in a {step} step", ink.width());
+        // ...and that file's font is the one the measure asks.
+        assert!(font.has(c) || c == '\u{e123}', "{c:?} is a box in the face it was given to");
     }
 }
 
@@ -507,7 +494,7 @@ fn no_ascii_character_ever_leaves_the_face_its_run_named() {
     let asked = std::cell::Cell::new(false);
     let never = |_| {
         asked.set(true);
-        None::<&Font<'static>>
+        None::<&Font>
     };
     for c in (0u8..=127).map(char::from) {
         assert_eq!(substituted(key, never, c), key, "{c:?} was substituted");
@@ -539,7 +526,7 @@ fn the_prose_face_covers_every_printable_ascii_character() {
     let face = open_face(&path, key).expect("the prose face opens");
     for c in (0x20u8..=0x7e).map(char::from) {
         assert!(
-            face.font.find_glyph(c).is_some(),
+            face.font.has(c),
             "{} has no glyph for {c:?}, so the ASCII gate in `substituted` hides a tofu",
             path.display()
         );
@@ -598,7 +585,7 @@ fn the_icons_a_terminal_agent_draws_are_found_outside_the_coding_font() {
         // the one that says so — and the fallback below becomes dead weight
         // rather than the only reason the character is on screen.
         assert!(
-            coding.font.find_glyph(c).is_none(),
+            !coding.font.has(c),
             "{} has U+{:04X} after all; the fallback below is no longer what draws it",
             font.display(),
             c as u32
@@ -663,8 +650,8 @@ fn a_substitution_reuses_a_face_key_the_cache_bound_already_counted() {
 struct Eight;
 
 impl Measure for Eight {
-    fn advance(&self, text: &str, _style: Style) -> i32 {
-        text.chars().count() as i32 * 8
+    fn advance(&self, text: &str, _style: Style) -> f32 {
+        text.chars().count() as f32 * 8.0
     }
     fn line(&self, _style: Style) -> (i32, i32) {
         (16, 12)

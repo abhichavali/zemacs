@@ -310,20 +310,17 @@ impl Renderer {
     /// `copy` per glyph on the line below it — which is the trade that makes one
     /// road to the cache affordable rather than merely tidy.
     ///
-    /// U+2500..U+259F — box drawing and block elements — are the one range set
-    /// differently on a row taller than the font: blitted from the row's top
-    /// and stretched over the whole extra, so `│` meets the `│` below it the
-    /// way a terminal with a line-height setting draws it. Here and not in
-    /// [`Renderer::draw_glyph_in`], so a scene, which places its own glyphs and
-    /// has no rows, never sees it.
+    /// Box drawing and block elements are the one range no face draws: they fill
+    /// the cell and the whole of a row taller than the font, so that `│` meets
+    /// the `│` below it. See [`Renderer::draw_box`].
     pub(crate) fn draw_glyph(&mut self, c: char, x: i32, y: i32, color: Color, cut: Cut) {
-        let key = self.glyph_face(self.cut_key(cut), c);
-        if self.grow > 0 && ('\u{2500}'..='\u{259F}').contains(&c) {
-            self.draw_glyph_in(c, x, y, color, key, scaled(self.grow, cut.pct));
-        } else {
-            let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
-            self.draw_glyph_in(c, x, y, color, key, 0);
+        if is_box(c) {
+            let cell = (scaled(self.cell_w, cut.pct), scaled(self.line_h, cut.pct));
+            return self.draw_box(c, (x, y), cell, color);
         }
+        let key = self.glyph_face(self.cut_key(cut), c);
+        let y = if self.lead > 0 { y + scaled(self.lead, cut.pct) } else { y };
+        self.draw_glyph_in(c, x, y, color, key);
     }
 
     /// [`Renderer::draw_glyph`] with the face already resolved, and the one
@@ -346,10 +343,7 @@ impl Renderer {
     /// The body cuts are fields and everything else is opened on demand, which is
     /// the whole of the three-way shape this used to be spelled out as. The map's
     /// two bounds are enforced here and in [`cached_face`]; see [`Renderer::faces`].
-    ///
-    /// `grow` is pixels added to the blit's height — nonzero only for
-    /// [`Renderer::draw_glyph`]'s box-drawing case.
-    pub(crate) fn draw_glyph_in(&mut self, c: char, x: i32, y: i32, color: Color, key: FaceKey, grow: i32) {
+    pub(crate) fn draw_glyph_in(&mut self, c: char, x: i32, y: i32, color: Color, key: FaceKey) {
         if c == ' ' || c == '\t' {
             return;
         }
@@ -390,25 +384,31 @@ impl Renderer {
         //
         // The ASCII gate is [`substituted`]'s, kept for [`substituted`]'s
         // reason: this runs for every visible character of every frame, and
-        // `find_glyph` is a C call into FreeType's character map. It is sound
+        // [`Font::has`] is a C call into FreeType's character map. It is sound
         // here on a narrower argument than the one written there — the monospace
         // face is what *every cell of every buffer* is drawn in, so a font
         // without printable ASCII is not a font this editor can be set in at
         // all, and the gate hides nothing that was ever going to be legible.
-        let mine = c.is_ascii() || face.font.find_glyph(c).is_some();
-        let tex = if mine {
-            face.glyph(textures, c)
+        let mine = c.is_ascii() || face.font.has(c);
+        // A symbol out of another file stands on this face's baseline. Each font
+        // puts its own a different way down its line, and set from the same top
+        // a bullet floated a fifth of a line above the word after it.
+        let ascent = face.font.ascent();
+        let (y, tex) = if mine {
+            (y, face.glyph(textures, c))
         } else {
-            symbol_face(symbols, symbol_paths, key.point_size, c)
-                .and_then(|face| face.glyph(textures, c))
+            match symbol_face(symbols, symbol_paths, key.point_size, c) {
+                Some(face) => (y + ascent - face.font.ascent(), face.glyph(textures, c)),
+                None => (y, None),
+            }
         };
         // Nothing anywhere has it, or the upload failed. A blank cell, which is
         // what the whole of this used to be.
-        let Some((tex, w, h)) = tex else {
+        let Some(Glyph { tex, w, h, lean, rise }) = tex else {
             return;
         };
         tex.set_color_mod(color.r, color.g, color.b);
-        let _ = canvas.copy(&*tex, None, Rect::new(x, y, *w, *h + grow.max(0) as u32));
+        let _ = canvas.copy(&*tex, None, Rect::new(x - *lean, y - *rise, *w, *h));
         // The key and not only the character, and that is what lets one word
         // shape serve all three faces: a glyph's pixels are a function of the
         // face it came out of, and only the *body* size is implied by the frame
@@ -422,6 +422,39 @@ impl Renderer {
             bits(color),
         ]);
         self.draws += 1;
+    }
+
+    /// One word of typeset text in the proportional face `key` names, its top left
+    /// at `x`, `y`. Answers how far it moves the pen, [`Face::word_width`].
+    pub(crate) fn draw_word(&mut self, word: &str, x: i32, y: i32, color: Color, key: FaceKey) -> f32 {
+        let held = self.body_face(key);
+        // Split borrows, as in [`Renderer::draw_glyph_in`].
+        let Renderer { body, bold, faces, font_path, prose_path, textures, canvas, .. } = self;
+        let path = face_file(key, font_path, prose_path.as_deref());
+        let Some(face) = face_mut(held, body, bold, faces, path, key) else {
+            return 0.0;
+        };
+        let (space, width) = (face.space.round() as i32, face.word_width(word));
+        let Some((tex, w, h)) = face.word(textures, word) else {
+            return width;
+        };
+        tex.set_color_mod(color.r, color.g, color.b);
+        // One blank to the left: the texture opens with one, see [`Face::word`].
+        let _ = canvas.copy(&*tex, None, Rect::new(x - space, y, *w, *h));
+        for part in word.as_bytes().chunks(16) {
+            let mut text = [0u8; 16];
+            text[..part.len()].copy_from_slice(part);
+            let text = u128::from_le_bytes(text);
+            self.mark([TAG_RUN, text as u64, (text >> 64) as u64, part.len() as u64]);
+        }
+        self.mark([
+            TAG_RUN,
+            pack(x, y),
+            pack(i32::from(key.point_size), i32::from(key.style)),
+            bits(color),
+        ]);
+        self.draws += 1;
+        width
     }
 
     /// [`Renderer::draw_weighted`] for a typeset run: draws `s` at `pct` of body
@@ -451,7 +484,7 @@ pub(crate) const FNV_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-const TAG_GLYPH: u64 = 1 << 24;
+pub(crate) const TAG_GLYPH: u64 = 1 << 24;
 
 pub(crate) const TAG_FRAME: u64 = 1 << 25;
 
@@ -478,26 +511,41 @@ pub(crate) fn bits(c: Color) -> u64 {
     u64::from(u32::from_be_bytes([c.r, c.g, c.b, c.a]))
 }
 
-/// How much to darken glyph stems. 1.0 is off; higher is heavier.
+/// How a glyph's coverage is made to look like the text of a native Mac app:
+/// every stroke [`WIDER`] of a pixel wider on each side, and then the partly
+/// covered pixels lifted by [`LIFT`], where 1.0 is not at all.
 ///
-/// FreeType hands back linear coverage, and blending that straight onto a dark
-/// background is what makes light-on-dark text look thin and washed out next to
-/// the same font in a native macOS application. CoreText applies a gamma to the
-/// coverage before blending — this is that, and it is the single biggest reason
-/// text here did not look like text in Emacs.
-const STEM_GAMMA: f32 = 1.45;
+/// FreeType hands back the coverage of the bare outline, and so does CoreText
+/// with its smoothing off: the two lay down the same ink to within a percent.
+/// CoreText as applications use it widens the strokes first, which is why the
+/// same font looks thin here without this. It used to be done with a gamma of
+/// 1.45 alone. That only brightens the grey pixels at a stroke's edge, so the
+/// stroke stays thin and its edge goes hard.
+///
+/// Fitted against CoreText over thirty glyphs of JetBrains Mono, regular and
+/// bold, at 16 to 48 pixels. At 32, which is 16 points on a Retina display, the
+/// difference from it went from 0.23 to 0.14 for light text on dark and from 0.18
+/// to 0.09 for dark on light.
+///
+/// ponytail: one pair of numbers for both, though CoreText widens light text more
+/// than dark. Telling them apart means a glyph cached per polarity.
+const WIDER: f32 = 0.16;
+const LIFT: f32 = 1.15;
 
 /// `None` when the font has no glyph for `c` — cached so we don't retry it.
 pub(crate) fn glyph_texture(
     textures: &'static TextureCreator<WindowContext>,
     font: &Font,
     c: char,
-) -> Option<(Texture<'static>, u32, u32)> {
+) -> Option<Glyph> {
     // Render as a one-char *string* rather than via `render_char`: the string
     // path applies the glyph's left bearing for us, so blitting at the cell
-    // origin lines up.
+    // origin lines up, all but for a glyph that reaches out of its own box.
+    // SDL_ttf moves that one in until it fits, and [`Glyph`] says how far.
     let mut buf = [0u8; 4];
-    text_texture(textures, font, c.encode_utf8(&mut buf))
+    let (tex, w, h) = text_texture(textures, font, c.encode_utf8(&mut buf))?;
+    let (lean, rise) = font.overhang(c);
+    Some(Glyph { tex, w, h, lean, rise })
 }
 
 /// A string rasterised white, for [`glyph_texture`] and for a run of operators.
@@ -506,11 +554,11 @@ pub(crate) fn text_texture(
     font: &Font,
     text: &str,
 ) -> Option<(Texture<'static>, u32, u32)> {
-    let surface = font.render(text).blended(Color::WHITE).ok()?;
-    // A known layout to walk: `blended` picks its own, and the alpha byte is
+    let surface = font.white(text)?;
+    // A known layout to walk: SDL_ttf picks its own, and the alpha byte is
     // not in the same place in all of them.
     let mut surface = surface.convert_format(PixelFormat::ARGB8888).ok()?;
-    darken_stems(&mut surface);
+    widen_strokes(&mut surface);
 
     let mut tex = textures.create_texture_from_surface(&surface).ok()?;
     tex.set_blend_mode(BlendMode::Blend);
@@ -522,7 +570,7 @@ pub(crate) fn text_texture(
 ///
 /// `ABGR8888` is SDL's spelling of *byte order* `R G B A` on a little-endian
 /// machine (it is what `SDL_PIXELFORMAT_RGBA32` expands to there), which is the
-/// layout `zemacs_latex::Preview` documents. No `darken_stems`: dvipng already
+/// layout `zemacs_latex::Preview` documents. No `widen_strokes`: dvipng already
 /// antialiased against the colour it was given, and a gamma meant for a font
 /// rasteriser's linear coverage would only smear an equation.
 /// The alpha mask a rounded corner is cut with: a white disc of radius `r`,
@@ -539,7 +587,7 @@ pub(crate) fn text_texture(
 /// outside is clear, and the band between them ramps. Not an exact area
 /// integral — the error is a fraction of one pixel on a curve four to eight
 /// pixels long — and visibly better than the alternative, which is a staircase.
-/// No [`darken_stems`]: that gamma is tuned for a font rasteriser's stem
+/// No [`widen_strokes`]: that is tuned for a font rasteriser's stem
 /// coverage and would fatten a curve that is already the right weight.
 fn corner_texture(
     textures: &'static TextureCreator<WindowContext>,
@@ -622,28 +670,31 @@ pub(crate) fn evict_images(cache: &mut HashMap<ImageId, Option<Texture<'static>>
     cache.retain(|id, _| editor.has_image(*id));
 }
 
-/// Apply [`STEM_GAMMA`] to a glyph's coverage.
+/// Finish a glyph's coverage as [`WIDER`] and [`LIFT`] say.
 ///
-/// Done once per glyph, on the way into the cache, so this costs nothing per
-/// frame. Fully opaque and fully transparent pixels are already correct and are
-/// left alone; it is the partial coverage along a stem's edge that is too light.
-fn darken_stems(surface: &mut Surface) {
-    // A 256-entry table beats a `powf` per pixel, and a glyph is thousands of
-    // pixels.
+/// Once per texture, on the way into its cache, so this costs nothing per frame.
+fn widen_strokes(surface: &mut Surface) {
     static CURVE: OnceLock<[u8; 256]> = OnceLock::new();
-    let curve = CURVE.get_or_init(|| {
-        let mut table = [0u8; 256];
-        for (i, slot) in table.iter_mut().enumerate() {
-            let linear = i as f32 / 255.0;
-            *slot = (linear.powf(1.0 / STEM_GAMMA) * 255.0).round() as u8;
-        }
-        table
-    });
+    // A table beats a `powf` per pixel, and a glyph is thousands of them.
+    let curve = CURVE.get_or_init(|| std::array::from_fn(|i| ((i as f32 / 255.0).powf(1.0 / LIFT) * 255.0).round() as u8));
+    let (width, pitch) = (surface.width() as usize, surface.pitch() as usize);
     let _ = surface.with_lock_mut(|pixels: &mut [u8]| {
-        // ARGB8888 is little-endian in memory, so the alpha byte is the last of
-        // each four.
-        for pixel in pixels.chunks_exact_mut(4) {
-            pixel[3] = curve[pixel[3] as usize];
+        for row in pixels.chunks_exact_mut(pitch) {
+            widen(&mut row[..width * 4], curve);
         }
     });
+}
+
+/// One row of pixels, whose alpha is the last byte of each four: `ARGB8888` is
+/// little-endian in memory.
+pub(crate) fn widen(row: &mut [u8], curve: &[u8; 256]) {
+    let mut left = 0.0;
+    for x in (3..row.len()).step_by(4) {
+        let here = f32::from(row[x]);
+        // The next pixel still has the coverage it came with; the one before has
+        // been written over, so that one is carried.
+        let right = row.get(x + 4).map_or(0.0, |a| f32::from(*a));
+        row[x] = curve[(here + WIDER * (left + right)).min(255.0).round() as usize];
+        left = here;
+    }
 }

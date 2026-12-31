@@ -21,6 +21,7 @@
 //! - `truncate_invariant.rs`, `scenes.rs` and `window_zoom.rs` — modules of
 //!   their own before the split, kept whole.
 
+mod boxes;
 mod chrome;
 mod git_marks;
 mod hit;

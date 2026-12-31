@@ -4,12 +4,29 @@
 
 use super::*;
 
-/// Monospace faces to try, in order. Earlier entries win.
+/// The coding face that ships with the editor, in `runtime/fonts/` with its
+/// licence: its regular, bold, italic and bold italic, each drawn as such.
 ///
-/// The order is coverage-driven, not preference-driven: the dashboard banner is
-/// box-drawing art (`█ ╔ ═ ╝ ▸`) and Monaco is missing the double-line box
-/// glyphs, so it sits *below* Menlo even though it is the prettier terminal
-/// face at small sizes.
+/// Shipped because the alternative is whatever the machine has. On a Mac with no
+/// coding font installed that was SF Mono, opened by its file and so at the
+/// file's default weight, which is Light: the whole editor was thin, every bold
+/// in it was a smear of the thin one, and it looked like nobody's choice.
+const SHIPPED_FONT: &str = "JetBrainsMono-Regular.ttf";
+
+/// The runtime directory's fonts. Read where [`SHIPPED_FONT`] is looked for and
+/// where the picker lists what there is.
+pub(crate) fn shipped_fonts() -> PathBuf {
+    std::env::var_os("ZEMACS_RUNTIME")
+        .map_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime")), PathBuf::from)
+        .join("fonts")
+}
+
+/// Monospace faces to try when the shipped one is not there, in order. Earlier
+/// entries win.
+///
+/// The order is by how much of a buffer each can set: SF Mono and Menlo have the
+/// arrows, bullets and mathematics that org and magit draw with, and Monaco has
+/// fewer and no bold.
 pub(crate) const FONT_CANDIDATES: &[&str] = &[
     "/System/Library/Fonts/SFNSMono.ttf",
     "/System/Library/Fonts/Menlo.ttc",
@@ -132,13 +149,18 @@ impl Renderer {
         }
     }
 
-    /// The font handle behind `key`, without opening anything.
-    pub(crate) fn face_font(&self, key: FaceKey) -> Option<&Font<'static>> {
+    /// The open face behind `key`, without opening anything.
+    pub(crate) fn face(&self, key: FaceKey) -> Option<&Face> {
         match self.body_face(key) {
-            Some(false) => Some(&self.body.font),
-            Some(true) => Some(&self.bold.font),
-            None => self.faces.get(&key)?.as_ref().map(|f| &f.font),
+            Some(false) => Some(&self.body),
+            Some(true) => Some(&self.bold),
+            None => self.faces.get(&key)?.as_ref(),
         }
+    }
+
+    /// Its font.
+    pub(crate) fn face_font(&self, key: FaceKey) -> Option<&Font> {
+        self.face(key).map(|f| &f.font)
     }
 
     /// The face `c` is really set in, when the run it came from named `key`.
@@ -174,6 +196,20 @@ impl Cut {
 }
 
 impl Face {
+    /// `font` with nothing rasterised out of it yet.
+    fn of(font: Font) -> Self {
+        Self {
+            advance: metrics(&font).0,
+            space: font.pitch(' '),
+            font,
+            glyphs: HashMap::new(),
+            runs: HashMap::new(),
+            words: HashMap::new(),
+            widths: RefCell::default(),
+            ligates: OnceCell::new(),
+        }
+    }
+
     /// The texture for `c`, rasterised on first sighting. `None` is a character
     /// this face has no glyph for — cached as a failure by [`glyph_texture`], so
     /// a missing symbol is not sent through FreeType sixty times a second.
@@ -185,11 +221,45 @@ impl Face {
         &mut self,
         textures: &'static TextureCreator<WindowContext>,
         c: char,
-    ) -> Option<&mut (Texture<'static>, u32, u32)> {
+    ) -> Option<&mut Glyph> {
         self.glyphs
             .entry(c)
             .or_insert_with(|| glyph_texture(textures, &self.font, c))
             .as_mut()
+    }
+
+    /// The texture for a word of typeset text, set as one string: the letters a
+    /// designer moved together are together, and each is where the ones before it
+    /// put it and not at the next whole pixel. Letter by letter, a line of Charter
+    /// came out three per cent wide with its letters unevenly apart, and a slanted
+    /// one half as wide again.
+    ///
+    /// With a blank each side, for what [`run_texture`]'s is for: a slanted `f`
+    /// leans out of its word at both ends, and SDL_ttf counts that as width.
+    pub(crate) fn word(
+        &mut self,
+        textures: &'static TextureCreator<WindowContext>,
+        word: &str,
+    ) -> Option<&mut (Texture<'static>, u32, u32)> {
+        let font = &self.font;
+        bounded(&mut self.words, MAX_FACE_WORDS, word, || text_texture(textures, font, &format!(" {word} "))).as_mut()
+    }
+
+    /// How far `text`, which is one word or the blanks between two, moves the pen
+    /// in this face when it is a proportional one.
+    ///
+    /// SDL_ttf answers in whole pixels, so a word is measured as a few of itself
+    /// in a row and the blanks between them taken off again. Remembered, because
+    /// the painter asks again for every word of every frame, and because a
+    /// language says the same words over and over.
+    pub(crate) fn word_width(&self, text: &str) -> f32 {
+        const OF_IT: usize = 4;
+        if text.is_empty() || text.starts_with(char::is_whitespace) {
+            return self.space * text.chars().count() as f32;
+        }
+        *bounded(&mut self.widths.borrow_mut(), MAX_FACE_WIDTHS, text, || {
+            self.font.width(&format!("{text} ").repeat(OF_IT)) as f32 / OF_IT as f32 - self.space
+        })
     }
 }
 
@@ -308,7 +378,7 @@ pub(crate) fn on_this_box(key: FaceKey, prose: Option<&std::path::Path>) -> Face
 /// Normally the face it named. The exception is the whole reason this exists: a
 /// prose face is a *text* face and its repertoire stops not far past the Latin
 /// alphabet, so a curriculum's status marks `□` and `✓`, org-modern's heading
-/// bullets `● ○ ■ ▸ ‣` and most of the arrow and set notation a mathematics
+/// bullets `● ○ ■ ▸ ◊` and most of the arrow and set notation a mathematics
 /// document is made of have no glyph in Charter at all. What a face draws for a
 /// character it does not map is its `.notdef`, and the two faces disagree about
 /// what that looks like — nothing at all in SFNSMono, a hollow box in Charter —
@@ -363,14 +433,14 @@ pub(crate) fn on_this_box(key: FaceKey, prose: Option<&std::path::Path>) -> Face
 /// delete the gate, not to widen it.
 pub(crate) fn substituted<'a>(
     key: FaceKey,
-    named: impl FnOnce(FaceKey) -> Option<&'a Font<'static>>,
+    named: impl FnOnce(FaceKey) -> Option<&'a Font>,
     c: char,
 ) -> FaceKey {
     if c.is_ascii() || !key.prose() {
         return key;
     }
     match named(key) {
-        Some(f) if f.find_glyph(c).is_none() => key.mono(),
+        Some(f) if !f.has(c) => key.mono(),
         // A face that would not open answers `None` here, and is left alone: it
         // is already measured on the grid metric and drawn as whatever
         // `open_face` eventually decides, and substituting on no evidence would
@@ -422,6 +492,15 @@ pub(crate) const MAX_FACES: usize = SCALE_STEPS.len() * 8;
 /// three of them holding a few dozen glyphs apiece.
 pub(crate) const MAX_FACE_GLYPHS: usize = 256;
 
+/// Words one [`Face`] will cache, which is more than a page of small print holds
+/// on a large display. At a dozen kilobytes each this is some ten megabytes for
+/// the face a document's text is set in, and next to nothing for its headings'.
+pub(crate) const MAX_FACE_WORDS: usize = 1024;
+
+/// Widths of words one [`Face`] will remember: a long document's whole vocabulary,
+/// for less than one of its textures.
+const MAX_FACE_WIDTHS: usize = 8192;
+
 /// A font at one size and style, with an empty glyph cache in front of it.
 ///
 /// Fallible rather than optional, and that is what lets the *body* face come out
@@ -429,66 +508,11 @@ pub(crate) const MAX_FACE_GLYPHS: usize = 256;
 /// font that will not open — there is nothing to fall back to and every cell of
 /// every buffer is set in one — while [`cached_face`] throws the reason away and
 /// caches the `None`, so a missing file is not re-`stat`ed sixty times a second.
-/// One opener for all of them; the two callers differ only in what they do with a
+/// One opener for both; the two callers differ only in what they do with a
 /// refusal.
 pub(crate) fn open_face(path: &std::path::Path, key: FaceKey) -> anyhow::Result<Face> {
     let (bold, italic) = (key.style & 1 != 0, key.style & 2 != 0);
-    let designed = designed_cut(path, bold, italic);
-    let path = designed.as_deref().unwrap_or(path);
-    let mut font = ttf()?.load_font(path, f32::from(key.point_size)).map_err(|e| {
-        anyhow::anyhow!("cannot open font {} at {}pt: {e}", path.display(), key.point_size)
-    })?;
-    // macOS does not hint at all — CoreText positions glyphs on the real outline
-    // and lets the resolution carry it. FreeType's default is full hinting, which
-    // snaps stems to the pixel grid and is why the same font looks subtly wrong
-    // here next to a native application. Light hints vertically only, which keeps
-    // the baseline crisp without distorting letterforms sideways.
-    font.set_hinting(Hinting::LIGHT);
-    // The family's own bold and italic when it ships them beside its regular,
-    // and synthetic only when it does not. FreeType's bold smears the regular
-    // outline outward, which at a heading's size reads as blotchy rather than
-    // bold; the designed cut is what the type designer drew. A monospace
-    // family's cuts share the regular's advance, so the grid and the
-    // modeline's columns do not move; a prose face is measured through this
-    // same `Face`, so its bold is measured as it is drawn.
-    let mut style = sdl3::ttf::FontStyle::NORMAL;
-    if designed.is_none() {
-        if bold {
-            style |= sdl3::ttf::FontStyle::BOLD;
-        }
-        if italic {
-            style |= sdl3::ttf::FontStyle::ITALIC;
-        }
-    }
-    font.set_style(style);
-    Ok(Face {
-        advance: metrics(&font).0,
-        font,
-        glyphs: HashMap::new(),
-        runs: HashMap::new(),
-        ligates: OnceCell::new(),
-    })
-}
-
-/// The file holding `regular`'s designed bold, italic or bold italic, when it
-/// sits beside it under the usual name: `Family-Regular.ttf` next to
-/// `Family-Bold.ttf`, `Family-Italic.ttf`, `Family-BoldItalic.ttf`.
-///
-/// ponytail: the file name is the whole search. A family named otherwise, or
-/// a `.ttc` holding its cuts at other indices (Menlo), gets FreeType's
-/// synthetic styles as before; the upgrade is asking each face's style name.
-pub(crate) fn designed_cut(regular: &std::path::Path, bold: bool, italic: bool) -> Option<PathBuf> {
-    let cut = match (bold, italic) {
-        (false, false) => return None,
-        (true, false) => "Bold",
-        (false, true) => "Italic",
-        (true, true) => "BoldItalic",
-    };
-    let name = regular.file_name()?.to_str()?;
-    let (stem, ext) = name.rsplit_once('.')?;
-    let family = stem.strip_suffix("-Regular")?;
-    let path = regular.with_file_name(format!("{family}-{cut}.{ext}"));
-    path.is_file().then_some(path)
+    open_cut(path, bold, italic, f32::from(key.point_size)).map(Face::of)
 }
 
 /// Where a font file lives on this machine. Searched in order, and the *user's*
@@ -533,14 +557,12 @@ pub fn monospace_fonts() -> Vec<(String, PathBuf)> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     // The bool is "not the regular weight", which is what the sort below wants.
     let mut found: Vec<(String, PathBuf, bool)> = Vec::new();
-    for dir in FONT_DIRS {
-        let dir = match dir.strip_prefix("~/") {
-            Some(rest) => match &home {
-                Some(h) => h.join(rest),
-                None => continue,
-            },
-            None => PathBuf::from(dir),
-        };
+    let installed = FONT_DIRS.iter().filter_map(|dir| match dir.strip_prefix("~/") {
+        Some(rest) => home.as_ref().map(|h| h.join(rest)),
+        None => Some(PathBuf::from(dir)),
+    });
+    // The shipped one last, so that somebody's own copy of it wins.
+    for dir in installed.chain([shipped_fonts()]) {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -557,24 +579,21 @@ pub fn monospace_fonts() -> Vec<(String, PathBuf)> {
             // At a fixed, small size: this only asks the face two questions
             // about itself, and rasterising it at the body size to throw it away
             // would multiply the scan's cost for nothing.
-            let Ok(ctx) = ttf() else { continue };
-            let Ok(font) = ctx.load_font(&path, 12.0) else {
+            let Ok(font) = Font::open(&path, 0, 12.0) else {
                 continue; // a file in a font directory that is not a font
             };
-            if !font.face_is_fixed_width() {
+            if !font.fixed_width() {
                 continue;
             }
-            if let Some(family) = font.face_family_name() {
+            if let Some(family) = font.family() {
                 // A family arrives once per *file*, and a family shipped as
                 // separate weights is several files: "Courier New" is
                 // `Courier New.ttf` and `Courier New Bold.ttf`, both answering
                 // the same family name. Keeping whichever sorted first set the
                 // editor in Courier New Bold. The style name is the tiebreak,
-                // and the regular is the one anybody choosing a family means —
-                // bold is synthesised from it anyway, see `open_face`.
-                let regular = font
-                    .face_style_name()
-                    .is_none_or(|s| s.eq_ignore_ascii_case("regular"));
+                // and the regular is the one anybody choosing a family means:
+                // [`source`] finds the rest of the family from it.
+                let regular = cut_named(&font.style()) == Some((false, false));
                 found.push((family, path, !regular));
             }
         }
@@ -608,7 +627,7 @@ pub fn monospace_fonts() -> Vec<(String, PathBuf)> {
 /// Fallible on the first call and infallible after. [`Renderer::new`] is where
 /// the first font is opened, so a broken FreeType is still an error the app can
 /// print rather than a panic in the middle of a frame.
-fn ttf() -> anyhow::Result<&'static Sdl3TtfContext> {
+pub(crate) fn ttf() -> anyhow::Result<&'static Sdl3TtfContext> {
     static TTF: OnceLock<Sdl3TtfContext> = OnceLock::new();
 
     // The fast path, and the only one taken after the first font is opened.
@@ -653,14 +672,9 @@ fn ttf() -> anyhow::Result<&'static Sdl3TtfContext> {
     Ok(TTF.get_or_init(move || ctx))
 }
 
+/// The cell a font makes, and the height of its lines.
 pub(crate) fn metrics(font: &Font) -> (i32, i32) {
-    let cell_w = font
-        .find_glyph_metrics('M')
-        .map(|m| m.advance)
-        .or_else(|| font.size_of_char('M').ok().map(|(w, _)| w as i32))
-        .unwrap_or(8)
-        .max(1);
-    (cell_w, font.recommended_line_spacing().max(1))
+    ((font.pitch('M').round() as i32).max(1), font.line_spacing().max(1))
 }
 
 /// Retina windows report a drawable larger than the window; render at that
@@ -701,13 +715,13 @@ fn find_font_uncached() -> anyhow::Result<PathBuf> {
         anyhow::ensure!(p.is_file(), "$ZEMACS_FONT is not a file: {}", p.display());
         return Ok(p);
     }
-    FONT_CANDIDATES
-        .iter()
-        .map(PathBuf::from)
+    std::iter::once(shipped_fonts().join(SHIPPED_FONT))
+        .chain(FONT_CANDIDATES.iter().map(PathBuf::from))
         .find(|p| p.is_file())
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "no monospace font found. Tried:\n  {}\nSet $ZEMACS_FONT to a .ttf/.ttc to override.",
+                "no monospace font found. Tried {SHIPPED_FONT} in {}, and:\n  {}\nSet $ZEMACS_FONT to a .ttf/.ttc to override.",
+                shipped_fonts().display(),
                 FONT_CANDIDATES.join("\n  ")
             )
         })
@@ -758,12 +772,12 @@ pub(crate) fn find_symbol_fonts() -> Vec<PathBuf> {
 /// The first face in `paths` with a glyph for `c`, opened at `point_size` if it
 /// was not already, or `None` when the chain has run out.
 ///
-/// The chain is walked with [`Font::find_glyph`] and not by rasterising and
+/// The chain is walked with [`Font::has`] and not by rasterising and
 /// looking at the result, because **SDL_ttf does not refuse a character the font
 /// has no glyph for**: it rasterises `.notdef` and hands back a perfectly valid
 /// surface with a tofu box in it. That is what [`glyph_texture`]'s `None`
 /// really means — an upload that failed — and reading it as "no such glyph" is
-/// the mistake that made this bug invisible for as long as it was. `find_glyph`
+/// the mistake that made this bug invisible for as long as it was. [`Font::has`]
 /// is the only honest question, and it is the same one [`substituted`] asks one
 /// screenful up.
 ///
@@ -777,15 +791,14 @@ pub(crate) fn symbol_face<'a>(
     point_size: u16,
     c: char,
 ) -> Option<&'a mut Face> {
-    // Style zero: see [`Renderer::symbols`] for why a symbol face is opened
+    // The file's first face: see [`Renderer::symbols`] for why a symbol is set
     // upright and unemboldened whatever the run around it asked for.
-    let key = FaceKey { point_size, style: 0 };
     let found = (0..paths.len()).find(|&i| {
         cache
             .entry((i, point_size))
-            .or_insert_with(|| open_face(&paths[i], key).ok())
+            .or_insert_with(|| Font::open(&paths[i], 0, f32::from(point_size)).ok().map(Face::of))
             .as_ref()
-            .is_some_and(|face| face.font.find_glyph(c).is_some())
+            .is_some_and(|face| face.font.has(c))
     })?;
     let face = cache.get_mut(&(found, point_size))?.as_mut()?;
     // The same cap the scaled faces are held to, and for the sharper reason: a

@@ -9,7 +9,7 @@
 //! nothing does per keystroke because nothing types into one — see the ceiling
 //! written down in `docs/gui.org`.
 
-use crate::{Align, Block, Dir, Length, Measure, Node, NodeId, Rect, Run, Scene, Tag};
+use crate::{Align, Block, Dir, Family, Length, Measure, Node, NodeId, Rect, Run, Scene, Style, Tag};
 
 /// How deep the tree may nest before layout gives up on it.
 ///
@@ -525,11 +525,15 @@ fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
     // so it rides alongside until the line is finished and the two become one.
     let mut desc = 0;
     let mut y = 0;
-    let mut x = 0;
+    // In fractions of a pixel, and rounded only into a piece. Rounded a word at a
+    // time, a 4.45-pixel space is a 4-pixel one everywhere it occurs, and the line
+    // ends up a tenth of a space short for every word in it.
+    let mut x = 0.0;
+    let over = |x: f32| x.round() as i32 > max_w;
     // Whitespace waiting to hear whether the next word is joining this line. If
     // it is not, this is the space the break ate.
     let mut pending: Vec<usize> = Vec::new();
-    let mut pending_w = 0;
+    let mut pending_w = 0.0;
 
     let mut i = 0;
     while i < segs.len() {
@@ -544,20 +548,20 @@ fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
             i += 1;
         }
         let word = &segs[start..i];
-        let word_w: i32 = word.iter().map(|s| metrics(s, runs, m).0).sum();
+        let word_w: f32 = word.iter().map(|s| metrics(s, runs, m).0).sum();
 
-        if !cur.pieces.is_empty() && x + pending_w + word_w > max_w {
+        if !cur.pieces.is_empty() && over(x + pending_w + word_w) {
             flush(&mut lines, &mut cur, &mut desc, &mut y);
-            x = 0;
+            x = 0.0;
         } else {
             for &p in &pending {
                 x += emit(&mut cur, &mut desc, &segs[p], runs, x, m);
             }
         }
         pending.clear();
-        pending_w = 0;
+        pending_w = 0.0;
 
-        if word_w <= max_w - x {
+        if !over(x + word_w) {
             for s in word {
                 x += emit(&mut cur, &mut desc, s, runs, x, m);
             }
@@ -569,14 +573,13 @@ fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
             // against a line that already has something on it — so this
             // terminates even when the viewport is a single pixel wide.
             //
-            // ponytail: the overflowing character is found by adding up
-            // advances one character at a time, which assumes advances add.
-            // True of a monospace face and of the fake metric the tests use,
-            // and off by a kerning pair's worth on a proportional one — at the
-            // break of a word that was already being broken badly. Ceiling: a
-            // break one character early in a run of kerned text. The upgrade
-            // path is measuring prefixes of the segment instead, which is the
-            // same loop with a quadratic `advance`.
+            // The overflowing character is found by measuring what of the word
+            // is on the line so far, with and without it, because the letters of
+            // a word set in a proportional face are not as wide together as they
+            // are apart, and the painter sets what lands on the line as one
+            // word. A character's own share is the difference. That measures a
+            // line's worth of characters over again for each of them, and a
+            // line's worth is what bounds it.
             for s in word {
                 match &runs[s.run] {
                     // A bitmap cannot be broken into characters. If it does not
@@ -584,27 +587,34 @@ fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
                     // alternative is not drawing it.
                     Run::Image { .. } => {
                         let w = metrics(s, runs, m).0;
-                        if !cur.pieces.is_empty() && x + w > max_w {
+                        if !cur.pieces.is_empty() && over(x + w) {
                             flush(&mut lines, &mut cur, &mut desc, &mut y);
-                            x = 0;
+                            x = 0.0;
                         }
                         x += emit(&mut cur, &mut desc, s, runs, x, m);
                     }
                     Run::Text { text, style, .. } => {
+                        // Where this word's part of the line begins, and how
+                        // wide it is so far.
+                        let (mut from, mut wide) = (s.start, 0.0);
                         for (o, ch) in text[s.start..s.end].char_indices() {
-                            let mut buf = [0u8; 4];
-                            let w = m.advance(ch.encode_utf8(&mut buf), *style);
-                            if !cur.pieces.is_empty() && x + w > max_w {
+                            let (at, end) = (s.start + o, s.start + o + ch.len_utf8());
+                            let mut w = m.advance(&text[from..end], *style) - wide;
+                            if !cur.pieces.is_empty() && over(x + w) {
                                 flush(&mut lines, &mut cur, &mut desc, &mut y);
-                                x = 0;
+                                x = 0.0;
+                                (from, wide) = (at, 0.0);
+                                w = m.advance(&text[from..end], *style);
                             }
+                            wide += w;
                             let one = Seg {
                                 run: s.run,
-                                start: s.start + o,
-                                end: s.start + o + ch.len_utf8(),
+                                start: at,
+                                end,
                                 space: false,
                             };
-                            x += emit(&mut cur, &mut desc, &one, runs, x, m);
+                            let (_, ascent, descent) = metrics(&one, runs, m);
+                            x += put(&mut cur, &mut desc, &one, runs, x, (w, ascent, descent));
                         }
                     }
                 }
@@ -667,10 +677,10 @@ fn segments(runs: &[Run]) -> Vec<Seg> {
 
 /// A segment's advance, and how far it rises above the baseline and hangs below
 /// it — the three numbers a line is built out of.
-fn metrics(s: &Seg, runs: &[Run], m: &dyn Measure) -> (i32, i32, i32) {
+fn metrics(s: &Seg, runs: &[Run], m: &dyn Measure) -> (f32, i32, i32) {
     match &runs[s.run] {
         Run::Text { text, style, .. } => {
-            let (h, ascent) = m.line(*style);
+            let (h, ascent) = m.line(leading(runs, *style));
             (m.advance(&text[s.start..s.end], *style), ascent, (h - ascent).max(0))
         }
         // The bitmap rises `height - depth` above the baseline and hangs
@@ -679,9 +689,26 @@ fn metrics(s: &Seg, runs: &[Run], m: &dyn Measure) -> (i32, i32, i32) {
         // subscript floats above the text it belongs to.
         Run::Image { width, height, depth, .. } => {
             let (h, d) = (clamp_u32(*height), clamp_u32(*depth));
-            (clamp_u32(*width), (h - d).max(0), d)
+            (clamp_u32(*width) as f32, (h - d).max(0), d)
         }
     }
+}
+
+/// The style whose line box text in `style` takes, in a paragraph of `runs`.
+///
+/// Its own, except for a word of code in a sentence: that takes the sentence's.
+/// A coding face is drawn on a taller line than a text face of the same size, and
+/// a paragraph would open up by a pixel or two at every line with a key's name in
+/// it. The letters themselves are no taller, so nothing is cut or touches.
+fn leading(runs: &[Run], style: Style) -> Style {
+    if style.family != Family::Mono {
+        return style;
+    }
+    let prose = runs.iter().filter_map(|r| match r {
+        Run::Text { style: s, .. } if s.family == Family::Prose && s.size >= style.size => Some(*s),
+        _ => None,
+    });
+    prose.min_by_key(|s| s.size).unwrap_or(style)
 }
 
 /// Put a segment on the current line at `x`, and answer how wide it was.
@@ -690,8 +717,13 @@ fn metrics(s: &Seg, runs: &[Run], m: &dyn Measure) -> (i32, i32, i32) {
 /// several, so the painter makes one call per run per line and a kerning pair is
 /// not split down the middle by an accident of how the words were found. An
 /// image run has one segment and so never merges with anything.
-fn emit(cur: &mut Line, desc: &mut i32, s: &Seg, runs: &[Run], x: i32, m: &dyn Measure) -> i32 {
-    let (w, ascent, descent) = metrics(s, runs, m);
+fn emit(cur: &mut Line, desc: &mut i32, s: &Seg, runs: &[Run], x: f32, m: &dyn Measure) -> f32 {
+    put(cur, desc, s, runs, x, metrics(s, runs, m))
+}
+
+/// [`emit`] for a segment whose three numbers are known.
+fn put(cur: &mut Line, desc: &mut i32, s: &Seg, runs: &[Run], x: f32, (w, ascent, descent): (f32, i32, i32)) -> f32 {
+    let end = (x + w).round() as i32;
     // The line clears the tallest thing on it and sits on the lowest baseline
     // claimed, which is what puts a 200% word, an inline equation and the body
     // text around them on one line instead of three overlapping bands.
@@ -700,14 +732,14 @@ fn emit(cur: &mut Line, desc: &mut i32, s: &Seg, runs: &[Run], x: i32, m: &dyn M
     match cur.pieces.last_mut() {
         Some(p) if p.run == s.run && p.end == s.start => {
             p.end = s.end;
-            p.width += w;
+            p.width = end - p.x;
         }
         _ => cur.pieces.push(Piece {
             run: s.run,
             start: s.start,
             end: s.end,
-            x,
-            width: w,
+            x: x.round() as i32,
+            width: end - x.round() as i32,
             tag: runs[s.run].tag(),
         }),
     }
@@ -754,12 +786,55 @@ mod tests {
     }
 
     impl Measure for Fake {
-        fn advance(&self, text: &str, style: Style) -> i32 {
-            text.chars().count() as i32 * per_char(style.family) * style.size as i32 / 100
+        fn advance(&self, text: &str, style: Style) -> f32 {
+            (text.chars().count() as i32 * per_char(style.family) * style.size as i32 / 100) as f32
         }
         fn line(&self, style: Style) -> (i32, i32) {
             (16 * style.size as i32 / 100, 12 * style.size as i32 / 100)
         }
+    }
+
+    /// A real font's advances are fractions of a pixel, and a line is their sum.
+    /// Rounded a word and a space at a time, these fourteen characters would be
+    /// 56 pixels wide or 70, and the same text would fit a box it was measured
+    /// for or not depending on where its spaces were.
+    #[test]
+    fn a_line_is_rounded_once_and_fits_exactly_the_width_it_was_given_as() {
+        struct Odd;
+        impl Measure for Odd {
+            fn advance(&self, text: &str, _: Style) -> f32 {
+                text.chars().count() as f32 * 4.4
+            }
+            fn line(&self, _: Style) -> (i32, i32) {
+                (16, 12)
+            }
+        }
+        let runs = [run("aa aa aa "), run("aa aa")];
+        let lines = wrap(&runs, 62, &Odd);
+        assert_eq!(lines.len(), 1, "62 pixels of text did not fit in 62");
+        let [a, b] = lines[0].pieces[..] else { panic!("two runs, two pieces") };
+        assert_eq!((a.x, a.width, b.x, b.width), (0, 40, 40, 22), "they meet, and end at 61.6");
+        assert_eq!(wrap(&runs, 61, &Odd).len(), 2);
+    }
+
+    /// A key's name in a sentence does not push the lines around it apart, and a
+    /// listing, which is nothing but code, keeps the line of its own face.
+    #[test]
+    fn code_in_a_sentence_sits_on_the_sentences_lines() {
+        struct Tall;
+        impl Measure for Tall {
+            fn advance(&self, text: &str, _: Style) -> f32 {
+                text.len() as f32
+            }
+            fn line(&self, style: Style) -> (i32, i32) {
+                if style.family == Family::Mono { (22, 17) } else { (20, 15) }
+            }
+        }
+        let of = |runs: &[Run]| wrap(runs, 100, &Tall).iter().map(|l| (l.height, l.baseline)).collect::<Vec<_>>();
+        assert_eq!(of(&[run("press "), in_family("SPC", Family::Mono)]), [(20, 15)]);
+        assert_eq!(of(&[in_family("let x", Family::Mono)]), [(22, 17)]);
+        let heading = Run::Text { text: "BIG".into(), style: Style { size: 200, family: Family::Mono, ..Style::default() }, tag: None };
+        assert_eq!(of(&[run("a "), heading]), [(22, 17)], "larger than the text is its own line's business");
     }
 
     fn run(text: &str) -> Run {

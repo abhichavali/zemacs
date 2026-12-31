@@ -35,6 +35,9 @@ pub(crate) struct Scenes {
     /// What the pointer rests on, since when, and what to say about it: the words
     /// and the box they are about.
     rest: Option<(WindowId, NodeId, Instant)>,
+    /// Whether the pointer is on something that floats over the panes, by the last
+    /// frame: they are painted after the pages.
+    pub(crate) covered: bool,
     tip: Option<(std::sync::Arc<str>, Area)>,
 }
 
@@ -212,7 +215,7 @@ impl Renderer {
     /// The button went down on the page under the pointer, or came up. Answers what
     /// it went down on, if that is still what it is on.
     pub fn press_scene(&mut self, editor: &Editor, frame_index: usize, down: bool) -> Option<(WindowId, Hit)> {
-        let under = self.bars.pointer.and_then(|(x, y)| self.scene_hit(editor, frame_index, x, y));
+        let under = self.pointer.and_then(|(x, y)| self.scene_hit(editor, frame_index, x, y));
         let under = under.filter(|(_, h)| h.tag.is_some());
         match down {
             true => self.scenes.pressed = under,
@@ -269,8 +272,8 @@ impl Renderer {
             .collect();
         let everything = unboxed(whole);
         // Nothing lights up behind something that has the pointer for itself.
-        let free = editor.prompt.is_none() && editor.context_menu.is_none();
-        let hot = self.bars.pointer.filter(|&(x, y)| free && on(whole, x, y)).and_then(|(x, y)| {
+        let free = editor.prompt.is_none() && editor.context_menu.is_none() && !self.scenes.covered;
+        let hot = self.pointer.filter(|&(x, y)| free && on(whole, x, y)).and_then(|(x, y)| {
             let over = editor.frames.iter().find_map(|f| {
                 f.window(window)?;
                 Some(f.pane_at(self.content_area(), x, y)?.window == window)
@@ -434,7 +437,7 @@ impl Renderer {
                 // Of the words' own colour, which on a filled button is not the page's.
                 let filled = skin.is_some_and(|s| s.tint == 0 && s.background.is_some_and(|b| b < ink::TEXT));
                 let ink = page.inks.ink(if filled { ink::ON_ACCENT } else { ink::TEXT });
-                let most = if filled { 0.14 } else { 0.065 };
+                let most = if filled { 0.14 } else { HOVER };
                 self.fill_rounded(lit.x, lit.y, lit.w, lit.h, radius, rgba(ink, (255.0 * most * t) as u8));
             }
         }
@@ -462,8 +465,8 @@ impl Renderer {
             at.w = self.toward(Moving::Row("scene-w"), r.w as f32).round() as i32;
             at.h = self.toward(Moving::Row("scene-h"), r.h as f32).round() as i32;
         }
-        let alpha = if page.active { 40 } else { 22 };
-        self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgba(page.inks.accent, alpha));
+        let share = if page.active { CHOSEN } else { CHOSEN / 2.0 };
+        self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgba(page.inks.accent, (255.0 * share) as u8));
     }
 
     /// What tells the current tab or segment from the others, on its way there.
@@ -544,7 +547,7 @@ impl Renderer {
                 if t > 0.0 {
                     let (at, ink) = (inset(at), page.inks.ink(ink::TEXT));
                     let radius = self.corner(Corners::Control, at);
-                    self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgba(ink, (13.0 * t) as u8));
+                    self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgba(ink, (255.0 * HOVER * t) as u8));
                 }
             }
             let row = self.row_layout(page.scene, f.node, list, list.shown[n], at.w, h);
@@ -618,10 +621,10 @@ impl Renderer {
         let below = about.y + about.h + gap;
         let y = if below + th > h { about.y - gap - th } else { below };
         let t = self.entrance(Moving::Panel("scene-tip")).clamp(0.0, 1.0);
-        let (ground, line) = (rgb(popup_bg(editor, 0.03)), rgb(popup_border(editor, 0.0)));
+        let tones = Tones::of(editor, 0.04);
         self.faded(t, |s| {
-            s.surface(Area { x, y, w: tw, h: th }, ground, line, 4);
-            s.ui_text(&words, x + px, y + py, rgb(editor.settings.foreground), ui);
+            s.surface(Area { x, y, w: tw, h: th }, tones.ground, tones.edge, 4);
+            s.ui_text(&words, x + px, y + py, tones.text, ui);
         });
     }
 
@@ -739,7 +742,7 @@ impl Renderer {
                 let r = Area { y: r.y - y, h: r.h + 2 * y, ..r };
                 let under = under(page);
                 let on = if contrast(under, text) >= contrast(under, page.inks.ink(ink::PAGE)) { text } else { page.inks.ink(ink::PAGE) };
-                self.framed(r, small, rgb(mix(under, on, 0.09)), rgb(mix(under, on, 0.2)));
+                self.keycap(r, rgb(mix(under, on, CAP)), rgb(mix(under, on, CAP_EDGE)));
                 rgb(mix(under, on, 0.72))
             }
         }

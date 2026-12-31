@@ -203,7 +203,7 @@ included, is a no."
             (key (cons conn id)))
         (%claude-note (format nil "  edit? ~a~%- ~a~%+ ~a" file old new))
         (setf *claude-confirm* key)
-        (notice-show (%claude-diff old new) (format nil "Claude wants to change ~a" file))
+        (notice-show (%claude-diff old new) (format nil "Claude wants to change ~a" file) t)
         (completing-read
          (format nil "Claude wants to change ~a (bottom right). Apply it? " file)
          ;; "no" first, so an Enter meant for some other prompt declines.
@@ -482,7 +482,8 @@ words stay as they are; if Claude changed any you see which and are asked.
                       ((string= old new) (message "reformat: nothing to change"))
                       ((null changes) (%reformat-put (first info) (second info) start old new))
                       (t (notice-show (%claude-diff (first changes) (second changes))
-                                      (format nil "Claude changed more than the layout of ~a" (third info)))
+                                      (format nil "Claude changed more than the layout of ~a" (third info))
+                                      t)
                          (completing-read "This changes the text and not only its layout (bottom right). Apply it? "
                                           '("no" "yes")
                                           (lambda (answer)

@@ -860,7 +860,7 @@ whether it is an error."
                   (cond (bad (%db-say "~a" value))
                         ((and (< (+ (length text) (length value)) 100) (not (find #\Newline value)))
                          (message (format nil "~a = ~a" text value)))
-                        (t (notice-show value text))))))
+                        (t (notice-show value text t))))))
 
 (defun debug-evaluate ()
   "Ask for an expression and show its value where the program is stopped."

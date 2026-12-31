@@ -1,6 +1,6 @@
 //! Pointing: what a click, a wheel notch, a modeline click, a gutter click or a
 //! context-menu click landed on, from the same arithmetic the frame was drawn
-//! with.
+//! with, or, in a floating surface, from what the frame itself wrote down.
 
 use super::*;
 
@@ -239,16 +239,29 @@ impl Renderer {
     }
 
     /// Which row of the menu is under `(x, y)`, in pixels. `None` for a point
-    /// outside the box or in its padding.
+    /// outside the box, in its padding or on a line between two groups.
+    ///
+    /// Asked of the layout and not of what the last frame drew, unlike
+    /// [`Renderer::spot_at`]: a menu is pressed in the same moment it opens.
     pub fn context_menu_row(&self, editor: &Editor, x: i32, y: i32) -> Option<usize> {
         let menu = editor.context_menu.as_ref()?;
         let area = self.window_area();
-        let b = context_menu_box(menu, area.w, area.h, self.cell_w, self.line_h);
-        if x < b.x || x >= b.x + b.w || y < b.y + PADV || y >= b.y + b.h - PADV {
-            return None;
-        }
-        let i = ((y - b.y - PADV) / self.line_h.max(1)) as usize;
-        (i < menu.items.len()).then_some(i)
+        let (_, rows) = self.menu_layout(menu, area.w, area.h);
+        rows.iter().position(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+    }
+
+    /// What of a floating surface is at `(x, y)`, in the frame last drawn: the topmost
+    /// thing there. `None` where there is no such surface, and the page is under the
+    /// pointer.
+    pub fn spot_at(&self, x: i32, y: i32) -> Option<&Spot> {
+        let on = |a: &Area| x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
+        self.spots.iter().rev().find(|(a, _)| on(a)).map(|(_, spot)| spot)
+    }
+
+    /// The pointer is at `at` in this window, in pixels, or gone from it. What it is
+    /// on lights up in the next frame.
+    pub fn point_at(&mut self, at: Option<(i32, i32)>) {
+        self.pointer = at;
     }
 }
 

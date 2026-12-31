@@ -374,7 +374,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a small quiet one for a group |
 | =(ui-label words ...)=                          | One line, cut with an ellipsis where there is no room. A =run='s keywords |
 | =(ui-text run ...)=                             | A paragraph to be read                   |
-| =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key as a keycap   |
+| =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, a keycap for each part of it, as which-key draws them |
 | =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a tint of its tone; several that wrap |
 | =(ui-button words :tag :icon :key :kind :help :busy)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help= |
 | =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key)=. The mark glides when =CURRENT= changes, and is what =tab-style= says |
@@ -400,15 +400,18 @@ what is written on the accent.
 A =:tag= is a function, called when its node is clicked: on letting go, as a button is, and
 not if the pointer has left it by then. Everything with one is lit under the pointer, sinks
 when pressed and shows a hand, all of it drawn by Rust from the tag: no Lisp runs and
-nothing is laid out. =:help= is what a tooltip says after a moment.
+nothing is laid out. =:help= is what a tooltip says after a moment. What floats over a page,
+the palette or a notice, has the pointer to itself. Keycaps, and the grounds of what is
+pointed at and what is chosen, are the panels' own (=crates/render/src/popup.rs=), so a
+button is the same thing in both.
 
 A page with items has a keyboard. The items are the =ui-item=\s, a =ui-section='s title and
 every row of a =ui-list=; =(ui-keys "my-mode")= binds =j=, =k= and the rest, and =RET= does
 what a click does. All of them but =RET= are answered in Rust, on the key itself
 (=Editor::scene_action= in =crates/core/src/scene.rs=): the letters typed straight after
 a =/= would otherwise be read as commands while Lisp was still opening the filter. The one
-the keyboard is on is kept in view and its block glides. A new
-page on the same buffer keeps the place, what was typed and how far it was scrolled.
+the keyboard is on is kept in view and its block glides. A new page on the same buffer
+keeps the place, what was typed and how far it was scrolled.
 
 ** A list of thousands
 

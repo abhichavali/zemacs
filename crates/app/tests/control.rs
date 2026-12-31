@@ -1040,6 +1040,138 @@ fn a_file_is_dragged_off_its_row_and_let_go() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The floating surfaces under the pointer: what a click on each does, that it does it
+/// once, and that the page underneath hears nothing of it.
+#[test]
+fn what_floats_over_the_page_answers_the_mouse_and_the_page_does_not() {
+    let home = std::env::temp_dir().join(format!("zfloat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let file = home.join("page.txt");
+    std::fs::write(&file, "a line of the page\n".repeat(80)).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command
+        .arg(&file)
+        .env("HOME", &home)
+        .env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let id = std::cell::Cell::new(0);
+    let req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id.set(id.get() + 1);
+        (args["id"], args["op"]) = (id.get().into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id.get()).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    let settles = |z: &mut Zemacs, what: &str, wanted: &dyn Fn(&serde_json::Value) -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = req(z, "state", none());
+            if wanted(&state) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}: {state}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    settles(&mut z, "the file", &|s| s["lines"].as_i64().is_some_and(|n| n >= 80));
+    let (w, h) = {
+        let panes = req(&mut z, "state", none())["panes"].clone();
+        (panes[0]["w"].as_i64().unwrap(), panes[0]["h"].as_i64().unwrap())
+    };
+    // The first point that is over what is wanted.
+    let find = |z: &mut Zemacs, what: &str, wanted: &dyn Fn(&serde_json::Value) -> bool| -> (i64, i64) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            for x in (1..32).map(|i| w * i / 32) {
+                for y in (0..h).step_by(12) {
+                    if wanted(&req(z, "mouse", serde_json::json!({"x": x, "y": y}))["over"]) {
+                        return (x, y);
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "{what} is nowhere on screen");
+        }
+    };
+    let press = |z: &mut Zemacs, at: (i64, i64), more: serde_json::Value| {
+        // A hand that is not quite still: a click and not a selection.
+        let mut args = serde_json::json!({ "points": [at, (at.0 + 9, at.1 + 2)] });
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        req(z, "drag", args);
+    };
+    let eval = |z: &mut Zemacs, form: &str| {
+        req(z, "eval", serde_json::json!({ "form": form }));
+    };
+    let status = |s: &serde_json::Value| s["status"].as_str().unwrap_or_default().to_string();
+
+    // The palette: the wheel moves the highlight, and a press takes the row it is on,
+    // whichever is highlighted.
+    let ask = "(completing-read \"Pick: \" (loop for i below 40 collect (format nil \"row-~2,'0d\" i)) \
+               (lambda (s) (message (format nil \"PICKED ~a\" s))))";
+    eval(&mut z, ask);
+    let third = find(&mut z, "the third row", &|o| o["candidate"] == 2);
+    req(&mut z, "wheel", serde_json::json!({"y": 5, "at": third}));
+    req(&mut z, "keys", serde_json::json!({"keys": "<ret>"}));
+    settles(&mut z, "the wheel moved the highlight", &|s| status(s) == "PICKED row-05");
+    eval(&mut z, ask);
+    let third = find(&mut z, "the third row", &|o| o["candidate"] == 2);
+    press(&mut z, third, none());
+    settles(&mut z, "a press takes its row", &|s| status(s) == "PICKED row-02" && s["mode"] == "NORMAL");
+
+    // A key of which-key is that key: here `f` and `f` again, which is `find-file`.
+    req(&mut z, "keys", serde_json::json!({"keys": "SPC"}));
+    for _ in 0..2 {
+        let f = find(&mut z, "f", &|o| o["keys"] == "f");
+        press(&mut z, f, none());
+    }
+    find(&mut z, "the file finder", &|o| o["panel"] == "palette");
+    req(&mut z, "keys", serde_json::json!({"keys": "<esc>"}));
+
+    // The menu: a row that cannot be used is a miss, and one that can is its verb.
+    let middle = (w / 2, h / 2);
+    let right = || serde_json::json!({"button": "right"});
+    let windows = |n: i64| move |s: &serde_json::Value| s["windows"] == n;
+    press(&mut z, middle, right());
+    let close = find(&mut z, "Close Window", &|o| o["menu"] == "Close Window");
+    press(&mut z, close, none());
+    settles(&mut z, "the one window is still there", &windows(1));
+    let split = find(&mut z, "Split Right", &|o| o["menu"] == "Split Right");
+    press(&mut z, split, none());
+    settles(&mut z, "a press on Split Right splits", &windows(2));
+    req(&mut z, "keys", serde_json::json!({"keys": "C-w c"}));
+    settles(&mut z, "one window again", &windows(1));
+
+    // The notice goes when its cross is pressed.
+    eval(&mut z, "(notice-show \"Something was done.\" \"Done\")");
+    let cross = find(&mut z, "the notice's cross", &|o| o["notice"] == "close");
+    press(&mut z, cross, none());
+    assert_eq!(req(&mut z, "mouse", serde_json::json!({"x": cross.0, "y": cross.1}))["over"], serde_json::Value::Null);
+
+    // The page was under every one of those.
+    let state = req(&mut z, "state", none());
+    assert_eq!((&state["line"], &state["mode"], &state["modified"]), (&1.into(), &"NORMAL".into(), &false.into()));
+
+    // And with a page of widgets under it, whose own presses are done when the button
+    // comes up: the press that takes the notice away is not one of the row's below it,
+    // and the next at the same place is.
+    let form = "(progn (create-buffer \"page\") (message \"nothing pressed\")
+        (scene-set (ui-page :width :fill
+          (ui-list (scene-table (loop for i below 300 collect (list (format nil \"~d\" i))))
+                   (list (list :fill (cell 0))) :tag (lambda (row) (message (format nil \"ROW ~d\" row))))))
+        (notice-show \"Something was done.\" \"Done\"))";
+    eval(&mut z, form);
+    let cross = find(&mut z, "the notice over the page", &|o| o["notice"] == "close");
+    press(&mut z, cross, none());
+    assert_eq!(req(&mut z, "mouse", serde_json::json!({"x": cross.0, "y": cross.1}))["over"], serde_json::Value::Null);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(status(&req(&mut z, "state", none())), "nothing pressed");
+    press(&mut z, cross, none());
+    settles(&mut z, "the row that was under it", &|s| status(s).starts_with("ROW "));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// `zemacs .` lists the directory the shell was in and `zemacs new.txt` starts a
 /// file that is not there yet — both as absolute paths, so neither depends on
 /// where the process stands later. Each used to leave you on the dashboard with

@@ -14,7 +14,9 @@ the prompt. =Esc= always goes back to Normal. Meta is Command (⌘); Option type
 characters.
 
 Most commands sit under the leader key, =SPC=, in Normal. Press it and wait: a
-panel lists what comes next (which-key), and every prefix below does the same.
+panel lists what comes next (which-key), and every prefix below does the same. A
+name with a =›= after it leads to more keys. When there are more than fit, =C-h=
+turns the page. A click on a row presses its key.
 
 | Keys    | Is for                                      |
 |---------+---------------------------------------------|
@@ -302,13 +304,18 @@ prompt, matched fuzzily: =sb= finds =switch-buffer=, word starts rank first.
 | =C-a=, =C-e=                | Start, end of what you typed             |
 | =M-p= =M-n= (=↑= =↓= with no list) | Earlier, later answers               |
 
-A long answer wraps, and the box grows a line at a time to hold it.
+The mouse works too: a click takes the row it is on, and the wheel moves the
+highlight. A long answer wraps, and the box grows a line at a time to hold it.
 
-=M-x= lists every command with its key and the first line of its docstring.
-=(set-completion-style "center")= floats the prompt in panels, telescope-style:
-a picker over files, buffers, lines or grep hits shows the highlighted one in a
-preview beside the list, coloured, with the hit's line marked. ="bottom"= and
-="minibuffer"= are the others.
+A row is the name first and then what there is to say about it: a file's directory,
+a command's first line of help, a buffer's path. The letters that matched are in the
+theme's accent, and the keys that do the same as a command are at the end of its row.
+
+=(set-completion-style "center")= floats the prompt near the top of the window: a
+picker over files, buffers, lines or grep hits shows the highlighted one in a
+preview beside the list, coloured, with the hit's line marked. ="bottom"= is the same
+list docked above the status line, with no preview, and ="minibuffer"= stays on the
+status line.
 
 * Projects
 

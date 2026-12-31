@@ -712,8 +712,20 @@ is a small one in a quieter colour."
   (text (apply #'icon name style)))
 
 (defun ui-key (name)
-  "The name of a key, as a keycap."
-  (text (run name :size 88 :ground :key)))
+  "The name of a key, as a keycap: one for each key of `C-c C-c', as which-key and the
+other panels have them."
+  (let ((caps (loop with from = 0
+                    for to = (position #\Space name :start from)
+                    for word = (subseq name from to)
+                    for end = (1- (length word))
+                    ;; `esc' for what a keymap calls `<esc>', and `<' for `<'.
+                    for key = (if (and (> end 1) (char= (char word 0) #\<) (char= (char word end) #\>))
+                                  (subseq word 1 end)
+                                  word)
+                    when (plusp (length key))
+                      collect (text (run key :size 88 :ground :key))
+                    while to do (setf from (1+ to)))))
+    (if (rest caps) (block :dir :row :gap 3 caps) (or (first caps) (text (run name))))))
 
 (defun ui-chip (words &key tone icon tag help current)
   "WORDS in a small rounded box: a tag, a difficulty, a count. In a tint of TONE's
@@ -817,14 +829,14 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
            (cond (busy (text (icon "spinner" :spin t :face face)))
                  (icon (text (icon icon :face face))))
            (when words (text (run words :bold (eq kind :primary) :face face)))
-           (when key (text (run key :size 80 :ground :key))))))
+           (when key (ui-key key)))))
 
 (defun %ui-choice (choice current face)
   "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON TONE COUNT KEY)."
   (destructuring-bind (words tag &key icon tone count key) choice
     (values (list (when icon
                     (text (icon icon :face (cond (tone (%ui-tone tone)) (current face) (t "tertiary")))))
-                  (text (run words :bold current :face (if current "text" "secondary")))
+                  (text :lines 1 (run words :bold current :face (if current "text" "secondary")))
                   (when count (text (run (princ-to-string count) :size 80 :ground :chip))))
             tag key)))
 
@@ -836,7 +848,8 @@ what marks the current one."
          (loop for choice in choices for n from 0
                collect (multiple-value-bind (words tag key) (%ui-choice choice (= n current) "accent")
                          (block :dir :row :align :center :gap 6 :pad '(8 11 10 11) :corners :control
-                                :tag tag :help (or key "")
+                                ;; The words of one that is not looked at go first.
+                                :shrink (/= n current) :tag tag :help (or key "")
                                 words)))))
 
 (defun ui-segments (current choices)

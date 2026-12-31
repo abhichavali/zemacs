@@ -51,9 +51,6 @@ as a file does; with PASSING it has one only while a window shows it."
         ("*scratch*"                   "Scratch"     "lambda"   t))
       do (add-tab-type names label :icon icon :passing passing))
 
-;;; What a file has that nobody has said anything about.
-(%do "file-icon" (format nil "file~cfile" #\Tab) 0 0)
-
 (defun next-tab ()
   "Go to the tab on the right, and from the last to the first: `g t'."
   (%do "tab-go" nil 1 0) nil)

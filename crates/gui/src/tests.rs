@@ -733,6 +733,12 @@ fn a_title_gives_way_to_the_buttons_beside_it_and_ends_in_an_ellipsis() {
     assert_eq!((last.end, line.more), (8, 8), "eight letters and an ellipsis in 72 pixels");
     // With room for all of it there is nothing to cut.
     assert_eq!(p.lay(root, 400, 50).frames[1].lines[0].more, 0);
+    // And so does one in a row that is only as wide as what is in it, which is then no
+    // wider than the page: the tabs of a narrow window.
+    let button = p.sized(Px(40), Px(20));
+    let tabs = p.block(row_of(Block { gap: 8, ..Block::default() }), vec![title, button]);
+    let page = p.block(Block::default(), vec![tabs]);
+    assert_eq!(at(&p.lay(page, 120, 50), button), (80, 0, 40, 20));
 }
 
 #[test]
@@ -935,6 +941,27 @@ fn a_chip_is_wider_than_its_words_and_never_broken() {
     let narrow = wrap(&runs, 90, &Fake);
     assert_eq!(narrow.len(), 2);
     assert_eq!(narrow[1].pieces[0].end, 9, "whole, on a line of its own");
+}
+
+#[test]
+fn the_cap_of_a_narrow_key_is_as_wide_as_it_is_tall() {
+    struct Narrow;
+    impl Measure for Narrow {
+        fn advance(&self, text: &str, _: Style) -> f32 {
+            text.len() as f32 * 4.0
+        }
+        fn line(&self, _: Style) -> (i32, i32) {
+            (16, 12)
+        }
+    }
+    let cap = |key: &str| {
+        let runs = [Run::Text { text: key.into(), style: Style { ground: Ground::Key, ..Style::default() }, tag: None }];
+        let line = &wrap(&runs, 200, &Narrow)[0];
+        (line.pieces[0].width, line.pieces[0].pad, line.height)
+    };
+    // Four, and the five each side that a name has, would be a sliver.
+    assert_eq!(cap("/"), (18, (7, 7), 18));
+    assert_eq!(cap("C-c"), (22, (5, 5), 18));
 }
 
 #[test]

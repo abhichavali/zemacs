@@ -462,8 +462,9 @@ impl<'a> Ctx<'a> {
         let lines = self.shares(b, inner_w, inner_h, depth);
         // A child that lives on what is left over counts only for what it has
         // without it: anything more would make an `Auto` parent grow to make room
-        // for a child that only wanted the room the parent already had.
-        let long = |l: &Shares| l.kids.iter().map(|k| k.base).sum::<i32>() + between(l.kids.len());
+        // for a child that only wanted the room the parent already had. One that has
+        // given way counts for what it has left, or the parent would stay too wide.
+        let long = |l: &Shares| l.kids.iter().map(|k| k.base.min(k.main)).sum::<i32>() + between(l.kids.len());
         let main = lines.iter().map(long).max().unwrap_or(0);
         let cross = lines.iter().map(|l| l.cross).sum::<i32>() + between(lines.len());
         let (cw, ch) = along(b.dir, main, cross);

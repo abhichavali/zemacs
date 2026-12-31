@@ -4,7 +4,8 @@
 //! It lies over the page and takes no room from it, so nothing about the layout
 //! knows it exists. A page (`scene_paint.rs`) says how far through it is in pixels and
 //! a text in lines; what is drawn, and what a drag means, is one fraction of the
-//! way down either.
+//! way down either. The lists in the floating panels have the same thumb, beside
+//! their rows, for as long as the panel is up.
 
 use super::*;
 use std::time::{Duration, Instant};
@@ -17,6 +18,9 @@ const STAYS: Duration = Duration::from_millis(900);
 /// One scroll bar: the window it is in, and which of the things that scroll there it
 /// is for. A text has one, number 0; a page has as many as it has parts that scroll.
 pub type BarId = (WindowId, usize);
+/// How wide it is when nobody is near it, and how far in from the edge, in points.
+const SLIM: i32 = 4;
+const INSET: i32 = 2;
 
 /// How much of something a window shows, in any one unit.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,7 +87,6 @@ pub(crate) struct Bars {
     /// What each showed last, and when that changed.
     seen: HashMap<BarId, ((BufferId, u32, u32), Option<Instant>)>,
     placed: Vec<Placed>,
-    pub(crate) pointer: Option<(i32, i32)>,
     held: Option<BarId>,
 }
 
@@ -112,12 +115,17 @@ pub(crate) fn fraction(track: (i32, i32), long: i32, grip: i32, y: i32) -> f32 {
     ((y - grip - track.0) as f32 / run).clamp(0.0, 1.0)
 }
 
-impl Renderer {
-    /// Say where the pointer is, in pixels, or that it has left the window.
-    pub fn point_at(&mut self, at: Option<(i32, i32)>) {
-        self.bars.pointer = at;
+/// How far down from the corner of a panel rounded by `r` a vertical line `d` in from
+/// its side has to start to be inside it.
+pub(crate) fn corner_inset(r: i32, d: i32) -> i32 {
+    if d >= r {
+        return 0;
     }
+    let (r, d) = (r as f32, d.max(0) as f32);
+    (r - (r * r - (r - d) * (r - d)).sqrt()).ceil() as i32
+}
 
+impl Renderer {
     /// The scroll bar under the pointer, and where in the thumb a press there takes
     /// hold, for [`Renderer::bar_fraction`].
     pub fn bar_at(&self, x: i32, y: i32) -> Option<(BarId, i32)> {
@@ -159,7 +167,7 @@ impl Renderer {
         let bar = (win.id, which);
         let when = self.look.scroll_bar;
         let Some(extent) = extent.filter(|_| when != ScrollBar::Never) else { return };
-        let inset = self.pt(2);
+        let inset = self.pt(INSET);
         // A card's corner bends in over the end of the track, by half its radius
         // where the thumb is. The other end stops at the modeline.
         let top = inset + if self.look.pane_gap > 0 { self.radius() / 2 } else { 0 };
@@ -187,7 +195,7 @@ impl Renderer {
         let held = self.bars.held == Some(bar);
         let near = held
             || self.bars.held.is_none()
-                && self.bars.pointer.is_some_and(|(x, y)| self.in_bar(page, x, y));
+                && self.pointer.is_some_and(|(x, y)| self.in_bar(page, x, y));
         let left = moved.and_then(|at| STAYS.checked_sub(now.duration_since(at))).filter(|d| !d.is_zero());
         let up = when == ScrollBar::Always || near || left.is_some();
         if let (true, false, ScrollBar::Auto) = (up, near, when) {
@@ -200,12 +208,38 @@ impl Renderer {
         if shown <= 0.01 {
             return;
         }
-        let (slim, full) = (self.pt(4), self.pt(8));
+        let (slim, full) = (self.pt(SLIM), self.pt(8));
         let w = slim + ((full - slim) as f32 * wide).round() as i32;
         let r = if self.radius() == 0 { 0 } else { w / 2 };
         let solid = if held { 0.62 } else { 0.30 + 0.16 * wide };
         let c = rgba(editor.settings.foreground, (solid * 255.0) as u8);
         self.faded(shown, |s| s.fill_rounded(right - inset - w, track.y + down, w, long, r, c));
+    }
+
+    /// How far in from a panel's right edge its rows stop, to leave the bar of a list
+    /// a lane of its own whatever the border is: over a row it would lie on the end of
+    /// what the row says.
+    pub(crate) fn lane(&self) -> i32 {
+        self.pt(self.look.border) + self.pt(INSET + SLIM + 1)
+    }
+
+    /// The bar of a list in a panel, beside its rows between `top` and `end`: which of
+    /// `total` are on screen. Nothing when all of them are.
+    ///
+    /// It is there as long as the panel is, which is not long, and only says: the list
+    /// follows its highlight, so there is no scrolling it by hand.
+    pub(crate) fn draw_list_bar(&mut self, panel: Area, (top, end): (i32, i32), first: usize, shown: usize, total: usize, ink: Color) {
+        if self.look.scroll_bar == ScrollBar::Never {
+            return;
+        }
+        let (w, in_by) = (self.pt(SLIM), self.pt(self.look.border) + self.pt(INSET));
+        // Clear of a round corner, which a line this near the edge would stick out of.
+        let corner = corner_inset(self.radius().min(panel.w / 2).min(panel.h / 2), in_by);
+        let (top, end) = (top.max(panel.y + corner), end.min(panel.y + panel.h - corner));
+        let extent = Extent::of_page(total as i32, first as i32, shown as i32);
+        let Some((down, long)) = extent.and_then(|e| e.thumb(end - top, self.pt(24))) else { return };
+        let r = if self.radius() == 0 { 0 } else { w / 2 };
+        self.fill_rounded(panel.x + panel.w - in_by - w, top + down, w, long, r, Color { a: 76, ..ink });
     }
 }
 

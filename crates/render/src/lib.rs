@@ -48,7 +48,7 @@
 //! leans on, over the types declared here:
 //!
 //! - `lib.rs` — `Renderer` and the types more than one file reads (`Caret`,
-//!   `Cut`, `Face`, `FaceKey`, `Area`, `Metrics`, `Popup`, `Row`, `LineStyle`,
+//!   `Cut`, `Face`, `FaceKey`, `Area`, `Metrics`, `Row`, `LineStyle`,
 //!   `LineBox`), the margins every surface shares, and colour mixing.
 //! - `frame.rs` — the window: `new`, `sync`, the frame loop `render`,
 //!   `present`, `save_png`, and whether the frame changed.
@@ -81,15 +81,19 @@
 //!   rectangle, wrapping and truncation, folds, the gutter, overlays and type
 //!   scale, and the rows an image claims.
 //! - `hit.rs` — what the mouse landed on: a buffer offset, a whole line, a wheel
-//!   step, a modeline segment, a gutter row, a context-menu row.
+//!   step, a modeline segment, a gutter row, a context-menu row, a place in a
+//!   floating surface.
 //! - `mode_line.rs` — the modeline, its bevel, and the chrome colours derived
 //!   from the theme. Not `modeline.rs`: `modeline` is already
 //!   `zemacs_core::modeline`, which the code names by that path.
 //! - `dashboard.rs` — the dashboard: banner, menu, and what to drop when the
 //!   window is short.
-//! - `popup.rs` — the floating surfaces (completion, which-key, corfu and its
-//!   doc box, the context menu, the hover box, the notice) and where each one
-//!   sits.
+//! - `popup.rs` — the floating surfaces: what they share (their colours, keycaps,
+//!   the chosen row, what of them can be pressed), and the small ones, which are
+//!   completion at the cursor and its documentation, the right-click menu, the
+//!   hover box and the notice.
+//! - `palette.rs` — the picker: the words typed, the candidates, the preview.
+//! - `which_key.rs` — the panel of what can follow the keys typed so far.
 //! - `transient.rs` — the panel of a transient: a command's arguments and keys.
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, and the layouts kept.
@@ -110,7 +114,7 @@ use sdl3::surface::Surface;
 use sdl3::ttf::Sdl3TtfContext;
 use sdl3::video::WindowContext;
 use zemacs_core::display::{
-    char_cells, on_line, str_cells, visual_col, wrap_breaks, wrap_row_of, wrap_row_range,
+    char_cells, on_line, str_cells, visual_col, wrap_row_of, wrap_row_range,
 };
 use zemacs_core::modeline;
 use zemacs_core::rows::{
@@ -147,6 +151,7 @@ mod ligature;
 mod line_marks;
 mod lines;
 mod mode_line;
+mod palette;
 mod popup;
 mod scene;
 mod scene_paint;
@@ -158,6 +163,7 @@ mod titlebar;
 mod transient;
 mod typeface;
 mod video;
+mod which_key;
 #[cfg(test)]
 mod tests;
 
@@ -166,6 +172,7 @@ pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
+pub use popup::Spot;
 pub use scroll_bar::BarId;
 use boxes::*;
 use cards::*;
@@ -175,6 +182,7 @@ use kit::*;
 use ligature::*;
 use lines::*;
 use mode_line::*;
+use palette::*;
 use popup::*;
 use scene::*;
 use tabs::*;
@@ -183,24 +191,9 @@ use typeface::*;
 /// Outer margin, in pixels, around the text area and inside the modeline.
 const PAD: i32 = 8;
 
-/// Vertical breathing room inside a completion popup. Half of [`PAD`], because
-/// a full one between every rule and row makes the box look inflated.
+/// Vertical breathing room inside a panel of text. Half of [`PAD`], because a full
+/// one between every rule and row makes it look inflated.
 const PADV: i32 = 4;
-
-/// Alpha of the scrim painted over the frame before a popup. Enough to push the
-/// document back, not enough to hide it.
-const DIM_ALPHA: u8 = 130;
-
-/// Corner radius of a floating panel, in physical pixels.
-///
-/// One number for every panel, because they are one surface — a reader who has
-/// learnt what a floating box looks like in this editor should not have to learn
-/// it again for the next one. Six: enough to read as deliberate at any density,
-/// small enough that a panel eight text rows tall does not start to look like a
-/// lozenge. Not scaled by DPI, and that is on purpose — a radius is a *shape*
-/// rather than a measure of text, and the same six pixels reads as the same
-/// softness on a 1× display and a 2× one, where twelve would read as a bubble.
-const PANEL_RADIUS: i32 = 6;
 
 /// Drawn on the visible head of a fold. Emacs writes `...`; one ellipsis costs
 /// one column instead of three and reads the same, which matters because it is
@@ -444,6 +437,13 @@ pub struct Renderer {
     pictures: Vec<(u64, std::sync::Arc<zemacs_video::Frame>)>,
     /// Where the last frame drew each film, lowest first.
     placed: Vec<video::Placed>,
+    /// What of the floating surfaces can be pressed, as the last frame drew them,
+    /// lowest first.
+    spots: Vec<(Area, Spot)>,
+    /// Where the pointer is, while it is what is being used: a row lights under it.
+    /// Typing puts it away, or the row it was left on would stay lit under a list
+    /// that is changing.
+    pointer: Option<(i32, i32)>,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn
@@ -624,18 +624,6 @@ fn area_of(r: zemacs_core::Rect) -> Area {
 
 fn area_rect(a: Area) -> zemacs_core::Rect {
     zemacs_core::Rect::new(a.x, a.y, a.w, a.h)
-}
-
-/// Where a completion popup goes, in pixels, plus the number of candidate rows
-/// it was actually sized for — which is the requested count only when the
-/// window was tall enough for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Popup {
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    rows: usize,
 }
 
 /// One candidate, split into the three things drawn in three columns.

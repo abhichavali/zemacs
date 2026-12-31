@@ -358,8 +358,13 @@ fn solid(run: &Run) -> bool {
 fn padding(s: &Seg, runs: &[Run], m: &dyn Measure) -> (i32, i32) {
     match &runs[s.run] {
         Run::Text { text, style, .. } if style.ground != Ground::None => {
-            let (x, _) = style.ground.pad();
-            let x = m.pt(x);
+            let (x, y) = style.ground.pad();
+            let mut x = m.pt(x);
+            if style.ground == Ground::Key {
+                // The cap of a narrow letter is as wide as it is tall.
+                let tall = m.line(*style).0 + 2 * m.pt(y);
+                x = x.max((tall - m.advance(text, *style).ceil() as i32) / 2);
+            }
             (if s.start == 0 { x } else { 0 }, if s.end == text.len() { x } else { 0 })
         }
         _ => (0, 0),

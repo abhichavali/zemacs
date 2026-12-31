@@ -1317,6 +1317,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zemacs-paint"
+version = "0.0.0"
+
+[[package]]
 name = "zemacs-project"
 version = "0.0.0"
 dependencies = [

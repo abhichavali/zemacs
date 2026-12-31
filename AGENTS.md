@@ -22,6 +22,7 @@ below. It is kept true by the rule in
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
 | `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree and pixel layout (`src/layout.rs`); no dependencies |
+| `crates/paint` | `zemacs-paint` | `src/lib.rs` | What a drawing is (shapes, paints, shadows, filters, transforms, and how they move); no dependencies. The renderer draws it, `crates/gui` puts one on a box |
 | `crates/term` | `zemacs-term` | `src/lib.rs` | Terminal emulator in a buffer (`alacritty_terminal`) |
 | `crates/rpc` | `zemacs-rpc` | `src/lib.rs` | JSON-RPC over a child's stdio; knows no protocol |
 | `crates/git` | `zemacs-git` | `src/lib.rs` | git via the `git` binary: magit's pages, diffs and hunks, running a command (map of its files in `lib.rs`); the app's half is `crates/app/src/magit/` |

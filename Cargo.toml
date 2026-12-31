@@ -13,6 +13,7 @@ members = [
     "crates/figure",
     "crates/video",
     "crates/gui",
+    "crates/paint",
     "crates/tramp",
     "crates/rpc",
     "crates/drag",
@@ -37,6 +38,7 @@ zemacs-latex = { path = "crates/latex" }
 zemacs-figure = { path = "crates/figure" }
 zemacs-video = { path = "crates/video" }
 zemacs-gui = { path = "crates/gui" }
+zemacs-paint = { path = "crates/paint" }
 zemacs-tramp = { path = "crates/tramp" }
 zemacs-rpc = { path = "crates/rpc" }
 zemacs-drag = { path = "crates/drag" }

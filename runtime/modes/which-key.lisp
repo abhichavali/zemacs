@@ -38,7 +38,8 @@ panel has them all, on more pages than one if need be.")
     ("SPC o" . "open")   ("SPC p" . "project") ("SPC q" . "quit")
     ("SPC s" . "search") ("SPC t" . "toggle")  ("SPC w" . "window")
     ("C-c"   . "eval")   ("C-x"   . "eval")    ("SPC"   . "leader")
-    ("SPC L" . "leetcode") ("SPC d" . "debug") ("SPC v" . "video"))
+    ("SPC L" . "leetcode") ("SPC d" . "debug") ("SPC v" . "video")
+    ("SPC a" . "ai")     ("SPC l" . "language") ("SPC n" . "notes"))
   "What to call a prefix that only leads to further prefixes. Emacs' which-key
 writes `+file'; an unnamed group comes out as `+...', which is still the useful
 half of the answer — that there is something under this key.")

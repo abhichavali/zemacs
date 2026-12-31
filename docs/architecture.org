@@ -68,7 +68,7 @@ Three consequences of that graph decide where code can go:
 | terminal event loop                   | =zemacs_term= (=alacritty_terminal::EventLoop=) per terminal | Reads the PTY and updates that terminal's grid.                                          |
 | =zemacs-grep=                         | =crates/app/src/main.rs= (=Grep=)              | Runs the project-search =rg= for the newest pattern typed.                                        |
 | =zemacs-watch=                        | =crates/app/src/watch.rs= (macOS)              | kqueue watcher that makes auto-revert immediate.                                                  |
-| =zemacs-git-gutter=                   | =crates/app/src/git_gutter.rs=                 | Compares the buffers on screen with git's index, and stages one hunk.                             |
+| =zemacs-git-gutter=                   | =crates/app/src/git_gutter.rs=                 | Compares the buffers on screen with git's index, reads the branch for the modeline, and stages one hunk. |
 | =zemacs-git-blame=                    | =crates/app/src/git_gutter.rs= (one at a time, =inline-blame=) | Blames the cursor's line, then ends.                                              |
 | a page of magit's                     | =crates/app/src/magit/mod.rs=, one a read      | Asks git for what a page or an opened section shows, then ends.                                   |
 | a git command                         | =crates/app/src/magit/mod.rs=, one a command   | Runs what =magit-run= was given, and waits while a message or a rebase's list is written.          |

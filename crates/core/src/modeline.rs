@@ -28,6 +28,7 @@
 //! | `%s` | The last message. Active pane only.                 |
 //! | `%k` | The half-typed key sequence. Active pane only.      |
 //! | `%P` | Unix permissions, when there is a file behind it.   |
+//! | `%B` | The git branch the file is on, once git has said.    |
 //! | `%M` | The major mode, as a word: `Rust`.                  |
 //! | `%n` | The minor modes, `+each` in turn.                   |
 //! | `%l` | The line number, 1-based.                           |
@@ -289,6 +290,7 @@ impl<'a> Fields<'a> {
                 false => String::new(),
             },
             'P' => self.buf.file_mode.map(permissions).unwrap_or_default(),
+            'B' => self.buf.git.branch.clone().unwrap_or_default(),
             'M' => major_mode_label(self.buf),
             'n' => self.buf.minor_modes.iter().map(|m| format!("+{m} ")).collect(),
             'l' => (self.line + 1).to_string(),

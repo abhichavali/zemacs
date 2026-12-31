@@ -13,9 +13,9 @@
 //! Once when a file is first on screen, once when its typing pauses
 //! ([`SETTLE`]), and once when the index changes. Only for files on screen: a
 //! parked one is caught up when it is next shown. An idle editor runs nothing.
-//! What it does is one `stat` of each repository's index a second, on the
-//! auto-revert sweep, and the sweep's kqueue watches those files too (see
-//! `Revert::also`), so a `git add` in a shell shows at once.
+//! What it does is two `stat`s a second for each repository, its index and `HEAD`,
+//! on the auto-revert sweep, and the sweep's kqueue watches those files too (see
+//! `Revert::also`), so a `git add` or a `git switch` in a shell shows at once.
 //!
 //! The index's text is read once per version of the index and kept. After that
 //! a refresh is one `git diff`, and none at all when the texts are equal.
@@ -43,6 +43,14 @@ const MAX_BYTES: usize = 4 << 20;
 /// replaces its index by renaming a new one over it.
 type Stamp = (std::time::SystemTime, u64, u64);
 
+/// The index's, and that of the file naming the branch beside it: a branch made and
+/// switched to in one go moves only the second.
+type Stamps = (Option<Stamp>, Option<Stamp>);
+
+fn stamps(index: &Path) -> Stamps {
+    (stamp(index), stamp(&index.with_file_name("HEAD")))
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::metadata(path).ok()?;
@@ -66,10 +74,11 @@ struct Answer {
     path: PathBuf,
     /// `None` outside a repository.
     at: Option<git::Tracked>,
-    /// The index as it was *before* it was read, so a change made meanwhile
-    /// still looks like one.
-    index: Option<Stamp>,
+    /// The index and `HEAD` as they were *before* they were read, so a change made
+    /// meanwhile still looks like one.
+    index: Stamps,
     hunks: Vec<GitHunk>,
+    branch: Option<String>,
     /// What to say about the staging that was asked for.
     said: Option<String>,
 }
@@ -86,7 +95,7 @@ struct Seen {
     /// on screen must not set a timer nothing will act on.
     stale: bool,
     at: Option<git::Tracked>,
-    index: Option<Stamp>,
+    index: Stamps,
 }
 
 pub(crate) struct Gutter {
@@ -211,7 +220,7 @@ impl Gutter {
                         busy: false,
                         stale: false,
                         at: None,
-                        index: None,
+                        index: (None, None),
                     };
                     self.seen.insert(id, seen);
                     self.seen.get_mut(&id).expect("just put there")
@@ -259,18 +268,23 @@ impl Gutter {
         // Typed over since the text was sent. `None` is more edits than the log
         // holds, and those edits have already made the next question due.
         let Some(later) = buffer.changes_since(answer.version) else { return };
-        let mut marks = GitMarks { hunks: answer.hunks, blame: None };
+        let mut marks = GitMarks { hunks: answer.hunks, branch: answer.branch, blame: None };
         for c in later {
             marks.adjust(c.start, c.old_end - c.start, c.new_end - c.start);
         }
-        if buffer.git.hunks != marks.hunks {
-            buffer.git.hunks = marks.hunks;
+        if (&buffer.git.hunks, &buffer.git.branch) != (&marks.hunks, &marks.branch) {
+            (buffer.git.hunks, buffer.git.branch) = (marks.hunks, marks.branch);
             editor.touch();
         }
     }
 
-    /// The index files behind the buffers seen so far, for the watcher.
-    pub(crate) fn indexes(&self) -> Vec<PathBuf> {
+    /// The index files behind the buffers seen so far and the `HEAD` beside each,
+    /// for the watcher.
+    pub(crate) fn watched(&self) -> Vec<PathBuf> {
+        self.indexes().into_iter().flat_map(|index| [index.with_file_name("HEAD"), index]).collect()
+    }
+
+    fn indexes(&self) -> Vec<PathBuf> {
         let mut all: Vec<PathBuf> =
             self.seen.values().filter_map(|s| s.at.as_ref()).map(|at| at.index.clone()).collect();
         all.sort_unstable();
@@ -282,7 +296,7 @@ impl Gutter {
     /// or from anywhere else.
     pub(crate) fn check_indexes(&mut self) {
         for index in self.indexes() {
-            let now = stamp(&index);
+            let now = stamps(&index);
             for seen in self.seen.values_mut() {
                 if seen.at.as_ref().is_some_and(|at| at.index == index) && seen.index != now {
                     // Taken as seen, so an index that vanished is asked about
@@ -394,8 +408,9 @@ impl Desk {
             buffer: ask.buffer,
             version: ask.version,
             at: None,
-            index: None,
+            index: (None, None),
             hunks: Vec::new(),
+            branch: None,
             said: None,
             path: ask.path,
         };
@@ -413,8 +428,9 @@ impl Desk {
         }
         let at = self.places[&answer.path].clone();
         let text = ask.text.to_string();
-        answer.index = stamp(&at.index);
-        let mut base = self.base(&at, &answer.path, answer.index);
+        answer.index = stamps(&at.index);
+        answer.branch = git::branch(&at);
+        let mut base = self.base(&at, &answer.path, answer.index.0);
         if let Some(line) = ask.stage {
             answer.said = Some(match &base {
                 None => format!("git: {name} is not in the index, so there is no hunk to stage"),
@@ -423,8 +439,8 @@ impl Desk {
                     Err(e) => format!("git: {e:#}"),
                 },
             });
-            answer.index = stamp(&at.index);
-            base = self.base(&at, &answer.path, answer.index);
+            answer.index = stamps(&at.index);
+            base = self.base(&at, &answer.path, answer.index.0);
         }
         if let Some(base) = &base {
             // Nothing said when git fails here: nobody asked, and the marks are

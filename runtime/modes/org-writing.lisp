@@ -302,6 +302,11 @@ line, after it, since there is no being there."
   "Its number as text. An equation knows how many there are before it."
   (if (eq (first item) :equation) (princ-to-string (1+ (fourth item))) (first (last item))))
 
+(defparameter *org-name-prefixes*
+  '(("figure" . "fig") ("table" . "tab") ("theorem" . "thm") ("lemma" . "lem") ("definition" . "def")
+    ("corollary" . "cor") ("proposition" . "prop") ("example" . "ex") ("remark" . "rem"))
+  "How the name of a KIND of thing starts, when referring to it is what names it.")
+
 (defun %org-name-and-refer (n)
   "Give the Nth thing in the document a name, and refer to it at point."
   (destructuring-bind (items labels mentions) (org-parse)
@@ -315,8 +320,10 @@ line, after it, since there is no being there."
                (at (if equation (+ (second item) (length "\\begin{equation}")) (first (%org-item-lines item))))
                (slug (%org-slug (if equation "" (%org-item-words item text)) (%org-item-number item)))
                (name (%org-free-name
-                      (format nil "~a~a" (cond (equation "eq:") ((string= kind "figure") "fig-") ((string= kind "table") "tab-")
-                                               (t (format nil "~a-" (subseq kind 0 (min 4 (length kind))))))
+                      (format nil "~a~a" (if equation
+                                             "eq:"
+                                             (format nil "~a-" (or (cdr (assoc kind *org-name-prefixes* :test #'string=))
+                                                                   (subseq kind 0 (min 4 (length kind))))))
                               slug)
                       labels))
                (new (if equation (format nil " \\label{~a}" name) (format nil "#+name: ~a~%" name))))

@@ -2018,3 +2018,39 @@ pub fn spawn(tx: Sender<EditorCommand>, editor: Shared, init_path: PathBuf) -> L
         _thread: thread,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What an equation does to the lines it is on, once there is a picture of it.
+    #[test]
+    fn an_equation_is_put_in_the_middle_of_a_line_of_its_own() {
+        // (fold, align) of an overlay over the part of `text` between bars.
+        let hung = |text: &str, place: Option<ImagePlace>| {
+            let mut parts = text.split('|');
+            let (before, source, after) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap());
+            let mut ed = Editor::new();
+            ed.load(&format!("{before}{source}{after}"), None, None);
+            let from = before.chars().count();
+            let ov = ed.make_overlay(from, from + source.chars().count());
+            if let Some(place) = place {
+                ed.apply(EditorCommand::Overlay(OverlayEdit::Place(ov, place)));
+            }
+            hang_equation(&mut ed, ov, 1, source);
+            let o = ed.buffer.overlays()[0].clone();
+            (o.fold, o.align)
+        };
+        let block = "\\begin{equation*}\nx\n\\end{equation*}";
+        let numbered = "\\begin{equation}\nx\n\\end{equation}";
+        assert_eq!(hung(&format!("a\n|{block}|\nb"), None), (true, Some(Align::Center)));
+        // Its number is the end of the picture, and goes to the margin.
+        assert_eq!(hung(&format!("a\n|{numbered}|\nb"), None), (true, Some(Align::Right)));
+        // The full stop of the sentence it ends is no text beside it.
+        assert_eq!(hung("a\n|\\[x\\]|.\nb", None), (false, Some(Align::Center)));
+        assert_eq!(hung("a |\\[x\\]| b", None), (false, None));
+        assert_eq!(hung("|$x$|", None), (false, None));
+        // While it is being written its source is what is on those lines.
+        assert_eq!(hung(&format!("|{block}|"), Some(ImagePlace::Under)), (false, Some(Align::Center)));
+    }
+}

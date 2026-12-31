@@ -715,6 +715,13 @@ impl Editor {
     }
 
     /// Line `line` as the live pane lays it out.
+    /// What `line` of the live buffer says as it is drawn, with every overlay on it
+    /// having had its say, or `None` when it is not drawn. How a test asks what the
+    /// renderer would put there.
+    pub fn drawn_line(&self, line: usize) -> Option<String> {
+        self.laid(line).map(|l| l.cells.iter().map(|c| c.0).collect())
+    }
+
     pub(crate) fn laid(&self, line: usize) -> Option<Laid<'_>> {
         let buf = &self.buffer;
         // Before a frame there are no pixels, only the columns a test or a
@@ -858,7 +865,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EditorCommand, LineOverflow, Mode};
+    use crate::{EditorCommand, Image, LineOverflow, Mode, OverlayEdit};
 
     /// A ten-row, forty-column pane over five short lines, one line of sixty
     /// rows, and twenty more short ones — what the renderer would have parked.
@@ -962,5 +969,60 @@ mod tests {
         assert_eq!(px(&ed), 0);
         ed.apply(EditorCommand::ScrollPixels(5));
         assert_eq!(px(&ed), 0);
+    }
+
+    /// A pane with cells ten pixels wide, on `text`.
+    fn pane(text: &str, cols: usize) -> Editor {
+        let mut ed = Editor::new();
+        ed.buffer = Buffer::from_str(text);
+        ed.settings.line_overflow = LineOverflow::Wrap;
+        ed.view.wrap_cols = cols;
+        ed.view.pane = Pane { rows: 10, text_w: cols as i32 * 10, cell_w: 10, line_h: 20, ascent: 15 };
+        ed
+    }
+
+    /// A picture of a letter is 14 pixels in two cells of 10, and the comma after it is
+    /// drawn against it and not where the third cell starts.
+    #[test]
+    fn text_closes_up_to_a_picture_in_it() {
+        let mut ed = pane("a $x$, b  c", 40);
+        ed.add_image(9, Image { width: 14, height: 12, depth: 0, rgba: vec![0; 14 * 12 * 4] });
+        let ov = ed.make_overlay(2, 5);
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Image(ov, Some(9))));
+        let laid = ed.laid(0).unwrap();
+        let text: String = laid.cells.iter().map(|c| c.0).collect();
+        let col = |c: char| text.chars().position(|d| d == c).unwrap();
+        assert_eq!((col(','), laid.x(0, 2)), (4, 20), "the picture itself is on the grid");
+        assert_eq!(laid.x(0, col(',')), 34);
+        assert_eq!(laid.x(0, col('b')), 54);
+        // Two blanks are what the columns of a table are made of.
+        assert_eq!(laid.x(0, col('c')), col('c') as i32 * 10);
+        // The mouse finds what is drawn there, by the same arithmetic.
+        for c in [',', 'b', 'c'] {
+            assert_eq!(laid.col_at(0, laid.x(0, col(c)) + 3), col(c));
+        }
+    }
+
+    /// The second row of an item starts where its first letter does, and has that many
+    /// fewer columns to break at.
+    #[test]
+    fn the_rows_of_a_hanging_line_start_under_its_text() {
+        let mut ed = pane("- one two three four", 10);
+        let ov = ed.make_overlay(0, 1);
+        let rows = |ed: &Editor| -> Vec<(i32, String)> {
+            let laid = ed.laid(0).unwrap();
+            (0..laid.breaks.len())
+                .map(|r| {
+                    let (from, to) = wrap_row_range(&laid.breaks, r, laid.cells.len());
+                    (laid.shift(r), laid.cells[from..to].iter().map(|c| c.0).collect::<String>().trim_end().to_string())
+                })
+                .collect()
+        };
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Hang(ov, Some(2))));
+        let text = |s: &str| s.to_string();
+        assert_eq!(rows(&ed), [(0, text("- one two")), (20, text("three")), (20, text("four"))]);
+        // Not when there would be nothing left to write in.
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Hang(ov, Some(6))));
+        assert_eq!(rows(&ed)[1].0, 0);
     }
 }

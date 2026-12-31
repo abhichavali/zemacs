@@ -4,7 +4,7 @@
 //! In Rust for the reason `code.rs` is: the next letter is on its way, and a Lisp
 //! command that wrote the bullet would write it after that letter. Enter in an item
 //! starts the next one, numbered on, with an empty box if this one has a box; in an
-//! item with nothing in it, it ends the list. Tab and backtab move an item a level in
+//! item with nothing in it, it ends the list, as on an empty last line it ends a block. Tab and backtab move an item a level in
 //! and out. What an item looks like is [`Item::of`] and nothing else here knows.
 
 use super::*;
@@ -136,6 +136,31 @@ impl Editor {
         out
     }
 
+    /// The last line of what the caption on `line`, which says `text`, is the caption
+    /// of: a figure, a table or a block. `None` when it is no caption, or of nothing.
+    fn captioned_until(&self, line: usize, text: &str) -> Option<usize> {
+        let front = |l: usize| -> String {
+            let (from, to) = (self.buffer.line_start(l), self.buffer.line_end(l));
+            self.buffer.slice_string(from, to).trim_start().to_ascii_lowercase()
+        };
+        if !text.trim_start().to_ascii_lowercase().starts_with("#+caption") {
+            return None;
+        }
+        let end = self.buffer.last_line();
+        // Its name and its size are between the two.
+        let first = (line + 1..=end).find(|&l| !front(l).starts_with("#+") || front(l).starts_with("#+begin_"))?;
+        let it = front(first);
+        if let Some(name) = it.strip_prefix("#+begin_") {
+            let close = format!("#+end_{}", name.split_whitespace().next().unwrap_or(""));
+            return (first + 1..=end).find(|&l| front(l).trim_end() == close);
+        }
+        match it.chars().next()? {
+            '|' => (first..=end).take_while(|&l| front(l).starts_with('|')).last(),
+            '[' => Some(first),
+            _ => None,
+        }
+    }
+
     /// The prose half of an Insert-mode key, or `None` for the plain one.
     pub(super) fn prose_key(&mut self, key: Key) -> Option<Vec<EditorCommand>> {
         if !self.settings.continue_lists
@@ -157,16 +182,29 @@ impl Editor {
                 _ => None,
             };
         }
-        // A caption belongs to what is under it, and so do lines that are not drawn:
-        // a new line goes after all of it, wherever in the caption the cursor is, and
-        // a blank one before it, without which a picture is a word of what follows.
-        if matches!(key, Key::Enter | Key::ShiftEnter)
-            && line < self.buffer.last_line()
-            && self.buffer.line_hidden(line + 1)
-            && self.buffer.hidden_with_above(line + 1)
-        {
-            let after = self.buffer.line_end(self.open_below_line(line));
-            return Some(vec![EditorCommand::InsertAt(after, "\n\n".into()), EditorCommand::MoveTo(after + 2)]);
+        // A caption belongs to what is under it: a new line goes after all of that,
+        // wherever in the caption the cursor is, and a blank one before it, without
+        // which a picture is a word of what follows.
+        if matches!(key, Key::Enter | Key::ShiftEnter) {
+            if let Some(last) = self.captioned_until(line, &text) {
+                let after = self.buffer.line_end(last);
+                return Some(vec![EditorCommand::InsertAt(after, "\n\n".into()), EditorCommand::MoveTo(after + 2)]);
+            }
+        }
+        // The last line of a block, with nothing on it: the end of the block, as it is
+        // the end of a list. The line that says so is not drawn, so there is no going
+        // under it. Not in code, where a blank line is a line.
+        if key == Key::Enter && text.is_empty() && line < self.buffer.last_line() && self.buffer.line_hidden(line + 1) {
+            let close = self.buffer.slice_string(end + 1, self.buffer.line_end(line + 1)).trim().to_ascii_lowercase();
+            let code = ["src", "example", "export"].iter().any(|n| close == format!("#+end_{n}"));
+            if close.starts_with("#+end_") && !code {
+                let after = self.buffer.line_end(line + 1);
+                return Some(vec![
+                    EditorCommand::InsertAt(after, "\n\n".into()),
+                    EditorCommand::DeleteRange(start, end + 1),
+                    EditorCommand::MoveTo(after + 1),
+                ]);
+            }
         }
         let item = Item::of(&text)?;
         match key {

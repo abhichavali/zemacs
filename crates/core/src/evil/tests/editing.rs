@@ -1089,3 +1089,37 @@ fn enter_in_a_caption_opens_a_line_after_the_figure() {
     feed(&mut ed, &[Key::Enter, Key::Char('x')]);
     assert_eq!(ed.buffer.text.to_string(), "#+caption: a b\n[[file:x.png]]\n\nx\nafter");
 }
+
+/// The `#+end_` of a block is not drawn, so there is no line to go to under a block at
+/// the end of a file. Enter twice leaves it, as it leaves a list.
+#[test]
+fn enter_on_an_empty_last_line_leaves_a_block() {
+    let after = |name: &str| {
+        let mut ed = fresh(&format!("#+begin_{name}\nwords\n#+end_{name}"));
+        ed.settings.continue_lists = true;
+        let from = ed.buffer.line_start(2);
+        let ov = ed.make_overlay(from, from + 5);
+        ed.apply(EditorCommand::Overlay(crate::OverlayEdit::Hide(ov, crate::Hide::Yes)));
+        feed(&mut ed, &keys("jo"));
+        feed(&mut ed, &[Key::Enter, Key::Char('x')]);
+        ed.buffer.text.to_string()
+    };
+    assert_eq!(after("theorem"), "#+begin_theorem\nwords\n#+end_theorem\n\nx");
+    assert_eq!(after("src"), "#+begin_src\nwords\n\nx\n#+end_src");
+}
+
+/// ...and so for whatever has a caption, drawn or spelled out.
+#[test]
+fn enter_in_a_caption_goes_past_what_it_is_the_caption_of() {
+    let after = |under: &str| {
+        let mut ed = fresh(&format!("#+caption: a\n{under}"));
+        ed.settings.continue_lists = true;
+        feed(&mut ed, &keys("A"));
+        feed(&mut ed, &[Key::Enter, Key::Char('x')]);
+        ed.buffer.text.to_string()
+    };
+    assert_eq!(after("#+name: t\n| 1 |\n| 2 |\nend"), "#+caption: a\n#+name: t\n| 1 |\n| 2 |\n\nx\nend");
+    assert_eq!(after("[[file:none.png]]"), "#+caption: a\n[[file:none.png]]\n\nx");
+    assert_eq!(after("#+begin_src c\nx;\n#+end_src"), "#+caption: a\n#+begin_src c\nx;\n#+end_src\n\nx");
+    assert_eq!(after("words"), "#+caption: a\nx\nwords", "of nothing");
+}

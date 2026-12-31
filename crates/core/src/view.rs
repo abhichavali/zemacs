@@ -100,9 +100,22 @@ impl Editor {
     /// Whether the cursor is in text that is not drawn, where no user's can be.
     pub(crate) fn cursor_in_markup(&self) -> bool {
         let at = self.buffer.cursor;
-        self.buffer.intangible_at(at).is_some()
+        (self.buffer.intangible_at(at).is_some() && !self.may_rest_before(at))
             || self.buffer.atom_at(at).is_some_and(|(start, _)| start < at)
             || self.buffer.line_hidden(self.buffer.cursor_line_col().0)
+    }
+
+    /// Whether the cursor can be at `at`, where an intangible overlay starts.
+    ///
+    /// Between two of them it can: an empty cell of a table has padding in front of it
+    /// and behind it and nothing else. And behind a letter while typing, or the next
+    /// one could not go there.
+    fn may_rest_before(&self, at: usize) -> bool {
+        self.buffer.between_intangibles(at)
+            || (self.mode == Mode::Insert
+                && at > self.buffer.line_start(self.buffer.line_of(at))
+                && self.buffer.intangible_at(at).is_some_and(|(start, _)| start == at)
+                && self.buffer.intangible_at(at - 1).is_none())
     }
 
     /// Whether [`Editor::settle_point`] has anything to do.
@@ -131,8 +144,14 @@ impl Editor {
             let at = self.buffer.cursor;
             // Normal mode has nowhere to be after the last one of a line.
             let back = |start: usize, end: usize| from >= end || (end >= last && self.mode != Mode::Insert && start > first);
+            if self.may_rest_before(at) {
+                return;
+            }
             let to = match (self.buffer.intangible_at(at), self.buffer.atom_at(at)) {
-                (Some((start, end)), _) if start > first && back(start, end) => start - 1,
+                (Some((start, end)), _) if start > first && back(start, end) => match self.mode {
+                    Mode::Insert => start,
+                    _ => start - 1,
+                },
                 (Some((_, end)), _) => end,
                 (_, Some((start, end))) if at > start && back(start, end) => start,
                 (_, Some((start, end))) if at > start => end,

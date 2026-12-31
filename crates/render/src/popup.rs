@@ -1276,22 +1276,24 @@ impl<'a> Row<'a> {
         let mut f = s.split('\t');
         let (a, b, c) = (f.next().unwrap_or(""), f.next(), f.next());
         match b {
-            // Three fields: the first is the kind.
-            Some(label) => Row {
-                kind: HlKind::from_name(a).unwrap_or(HlKind::Default),
-                label,
-                detail: c.unwrap_or(""),
-            },
+            // Three fields: the first is the kind, a face, and after a slash what
+            // to write in the badge when the kind's own letter is not it.
+            Some(label) => {
+                let (face, mark) = a.split_once('/').map_or((a, None), |(f, m)| (f, Some(m)));
+                let kind = HlKind::from_name(face).unwrap_or(HlKind::Default);
+                Row { kind, mark, label, detail: c.unwrap_or("") }
+            }
             // One field: all label, no claim about what it is.
-            None => Row { kind: HlKind::Default, label: a, detail: "" },
+            None => Row { kind: HlKind::Default, mark: None, label: a, detail: "" },
         }
     }
 
     /// The letter in the badge. Deliberately a letter and not an icon glyph: an
     /// icon font is not something this editor ships or can assume, and a
     /// missing glyph draws as a box, which is worse than dull.
-    pub(crate) fn badge(&self) -> &'static str {
+    pub(crate) fn badge(&self) -> &'a str {
         match self.kind {
+            _ if self.mark.is_some() => self.mark.unwrap_or_default(),
             HlKind::Function => "ƒ",
             HlKind::Type => "T",
             HlKind::Keyword => "k",

@@ -885,8 +885,10 @@ impl Overlays {
     ///
     /// Both ends move by the marker rule, with Emacs' default insertion types:
     /// the start `Stay`s, so text typed at the front lands *inside*, and the end
-    /// `Stay`s too, so text typed at the back lands *outside*. ponytail: those
-    /// are fixed rather than the `front-advance` / `rear-advance` pair
+    /// `Stay`s too, so text typed at the back lands *outside*. What the cursor
+    /// cannot go into, text cannot be typed into: an [`Intangible`] one moves along
+    /// instead, or the first letter in an empty cell of a table would be hidden with
+    /// the padding behind it. ponytail: those are fixed rather than the `front-advance` / `rear-advance` pair
     /// `make-overlay` takes in Emacs. Nothing has wanted the other three
     /// combinations; adding them is two booleans on [`Overlay`] and two
     /// arguments on the primitive.
@@ -897,7 +899,13 @@ impl Overlays {
     pub fn adjust(&mut self, start: usize, removed: usize, inserted: usize) -> bool {
         let to = |at| adjust_pos(at, Insertion::Stay, start, removed, inserted);
         self.places.get_mut().moved(to);
+        let mut pushed = false;
         for o in &mut self.live {
+            if removed == 0 && o.start == start && o.intangible != Intangible::No {
+                (o.start, o.end) = (start + inserted, to(o.end));
+                pushed = true;
+                continue;
+            }
             // Swallowed by a deletion that began in front of it and ended at its
             // end. The marker rule alone collapses the start onto the edit but
             // carries an end sitting on the deletion's end past everything
@@ -910,6 +918,10 @@ impl Overlays {
                 continue;
             }
             (o.start, o.end) = (to(o.start), to(o.end));
+        }
+        if pushed {
+            // Where the tree has them is where they were.
+            *self.places.get_mut() = Places::default();
         }
         self.drop_collapsed()
     }
@@ -1009,6 +1021,13 @@ impl crate::Buffer {
     fn markup_at(&self, pos: usize, kind: Intangible) -> Option<(usize, usize)> {
         let over = self.overlays.touching(pos, pos).into_iter();
         over.filter(|o| o.intangible == kind && o.start <= pos && pos < o.end).map(|o| (o.start, o.end)).max_by_key(|r| r.1)
+    }
+
+    /// Whether one [`Intangible::Yes`] ends at `pos` and another starts there.
+    pub(crate) fn between_intangibles(&self, pos: usize) -> bool {
+        let over = self.overlays.touching(pos.saturating_sub(1), pos + 1);
+        let with = |f: &dyn Fn(&Overlay) -> bool| over.iter().any(|o| o.intangible == Intangible::Yes && f(o));
+        with(&|o| o.end == pos && o.start < pos) && with(&|o| o.start == pos && o.end > pos)
     }
 
     /// Whether an overlay hides `line`, rather than a fold.

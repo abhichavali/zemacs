@@ -1093,11 +1093,11 @@ fn hang_equation(ed: &mut Editor, ov: OverlayId, id: ImageId, source: &str) {
         false => Align::Center,
     };
     ed.apply(EditorCommand::Overlay(OverlayEdit::Image(ov, Some(id))));
-    if beside {
-        return;
-    }
     if alone && zemacs_latex::is_display(source) {
         ed.apply(EditorCommand::Overlay(OverlayEdit::Align(ov, Some(align))));
+    }
+    if beside {
+        return;
     }
     if last > first {
         ed.apply(EditorCommand::Overlay(OverlayEdit::Fold(ov, true)));

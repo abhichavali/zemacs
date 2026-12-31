@@ -190,7 +190,10 @@ pub fn line_style<'a>(
         if let Some(g) = &o.gutter {
             style.gutter = Some((g.as_str(), o.gutter_face.or(o.face)));
         }
-        style.align = o.align.or(style.align);
+        // Of a picture beside the text this says where the picture goes.
+        if o.place == ImagePlace::In {
+            style.align = o.align.or(style.align);
+        }
         style.hang = o.hang.map_or(style.hang, usize::from);
         if let Some(p) = o.panel {
             style.panel = Some((p, o.start, o.end));
@@ -298,8 +301,18 @@ impl Laid<'_> {
 
     /// Pixels between the left edge of the text and something `w` wide.
     pub fn margin(&self, w: i32) -> i32 {
+        self.placed(w, self.style.align)
+    }
+
+    /// The same for a picture above or under the text, which is in the middle unless
+    /// its overlay says otherwise.
+    pub fn picture_margin(&self, p: &Picture) -> i32 {
+        self.placed(p.w as i32, p.overlay.align.or(Some(Align::Center)))
+    }
+
+    fn placed(&self, w: i32, align: Option<Align>) -> i32 {
         let free = (self.b.cols as i32 * self.b.cw - w).max(0);
-        match self.style.align {
+        match align {
             None => 0,
             Some(Align::Center) => free / 2,
             Some(Align::Right) => free,

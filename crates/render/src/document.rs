@@ -590,7 +590,7 @@ impl Renderer {
                 }
                 let tall = laid.picture_rows(p);
                 if let Some((id, image)) = p.overlay.image.and_then(|id| Some((id, editor.image(id)?))) {
-                    let x = x0 + lb.indent + laid.margin(p.w as i32);
+                    let x = x0 + lb.indent + laid.picture_margin(p);
                     let y = y_of(at) + (tall as i32 * line_h - p.h as i32) / 2;
                     self.blit_image(id, image, x, y, p.w, p.h);
                 }

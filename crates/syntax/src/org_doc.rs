@@ -471,7 +471,8 @@ impl Reader {
             self.sections[level - 1] += 1;
             self.sections.iter().map(usize::to_string).collect::<Vec<_>>().join(".")
         });
-        self.label(&format!("*{title}"), "section", number.clone(), at.0, &title);
+        let words = words_of(&title);
+        self.label(&format!("*{words}"), "section", number.clone(), at.0, words);
         self.doc.items.push(Item::Heading { at, level, number });
         i + 1
     }
@@ -636,6 +637,35 @@ fn mention(text: &[char], i: usize) -> Option<(usize, &'static str, String)> {
         }
         _ => None,
     }
+}
+
+/// What the keywords of a headline may be. The config has the list it cycles through
+/// in Lisp; this one is of the words in anybody's, and a title that starts with one of
+/// them for another reason is not in capitals.
+const KEYWORDS: [&str; 14] = [
+    "TODO", "DONE", "NEXT", "WAIT", "WAITING", "HOLD", "STARTED", "DOING", "CANCELLED", "CANCELED", "KILL",
+    "SOMEDAY", "PROJ", "IDEA",
+];
+
+/// A headline without its keyword, its `[#A]` and its `:tags:`, which is how org
+/// spells it in a link to it.
+fn words_of(title: &str) -> &str {
+    let mut title = title;
+    if let Some((word, rest)) = title.split_once(' ') {
+        if KEYWORDS.contains(&word) {
+            title = rest.trim_start();
+        }
+    }
+    if title.starts_with("[#") && title.chars().nth(3) == Some(']') {
+        title = title.splitn(2, ']').nth(1).unwrap_or("").trim_start();
+    }
+    if let Some((rest, tags)) = title.rsplit_once(' ') {
+        let inner = tags.strip_prefix(':').and_then(|t| t.strip_suffix(':'));
+        if inner.is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || "_@#%:".contains(c))) {
+            title = rest.trim_end();
+        }
+    }
+    title
 }
 
 impl Item {
@@ -867,6 +897,14 @@ x = '<<not-a-target>>'
         let with = "#+options: num:t\n* A\n** B\n* COMMENT C\n* D\n:PROPERTIES:\n:UNNUMBERED: t\n:END:\n* E\n** F\n";
         let want = [Some("1"), Some("1.1"), None, None, Some("2"), Some("2.1")];
         assert_eq!(numbers(with), want.map(|n| n.map(String::from)));
+    }
+
+    #[test]
+    fn a_section_is_called_by_its_words_alone() {
+        let named = |line: &str| org_document(line).labels[0].name.clone();
+        assert_eq!(named("* TODO [#A] Write it :draft:v_2:"), "*Write it");
+        assert_eq!(named("** The std::vector: a list"), "*The std::vector: a list");
+        assert_eq!(named("* TODO"), "*TODO");
     }
 
     #[test]

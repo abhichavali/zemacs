@@ -983,6 +983,21 @@ fn a_drawn_reference_is_one_letter_to_the_cursor() {
     let table = |line| with("ab   |   cd", (3, 9), Intangible::Yes, line);
     assert_eq!(table("lll").1, 9);
     assert_eq!(table("$hh").1, 2);
+
+    // An empty cell, between the padding before it and the padding after it.
+    let mut ed = fresh("|  |  |");
+    for (from, to) in [(0, 2), (2, 5), (5, 7)] {
+        let ov = ed.make_overlay(from, to);
+        ed.apply(EditorCommand::Overlay(crate::OverlayEdit::Intangible(ov, Intangible::Yes)));
+    }
+    ed.apply(EditorCommand::SetMode(Mode::Insert));
+    ed.apply(EditorCommand::MoveTo(0));
+    assert_eq!(ed.buffer.cursor, 2);
+    ed.apply(EditorCommand::MoveTo(5));
+    assert_eq!(ed.buffer.cursor, 5);
+    // What is typed there is not taken for a part of the padding behind it.
+    feed(&mut ed, &keys("xy"));
+    assert_eq!((ed.buffer.text.to_string().as_str(), ed.buffer.cursor), ("|  | xy |", 7));
 }
 
 /// A program that goes to a place and writes there means that place, drawn or not:

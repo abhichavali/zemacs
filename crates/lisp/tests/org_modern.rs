@@ -485,8 +485,8 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     // so both are held to the slow way of asking: every line, one at a time.
     // Indented, upper-case and empty blocks; a delimiter that is not first on
     // its line; an end with no begin; a begin inside a block; one never closed.
-    let awkward = "#+begin_src a\n1\n#+end_src\nx #+begin_src no\n  #+BEGIN_QUOTE\n2\n\t#+End_quote\n\
-                   #+end_src\n#+begin_x\n#+end_x\n# note\n#+begin_a\n3\n#+begin_b\n4\n#+end_b\n\
+    let awkward = "#+begin_src a\n1\n#+end_src\nx #+begin_src no\n  #+BEGIN_SRC\n2\n\t#+End_quote\n\
+                   #+end_src\n#+begin_x\n#+end_x\n# note\n#+begin_a\n3\n#+begin_export\n4\n#+end_b\n\
                    ##+begin_src\n#+begin\n#+begin_example\n5\n\n6";
     load(&shared, awkward, 11);
     let slowly = "(let ((n 0) (open nil) (out nil)) \

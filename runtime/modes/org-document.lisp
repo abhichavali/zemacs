@@ -531,29 +531,24 @@ be put there together."
                (%look-row text from stop cells widths rights)))))))))
 
 (defun %look-row (text from stop cells widths rights)
-  "The blanks and bars of one row. Two pieces between each two cells, meeting just
-after the bar: point in an empty cell is then where its text will go."
+  "The blanks and bars of one row, as one piece between each two cells. In front of an
+empty cell there are two, meeting where its text will go: that is the one place in
+all of this where point can be."
   (let ((after from) (pad 0))
     (loop for (open a b width) in cells
           for column in widths
           for right in rights
           for first = t then nil
+          for gap = (+ pad (if first 0 *org-table-gap*))
           for inner = (if (and (< (+ open 2) stop) (char= (char text (1+ open)) #\Space)) (+ open 2) (1+ open))
-          for left = (if (and a right) (- column width) 0)
-          do (%look after inner 'display (%org-spaces (+ pad (if first 0 *org-table-gap*)) (and first 'left))
+          do (%look after (or a inner)
+                    'display (%org-spaces (+ gap (if (and a right) (- column width) 0)) (and first 'left))
                     'intangible t :priority +org-priority+)
              (cond
-               (a (when (or (< inner a) (plusp left))
-                    (if (< inner a)
-                        (%look inner a 'display (%org-spaces left (and first 'left)) 'intangible t :priority +org-priority+)
-                        ;; Hard against its bar, so there is nothing of its own to
-                        ;; draw the padding with but the bar.
-                        (%look after inner 'display (%org-spaces (+ pad left (if first 0 *org-table-gap*)) (and first 'left))
-                               'intangible t :priority (1+ +org-priority+))))
-                  ;; The first blank after the text stays a blank: what is typed
+               (a ;; The first blank after the text stays a blank: what is typed
                   ;; there has to be outside of what is drawn as something else.
                   (let ((own (if (and (< b stop) (char= (char text b) #\Space)) 1 0)))
-                    (setf after (+ b own) pad (- column width left own))))
+                    (setf after (+ b own) pad (- (if right 0 (- column width)) own))))
                (t (setf after inner pad column))))
     (%look after stop 'display (%org-spaces pad 'right) 'intangible t :priority +org-priority+)))
 

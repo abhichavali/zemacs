@@ -575,6 +575,8 @@ struct Popup {
 /// like, which is the same division as every span in the buffer.
 struct Row<'a> {
     kind: HlKind,
+    /// What the badge says, when it is not the kind's own letter.
+    mark: Option<&'a str>,
     label: &'a str,
     detail: &'a str,
 }

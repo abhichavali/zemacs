@@ -335,7 +335,10 @@ and it is pressed once per cell."
                      (rights (%org-table-alignments rows))
                      (new (%org-table-text rows widths rights indent)))
                 (unless (string= new (format nil "~{~a~^~%~}" lines))
-                  (replace-region (line-start (car bounds)) (line-end (cdr bounds)) new))
+                  (replace-region (line-start (car bounds)) (line-end (cdr bounds)) new)
+                  ;; What is drawn over the bars is where they were, until this.
+                  ;; Point put in a cell now would be moved out of it for that.
+                  (when (fboundp 'org-document-refresh) (org-document-refresh)))
                 (goto-char (%org-table-goal bounds rows widths rights indent
                                             (cdr answer)))))))))
 

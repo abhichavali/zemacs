@@ -13,7 +13,7 @@
 ;;;; leaves anybody else's alone, and carry what they were typeset from:
 ;;;;
 ;;;;   :source    the text LaTeX was given
-;;;;   :scale     the size, as a multiple of the body text's
+;;;;   :size      the size, as a multiple of the body text's
 ;;;;   :counter   the equation number before it, for one that is numbered
 ;;;;
 ;;;; Loaded before `org-modern.lisp', whose `org-mode' body calls
@@ -183,12 +183,12 @@ an EQL table on where the fragment starts."
     (message (format nil "~d preview~:p cleared" (length ovs)))))
 
 (defun %org-latex-send (ov &optional urgent)
-  "Have OV's `:source' typeset at its `:scale'. What it shows now stays up until
+  "Have OV's `:source' typeset at its `:size'. What it shows now stays up until
 then, and nothing happens at all if that is what it shows. URGENT goes before
 whatever else is waiting."
   (latex-overlay ov
                  (%org-latex-source (overlay-get ov :source) (overlay-get ov :counter))
-                 (or (overlay-get ov :scale) 1)
+                 (or (overlay-get ov :size) 1)
                  urgent))
 
 (defun %org-latex-draw (fbeg fend &optional (scale 1) counter)
@@ -205,7 +205,7 @@ equation is *typeset* large instead of being a small one scaled up."
         (when ov
           (overlay-put ov :latex t)
           (overlay-put ov :source source)
-          (overlay-put ov :scale scale)
+          (overlay-put ov :size scale)
           (overlay-put ov :counter counter)
           (%org-latex-send ov))
         ov))))
@@ -388,7 +388,20 @@ stay this cheap: one reader and one SETF, no scan."
           ;; ...and the walk flag goes, because its offsets have just moved. See
           ;; `*org-latex-revealed*'.
           *org-latex-revealed* nil)
-    (when *org-latex-open* (%org-latex-retype))))
+    (cond (*org-latex-open* (%org-latex-retype))
+          ;; One that has just been started is under its source from its first
+          ;; letter, and not only once it has been left and come back to.
+          ((and *org-latex-live* *org-latex-auto* (%org-latex-may-be-display-p))
+           (let ((f (%org-latex-fragment-here)))
+             (when (and f (third f)) (%org-latex-open-here f)))))))
+
+(defun %org-latex-may-be-display-p ()
+  "Whether something above point, in its paragraph, opens a display equation. A look
+at a line or two, to stay out of the way of typing words."
+  (loop for n downfrom (line-number) to (max 1 (- (line-number) 40))
+        for line = (line-string n)
+        do (cond ((or (search "\\[" line) (search "$$" line) (search "\\begin{" line)) (return t))
+                 ((string= (string-trim " " line) "") (return nil)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; An equation while it is being written
@@ -417,7 +430,7 @@ under it. NIL when that is turned off."
         (overlay-put ov 'align nil)
         (unless (overlay-get ov :source)
           (overlay-put ov :source (buffer-substring (first f) (second f)))
-          (overlay-put ov :scale (%org-latex-scale (buffer-string) (first f) t))
+          (overlay-put ov :size (%org-latex-scale (buffer-string) (first f) t))
           (overlay-put ov :counter (gethash (first f) (%org-latex-counters))))
         (%org-latex-send ov t)
         ov))))

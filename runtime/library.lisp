@@ -2272,6 +2272,8 @@ buffer."
     ;; `org-global-cycle' and `org-open-at-point' when point is not in a table.
     ;; Loading it first would leave the bindings it displaces displaced.
     "modes/org-structure.lisp" "modes/org-table.lisp"
+    ;; What inserts, over what draws and what makes headings.
+    "modes/org-writing.lisp"
     ;; ...and the agenda after the table, because it is a scanner over
     ;; `xref-show' and reads `*org-todo-keywords*' out of `org-modern.lisp'.
     "modes/org-agenda.lisp" "modes/org-frozen.lisp" "modes/org-export.lisp"

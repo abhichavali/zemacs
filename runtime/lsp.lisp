@@ -2224,6 +2224,35 @@ statement that you want the list however short the word is.")
   "How many candidates to show. Past this the popup is a directory rather than a
 suggestion, and you are better off typing another character.")
 
+;;; What offers completions without a server: a document's equations and figures, to
+;;; an org file. It uses the same box and the same keys, and what is different is what
+;;; is matched. What was typed after a `@' is a question and not the front of a word,
+;;; so its words are looked for anywhere, as in a prompt.
+
+(defvar *completion-sources* nil
+  "Functions of no arguments, asked on every change while typing and before any
+language server is. Each answers NIL, or (AT TYPED ITEMS): where what is being typed
+starts, which is what gets replaced; what has been typed there to search for; and what
+there is, each (INSERT FILTER ROW DOC). An item is offered when every word of TYPED is
+in its FILTER. INSERT is the text, or a function to call once what was typed is
+gone.")
+
+(defun %completion-words (text)
+  (remove "" (split-string text #\Space) :test #'string=))
+
+(defun %completion-offer (at typed items)
+  "Put up what in ITEMS matches TYPED, the ones that start with it first."
+  (let* ((words (%completion-words typed))
+         (found (remove-if-not (lambda (item) (every (lambda (w) (search w (second item) :test #'char-equal)) words))
+                               items))
+         (first (and words
+                     (remove-if-not (lambda (item) (%lsp-prefix-p (first words) (second item))) found)))
+         (rows (append first (remove-if (lambda (i) (member i first)) found))))
+    (setf *lsp-completion*
+          (list :at at :path (buffer-file-name) :items nil :index 0
+                :shown (subseq rows 0 (min (length rows) *lsp-completion-limit*))))
+    (%lsp-completion-draw)))
+
 (defvar *lsp-completion* nil
   "The live popup, or NIL. A plist:
 
@@ -2593,8 +2622,10 @@ was cut off two characters in and no amount of further typing would bring it
 back. Those re-ask on every keystroke, which is what the flag is asking for and
 is why a server only sets it when it had to."
   (when (string= (evil-state) "insert")
-    (let ((where (and (lsp-session-for-buffer) (%lsp-completion-prefix))))
+    (let* ((offer (some #'funcall *completion-sources*))
+           (where (and (null offer) (lsp-session-for-buffer) (%lsp-completion-prefix))))
       (cond
+        (offer (apply #'%completion-offer offer))
         ((null where) (%lsp-completion-hide))
         ((and (not force) (< (length (cdr where)) *lsp-completion-minimum*))
          (%lsp-completion-hide))
@@ -2670,6 +2701,10 @@ have. NIL means there is nothing to accept."
                   (nth (getf *lsp-completion* :index)
                        (getf *lsp-completion* :shown)))))
     (cond ((or (null at) (null row)) (%lsp-completion-hide))
+          ((functionp (first row))
+           (%lsp-completion-hide)
+           (replace-region at (point) "")
+           (funcall (first row)))
           (t
            ;; The server's own start when it sent one and it reaches further
            ;; back than the word we found — see `%lsp-edit-range'. `min' rather

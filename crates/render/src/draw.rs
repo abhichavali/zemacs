@@ -404,10 +404,11 @@ impl Renderer {
         // puts its own a different way down its line, and set from the same top
         // a bullet floated a fifth of a line above the word after it.
         let ascent = face.font.ascent();
+        let size = if key.proportional() { key.point_size } else { symbol_size(key.point_size, face.space) };
         let (y, tex) = if mine {
             (y, face.glyph(textures, c))
         } else {
-            match symbol_face(symbols, symbol_paths, key.point_size, c) {
+            match symbol_face(symbols, symbol_paths, size, c) {
                 Some(face) => (y + ascent - face.font.ascent(), face.glyph(textures, c)),
                 None => (y, None),
             }
@@ -514,8 +515,10 @@ pub(crate) const TAG_SCENE: u64 = 1 << 30;
 pub(crate) const TAG_FILM: u64 = 1 << 31;
 
 pub(crate) const TAG_BLUR: u64 = 1 << 32;
+/// One of the shapes chrome is cut from: [`Stamp`].
+pub(crate) const TAG_STAMP: u64 = 1 << 33;
 
-pub(crate) const TAG_SHAPE: u64 = 1 << 33;
+pub(crate) const TAG_SHAPE: u64 = 1 << 34;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]

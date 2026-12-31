@@ -741,7 +741,8 @@ fn a_pane_is_dragged_out_called_off_docked_and_closed() {
     };
     let was = panes(&mut z);
     assert_eq!(was.len(), 2);
-    let [x, _, w, h] = was[1].2;
+    let [x, up, w, h] = was[1].2;
+    assert!(up > 20 && was[0].2[1] == up, "under the strip of tabs: {was:?}");
     let mut n = 1000;
     let mut drag = |z: &mut Zemacs, points: &[(i64, i64)], more: serde_json::Value| {
         n += 1;
@@ -751,7 +752,7 @@ fn a_pane_is_dragged_out_called_off_docked_and_closed() {
         z.until("the drag", |f| (f["id"] == n).then_some(()));
     };
     let (none, hold) = (serde_json::json!({}), serde_json::json!({"hold": true}));
-    let bar = (x + w / 2, h - 10);
+    let bar = (x + w / 2, up + h - 10);
 
     // A click there, with a hand that is not quite still. The middle of the strip
     // is clear: on the message it would be a click that opens the log.
@@ -773,23 +774,24 @@ fn a_pane_is_dragged_out_called_off_docked_and_closed() {
     let text = z.until("the text", |f| (f["id"] == 2).then(|| f["result"]["text"].clone()));
     assert_eq!(text, "text");
 
-    // Along the top edge, then into the other pane with the key down.
+    // Along the top edge, which the pointer overshoots into the tabs, then into the
+    // other pane with the key down.
     drag(&mut z, &[bar, (bar.0, 200), (bar.0, 0)], none.clone());
     let top = panes(&mut z);
-    assert_eq!((top[0].0.as_str(), &top[0].2[..3]), ("two", &[0, 0, x + w][..]), "{top:?}");
-    let bar = (w, top[0].2[3] - 10);
-    drag(&mut z, &[bar, (w, 300), (20, h / 2)], serde_json::json!({"alt": true}));
+    assert_eq!((top[0].0.as_str(), &top[0].2[..3]), ("two", &[0, up, x + w][..]), "{top:?}");
+    let bar = (w, up + top[0].2[3] - 10);
+    drag(&mut z, &[bar, (w, up + 300), (20, up + h / 2)], serde_json::json!({"alt": true}));
     let left = panes(&mut z);
-    assert_eq!((left[0].0.as_str(), left[0].2), ("two", [0, 0, was[0].2[2], h]), "{left:?}");
+    assert_eq!((left[0].0.as_str(), left[0].2), ("two", [0, up, was[0].2[2], h]), "{left:?}");
 
     // Let go in the open it floats, and its last button closes it.
-    drag(&mut z, &[(100, h - 10), (200, h - 100), (300, h - 200)], none.clone());
+    drag(&mut z, &[(100, up + h - 10), (200, up + h - 100), (300, up + h - 200)], none.clone());
     let float = panes(&mut z)[1].clone();
     assert!(float.1, "{float:?}");
     let [x, y, w, _] = float.2;
     drag(&mut z, &[(x + 40, y - 12)], serde_json::json!({"clicks": 2}));
     assert_eq!(panes(&mut z).len(), 1, "all of the frame");
-    drag(&mut z, &[(x + 40, 12)], serde_json::json!({"clicks": 2}));
+    drag(&mut z, &[(x + 40, up + 12)], serde_json::json!({"clicks": 2}));
     assert_eq!(panes(&mut z)[1], float);
     drag(&mut z, &[(x + w - 10, y - 12), (x, y + 50)], none.clone());
     assert_eq!(panes(&mut z).len(), 2, "let go of somewhere else");

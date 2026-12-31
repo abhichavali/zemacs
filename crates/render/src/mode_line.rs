@@ -52,7 +52,7 @@ struct Strip<'a> {
 impl Renderer {
     /// How tall a modeline is in this window: the one number everything above it
     /// starts from. See [`modeline_h`].
-    pub(crate) fn strip_h(&self, set: &Settings) -> i32 {
+    pub(crate) fn status_h(&self, set: &Settings) -> i32 {
         modeline_h(self.ui_h(WORDS), self.density, set)
     }
 

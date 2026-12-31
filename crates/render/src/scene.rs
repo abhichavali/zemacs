@@ -232,7 +232,7 @@ impl Renderer {
             .panes(self.content_area())
             .into_iter()
             .find(|p| p.window == frame.current)?;
-        let status_h = self.strip_h(&editor.settings);
+        let status_h = self.status_h(&editor.settings);
         Some(area_rect(doc_rect(area_of(pane.rect), status_h, 0)))
     }
 

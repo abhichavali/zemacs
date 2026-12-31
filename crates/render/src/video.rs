@@ -76,7 +76,7 @@ impl Renderer {
     pub fn film_rooms(&self, editor: &Editor, frame_index: usize, rooms: &mut HashMap<BufferId, Room>) {
         let Some(frame) = editor.frames.get(frame_index) else { return };
         let set = &editor.settings;
-        let (density, status_h) = (dpi_scale(&self.canvas), self.strip_h(set));
+        let (density, status_h) = (dpi_scale(&self.canvas), self.status_h(set));
         for p in frame.panes(self.content_area()) {
             let Some(w) = frame.window(p.window) else { continue };
             let Some(buf) = editor.buffer_by_id(w.buffer).filter(|b| b.has_films()) else { continue };

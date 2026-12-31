@@ -86,7 +86,8 @@ pub enum Layout {
 /// Smallest share of a split a divider can be dragged to. In all but a very large
 /// frame [`Frame::least`] stops it first.
 pub const MIN_RATIO: f32 = 0.08;
-/// Divider thickness in pixels.
+/// Divider thickness in pixels in a frame nothing has drawn. In one that has been
+/// it is [`Frame::seam`].
 pub const DIVIDER: i32 = 4;
 
 /// A window and the rectangle it occupies.
@@ -239,8 +240,29 @@ pub struct Frame {
     /// How everything would be if the window being dragged were let go of now,
     /// and the rectangle it would have. `None` while it would just float.
     pub docking: Option<(Placement, Rect)>,
+    /// Pixels between two panes, written with it: a hairline where they lie edge to
+    /// edge, and the gap where each is a card of its own.
+    pub seam: i32,
+    /// How far inside a float its window starts, at the sides and the bottom:
+    /// written with it too, since a rounded float keeps its window off its corners.
+    pub rim: i32,
     /// The title bar button under the pointer.
     pub hover: Option<(WindowId, Button)>,
+    /// The divider under the pointer, or in hand: the route to its split.
+    pub hover_divider: Option<Vec<Side>>,
+    /// The open buffers this frame has a tab for, in the order they are drawn. See
+    /// [`crate::tabs`].
+    pub tabs: Vec<BufferId>,
+    /// The tab under the pointer, and whether it is on the part that closes it.
+    pub hover_tab: Option<(BufferId, bool)>,
+}
+
+/// What the arithmetic of a tree needs to know of the frame it is in: the least a
+/// pane is given, and what goes between two of them.
+#[derive(Clone, Copy)]
+struct Unit {
+    least: (i32, i32),
+    seam: i32,
 }
 
 impl Frame {
@@ -263,7 +285,12 @@ impl Frame {
             title_h: 24,
             area: Rect::new(0, 0, 1100, 760),
             docking: None,
+            seam: DIVIDER,
+            rim: 1,
             hover: None,
+            hover_divider: None,
+            tabs: Vec::new(),
+            hover_tab: None,
         }
     }
 
@@ -328,7 +355,7 @@ impl Frame {
 
     /// Whether there is room in `area` for all of `layout`.
     fn fits(&self, layout: &Layout, area: Rect) -> bool {
-        let (w, h) = least_of(layout, self.least());
+        let (w, h) = least_of(layout, self.unit());
         w <= area.w && h <= area.h
     }
 
@@ -439,7 +466,7 @@ impl Frame {
     /// The panes `layout` makes of `area`, which need not be how it is now.
     fn tiles(&self, layout: &Layout, area: Rect) -> Vec<Pane> {
         let mut out = Vec::new();
-        collect_panes(layout, area, self.least(), &mut out);
+        collect_panes(layout, area, self.unit(), &mut out);
         out
     }
 
@@ -447,6 +474,10 @@ impl Frame {
     /// and a modeline.
     fn least(&self) -> (i32, i32) {
         (self.title_h * 8, self.title_h * 4)
+    }
+
+    fn unit(&self) -> Unit {
+        Unit { least: self.least(), seam: self.seam }
     }
 
     /// The pane under a point: the topmost, and none on a float's title bar.
@@ -462,7 +493,7 @@ impl Frame {
     pub fn dividers(&self, area: Rect) -> Vec<Divider> {
         let mut out = Vec::new();
         if self.full.is_none() {
-            collect_dividers(&self.layout, area, self.least(), &mut Vec::new(), &mut out);
+            collect_dividers(&self.layout, area, self.unit(), &mut Vec::new(), &mut out);
         }
         out
     }
@@ -477,7 +508,8 @@ impl Frame {
         if self.float_at(area, x, y).is_some() {
             return None;
         }
-        let m = (self.title_h / 6).max(DIVIDER);
+        // A hairline takes a margin to hit, and most of a gap is one already.
+        let m = ((self.title_h / 6).max(DIVIDER) - self.seam / 2).max(2);
         self.dividers(area).into_iter().find(|d| {
             let grab = match d.dir {
                 Split::Columns => Rect::new(d.rect.x - m, d.rect.y, d.rect.w + m * 2, d.rect.h),
@@ -492,8 +524,8 @@ impl Frame {
         let area = divider.area;
         // Of what the two sides share, as `halves` has it.
         let (at, of) = match divider.dir {
-            Split::Columns => (x - area.x, area.w - DIVIDER),
-            Split::Rows => (y - area.y, area.h - DIVIDER),
+            Split::Columns => (x - area.x, area.w - self.seam),
+            Split::Rows => (y - area.y, area.h - self.seam),
         };
         if of <= 0 {
             return;
@@ -578,21 +610,22 @@ fn remove_leaf(node: &mut Layout, id: WindowId) -> bool {
 }
 
 /// The least `node` can be drawn in with `unit` for every pane.
-fn least_of(node: &Layout, unit: (i32, i32)) -> (i32, i32) {
-    let Layout::Split { dir, first, second, .. } = node else { return unit };
+fn least_of(node: &Layout, unit: Unit) -> (i32, i32) {
+    let Layout::Split { dir, first, second, .. } = node else { return unit.least };
     let (a, b) = (least_of(first, unit), least_of(second, unit));
     match dir {
-        Split::Columns => (a.0 + DIVIDER + b.0, a.1.max(b.1)),
-        Split::Rows => (a.0.max(b.0), a.1 + DIVIDER + b.1),
+        Split::Columns => (a.0 + unit.seam + b.0, a.1.max(b.1)),
+        Split::Rows => (a.0.max(b.0), a.1 + unit.seam + b.1),
     }
 }
 
-/// Split `area` into the two child rectangles, leaving [`DIVIDER`] between.
+/// Split `area` into the two child rectangles, leaving the seam between.
 /// `ratio` is a wish: neither side gets less than its panes need at `unit` each,
 /// and where there is not room for both they share in proportion to that.
-fn halves(area: Rect, dir: Split, ratio: f32, sides: [&Layout; 2], unit: (i32, i32)) -> (Rect, Rect, Rect) {
+fn halves(area: Rect, dir: Split, ratio: f32, sides: [&Layout; 2], unit: Unit) -> (Rect, Rect, Rect) {
+    let seam = unit.seam;
     let along = |(w, h): (i32, i32)| if dir == Split::Columns { w } else { h };
-    let usable = (along((area.w, area.h)) - DIVIDER).max(0);
+    let usable = (along((area.w, area.h)) - seam).max(0);
     let [lo, hi] = sides.map(|n| along(least_of(n, unit)));
     let a = match lo + hi <= usable {
         true => {
@@ -604,18 +637,18 @@ fn halves(area: Rect, dir: Split, ratio: f32, sides: [&Layout; 2], unit: (i32, i
     match dir {
         Split::Columns => (
             Rect::new(area.x, area.y, a, area.h),
-            Rect::new(area.x + a + DIVIDER, area.y, usable - a, area.h),
-            Rect::new(area.x + a, area.y, DIVIDER, area.h),
+            Rect::new(area.x + a + seam, area.y, usable - a, area.h),
+            Rect::new(area.x + a, area.y, seam, area.h),
         ),
         Split::Rows => (
             Rect::new(area.x, area.y, area.w, a),
-            Rect::new(area.x, area.y + a + DIVIDER, area.w, usable - a),
-            Rect::new(area.x, area.y + a, area.w, DIVIDER),
+            Rect::new(area.x, area.y + a + seam, area.w, usable - a),
+            Rect::new(area.x, area.y + a, area.w, seam),
         ),
     }
 }
 
-fn collect_panes(node: &Layout, area: Rect, unit: (i32, i32), out: &mut Vec<Pane>) {
+fn collect_panes(node: &Layout, area: Rect, unit: Unit, out: &mut Vec<Pane>) {
     match node {
         Layout::Leaf(id) => out.push(Pane {
             window: *id,
@@ -634,7 +667,7 @@ fn collect_panes(node: &Layout, area: Rect, unit: (i32, i32), out: &mut Vec<Pane
     }
 }
 
-fn collect_dividers(node: &Layout, area: Rect, unit: (i32, i32), path: &mut Vec<Side>, out: &mut Vec<Divider>) {
+fn collect_dividers(node: &Layout, area: Rect, unit: Unit, path: &mut Vec<Side>, out: &mut Vec<Divider>) {
     let Layout::Split {
         dir,
         ratio,
@@ -824,6 +857,30 @@ mod tests {
         let right = f.split(Split::Columns);
         assert_eq!(f.window_at(AREA, 10, 10), Some(left));
         assert_eq!(f.window_at(AREA, 990, 10), Some(right));
+    }
+
+    /// The renderer's half of the bargain: whatever it says goes between two panes
+    /// is what every question about where they are is answered with.
+    #[test]
+    fn panes_a_gap_apart_tile_the_frame_and_their_divider_is_the_gap() {
+        let mut f = Frame::new(0);
+        f.split(Split::Columns);
+        f.split(Split::Rows);
+        for seam in [1, 24] {
+            f.seam = seam;
+            let r: Vec<Rect> = f.panes(AREA).iter().map(|p| p.rect).collect();
+            assert_eq!(r[0].w + seam + r[1].w, AREA.w);
+            assert_eq!(r[1].h + seam + r[2].h, AREA.h);
+            let d = f.dividers(AREA);
+            assert_eq!((d[0].rect.w, d[1].rect.h), (seam, seam));
+            // Taken hold of anywhere in it, and a hairline from a little beside it.
+            for x in [d[0].rect.x - 1, d[0].rect.x, d[0].rect.x + seam] {
+                assert_eq!(f.divider_at(AREA, x, 500).map(|d| d.path), Some(vec![]), "{seam} {x}");
+            }
+            let to = d[0].rect.x - 90;
+            f.drag_divider(&d[0], to, 0);
+            assert!((f.panes(AREA)[0].rect.w - to).abs() <= 1);
+        }
     }
 
     #[test]

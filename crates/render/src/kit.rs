@@ -263,33 +263,43 @@ impl Renderer {
     /// `lift` is how far off the page it is, in points: 4 for a tooltip, 8 for a
     /// menu, 16 for a palette that everything waits for.
     pub(crate) fn cast(&mut self, a: Area, radius: i32, lift: i32) {
-        use zemacs_core::look::ShadowStyle as S;
-        let strength = self.look.shadow;
-        if strength == 0 || a.w <= 0 || a.h <= 0 {
+        if a.w <= 0 || a.h <= 0 {
             return;
         }
-        let ink = self.shade;
+        for s in self.shadows(lift) {
+            let at = Area { x: a.x + s.dx, y: a.y + s.dy, ..a };
+            match s.blur {
+                0 => self.fill_rounded(at.x, at.y, at.w, at.h, radius, s.color),
+                blur => self.blurred(at, radius, blur, s.color),
+            }
+        }
+    }
+
+    /// The shadows [`Renderer::cast`] draws, the one underneath first.
+    pub(crate) fn shadows(&self, lift: i32) -> Vec<Shadow> {
+        use zemacs_core::look::ShadowStyle as S;
+        let strength = self.look.shadow;
+        if strength == 0 {
+            return Vec::new();
+        }
+        let of = |c: Color, a: i32| Color::RGBA(c.r, c.g, c.b, (a * strength / 50).min(255) as u8);
         match self.look.shadow_style {
             S::Hard => {
                 let d = self.pt((lift / 3).clamp(2, 5));
-                let c = Color::RGBA(ink.r, ink.g, ink.b, (strength * 255 / 100) as u8);
-                self.fill_rounded(a.x + d, a.y + d, a.w, a.h, radius, c);
+                let ink = self.shade;
+                let color = Color::RGBA(ink.r, ink.g, ink.b, (strength * 255 / 100) as u8);
+                vec![Shadow { dx: d, dy: d, blur: 0, color }]
             }
-            S::Soft => {
-                // Two, as every design system has it: a wide faint one for the
-                // height, and a tight one that keeps the edge sharp.
-                let c = |a: i32| Color::RGBA(ink.r, ink.g, ink.b, (a * strength / 50).min(255) as u8);
-                let far = Area { y: a.y + self.pt(lift / 2), ..a };
-                self.blurred(far, radius, self.pt(lift * 3 / 2), c(70));
-                let near = Area { y: a.y + self.pt(1), ..a };
-                self.blurred(near, radius, self.pt(2), c(50));
-            }
-            S::Glow => {
-                let g = self.glow;
-                let c = |a: i32| Color::RGBA(g.r, g.g, g.b, (a * strength / 50).min(255) as u8);
-                self.blurred(a, radius, self.pt(lift * 3 / 2), c(60));
-                self.blurred(a, radius, self.pt(3), c(80));
-            }
+            // Two, as every design system has it: a wide faint one for the
+            // height, and a tight one that keeps the edge sharp.
+            S::Soft => vec![
+                Shadow { dx: 0, dy: self.pt(lift / 2), blur: self.pt(lift * 3 / 2).max(1), color: of(self.shade, 70) },
+                Shadow { dx: 0, dy: self.pt(1), blur: self.pt(2), color: of(self.shade, 50) },
+            ],
+            S::Glow => vec![
+                Shadow { dx: 0, dy: 0, blur: self.pt(lift * 3 / 2).max(1), color: of(self.glow, 60) },
+                Shadow { dx: 0, dy: 0, blur: self.pt(3), color: of(self.glow, 80) },
+            ],
         }
     }
 
@@ -401,6 +411,27 @@ impl Renderer {
     /// When a frame is due that nothing in the editor will ask for.
     pub fn due(&self) -> Option<Instant> {
         self.motions.wake
+    }
+}
+
+/// One of the shadows of a box: how far right and down of it, how far its edge is
+/// spread each way, which is not at all for a hard one, and what it is drawn in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shadow {
+    pub dx: i32,
+    pub dy: i32,
+    pub blur: i32,
+    pub color: Color,
+}
+
+/// How much of a shadow there is `d` pixels outside the edge of its box.
+pub(crate) fn spread(d: f32, blur: i32) -> f32 {
+    match blur {
+        0 => (0.5 - d).clamp(0.0, 1.0),
+        _ => {
+            let t = (0.5 - d / (2.0 * blur as f32)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        }
     }
 }
 
@@ -556,8 +587,7 @@ pub(crate) fn blur_mask(r: i32, blur: i32) -> Vec<u8> {
             let from = |v: i32| (v as f32 + 0.5 - half).abs() - (half - blur as f32 - r as f32);
             let (dx, dy) = (from(x), from(y));
             let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - r as f32;
-            let t = (0.5 - d / (2.0 * blur as f32)).clamp(0.0, 1.0);
-            pixels[((y * side + x) * 4 + 3) as usize] = (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8;
+            pixels[((y * side + x) * 4 + 3) as usize] = (spread(d, blur) * 255.0).round() as u8;
         }
     }
     pixels

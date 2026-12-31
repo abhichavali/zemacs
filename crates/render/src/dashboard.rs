@@ -290,7 +290,7 @@ impl Renderer {
         let (mut x, y) = at;
         let side = self.mark_side();
         if let Some((id, im)) = mark {
-            x += self.draw_mark(id, im, x, y, side) + self.air(12);
+            x += self.draw_logo(id, im, x, y, side) + self.air(12);
         }
         let (name, line) = (Ui::title().bold(), Ui::small().italic());
         let y = if tagline.is_empty() { y + (side - self.ui_h(name)) / 2 } else { y };

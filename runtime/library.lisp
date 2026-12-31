@@ -484,19 +484,38 @@ and the font the same in every theme; set it before `load-theme'.")
   "What the theme showing asked for: an alist of a setting's symbol and its value.")
 
 (defparameter *theme-fonts*
-  '(("JetBrains Mono" . "JetBrainsMono-Regular.ttf")
-    ("Inter" . "Inter-Regular.ttf"))
-  "The fonts that come with the editor, in `fonts/', by the name a theme calls
-them. A theme may also name a file the system has, by its whole path.")
+  '(("JetBrains Mono" "JetBrainsMono-Regular.ttf" 100)
+    ("Geist Mono" "GeistMono-Regular.ttf" 103)
+    ("IBM Plex Mono" "IBMPlexMono-Regular.ttf" 105)
+    ("Maple Mono" "MapleMono-Regular.ttf" 98)
+    ("Fantasque Sans Mono" "FantasqueSansMono-Regular.ttf" 110)
+    ("Atkinson Hyperlegible Mono" "AtkinsonHyperlegibleMono-Regular.ttf" 105)
+    ("Space Mono" "SpaceMono-Regular.ttf" 103)
+    ("Courier Prime" "CourierPrime-Regular.ttf" 114)
+    ("Departure Mono" "DepartureMono-Regular.otf" 103)
+    ("VT323" "VT323-Regular.ttf" 156)
+    ("Inter" "Inter-Regular.ttf" 100))
+  "The fonts that come with the editor, in `fonts/': the name a theme calls one by,
+which is what `M-x choose-font' lists it as; its file; and its `font-scale', the
+size that sets it as large to the eye as JetBrains Mono. A theme may also name a
+file the system has, by its whole path. What each is like is in the Look section of
+`docs/config.org'.")
+
+(defvar *current-font-file* nil "The file `*current-font*' is in.")
 
 (defun %theme-font-file (name)
   "The file NAME is in, or the first of a list of names that is anywhere."
   (cond ((null name) nil)
         ((consp name) (some #'%theme-font-file name))
-        (t (let* ((shipped (cdr (assoc name *theme-fonts* :test #'string-equal)))
+        (t (let* ((shipped (second (assoc name *theme-fonts* :test #'string-equal)))
                   (path (if shipped (runtime-file (format nil "fonts/~a" shipped)) name))
                   (path (and path (namestring path))))
              (when (and path (find #\/ path) (probe-file path)) path)))))
+
+(defun %font-own-scale (path)
+  "The `font-scale' of the font in the file PATH. Somebody's own copy of one that
+is shipped has the same name, and is drawn to the same size."
+  (or (third (find-if (lambda (font) (search (second font) (string path))) *theme-fonts*)) 100))
 
 (defun theme-look (&rest look)
   "Say how the theme being loaded looks, besides its colours: a setting's name as a
@@ -508,22 +527,30 @@ keyword, and its value. For a theme's file, once.
 Any setting of the Look table in `docs/config.org' will do. Three more keys name a
 font: `:font' for text, `:prose-font' for typeset pages, `:ui-font' for the
 editor's own words. Each takes a name from `*theme-fonts*', a file's whole path,
-or a list of either, of which the first there is wins. `:font-scale' goes with
-`:font', and is not heard when a config has chosen the font itself."
+or a list of either, of which the first there is wins. A font that comes with the
+editor brings its own `:font-scale'; one stated here is instead of that, and is not
+heard when a config has chosen the font itself."
   (setf *theme-look*
         (loop for (key value) on look by #'cddr
-              collect (cons (intern (symbol-name key) :zemacs) value))))
+              ;; Under a name of its own: which scale is right depends on whose
+              ;; font is in use, and `%apply-theme-fonts' says which.
+              collect (cons (if (eq key :font-scale) 'theme-font-scale (intern (symbol-name key) :zemacs))
+                            value))))
 
-(defun %look (name) (cdr (assoc name *theme-look*)))
+(defun %theme-wants (name) (cdr (assoc name *theme-look*)))
 
 (defun %apply-theme-fonts ()
   "Set the three faces to the theme's, where the config has not chosen one."
-  (let ((body (and (null *current-font*) (%theme-font-file (%look 'font)))))
-    ;; Without its font a font's own scale is a mistake.
-    (unless body (setf *theme-look* (remove 'font-scale *theme-look* :key #'car)))
+  (let* ((body (and (null *current-font*) (%theme-font-file (%theme-wants 'font))))
+         ;; The scale belongs to the font in use, whoever chose it: a theme's is a
+         ;; mistake without the theme's font.
+         (scale (cond (body (or (%theme-wants 'theme-font-scale) (%font-own-scale body)))
+                      (*current-font* (%font-own-scale *current-font-file*)))))
+    (setf *theme-look* (remove 'font-scale *theme-look* :key #'car))
+    (when scale (push (cons 'font-scale scale) *theme-look*))
     (unless *current-font* (%do "font-path" (or body "") 0 0))
-    (%do "font-path" (or (%theme-font-file (%look 'prose-font)) "") 1 0)
-    (%do "font-path" (or (%theme-font-file (%look 'ui-font)) "") 2 0)))
+    (%do "font-path" (or (%theme-font-file (%theme-wants 'prose-font)) "") 1 0)
+    (%do "font-path" (or (%theme-font-file (%theme-wants 'ui-font)) "") 2 0)))
 
 (defun %apply-theme-look ()
   "Bring the editor to what `*theme-look*' says."
@@ -738,11 +765,9 @@ fresh scan instead of to a path that opens nothing."
       (prin1 hit out))))
 
 (defun %use-font (hit)
-  (setf *current-font* (car hit))
-  ;; The size a theme gives its own font is not for this one.
-  (when (%look 'font-scale)
-    (setf *theme-look* (remove 'font-scale *theme-look* :key #'car))
-    (%apply-theme-look))
+  (setf *current-font* (car hit)
+        *current-font-file* (cdr hit))
+  (%apply-theme-look) ; for the scale, which goes with the font
   (%do "font-path" (cdr hit) 0 0)
   (message (format nil "font: ~a" (car hit))))
 
@@ -1415,7 +1440,7 @@ bindings; a menu built first prints a column of blanks."
 ;;; The codes, which `crates/core/src/modeline.rs' documents in full:
 ;;;
 ;;;   %m  the modal state, active pane only    %M  the major mode, as a word
-;;;   %b  the buffer's name                    %n  the minor modes
+;;;   %b  the buffer, named as its tab is      %n  the minor modes
 ;;;   %B  its git branch                       %N  a mode's standing note
 ;;;   %f  its path                             %l  the line, %c the column
 ;;;   %+  ● when there are unsaved changes     %p  Top / Bot / All / a percentage
@@ -2224,6 +2249,10 @@ buffer."
 ;;;                   and the verbs are `crates/app/src/dired.rs', which asks for
 ;;;                   a page whenever there is something new to show. Nothing
 ;;;                   here waits on another module.
+;;;   tabs.lisp       what each kind of page is called in the tabs along the top of a
+;;;                   frame, with its icon, and the keys that go between them. After
+;;;                   `which-key.lisp', which describes those, and for no other
+;;;                   reason: a mode is named here and need not be there yet.
 ;;;   pdf.lisp        PDFs as pages: mutool draws one fitted to the window and
 ;;;                   a scene shows it. `j'/`k' scroll and turn the page, `/'
 ;;;                   searches, `m' inverts. After `gui.lisp', which it is
@@ -2360,7 +2389,7 @@ buffer."
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
     "modes/transient.lisp" "modes/magit.lisp" "modes/magit-commands.lisp"
-    "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
+    "modes/git-gutter.lisp" "modes/dired.lisp" "modes/tabs.lisp" "modes/pdf.lisp"
     "modes/video.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-document.lisp"

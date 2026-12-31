@@ -291,7 +291,7 @@ impl Frame {
         let under = |p: &Pane| {
             // Its divider too, so that crossing one offers no less.
             let r = p.rect;
-            p.window != id && Rect::new(r.x, r.y, r.w + DIVIDER, r.h + DIVIDER).contains(x, y)
+            p.window != id && Rect::new(r.x, r.y, r.w + self.seam, r.h + self.seam).contains(x, y)
         };
         let p = self.tiles(&self.layout, area).into_iter().find(under).filter(|_| panes)?;
         Some(Dock::Pane(p.window, zone(p.rect, x, y)))
@@ -322,10 +322,10 @@ impl Frame {
 
     /// What is left of a float for its window.
     pub(super) fn float_pane(&self, f: &Float, area: Rect) -> Pane {
-        let r = self.float_rect(f, area);
+        let (r, m) = (self.float_rect(f, area), self.rim);
         Pane {
             window: f.window,
-            rect: Rect::new(r.x + 1, r.y + self.title_h, r.w - 2, r.h - self.title_h - 1),
+            rect: Rect::new(r.x + m, r.y + self.title_h, r.w - 2 * m, r.h - self.title_h - m),
         }
     }
 

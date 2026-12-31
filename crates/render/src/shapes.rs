@@ -105,7 +105,7 @@ pub(crate) fn shrunk(image: &Image, h: i32) -> Option<(i32, Vec<u8>)> {
 impl Renderer {
     /// The logo at the size of a line or two of words, its top left at `x`, `y`:
     /// how wide that came out.
-    pub(crate) fn draw_mark(&mut self, id: ImageId, image: &Image, x: i32, y: i32, h: i32) -> i32 {
+    pub(crate) fn draw_logo(&mut self, id: ImageId, image: &Image, x: i32, y: i32, h: i32) -> i32 {
         let solid = (self.alpha * 255.0) as u8;
         let Renderer { small_mark, textures, canvas, .. } = self;
         if small_mark.as_ref().is_none_or(|m| (m.0, m.1) != (id, h)) {

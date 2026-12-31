@@ -30,7 +30,7 @@ impl Renderer {
         y: i32,
     ) -> Option<(zemacs_core::frame::WindowId, usize)> {
         let area = area_rect(area_of(self.content_area()));
-        let status_h = self.strip_h(&editor.settings);
+        let status_h = self.status_h(&editor.settings);
         let frame = editor.frames.get(frame_index)?;
         let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
@@ -79,7 +79,7 @@ impl Renderer {
                 line_h: scaled(self.line_h, zoom),
                 ascent: self.ascent,
             };
-            let status_h = self.strip_h(&editor.settings);
+            let status_h = self.status_h(&editor.settings);
             Some(lines_in(m, buf, win, &editor.settings, area_of(p.rect), status_h))
         };
         seen().unwrap_or_default()
@@ -101,7 +101,7 @@ impl Renderer {
         let area = area_rect(area_of(self.content_area()));
         let frame = editor.frames.get(frame_index)?;
         let p = frame.pane_at(area, x, y)?;
-        let rect = modeline_rect(area_of(p.rect), self.strip_h(&editor.settings));
+        let rect = modeline_rect(area_of(p.rect), self.status_h(&editor.settings));
         (y >= rect.y && y < rect.y + rect.h).then_some((frame.window(p.window)?, rect))
     }
 
@@ -177,7 +177,7 @@ impl Renderer {
         y: i32,
     ) -> Option<(zemacs_core::frame::WindowId, usize)> {
         let area = area_rect(area_of(self.content_area()));
-        let status_h = self.strip_h(&editor.settings);
+        let status_h = self.status_h(&editor.settings);
         let frame = editor.frames.get(frame_index)?;
         let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
@@ -218,14 +218,14 @@ impl Renderer {
     /// were drawn inside a `PAD` on either side, so the last column went the
     /// same way as the last row.
     pub fn terminal_grid(&self, set: &Settings, pane: zemacs_core::Rect) -> (usize, usize) {
-        terminal_grid(self.cell_w, self.line_h, self.strip_h(set), area_of(pane))
+        terminal_grid(self.cell_w, self.line_h, self.status_h(set), area_of(pane))
     }
 
     /// Which row of the menu is under `(x, y)`, in pixels. `None` for a point
     /// outside the box or in its padding.
     pub fn context_menu_row(&self, editor: &Editor, x: i32, y: i32) -> Option<usize> {
         let menu = editor.context_menu.as_ref()?;
-        let area = self.content_area();
+        let area = self.window_area();
         let b = context_menu_box(menu, area.w, area.h, self.cell_w, self.line_h);
         if x < b.x || x >= b.x + b.w || y < b.y + PADV || y >= b.y + b.h - PADV {
             return None;

@@ -1329,6 +1329,7 @@ name = "zemacs-render"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "cc",
  "png",
  "sdl3",
  "unicode-width",

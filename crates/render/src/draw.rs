@@ -254,7 +254,17 @@ impl Renderer {
         }
         let color = self.tint(color);
         self.canvas.set_draw_color(color);
+        // A big one with nothing to see through it is written and not mixed. To a
+        // graphics card they are the same, and where there is none (a machine driven
+        // from elsewhere, a test) the cards of a page took longer than a frame.
+        let whole = color.a == 255 && w.saturating_mul(h) > 1 << 14;
+        if whole {
+            self.canvas.set_blend_mode(BlendMode::None);
+        }
         let _ = self.canvas.fill_rect(Rect::new(x, y, w as u32, h as u32));
+        if whole {
+            self.canvas.set_blend_mode(BlendMode::Blend);
+        }
         self.mark([TAG_FILL, pack(x, y), pack(w, h), bits(color)]);
         self.draws += 1;
     }

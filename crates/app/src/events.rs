@@ -490,7 +490,7 @@ impl App {
     /// menu: what the pointer is over then is that.
     fn dashboard_row(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<usize> {
         let covered = editor.prompt.is_some() || editor.context_menu.is_some();
-        self.renderers[i].dashboard_row_at(x, y).filter(|_| !covered)
+        self.renderers[i].dashboard_row_at(editor, i, x, y).filter(|_| !covered)
     }
 
     /// Tell the child what the left button did, at cell `(col, row)`. Answers

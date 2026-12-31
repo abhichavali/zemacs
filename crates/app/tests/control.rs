@@ -827,25 +827,40 @@ fn a_click_on_a_dashboard_row_does_what_the_row_is_for() {
         })
     });
 
-    // Down the middle, and every click answered before the next. The pointer first
-    // goes where there is no row at all.
-    let mut said = Vec::new();
-    for (i, y) in (0..h).step_by(8).enumerate() {
-        z.send(&format!(r#"{{"id":{},"op":"drag","points":[[{},{y}]]}}"#, 100 + 2 * i, w / 2));
-        z.until("the click", |f| (f["id"] == 100 + 2 * i as i64).then_some(()));
-        z.send(&format!(r#"{{"id":{},"op":"messages","since":0}}"#, 101 + 2 * i));
-        let picked = z.until("the log", |f| {
-            (f["id"] == 101 + 2 * i as i64)
-                .then(|| f["result"]["messages"].as_array().is_some_and(|m| m.iter().any(|m| m == "picked")))
+    // Whether a click at `y`, down the middle, picks the row. What a row is for is
+    // done on Lisp's thread, so it is over when a form sent after it has been run.
+    let click = |z: &mut Zemacs, y: i64| {
+        z.send(&format!(r#"{{"id":10,"op":"drag","points":[[{},{y}]]}}"#, w / 2));
+        z.send(&format!(r#"{{"id":11,"op":"eval","form":"(message \"clicked {y}\")"}}"#));
+        let (done, mut picked) = (format!("clicked {y}"), false);
+        z.until("the click", |f| {
+            picked |= f["event"] == "message" && f["text"] == "picked";
+            (f["event"] == "message" && f["text"] == done.as_str()).then_some(())
         });
-        said.push(picked);
-        if picked {
-            break;
-        }
-    }
+        picked
+    };
+    // From the top, where there is no row.
+    let y = (0..h).step_by(8).find(|&y| click(&mut z, y)).expect("a row down the middle of the window");
+    assert!(y > 16, "the top of the window is not a row");
+
+    // The same place again with a window floating over it, which is what is clicked.
+    z.send(
+        r#"{"id":3,"op":"eval","form":"(progn (split-window-right) (create-buffer \"over\") (%do \"float-window\" nil 0 0) (message \"afloat\"))"}"#,
+    );
+    z.until("the float", |f| (f["event"] == "message" && f["text"] == "afloat").then_some(()));
+    z.send(&format!(r#"{{"id":4,"op":"screenshot","path":{:?}}}"#, shot.display().to_string()));
+    z.until("a frame of it", |f| (f["id"] == 4).then_some(()));
+    z.send(r#"{"id":5,"op":"state"}"#);
+    let panes = z.until("the state", |f| (f["id"] == 5).then(|| f["result"]["panes"].clone()));
+    let over = panes.as_array().expect("panes").iter().any(|p| {
+        let at = |k: &str| p[k].as_i64().unwrap();
+        let inside = (at("x")..at("x") + at("w")).contains(&(w / 2)) && (at("y")..at("y") + at("h")).contains(&y);
+        p["floating"] == true && p["buffer"] == "over" && inside
+    });
+    assert!(over, "the float is not over the row, at {}, {y}: {panes}", w / 2);
+    let through = click(&mut z, y);
     let _ = std::fs::remove_dir_all(&home);
-    assert_eq!(said.last(), Some(&true), "no click down the middle of the window found the row");
-    assert!(said.len() > 3, "the top of the window is not a row: {said:?}");
+    assert!(!through, "a click on the float went through it");
 }
 
 /// A file by its row, from the press to every place it can be let go in the editor.

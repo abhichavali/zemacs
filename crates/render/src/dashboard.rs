@@ -254,7 +254,7 @@ impl Renderer {
                     self.ui_text(text, x + inset, y, ink(0.52), ui);
                 }
                 Dash::Item { key, label, hint, file, nth, selected } => {
-                    self.dash_rows.push((Area { x, y, w: column, h: item_h }, *nth));
+                    self.dash_rows.push((window, Area { x, y, w: column, h: item_h }, *nth));
                     let under = if *selected { mix(ground, accent(editor), 0.17) } else { ground };
                     let middle = y + item_h / 2;
                     let mut buf = [0u8; 4];
@@ -314,11 +314,19 @@ impl Renderer {
     }
 
     /// The entry of a dashboard at a point of the window, counted as
-    /// [`Dashboard::selected`] is: what a click opens and the pointer lights.
+    /// [`Dashboard::selected`] is: what a click opens and the pointer lights. Not one
+    /// that a window floats over.
     ///
     /// [`Dashboard::selected`]: zemacs_core::dashboard::Dashboard::selected
-    pub fn dashboard_row_at(&self, x: i32, y: i32) -> Option<usize> {
-        self.dash_rows.iter().find(|(a, _)| (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y)).map(|&(_, nth)| nth)
+    pub fn dashboard_row_at(&self, editor: &Editor, frame_index: usize, x: i32, y: i32) -> Option<usize> {
+        let over = |a: &Area| (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y);
+        let &(window, _, nth) = self.dash_rows.iter().find(|(_, a, _)| over(a))?;
+        // By what is on top there, since the rows of two windows may be in one place.
+        let top = editor.frames.get(frame_index)?.pane_at(self.content_area(), x, y)?.window;
+        if top == window {
+            return Some(nth);
+        }
+        self.dash_rows.iter().find(|(w, a, _)| *w == top && over(a)).map(|&(_, _, nth)| nth)
     }
 
     /// The theme's picture, its top left cell at `x0`, `y0`, wherever `shows`

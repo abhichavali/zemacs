@@ -407,8 +407,9 @@ pub struct Renderer {
     small_mark: Option<(ImageId, i32, Option<(i32, Texture<'static>)>)>,
     /// The dashboard drawn last, when it had a full-screen scene behind it.
     stage: Option<Stage>,
-    /// Where the last frame drew each row of a dashboard, for the pointer.
-    dash_rows: Vec<(Area, usize)>,
+    /// Where the last frame drew each row of a dashboard, and in which window, for
+    /// the pointer.
+    dash_rows: Vec<(zemacs_core::frame::WindowId, Area, usize)>,
     /// `Settings::line_spacing` as last synced, and the pixels it puts *above*
     /// the glyphs of a body row — half the extra, so text sits centred in a row
     /// taller than its font. [`Renderer::draw_glyph`] is the one place it is

@@ -87,6 +87,11 @@ pub(crate) const PROSE_CANDIDATES: &[&str] = &[
 /// it. Every other terminal draws these because the *platform* falls back for
 /// it; SDL_ttf hands us one font and no opinion, so the fallback is here.
 ///
+/// Before any of them comes the editor's own coding face, which
+/// [`find_symbol_fonts`] puts first: a theme or a config may choose a font with no
+/// arrows and no Greek in it, and the next best thing is the arrow of a face drawn
+/// for a cell and at the weight of text.
+///
 /// The order is coverage, not looks, and the three Apple faces divide the work
 /// rather than overlapping: Apple Symbols is the Miscellaneous Technical and
 /// arrows workhorse (`⎿ ☐ ☒ ⧉ ↵ ∗`), ZapfDingbats owns the block the spinner
@@ -790,12 +795,6 @@ pub(crate) fn find_prose_font() -> anyhow::Result<Option<PathBuf>> {
     Ok(FOUND.get_or_init(|| found).clone())
 }
 
-/// Every [`SYMBOL_CANDIDATES`] file this box has, in the order they are named.
-///
-/// `find` in the other two finders and `filter` here, which is that list's
-/// "chain, not candidates" spent. No error and no `Option`: an empty chain is a
-/// box with none of them, and that is the picture there was before any of this
-/// existed rather than a reason to refuse to start.
 /// The face of the editor's own words where the look asks for a sans: the shipped
 /// one, or the nearest thing the machine has. `None` is the coding font.
 pub(crate) fn find_ui_font() -> Option<PathBuf> {
@@ -809,12 +808,28 @@ fn ui_font_uncached() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The shipped coding face and then every [`SYMBOL_CANDIDATES`] file this box has,
+/// in the order they are named.
+///
+/// `find` in the other two finders and `filter` here, which is that list's
+/// "chain, not candidates" spent. No error and no `Option`: an empty chain is a
+/// box with none of them, and that is the picture there was before any of this
+/// existed rather than a reason to refuse to start.
 pub(crate) fn find_symbol_fonts() -> Vec<PathBuf> {
-    SYMBOL_CANDIDATES
-        .iter()
-        .map(PathBuf::from)
+    std::iter::once(shipped_fonts().join(SHIPPED_FONT))
+        .chain(SYMBOL_CANDIDATES.iter().map(PathBuf::from))
         .filter(|p| p.is_file())
         .collect()
+}
+
+/// The size to set a borrowed symbol at, in a face of `point_size` whose cells are
+/// `cell` pixels wide.
+///
+/// A coding font's cell is six tenths of its size, near enough always, and symbols
+/// are drawn to go with that. VT323's is four tenths: at its size a bullet was as
+/// wide as two of its letters, and lay over the next one.
+pub(crate) fn symbol_size(point_size: u16, cell: f32) -> u16 {
+    ((cell / 0.6).round() as u16).clamp(1, point_size.max(1))
 }
 
 /// The first face in `paths` with a glyph for `c`, opened at `point_size` if it

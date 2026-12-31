@@ -225,7 +225,8 @@ pub struct Renderer {
     motions: Motions,
     /// The spread boxes shadows are made of, by corner and spread.
     blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
-    /// The [`SYMBOL_CANDIDATES`] this box actually has, in order — the chain a
+    /// The shipped coding face and the [`SYMBOL_CANDIDATES`] this box actually
+    /// has, in order — the chain a
     /// character none of the chosen faces has a glyph for is looked up in. Empty
     /// on a box with none of them, which is exactly the behaviour this whole
     /// mechanism replaced: a tofu, drawn once and never explained.
@@ -299,7 +300,7 @@ pub struct Renderer {
     /// Bounded on [`Renderer::faces`]'s terms, one map over: the size component
     /// is a [`SCALE_STEPS`] multiple of the body size and the index component is
     /// a const list, so between two [`Renderer::sync`] clears at most
-    /// `SYMBOL_CANDIDATES.len() * SCALE_STEPS.len()` faces are open, each capped
+    /// `(1 + SYMBOL_CANDIDATES.len()) * SCALE_STEPS.len()` faces are open, each capped
     /// at [`MAX_FACE_GLYPHS`] textures.
     symbols: HashMap<(usize, u16), Option<Face>>,
     /// One texture per overlay image, keyed the way core keys the pixels — by

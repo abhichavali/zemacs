@@ -382,6 +382,75 @@ fn a_cut_a_family_lacks_is_imitated_from_the_nearest() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The bold of a family that has none is its regular struck twice.
+///
+/// FreeType's was an outline grown on every side. In a face made of dots that
+/// filled the `m` in, and the letters were wider than the cells they were set in.
+#[test]
+fn an_imitated_bold_is_heavier_and_keeps_its_gaps_and_its_width() {
+    let path = shipped_fonts().join("DepartureMono-Regular.otf");
+    assert!(source(&path, true, false).fake_bold, "it has grown a bold: try another family here");
+    let [plain, bold] = [false, true].map(|bold| open_cut(&path, bold, false, 33.0).expect("the face opens"));
+    assert_eq!(plain.pitch('m'), bold.pitch('m'));
+
+    // The ink of the row through the middle of an `m`, which is three stems.
+    let row = |font: &Font| {
+        let s = font.white("m").expect("an m").convert_format(sdl3::pixels::PixelFormat::ARGB8888).unwrap();
+        let (pitch, width) = (s.pitch() as usize, s.width() as usize);
+        let y = font.ascent() as usize - 4;
+        s.with_lock(|p| p[y * pitch..][..width * 4].chunks_exact(4).map(|px| px[3]).collect::<Vec<u8>>())
+    };
+    let (plain, bold) = (row(&plain), row(&bold));
+    let ink = |row: &[u8]| row.iter().map(|&a| u32::from(a)).sum::<u32>();
+    assert!(ink(&bold) > ink(&plain) * 5 / 4, "no heavier: {plain:?} {bold:?}");
+    let stems = |row: &[u8]| row.split(|&a| a < 64).filter(|stem| !stem.is_empty()).count();
+    assert_eq!((stems(&plain), stems(&bold)), (3, 3), "the gaps closed: {plain:?} {bold:?}");
+}
+
+/// Every font a theme may name is one the picker offers too, by the same name, and
+/// has the cuts its files say it has.
+#[test]
+fn every_shipped_coding_font_is_offered_by_the_name_a_theme_calls_it() {
+    let library = std::fs::read_to_string(shipped_fonts().join("../library.lisp")).expect("runtime/library.lisp");
+    let table = library.split_once("(defparameter *theme-fonts*").expect("the table").1;
+    let table = table.split_once("\n  \"").expect("its docstring").0;
+    let words: Vec<&str> = table.split('"').skip(1).step_by(2).collect();
+    let offered = monospace_fonts();
+    let mut named = 0;
+    for pair in words.chunks_exact(2) {
+        let (name, path) = (pair[0], shipped_fonts().join(pair[1]));
+        assert!(path.is_file(), "{name} is not in {}", path.display());
+        let licence = path.file_name().unwrap().to_str().unwrap().split('-').next().unwrap();
+        assert!(shipped_fonts().join(format!("{licence}-OFL.txt")).is_file(), "{name} came without its licence");
+        if name == "Inter" {
+            continue; // the editor's own words, and not a coding font
+        }
+        named += 1;
+        assert!(offered.iter().any(|(family, _)| family == name), "the picker has no {name}: {offered:?}");
+        let regular = source(&path, false, false);
+        assert_eq!((regular.path.as_path(), regular.face), (path.as_path(), 0), "{name}'s regular is something else");
+        for (bold, italic, file) in [(true, false, "Bold"), (false, true, "Italic"), (true, true, "BoldItalic")] {
+            let beside = path.with_file_name(pair[1].replace("Regular", file));
+            let from = source(&path, bold, italic);
+            assert_eq!(from.path == beside, beside.is_file(), "{name} {file}: {from:?}");
+            assert_eq!(from.fake_bold || from.fake_italic, !beside.is_file(), "{name} {file}: {from:?}");
+        }
+    }
+    assert!(named > 1, "read nothing out of the table");
+}
+
+/// A symbol is borrowed from the editor's own coding face before the system's, and
+/// at a size that fits the cell it goes in.
+#[test]
+fn a_borrowed_symbol_is_the_shipped_fonts_and_fits_a_narrow_cell() {
+    let paths = find_symbol_fonts();
+    assert!(paths[0].starts_with(shipped_fonts()), "{paths:?}");
+    // JetBrains Mono at sixteen points on a Retina display, and one half as wide.
+    assert_eq!(symbol_size(32, 19.2), 32);
+    assert_eq!(symbol_size(32, 21.0), 32, "a wide cell does not make it larger");
+    assert_eq!(symbol_size(50, 20.0), 33);
+}
+
 #[test]
 fn a_styles_name_says_which_cut_it_is_or_that_it_is_neither() {
     for (name, cut) in [

@@ -404,10 +404,11 @@ impl Renderer {
         // puts its own a different way down its line, and set from the same top
         // a bullet floated a fifth of a line above the word after it.
         let ascent = face.font.ascent();
+        let size = if key.proportional() { key.point_size } else { symbol_size(key.point_size, face.space) };
         let (y, tex) = if mine {
             (y, face.glyph(textures, c))
         } else {
-            match symbol_face(symbols, symbol_paths, key.point_size, c) {
+            match symbol_face(symbols, symbol_paths, size, c) {
                 Some(face) => (y + ascent - face.font.ascent(), face.glyph(textures, c)),
                 None => (y, None),
             }

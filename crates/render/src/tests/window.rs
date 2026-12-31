@@ -92,7 +92,7 @@ fn a_scale_is_snapped_to_one_of_the_few_sizes_a_face_opens_at() {
     // ...and the declared bound covers the whole key space, which is the
     // claim `Renderer::faces` makes in prose: a step, a weight, a slant and
     // a family, so eight faces per step and not four.
-    assert_eq!(MAX_FACES, SCALE_STEPS.len() * 2 * 2 * 3 + UI_STEPS.len() * 2 * 2 * 2);
+    assert_eq!(MAX_FACES, (SCALE_STEPS.len() + PAGE_STEPS.len()) * 2 * 2 * 3 + UI_STEPS.len() * 2 * 2 * 2);
     assert!(SCALE_STEPS.contains(&100), "body size must be a step");
 }
 

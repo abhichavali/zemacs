@@ -154,25 +154,25 @@ impl Renderer {
     /// or a panel or the cursor, so the loop owes it another frame whether or not
     /// the editor changes. So is a frame whose time has come: [`Renderer::due`].
     pub fn sliding(&self) -> bool {
-        self.slides.values().any(|s| s.off != 0.0)
-            || self.motions.moving()
+        self.moving()
             || self.due().is_some_and(|at| Instant::now() >= at)
     }
 
     /// How many pixels short of its real top a window was last drawn, positive
     /// on the way down the file.
     pub fn slide_px(&self, window: WindowId) -> i32 {
-        self.slides.get(&window).map_or(0, Slide::px)
+        self.slides.get(&window).map_or_else(|| self.scenes.px(window), Slide::px)
     }
 
     /// Whether something is on its way and not merely waiting for its time.
     pub fn moving(&self) -> bool {
-        self.slides.values().any(|s| s.off != 0.0) || self.motions.moving()
+        self.slides.values().any(|s| s.off != 0.0) || self.scenes.gliding() || self.motions.moving()
     }
 
     /// End every slide where it was going.
     pub fn finish_slides(&mut self) {
         self.motions.settle();
+        self.scenes.settle();
         self.slides.values_mut().for_each(Slide::settle);
     }
 

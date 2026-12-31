@@ -683,13 +683,45 @@ mupdf-tools=) draws one page at a time, fitted to the window, into a [[file:gui.
 Your place in each document is kept for the session. Zoom tops out at the
 window's width, because a scene does not scroll sideways.
 
-Three readers came with it, and they are general:
+Three readers came with it, and they are general (the rest of what a page has is in
+[[*Pages drawn in pixels][Pages drawn in pixels]]):
 
 | Form                  | Answers                                                          |
 |-----------------------+------------------------------------------------------------------|
 | =(window-pixel-size)= | =(W H)= of the box a scene is laid out in, in device pixels      |
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
+
+* Pages drawn in pixels
+
+=runtime/gui.lisp=: what a buffer shows in place of its text, from a page of a book to a
+page of an application. [[file:gui.org][gui.org]] says how one is built, with the widgets; this is the
+list. A node or a run is a printed form, so a builder's answer is only good inside another.
+
+| Form                          |   | What it does                                          |
+|-------------------------------+---+-------------------------------------------------------|
+| =(scene-set page)= =(scene-set nil)= | P | Show =PAGE= in the live buffer; back to its text. |
+| =(scene-set-in buffer page &optional top)= | P | The same for a buffer by id, without going to it. =TOP= starts at the top; otherwise the reader stays where they are, as do the item the keyboard is on and what is typed. |
+| =(page ...)= =(ui-page ...)=      | H | An application's page round a node; the same with a header, a column that scrolls and a footer. |
+| =(block ...)= =(text ...)= =(run string ...)= =(image id ...)= =(image-run id ...)= =(rect ...)= =(pct n)= | H | The nodes and runs. |
+| =(icon name ...)=               | H | A shape from =runtime/icons/= or =~/.zemacs.d/icons/=, in a =text=. =:spin t= turns it. |
+| =(rows table ...)= =(cell column ...)= =(cell-when value run)= | H | The rows of a table, drawn as they come into view. |
+| =(field-run ...)= =(tally-run ...)= | H | What is typed in the page's filter; how many rows it leaves. |
+| =(scene-table rows &optional table)= | P | Hand rows over, as a list of lists of strings or one string of lines and tabs; answers the number =rows= takes. |
+| =(scene-row table row)=         | P | Its cells.                                            |
+| =(scene-text)= =(scene-type text)= | P | What is typed in the page's filter; type =TEXT= in it. |
+| =(scene-search)=                | P | Put the keyboard in the filter.                       |
+| =(scene-select n)= =(scene-next)= =(scene-previous)= | P | Put the keyboard on an item. The last two scroll a page that has none. |
+| =(scene-activate)=              | H | Do what clicking the item the keyboard is on does.    |
+| =(scene-down)= =(scene-up)= =(scene-top)= =(scene-bottom)= | H | Half a window, and the ends. |
+| =(scene-tag function)=          | H | One tag for several nodes. =:tag= takes a function by itself. |
+| =(ui-keys mode)=                | H | Bind =j k C-d C-u g g G RET /= and the arrows in a mode's keymap to the commands above. |
+| =(ui-highlight code language)=  | H | Code as a list of lines, each a list of runs in its colours. |
+
+The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-text= =ui-icon= =ui-key= =ui-chip=
+=ui-chips= =ui-spinner= =ui-row= =ui-column= =ui-space= =ui-divider= =ui-card= =ui-item=
+=ui-callout= =ui-section= =ui-empty= =ui-button= =ui-tabs= =ui-segments= =ui-field=
+=ui-progress= =ui-headings= =ui-list= =ui-table= =ui-code= =ui-bar= =ui-page=.
 
 * Videos from Lisp
 
@@ -3231,6 +3263,10 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
+| ="scene-select"= ="scene-move"=                | —     | the item; how many on from the current one | — |
+| ="scene-focus"=                              | —     | 1 puts the keyboard in the page's filter, 0 takes it out | — |
+| ="scene-type"=                               | what is to be typed in it | — | — |
+| ="scene-table"=                              | rows, a line each with tabs between the cells | the table's number | — |
 | ="video"=                                    | what to do with a film: see [[*Videos from Lisp][Videos from Lisp]] | how much | overlay, 0 for the buffer's own |
 | ="video-inline"=                             | path of a film to hang on it | overlay | width: pixels, −percent, 0 its own |
 | ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
@@ -3260,7 +3296,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 Nearly every verb has a named door, and that is the one to call — it validates
 the value, spells the arguments and survives the envelope changing. The ones
 whose names differ: the =overlay-*= verbs are =overlay-put=; =scene-set=,
-=scene-set-in= and =scene-scroll= are the functions of those names in =runtime/gui.lisp=; =which-key=
+=scene-set-in= and the other =scene-*= are the functions of those names in =runtime/gui.lisp=; =which-key=
 is =which-key-row=; =completion-*= are =completion-show=, =completion-row= and
 =completion-doc=; =font-path= is =set-font=; =indent-openers= is
 =set-indent-openers=; =set= is every =set-NAME= of =(settings)=; =clipboard-image= is reached

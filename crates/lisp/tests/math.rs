@@ -110,7 +110,7 @@ fn drawn(runs: &[Run]) -> String {
     runs.iter()
         .map(|r| match r {
             Run::Text { text, .. } => text.as_str(),
-            Run::Image { .. } => "",
+            _ => "",
         })
         .collect()
 }

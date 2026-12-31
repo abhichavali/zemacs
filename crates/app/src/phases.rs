@@ -513,8 +513,7 @@ impl App {
     /// of draw averaged, and 16.2 ms of a 16.3 ms iteration parked in
     /// `wait_event_timeout`. `DRAW_AT_LEAST` is the safety net underneath it.
     ///
-    /// The scroll fixup at the top is the third writer named on `scroll_scene`,
-    /// and the one core cannot do for itself: a scene is swapped in whole and
+    /// The scroll fixup at the top is `settle_scene`, which core cannot do for itself: a scene is swapped in whole and
     /// carries the outgoing page's offset across, so a page that re-rendered
     /// *shorter* is left scrolled past its own end — until here, because the
     /// height that says so belongs to a laid-out scene and laying one out needs
@@ -527,9 +526,8 @@ impl App {
         screens: &[(BufferId, zemacs_term::Screen)],
     ) -> anyhow::Result<u32> {
         let focus = editor.focus_frame;
-        let at = editor.buffer.scene.as_ref().map(|s| s.scroll);
-        if let (Some(renderer), Some(at)) = (self.renderers.get_mut(focus), at) {
-            scroll_scene(editor, renderer, focus, at);
+        if let Some(renderer) = self.renderers.get_mut(focus) {
+            settle_scene(editor, renderer, focus);
         }
 
         crate::video::fit(editor, &mut self.renderers)?;

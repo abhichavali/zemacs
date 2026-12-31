@@ -118,6 +118,20 @@ impl Renderer {
     /// The icon at `path`, `px` square, in `color`. Nothing at all when there is
     /// no such file: the cells under it are blanks, and stay blank.
     pub(crate) fn draw_icon(&mut self, path: &std::sync::Arc<str>, x: i32, y: i32, px: i32, color: Color) {
+        self.draw_icon_turned(path, x, y, px, color, 0.0);
+    }
+
+    /// [`Renderer::draw_icon`] turned `degrees` about its middle, which is what a
+    /// spinner is.
+    pub(crate) fn draw_icon_turned(
+        &mut self,
+        path: &std::sync::Arc<str>,
+        x: i32,
+        y: i32,
+        px: i32,
+        color: Color,
+        degrees: f64,
+    ) {
         let color = self.tint(color);
         let Renderer { icons, textures, canvas, .. } = self;
         let px = px.max(1) as u32;
@@ -131,9 +145,13 @@ impl Renderer {
         let Some(tex) = slot else { return };
         tex.set_color_mod(color.r, color.g, color.b);
         tex.set_alpha_mod(color.a);
-        let _ = canvas.copy(tex, None, Rect::new(x, y, px, px));
+        let to = Rect::new(x, y, px, px);
+        let _ = match degrees {
+            0.0 => canvas.copy(tex, None, to),
+            _ => canvas.copy_ex(tex, None, to, degrees, None, false, false),
+        };
         let named = path.bytes().fold(FNV_SEED, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME));
-        self.mark([named, pack(x, y), u64::from(px), bits(color)]);
+        self.mark([named, pack(x, y), u64::from(px), bits(color) ^ (degrees.to_bits().rotate_left(7))]);
         self.draws += 1;
     }
 

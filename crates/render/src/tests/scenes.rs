@@ -114,13 +114,26 @@ fn no_scene_style_can_name_a_face_outside_the_cache_bound() {
     }
     assert!(keys.len() <= MAX_FACES, "{} faces, bound is {MAX_FACES}", keys.len());
     // And the bound is what it says it is: four steps, two weights, two
-    // slants, three families, and the chrome's own three sizes with the coding
+    // slants, three families; the same of the eight steps of an application's page;
+    // and the chrome's own three sizes with the coding
     // face behind each. Asserting the *number* and not only the
     // inequality is what turns "a family was added and `MAX_FACES` was not"
     // into a failing test rather than a cache that silently clears itself
     // every few frames.
-    assert_eq!(MAX_FACES, 48 + 24);
-    assert_eq!(keys.len(), 48, "the whole key space of a scene should be reachable");
+    assert_eq!(MAX_FACES, 48 + 96 + 24);
+    assert_eq!(keys.len(), 48, "the whole key space of a document should be reachable");
+}
+
+/// The same of an application's page, whose sizes are its own: any percentage at all
+/// is one of a few, and all of them of what `ui-size` says.
+#[test]
+fn a_page_of_an_application_has_a_few_sizes_of_the_editors_own_words() {
+    let at = |size, ui| page_cut(Style { chrome: true, family: Family::Ui, ..style(size, false, false) }, ui).pct;
+    let all: std::collections::HashSet<u16> = (0..=1000).map(|size| at(size, 80)).collect();
+    assert_eq!(all.len(), PAGE_STEPS.len());
+    assert_eq!((at(100, 80), at(100, 90), at(124, 80)), (80, 90, 96));
+    // A document's size is of its text, whatever the chrome's is.
+    assert_eq!(page_cut(style(150, false, false), 80).pct, 150);
 }
 
 /// A face the cache would not open degrades to the body metric.
@@ -686,6 +699,8 @@ fn every_piece_of_a_wrapped_paragraph_starts_and_ends_on_a_character_boundary() 
     let text = scene.push(Node::Text {
         runs: runs.clone(),
         align: Align::Start,
+        lines: 0,
+        leading: 0,
     });
     let root = scene.push(Node::Block(Block {
         children: vec![text],

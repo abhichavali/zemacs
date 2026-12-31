@@ -113,6 +113,23 @@ bridge carries integers and the ranges are checked on the far side."
       (format nil "~d" (round n))
       (error "scene: expected a number, got ~s" n)))
 
+(defun %scene-int-or-nil (n)
+  (if n (%scene-int n) "nil"))
+
+(defun %scene-ints (x)
+  "A number, or a list of them in which NIL stands for none."
+  (if (listp x) (format nil "(~{~a~^ ~})" (mapcar #'%scene-int-or-nil x)) (%scene-int x)))
+
+(defun %scene-strip (x)
+  "`(tabs N)' or `(segments N)', or NIL."
+  (if x (format nil "(~a ~a)" (%scene-word (first x)) (%scene-int (second x))) "nil"))
+
+(defun %scene-keep (x)
+  "((COLUMN \"VALUE\" ...) ...)"
+  (format nil "(~{~a~^ ~})"
+          (loop for (column . values) in x
+                collect (format nil "(~a~{ ~a~})" (%scene-int column) (mapcar #'%scene-string values)))))
+
 (defun %scene-word (x)
   "X as one of the reader's bare symbols — `row', `center', `fill'. A keyword, a
 symbol or a string all spell the same word, so `:dir :row', `:dir 'row' and
@@ -136,6 +153,15 @@ mistake back."
          (error "scene: a length is a number, (pct N), fill or auto — not NIL"))
         (t (%scene-word x))))
 
+(defparameter *scene-inks*
+  '(("text" . 200) ("secondary" . 201) ("tertiary" . 202)
+    ("page" . 203) ("card" . 204) ("sunken" . 205) ("control" . 206)
+    ("line" . 207) ("on-accent" . 208))
+  "The colours a page has that are not a face of the theme: made out of the
+theme's ground and text when the page is drawn, so that they are right on a dark
+theme and on a light one. Three strengths of text, the page's own ground and three
+shades beside it, a hairline, and words on the accent.")
+
 (defun %scene-face (face)
   "FACE as its number, which is its position in `face-list'.
 
@@ -143,11 +169,13 @@ A *name* rather than an RGB triple, and the same vocabulary every overlay
 already uses: the theme owns the colours, so a page follows `load-theme' for
 free and no second colour table exists. An integer passes through for the caller
 that already has one, and NIL means the pane's own colour — which is what
-`:face (when hot \"link\")' prints as when the condition failed."
+`:face (when hot \"link\")' prints as when the condition failed. The names of
+`*scene-inks*' are faces here too."
   (cond ((null face) "nil")
         ((integerp face) (format nil "~d" face))
-        (t (let ((i (position (string-downcase (string face)) (face-list)
-                              :test #'string=)))
+        (t (let* ((name (string-downcase (string face)))
+                  (i (or (position name (face-list) :test #'string=)
+                         (cdr (assoc name *scene-inks* :test #'string=)))))
              (if i
                  (format nil "~d" i)
                  (error "scene: no such face: ~a" face))))))
@@ -209,6 +237,9 @@ hand."
                             (funcall printer (pop args)))))
                  ;; A child that came out NIL. Deliberate, and documented above.
                  ((null arg))
+                 ;; Several children in a list, which is what a `mapcar' over the
+                 ;; things a page shows answers.
+                 ((consp arg) (setf args (append arg args)))
                  ((stringp arg)
                   ;; Every child is what another builder answered, and every one
                   ;; of those starts with `('. Checking here turns `(text
@@ -239,15 +270,41 @@ n-1 gaps, never one around them. `:dir' is `:column' (the default, down) or
 the whole box clickable, padding included.
 
 Children are drawn in the order they are written, and that is also stacking
-order: a child's own background paints over its parent's border."
+order: a child's own background paints over its parent's border.
+
+What a flexbox has, this has. `:pad' takes one number, `(VERTICAL HORIZONTAL)' or
+all four from the top round. `:justify' (`:start', `:center', `:end', `:between')
+places the children along `:dir', `:wrap' lets a row go on to another line, and
+`:align :stretch' makes them all as tall as the tallest. A child takes a share of
+the room left over with `:grow N' and gives some up with `:shrink', between
+`:min-width' and `:max-width'. `:place (TOP RIGHT BOTTOM LEFT)' takes it out of the
+flow, over its parent, NIL being an edge it is not held to. `:above N' and
+`:below N' are for a column that a narrow window has no room for. `:scroll' makes
+the children scroll inside it and is how a header stays put.
+
+How it looks: `:corners' is `:card', `:control' or `:pill', and the theme says how
+round that is; `:lift' is how many points it stands off the page; `:tint' is what
+percentage of `:background' is laid on. `:strip (tabs N)' or `(segments N)' marks
+child N as the current one. `:help' is what a tooltip says, and `:item' makes it
+one of the things `j', `k' and `RET' go between: see `ui-item'."
   (%scene-form "block"
-               '(:pad %scene-int :gap %scene-int :dir %scene-word
+               '(:pad %scene-ints :gap %scene-int :dir %scene-word
                  :width %scene-length :height %scene-length :align %scene-word
-                 :background %scene-face :border %scene-face :tag %scene-tag-id)
+                 :min-width %scene-int :max-width %scene-int
+                 :min-height %scene-int :max-height %scene-int
+                 :wrap %scene-bool :justify %scene-word
+                 :grow %scene-int :shrink %scene-bool :place %scene-ints
+                 :above %scene-int :below %scene-int :scroll %scene-bool
+                 :background %scene-face :tint %scene-int :border %scene-face
+                 :corners %scene-word :lift %scene-int :strip %scene-strip
+                 :item %scene-bool :help %scene-string :tag %scene-tag-id)
                nil args))
 
 (defun text (&rest args)
-  "A paragraph: one or more runs wrapped as a *single* flow.
+  "A paragraph: one or more runs wrapped as a *single* flow. With `:lines N' it is
+cut short after N of them with an ellipsis, and in a row it gives way to what is
+beside it: a title next to its buttons. `:leading 40' makes its lines two fifths
+taller, which a paragraph to be read wants and a label does not.
 
   (text (run \"For a linear map \") (run \"T : V → W\" :italic t))
 
@@ -260,7 +317,13 @@ There are no hard breaks — every space is a break opportunity and nothing forc
 one — so a code listing is one `text' per line, which is what a listing wants
 anyway: each line carries its own syntax runs. Set those runs `:family :mono',
 or the columns of the listing will not line up — see `run'."
-  (%scene-form "text" '(:align %scene-word) nil args))
+  (%scene-form "text" '(:align %scene-word :lines %scene-int :leading %scene-int) nil args))
+
+(defparameter *scene-run-keys*
+  '(:size %scene-int :bold %scene-bool :italic %scene-bool
+    :family %scene-word :face %scene-face :ground %scene-word :rise %scene-int
+    :tag %scene-tag-id)
+  "What any stretch of text takes, and what prints each.")
 
 (defun run (string &rest args)
   "A stretch of text set one way, inside a `text'.
@@ -293,12 +356,12 @@ everywhere. On a machine with no proportional font at all the page comes out in
 the coding font — worse looking, entirely legible, and never a page that will
 not draw.
 
-STRING is measured and drawn one character at a time, which is what every
-string in the image now is — buffer text included."
+`:family :ui' is the face the editor's own words are in, for a label. `:ground' puts
+a small box behind the words: `:chip' in a tint of their own colour, `:code' for a
+word of code in a sentence, `:key' for the name of a key. `:rise 40' lifts them off
+the line, which with a small `:size' is a superscript."
   (%scene-form "run"
-               '(:size %scene-int :bold %scene-bool :italic %scene-bool
-                 :family %scene-word :face %scene-face :tag %scene-tag-id)
-               (%scene-string string) args))
+               *scene-run-keys* (%scene-string string) args))
 
 (defun image-run (id &rest args)
   "A bitmap *in a sentence* — `$x_1$', a badge — inside a `text'.
@@ -337,6 +400,56 @@ paints nothing and is a spacer."
                '(:width %scene-length :height %scene-length :fill %scene-face)
                nil args))
 
+(defun icon (name &rest args)
+  "The shape in `icons/NAME.svg', inside a `text': as tall as the letters beside it
+and in the colour of its `:face'. `:spin t' turns it for as long as it is up, which
+is for something that is running and nothing else."
+  (%scene-form "icon" (list* :spin '%scene-bool *scene-run-keys*) (%scene-string name) args))
+
+(defun rows (table &rest args)
+  "The rows of TABLE, a number `scene-table' answered: each drawn from `:template', a
+node in which `cell' is that row's text, and only those that can be seen. It is one
+node however many rows there are.
+
+`:search (COLUMN ...)' is where the words typed into the page's field are looked for,
+the columns that count for most first. `:keep ((COLUMN \"VALUE\" ...) ...)' leaves only
+rows with one of the values in each column named. `:height' is the points of air in a
+row round its line of text, and `:tag' a function of the row's number in the table."
+  (%scene-form "rows"
+               '(:template identity :height %scene-int :search %scene-ints
+                 :keep %scene-keep :tag %scene-tag-id)
+               (%scene-int table) args))
+
+(defun cell (column &rest args)
+  "In the template of `rows', the text of COLUMN, counted from 0. It is set as a `run'
+is, but where the text is one of the values given with `cell-when' that is drawn."
+  (%scene-form "cell" *scene-run-keys* (%scene-int column) args))
+
+(defun cell-when (value run)
+  "In a `cell': draw RUN, a `run' or an `icon', where the cell's text is VALUE."
+  (format nil "(when ~a ~a)" (%scene-string value) run))
+
+(defun field-run (&rest args)
+  "In a `text': what has been typed in the page's field, and its caret."
+  (%scene-form "typed" *scene-run-keys* nil args))
+
+(defun tally-run (&rest args)
+  "In a `text': how many rows the page's lists are showing."
+  (%scene-form "tally" *scene-run-keys* nil args))
+
+(defun page (&rest args)
+  "A page of an application, around the one node that is in it: `scene-set' it.
+
+Lengths in it are points, so it is the same size on every display; padding has the
+theme's density; words are in the editor's own face unless they say otherwise; and it
+has the window from edge to edge. `:placeholder' gives it a field, drawn where `field-run'
+is: `:typing t' puts the keyboard there, `:typed' fills it, and `:on-type' is a function
+of the text. `:select N' puts the keyboard on item N, of a page that has any."
+  (%scene-form "page"
+               '(:select %scene-int-or-nil :placeholder %scene-string :typed %scene-string
+                 :typing %scene-bool :on-type %scene-tag-id)
+               nil args))
+
 (defun pct (n)
   "N percent, as a length: `:width (pct 100)'.
 
@@ -361,31 +474,37 @@ fills the room its parent left it and does not overhang."
 nothing rather than naming something new — the same reason a prompt id and a
 JSON-RPC request id are never reused.")
 
-(defvar *scene-tags-shown* nil
-  "True once the table describes the page currently on screen, so the next tag
-allocated after it is the first of a *new* page and the old ones can go.")
+(defvar *scene-tags-new* nil
+  "The tags handed out since a page last went up: those of the page being built.")
+
+(defvar *scene-tags-of* (make-hash-table)
+  "Buffer id -> the tags of the page it shows.")
 
 (defun scene-tag (thunk)
   "Park THUNK and answer the integer a `:tag' names it by.
 
 Usually not called by hand: `:tag (lambda () ...)' does it. Call it directly to
 give several nodes one tag — a pill and the word inside it, say — so that one
-closure answers for both.
-
-The table is retired here rather than in `scene-set', and that is the whole of
-the lifetime: by the time a page is installed its tags have already been
-allocated, so clearing at install would throw away the very closures just built.
-The first tag *after* an install is the first of the next page, and that is the
-moment the last page's closures are dead."
-  (when *scene-tags-shown*
-    (clrhash *scene-tags*)
-    (setf *scene-tags-shown* nil))
-  (setf (gethash (incf *scene-tag-next*) *scene-tags*) thunk)
+closure answers for both."
+  (push (incf *scene-tag-next*) *scene-tags-new*)
+  (setf (gethash *scene-tag-next* *scene-tags*) thunk)
   *scene-tag-next*)
 
-(defun %scene-click (tag)
+(defun %scene-tags-shown (buffer)
+  "The page just built goes up on BUFFER, and the closures of the one it replaces are
+dead. By buffer, because two pages can be up beside each other and one that is drawn
+again must not take the other's buttons away.
+
+ponytail: a buffer killed with a page up leaves that page's closures here. The upgrade
+is a hook on a buffer's end, which nothing else has needed."
+  (dolist (tag (gethash buffer *scene-tags-of*))
+    (remhash tag *scene-tags*))
+  (setf (gethash buffer *scene-tags-of*) (shiftf *scene-tags-new* nil)))
+
+(defun %scene-click (tag &optional value)
   "Called by the editor when a click lands on a scene. TAG is the integer of the
-nearest tagged node, or NIL for a click that landed on nothing tagged.
+nearest tagged node, or NIL for a click that landed on nothing tagged. VALUE is the
+row's number for a row of a list, and the text for a field that was typed in.
 
 A tag naming no closure is *silence*: NIL arrives whenever you click the page
 itself, and a stale integer arrives whenever a click races a rebuild. Neither is
@@ -397,7 +516,7 @@ editor. Answers NIL so `eval-string' has nothing to echo over the message the
 handler produced."
   (let ((k (and tag (gethash tag *scene-tags*))))
     (when k
-      (handler-case (funcall k)
+      (handler-case (if value (funcall k value) (funcall k))
         (error (e) (message (format nil "scene click error: ~a" e))))))
   nil)
 
@@ -422,9 +541,7 @@ follow the document between panes and die with it.
 
 A malformed page reports in the status line, naming what was expected and where,
 and the page already up is left alone."
-  ;; Every tag allocated up to here belongs to the page going up; `scene-tag'
-  ;; reads this and retires them when the next page starts being built.
-  (setf *scene-tags-shown* t)
+  (%scene-tags-shown (%query "buffer-id" 0 0))
   (%scene-set page))
 
 (defun scene-set-in (buffer page &optional top)
@@ -434,7 +551,7 @@ for PAGE gives the text back. The reader keeps their place, unless TOP.
 
 `(first (%query \"buffer-text-info\" 0 0))' is the live buffer's id, asked before
 its page goes up — a buffer showing one is read-only and answers NIL."
-  (setf *scene-tags-shown* t)
+  (%scene-tags-shown buffer)
   (%do "scene-set-in" page buffer (if top 1 0))
   nil)
 
@@ -445,6 +562,98 @@ text. With Y, scroll it there; past the end is fine, the draw clamps it."
       (progn (%do "scene-scroll" "" (max 0 (round y)) 0) y)
       (%query "scene-scroll" 0 0)))
 
+;;; ---------------------------------------------------------------------------
+;;; What the reader does to a page
+;;;
+;;; The items of a page are the boxes built with `:item' and the rows of its lists,
+;;; and the keyboard is on one of them. Rust moves it, so that a held `j' goes down a
+;;; list as it goes down a file; these are what the keys are bound to.
+
+(defvar *scene-table-next* 0 "The last number `scene-table' handed out.")
+
+(defun scene-table (rows &optional table)
+  "Hand over ROWS for `rows' to show, and answer their number. ROWS is a list of lists
+of strings, or one string with a line to a row and a tab between cells. With TABLE, put
+them in the place of those it named."
+  (flet ((clean (x)
+           (substitute-if #\Space (lambda (c) (member c '(#\Tab #\Newline #\Return))) (or x ""))))
+    (let ((table (or table (incf *scene-table-next*)))
+          (text (if (stringp rows)
+                    rows
+                    (format nil "~{~{~a~^~c~}~%~}"
+                            (loop for row in rows
+                                  collect (loop for (x . more) on row
+                                                collect (clean x) when more collect #\Tab))))))
+      (%do "scene-table" text table 0)
+      table)))
+
+(defun scene-row (table row)
+  "The cells of ROW of TABLE, as strings."
+  (%query "scene-row" table row))
+
+(defun scene-text ()
+  "What is typed in the field of the live buffer's page."
+  (%query "scene-text" 0 0))
+
+(defun scene-type (text)
+  "Put TEXT in the field of the live buffer's page."
+  (%do "scene-type" text 0 0) nil)
+
+(defun scene-select (n)
+  "Put the keyboard on item N of the live buffer's page, counted from 0."
+  (%do "scene-select" "" n 0) nil)
+
+(defun scene-search ()
+  "Type into the page's filter."
+  (%do "scene-focus" "" 1 0) nil)
+
+(defun scene-activate ()
+  "Do what clicking the item the keyboard is on does."
+  (let ((item (%query "scene-item" 0 0)))
+    (when item (%scene-click (second item) (third item)))
+    nil))
+
+(defun %scene-page (fraction)
+  "Scroll by FRACTION of the window, or go as many items as are in it."
+  (let ((height (second (window-pixel-size))))
+    (if (plusp (%query "scene-items" 0 0))
+        (%do "scene-move" "" (truncate (* fraction 16)) 0)
+        (scene-scroll (+ (or (scene-scroll) 0) (* fraction height))))
+    nil))
+
+(defun scene-next ()
+  "Go to the next thing on the page, or down a line of one that is only read."
+  (if (plusp (%query "scene-items" 0 0)) (%do "scene-move" "" 1 0) (%scene-page 0.1))
+  nil)
+
+(defun scene-previous ()
+  "Go to the thing before on the page, or up a line of one that is only read."
+  (if (plusp (%query "scene-items" 0 0)) (%do "scene-move" "" -1 0) (%scene-page -0.1))
+  nil)
+
+(defun scene-down () "Go half a window down the page." (%scene-page 0.5))
+(defun scene-up () "Go half a window up the page." (%scene-page -0.5))
+
+(defun scene-top ()
+  "Go to the top of the page."
+  (scene-scroll 0) (scene-select 0))
+
+(defun scene-bottom ()
+  "Go to the end of the page."
+  (scene-scroll 1000000) (scene-select 1000000))
+
+(defun ui-keys (mode)
+  "Bind in MODE's keymap the keys every page has: `j', `k' and the arrows, `C-d' and
+`C-u', `g g' and `G', `RET' for the item the keyboard is on, and `/' for the filter of
+a page that has one."
+  (loop for (keys command) on
+        '("j" "scene-next" "k" "scene-previous" "<down>" "scene-next" "<up>" "scene-previous"
+          "C-n" "scene-next" "C-p" "scene-previous"
+          "C-d" "scene-down" "C-u" "scene-up" "C-f" "scene-down" "C-b" "scene-up"
+          "g g" "scene-top" "G" "scene-bottom" "<ret>" "scene-activate" "/" "scene-search")
+        by #'cddr
+        do (define-key mode keys command)))
+
 (defun window-pixel-size ()
   "`(W H)' of the box the focused window lays a page out in, in device pixels —
 the same pixels `image' sizes are in."
@@ -453,6 +662,327 @@ the same pixels `image' sizes are in."
 (defun image-size (id)
   "`(W H)' of the bitmap ID names, in device pixels, or NIL."
   (%query "image-size" id 0))
+
+;;; ---------------------------------------------------------------------------
+;;; Widgets
+;;;
+;;; What the pages of an application are made of. Each answers a node, and is made of
+;;; the builders above and nothing else, so one that is not quite right here is a
+;;; `block' written out. None names a colour or a radius: they say what a thing is and
+;;; the theme says how it looks. Lengths are points, for use inside a `page'.
+;;;
+;;; What each is for, with a picture: docs/gui.org, "Widgets".
+
+(defun %ui-tone (tone)
+  "The face a TONE is in: `:good', `:warn', `:bad' and `:info', the accent, or the name
+of a face."
+  (case tone
+    (:good "git-added") (:warn "warning") (:bad "error") (:info "link") (:accent "accent")
+    (t tone)))
+
+(defun %ui-split (args)
+  "ARGS as a plist of their keywords and a list of the rest."
+  (let ((keys nil) (rest nil))
+    (loop while args
+          do (let ((arg (pop args)))
+               (if (keywordp arg)
+                   (setf keys (list* arg (pop args) keys))
+                   (push arg rest))))
+    (values keys (nreverse rest))))
+
+;;; --- words ------------------------------------------------------------------
+
+(defun ui-label (words &rest style)
+  "WORDS on one line, cut short with an ellipsis where there is no room for them. STYLE
+is a `run''s, and `:align'."
+  (let ((align (getf style :align)))
+    (remf style :align)
+    (text :lines 1 :align (or align :start) (apply #'run words style))))
+
+(defun ui-text (&rest runs)
+  "A paragraph of RUNS, its lines as far apart as text to be read wants them."
+  (apply #'text :leading 38 runs))
+
+(defun ui-heading (words &optional (level 1))
+  "WORDS as the title of a page (LEVEL 1), of a part of it (2) or of a group (3), which
+is a small one in a quieter colour."
+  (ecase level
+    (1 (text (run words :size 180 :bold t)))
+    (2 (text (run words :size 120 :bold t)))
+    (3 (text (run words :size 88 :bold t :face "secondary")))))
+
+(defun ui-icon (name &rest style)
+  "The icon NAME alone: `ui-label' for a shape."
+  (text (apply #'icon name style)))
+
+(defun ui-key (name)
+  "The name of a key, as a keycap."
+  (text (run name :size 88 :ground :key)))
+
+(defun ui-chip (words &key tone icon tag help current)
+  "WORDS in a small rounded box: a tag, a difficulty, a count. In a tint of TONE's
+colour, or grey. With TAG it can be clicked, and CURRENT is one that is chosen."
+  (let ((face (%ui-tone (if current :accent tone))))
+    (block :tag tag :help (or help "") :corners :pill :pad '(3 9) :background (or face "text")
+           :tint (cond (current 22) (face 14) (t 8))
+           (text :lines 1
+                 (when icon (icon icon :size 88 :face (or face "secondary")))
+                 (when icon (run (string (code-char 160)) :size 88))
+                 (run words :size 88 :bold (and face t) :face (or face "secondary"))))))
+
+(defun ui-chips (&rest chips)
+  "CHIPS in a row that wraps."
+  (apply #'block :dir :row :wrap t :gap 6 :align :center :width :fill chips))
+
+(defun ui-spinner (&optional words)
+  "Something is running: WORDS beside a wheel that turns. Only while it is."
+  (text :lines 1 (icon "spinner" :spin t :face "accent")
+        (when words (run (format nil "~c~a" (code-char 160) words) :face "secondary"))))
+
+;;; --- boxes ------------------------------------------------------------------
+
+(defun ui-row (&rest args)
+  "ARGS side by side, their middles in line. Everything `block' takes."
+  (apply #'block :dir :row :align :center :gap 8 args))
+
+(defun ui-column (&rest args)
+  "ARGS down the page, as wide as there is room for."
+  (apply #'block :width :fill :gap 8 args))
+
+(defun ui-space ()
+  "In a row, all the room there is: what comes after it is at the far end."
+  (rect :width :fill :height 1))
+
+(defun ui-divider ()
+  "A hairline across."
+  (rect :width :fill :height 1 :fill "line"))
+
+(defun ui-card (&rest args)
+  "ARGS in a panel on the page. With `:tag' the whole of it is a button."
+  (apply #'block :corners :card :background "card" :border "line" :pad 16 :gap 10 :width :fill args))
+
+(defun ui-item (&rest args)
+  "ARGS in a row that the keyboard goes to and `RET' or a click activates: `:tag' says
+what that does."
+  (apply #'block :dir :row :align :center :gap 10 :pad '(8 12) :corners :control :width :fill
+         :item t args))
+
+(defun ui-callout (tone title &rest body)
+  "BODY set apart, for something the reader should not go past. TONE is `:info', `:good',
+`:warn' or `:bad', and TITLE its first line, or NIL."
+  (let ((face (%ui-tone tone)))
+    (block :dir :row :gap 10 :pad '(12 14) :width :fill :corners :card :background face :tint 9
+           (text (icon (ecase tone (:info "info") (:good "check") (:warn "warning") (:bad "warning"))
+                       :face face))
+           (apply #'block :width :fill :gap 4
+                  (when title (text (run title :bold t)))
+                  body))))
+
+(defun ui-section (title open toggle &rest body)
+  "BODY under TITLE, which shows and hides it. OPEN is whether it is shown, and TOGGLE a
+function that changes that and draws the page again."
+  (block :width :fill :gap 8
+         (block :dir :row :align :center :gap 6 :width :fill :pad '(6 8) :corners :control :item t :tag toggle
+                (text (icon (if open "chevron-down" "chevron-right") :face "tertiary"))
+                (text :lines 1 (run title :bold t)))
+         (when open (apply #'block :width :fill :pad '(0 0 4 24) :gap 8 body))))
+
+(defun ui-empty (icon title words &rest actions)
+  "A page or a part of one with nothing on it: what would be here, and ACTIONS, the
+buttons that would put it there."
+  (block :width :fill :align :center :pad '(56 24) :gap 10
+         (block :corners :card :background "control" :pad 12
+                (text (icon icon :size 180 :face "secondary")))
+         (rect :height 2)
+         (text :align :center (run title :size 120 :bold t))
+         (block :width :fill :max-width 420
+                (text :align :center (run words :face "secondary")))
+         (when actions (rect :height 4))
+         (when actions (apply #'block :dir :row :wrap t :gap 8 :align :center actions))))
+
+;;; --- controls ---------------------------------------------------------------
+
+(defun ui-button (words &key tag icon key (kind :secondary) help busy)
+  "A button that does TAG. KIND is `:primary', for the one thing a page is for,
+`:secondary', or `:quiet', which is only words until it is pointed at. KEY is the key
+that does the same. WORDS may be NIL, with an ICON and a HELP that says what it does.
+BUSY is while it is doing it: a wheel turns in the place of the icon."
+  (let ((face (ecase kind (:primary "on-accent") (:secondary "text") (:quiet "secondary"))))
+    (block :dir :row :align :center :gap 7 :corners :control
+           :pad (if words '(6 12) '(6 7))
+           :background (ecase kind (:primary "accent") (:secondary "control") (:quiet nil))
+           :border (when (eq kind :secondary) "line")
+           :tag (unless busy tag) :help (or help "")
+           (cond (busy (text (icon "spinner" :spin t :face face)))
+                 (icon (text (icon icon :face face))))
+           (when words (text (run words :bold (eq kind :primary) :face face)))
+           (when key (text (run key :size 80 :ground :key))))))
+
+(defun %ui-choice (choice current face)
+  "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON COUNT KEY)."
+  (destructuring-bind (words tag &key icon count key) choice
+    (values (list (when icon (text (icon icon :face (if current face "tertiary"))))
+                  (text (run words :bold current :face (if current "text" "secondary")))
+                  (when count (text (run (princ-to-string count) :size 80 :ground :chip))))
+            tag key)))
+
+(defun ui-tabs (current choices)
+  "The parts of a page, CURRENT being the one shown, counted from 0. Each of CHOICES is
+(WORDS TAG), with `:icon', `:count' and `:key', the key that goes there. The theme says
+what marks the current one."
+  (apply #'block :dir :row :gap 2 :strip (list :tabs current)
+         (loop for choice in choices for n from 0
+               collect (multiple-value-bind (words tag key) (%ui-choice choice (= n current) "accent")
+                         (block :dir :row :align :center :gap 6 :pad '(8 11 10 11) :corners :control
+                                :tag tag :help (or key "")
+                                words)))))
+
+(defun ui-segments (current choices)
+  "One of a few, side by side in one control: CURRENT and CHOICES as `ui-tabs' has them."
+  (apply #'block :dir :row :corners :control :background "control" :pad 2 :strip (list :segments current)
+         (loop for choice in choices for n from 0
+               collect (multiple-value-bind (words tag key) (%ui-choice choice (= n current) "accent")
+                         (block :dir :row :align :center :gap 6 :pad '(4 11) :corners :control
+                                :tag tag :help (or key "")
+                                words)))))
+
+(defun ui-field (&rest args)
+  "The page's filter, which `/' goes into: a box with what is typed. The page has to be
+given a `:placeholder'."
+  (apply #'block :dir :row :align :center :gap 8 :pad '(7 10) :corners :control :background "control"
+         :border "line" :tag #'scene-search
+         (text (icon "search" :face "tertiary"))
+         (block :width :fill (text :lines 1 (field-run)))
+         args))
+
+;;; --- things said with a shape ------------------------------------------------
+
+(defun ui-progress (done total &key (tone :accent) (width :fill))
+  "How much of TOTAL is DONE, as a bar."
+  (let ((part (if (plusp total) (round (* 100 (min done total)) total) 0)))
+    (block :width width :height 6 :corners :pill :background "control"
+           (when (plusp part)
+             (block :width (pct part) :height 6 :corners :pill :background (%ui-tone tone))))))
+
+;;; --- lists and tables ---------------------------------------------------------
+;;;
+;;; COLUMNS is a list of (WIDTH CONTENT &key TITLE ALIGN ABOVE). WIDTH is points, or
+;;; `:fill' for what the others leave; ABOVE is the width of window under which the
+;;; column is left out. The same list makes the headings, which are above the part of
+;;; the page that scrolls.
+
+(defun %ui-columns (columns contents)
+  "CONTENTS, a node to a column, in a row as COLUMNS says."
+  (loop for (width nil . keys) in columns
+        for content in contents
+        collect (block :dir :row :width width :above (or (getf keys :above) 0)
+                       :justify (or (getf keys :align) :start) :align :center
+                       content)))
+
+(defun ui-headings (columns)
+  "The titles of COLUMNS, for above a `ui-list' or in a `ui-table'."
+  (apply #'block :dir :row :gap 12 :pad '(6 12) :width :fill
+         (%ui-columns columns
+                      (loop for (nil nil . keys) in columns
+                            collect (ui-label (or (getf keys :title) "") :size 88 :face "tertiary")))))
+
+(defun ui-list (table columns &key tag search keep (height 16))
+  "Every row of TABLE, a number `scene-table' answered, however many there are. The
+CONTENT of each of COLUMNS is a `cell', or a list of them and of `run's. TAG is a
+function of a row's number; SEARCH and KEEP are what `rows' takes."
+  (rows table :height height :search search :keep keep :tag tag
+        :template (apply #'block :dir :row :align :center :gap 12 :pad '(0 12) :width :fill
+                         (%ui-columns columns
+                                      (loop for (nil content) in columns
+                                            collect (apply #'text :lines 1
+                                                           (if (listp content) content (list content))))))))
+
+(defun ui-table (columns rows)
+  "A few ROWS, built here: each a list of nodes, one to a column, after a function to
+make the row an item that does it, or NIL. COLUMNS as for `ui-list', with no content."
+  (block :width :fill
+         (ui-headings columns)
+         (ui-divider)
+         (loop for (tag . contents) in rows
+               collect (apply #'block :dir :row :align :center :gap 12 :pad '(8 12) :width :fill
+                              :corners :control :item (and tag t) :tag tag
+                              (%ui-columns columns contents)))))
+
+;;; --- code ----------------------------------------------------------------------
+
+(defun ui-highlight (code language)
+  "CODE as a list of lines, each a list of `run's in the colours of LANGUAGE."
+  (let ((spans (and language (highlight language code)))
+        (at 0))
+    (flet ((piece (from to face) (run (subseq code from to) :family :mono :size 94 :face face)))
+      (loop for line in (split-string code #\Newline)
+            for end = (+ at (length line))
+            collect (or (let ((i at) (out nil))
+                          (loop for (a b face) in spans
+                                do (let ((a (max a i)) (b (min b end)))
+                                     (when (< a b)
+                                       (when (< i a) (push (piece i a nil) out))
+                                       (push (piece a b face) out)
+                                       (setf i b))))
+                          (when (< i end) (push (piece i end nil) out))
+                          (nreverse out))
+                        (list (run " " :family :mono :size 94)))
+            do (setf at (1+ end)
+                     spans (member-if (lambda (s) (> (second s) at)) spans))))))
+
+(defun ui-code (code &key language title numbers mark on-line actions)
+  "CODE in a panel, coloured as LANGUAGE. TITLE and ACTIONS, some buttons, are along its
+top; NUMBERS puts the lines' numbers beside them, from 1 or from the number given. MARK is
+a line to light up, and ON-LINE a function of a line's number that clicking one calls."
+  (let ((first (if (integerp numbers) numbers 1)))
+    (block :width :fill :corners :card :background "sunken" :border "line"
+           (when (or title actions)
+             (block :dir :row :align :center :gap 8 :width :fill :pad '(7 10 7 14)
+                    (ui-label (or title "") :size 88 :face "secondary")
+                    (ui-space)
+                    actions))
+           (when (or title actions) (ui-divider))
+           (block :width :fill :pad '(10 1)
+                  (loop for runs in (ui-highlight code language)
+                        for n from first
+                        collect (let ((n n))
+                                  (block :dir :row :gap 14 :width :fill :pad '(1 14)
+                                         :background (when (eql n mark) "error") :tint 14
+                                         :tag (when on-line (lambda () (funcall on-line n)))
+                                         (when numbers
+                                           (block :width 22
+                                                  (text :align :end
+                                                        (run (princ-to-string n) :family :mono :size 88
+                                                             :face (if (eql n mark) "error" "tertiary")))))
+                                         (block :width :fill (apply #'text runs)))))))))
+
+;;; --- the page itself -------------------------------------------------------------
+
+(defun ui-bar (&rest args)
+  "A strip across the top of a page or its foot: ARGS in a row."
+  (apply #'block :dir :row :align :center :gap 8 :pad '(10 16) :width :fill args))
+
+(defun ui-page (&rest args)
+  "A page of an application: ARGS down a column that scrolls, under a header that does
+not. For `scene-set'.
+
+`:header' and `:footer' are what stays: a node, or a list of them. `:width' is how wide
+the column may be, 760 points unless it is said, and `:fill' for a list. `:pad' is the
+air round it. The rest, `:placeholder', `:select' and so on, is `page''s."
+  (multiple-value-bind (keys body) (%ui-split args)
+    (let ((header (getf keys :header)) (footer (getf keys :footer))
+          (width (getf keys :width 760)) (pad (getf keys :pad '(20 24 40 24))) (gap (getf keys :gap 14)))
+      (dolist (k '(:header :footer :width :pad :gap)) (remf keys k))
+      (apply #'page
+             (append keys
+                     (list (block :width :fill :height :fill
+                                  header
+                                  (when header (ui-divider))
+                                  (block :scroll t :width :fill :height :fill :align :center
+                                         (apply #'block :width :fill :max-width (if (eq width :fill) 0 width)
+                                                :pad pad :gap gap body))
+                                  (when footer (ui-divider))
+                                  footer)))))))
 
 ;;; None of the builders is a command: they take `&rest' and so *look*
 ;;; zero-argument to the introspection `refresh-commands' does, and running one
@@ -463,5 +993,8 @@ the same pixels `image' sizes are in."
 ;;; the page down, which is exactly what you want from `M-x' when a mode has left
 ;;; one up and you would like the text back.
 (when (boundp '*hidden-commands*)
-  (dolist (n '("block" "text" "run" "rect" "scene-scroll" "window-pixel-size"))
+  (dolist (n '("block" "text" "run" "rect" "page" "field-run" "tally-run" "scene-scroll" "window-pixel-size"
+               "scene-text" "scene-next" "scene-previous" "scene-down" "scene-up" "scene-top"
+               "scene-bottom" "scene-activate" "scene-search" "ui-row" "ui-column" "ui-text" "ui-card"
+               "ui-item" "ui-divider" "ui-field" "ui-spinner" "ui-page" "ui-bar" "ui-chips"))
     (pushnew n *hidden-commands* :test #'string=)))

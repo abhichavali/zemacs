@@ -133,8 +133,16 @@ impl Renderer {
     /// Every caller that turns a `Cut` into a face goes through this, which is
     /// what keeps measuring and painting looking at the same font: they are the
     /// same two lines of decision, written once.
+    ///
+    /// `font-scale` makes up for a coding font drawn small, and so is taken off
+    /// again for the two families that are not it: a theme in VT323 asks for half
+    /// as much again, and its tabs and pages are in Inter and Charter as ever.
     pub(crate) fn cut_key(&self, cut: Cut) -> FaceKey {
-        on_this_box(face_key(self.point_size, cut), self.prose_path.as_deref(), self.ui_path.as_deref())
+        let on_box = |size| on_this_box(face_key(size, cut), self.prose_path.as_deref(), self.ui_path.as_deref());
+        match on_box(self.point_size) {
+            key if key.proportional() => on_box(unscaled(self.point_size, self.look.font_scale)),
+            key => key,
+        }
     }
 
     /// Whether `key` names one of the two faces the renderer holds as *fields*
@@ -330,6 +338,11 @@ pub(crate) fn face_key(body_point_size: u16, cut: Cut) -> FaceKey {
             | (u8::from(cut.family == Family::Prose) << 2)
             | (u8::from(cut.family == Family::Ui) << 3),
     }
+}
+
+/// The size `point_size` was before a `font-scale` of `pct` was applied to it.
+pub(crate) fn unscaled(point_size: u16, pct: i32) -> u16 {
+    (f32::from(point_size) * 100.0 / pct.max(1) as f32).round() as u16
 }
 
 /// The face `key` names, opening it on first sighting. `None` is a face that

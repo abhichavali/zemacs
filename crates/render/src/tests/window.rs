@@ -451,6 +451,19 @@ fn a_borrowed_symbol_is_the_shipped_fonts_and_fits_a_narrow_cell() {
     assert_eq!(symbol_size(50, 20.0), 33);
 }
 
+/// A coding font's own scale is not one for the pages and the panels.
+#[test]
+fn the_size_a_font_was_scaled_from_comes_back_out_of_it() {
+    for density in [1.0, 2.0] {
+        for size in 9..=32 {
+            for pct in [100, 103, 105, 110, 114, 156] {
+                let scaled = scale_point_size(size as f32 * pct as f32 / 100.0, density);
+                assert_eq!(unscaled(scaled, pct), scale_point_size(size as f32, density), "{size} points at {pct}%");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_styles_name_says_which_cut_it_is_or_that_it_is_neither() {
     for (name, cut) in [

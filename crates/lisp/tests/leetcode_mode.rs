@@ -1,6 +1,7 @@
 //! `leetcode-mode`, against `scripts/fake_leetcode.py` standing in for a server.
 //!
-//! What is pinned is what makes it seamless. A picked problem becomes a Python
+//! What is pinned is what makes it seamless. The list of every problem is filtered by
+//! what is typed and opens the one the keyboard is on. A picked problem becomes a Python
 //! file with its page beside it and the cursor still in the code; a test sends
 //! the buffer as it is, unsaved, and the answer lands on the page while Insert
 //! goes on in the code; the line an error names is the line that is marked, and
@@ -127,7 +128,11 @@ fn root(file: &str) -> String {
 
 /// The page's words, wherever its buffer is.
 fn page(ed: &Editor) -> String {
-    let Some(b) = ed.buffers().find(|b| b.name() == "*leetcode*") else { return String::new() };
+    shown(ed, "*leetcode*")
+}
+
+fn shown(ed: &Editor, buffer: &str) -> String {
+    let Some(b) = ed.buffers().find(|b| b.name() == buffer) else { return String::new() };
     b.scene.as_ref().map_or(String::new(), |s| format!("{s:?}"))
 }
 
@@ -154,6 +159,8 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     );
     std::fs::write(&init, forms).unwrap();
 
+    // Where the application finds the shipped icons.
+    std::env::set_var("ZEMACS_RUNTIME", root("runtime"));
     let (tx, rx) = crossbeam_channel::unbounded();
     let shared: Shared = Default::default();
     let lisp = Arc::new(zemacs_lisp::spawn(tx, shared.clone(), init));
@@ -175,18 +182,28 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     // Not signed in: the first thing asked for opens a page and waits, and the
     // click there is enough for it to go on — here, to the list.
     lisp.eval("(leetcode)".into());
-    wait(&shared, "the code to compare", |ed| {
-        ed.notice.as_ref().filter(|n| format!("{n:?}").contains("KTRW-BXCM")).map(|_| ())
-    });
+    let list = |ed: &Editor| shown(ed, "*leetcode problems*");
+    wait(&shared, "the code to compare", |ed| list(ed).contains("KTRW-BXCM").then_some(()));
+    assert!(shared.lock().unwrap().notice.is_none(), "said once, on the page that is up");
     site.ask("POST /approve");
-    wait(&shared, "the list that was asked for", |ed| {
+    let tally = |ed: &Editor| ed.buffer.scene.as_ref().map(|s| s.tally());
+    wait(&shared, "the list that was asked for", |ed| (tally(ed) == Some(6)).then_some(()));
+    assert!(!list(&shared.lock().unwrap()).contains("KTRW-BXCM"), "the code outlived its use");
+
+    // Filtered by a button, by what is typed, and by a topic that is one of several.
+    lisp.eval("(leetcode-hard)".into());
+    wait(&shared, "the hard one", |ed| (tally(ed) == Some(1)).then_some(()));
+    lisp.eval("(progn (leetcode-clear) (scene-type \"array two\"))".into());
+    wait(&shared, "two of an array", |ed| (tally(ed) == Some(2)).then_some(()));
+    lisp.eval("(progn (setf *lc-topic* \"Hash Table\") (%lc-list-draw))".into());
+    wait(&shared, "the one with a table", |ed| (tally(ed) == Some(1)).then_some(()));
+    // A prompt is still there for a name one knows.
+    lisp.eval("(progn (leetcode-clear) (leetcode-find))".into());
+    wait(&shared, "the prompt", |ed| {
         ed.prompt.as_ref().filter(|p| p.items.iter().any(|i| i.contains("Median of Two"))).map(|_| ())
     });
-    {
-        let mut ed = shared.lock().unwrap();
-        assert!(ed.notice.is_none(), "the code outlived its use");
-        ed.prompt = None;
-    }
+    shared.lock().unwrap().prompt = None;
+    lisp.eval("(leetcode-quit-list)".into());
 
     // Startup's hook is what starts listening, in the next session as in this
     // one; then a click on the site is a file.
@@ -198,7 +215,12 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     });
     // `after=' is the poll that waits, so a click from here on is not missed.
     site.ask("POST /click/two-sum");
-    wait(&shared, "the page beside the code", |ed| page(ed).contains("Example 1:").then_some(()));
+    wait(&shared, "the page beside the code", |ed| page(ed).contains("\"Example 1\"").then_some(()));
+    {
+        // Read as it is printed, and nothing that counts is lost on the way.
+        let page = page(&shared.lock().unwrap());
+        assert!(page.contains("\"2 ≤ nums.length ≤ 10⁴\"") && page.contains("\"-10⁹ ≤ nums[i] ≤ 10⁹\""), "{page}");
+    }
     let id = {
         let ed = shared.lock().unwrap();
         assert_eq!(ed.buffer.path.as_deref(), Some(&*dir.join("solutions/0001-two-sum.py")));
@@ -219,7 +241,9 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
         assert_eq!(ed.buffer.id, id);
         assert_eq!(ed.mode, zemacs_core::Mode::Insert);
         let page = page(&ed);
-        assert!(page.contains("[1, 2]") && page.contains("seen") && page.contains("✗"), "{page}");
+        assert!(page.contains("seen") && page.contains("cross.svg"), "{page}");
+        // Where the two answers differ, and no more of them than that.
+        assert!(page.contains("text: \"0, 1\"") && page.contains("text: \"1, 2\"") && page.contains("ground: Mark"), "{page}");
         assert!(ed.buffer.overlays().iter().all(|o| o.gutter.is_none()), "a wrong answer has no line");
     }
 
@@ -243,7 +267,7 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     said("Accepted — 3 of 3 cases");
     {
         let ed = shared.lock().unwrap();
-        assert!(page(&ed).contains("✓ solved"));
+        assert!(page(&ed).contains("\"Solved\"") && page(&ed).contains("Accepted"));
         assert!(ed.buffer.overlays().iter().all(|o| o.gutter.is_none()), "the mark outlived its error");
     }
 
@@ -271,6 +295,12 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     });
     assert_eq!(marked, "int x = ;");
 
+    // A solution is not on the page until it has been asked for twice.
+    lisp.eval("(leetcode-solution)".into());
+    wait(&shared, "a solution that is hidden", |ed| page(ed).contains("The solution is hidden").then_some(()));
+    lisp.eval("(leetcode-solution)".into());
+    wait(&shared, "the solution, and why it works", |ed| page(ed).contains("O(n) time").then_some(()));
+
     // One answer at a time, and none before it is asked for.
     lisp.eval("(leetcode-interview)".into());
     let asked = wait(&shared, "the questions", |ed| Some(page(ed)).filter(|p| p.contains("And ")));
@@ -278,6 +308,12 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
     lisp.eval("(leetcode-interview)".into());
     let told = wait(&shared, "the first answer", |ed| Some(page(ed)).filter(|p| p.contains("promise")));
     assert!(!told.contains("aliasing"), "{told}");
+
+    // The tracks, with how far along they are, and what is beside this problem.
+    lisp.eval("(leetcode-track)".into());
+    wait(&shared, "the tracks", |ed| list(ed).contains("\"0 of 2\"").then_some(()));
+    lisp.eval("(progn (setf *lc-code* nil) (%lc-beside 1))".into());
+    wait(&shared, "the step after", |ed| page(ed).contains("Idea 2").then_some(()));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

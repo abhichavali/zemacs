@@ -475,6 +475,7 @@ impl<'a> Ctx<'a> {
                 k.place.is_none()
                     && (k.above == 0 || inner_w >= self.px(k.above))
                     && (k.below == 0 || inner_w < self.px(k.below))
+                    && (!k.empty || self.scene.tally() == 0)
             }
             // A child naming a node that does not exist still takes its turn: it
             // has no size but keeps its gap, so that a dangling id, which is
@@ -667,7 +668,17 @@ impl<'a> Ctx<'a> {
                     // longest line, so that an `Auto` parent still shrinks to the
                     // prose. Across a row a paragraph is a column of prose instead,
                     // and takes its own height.
-                    Some(Node::Text { .. }) if b.dir == Dir::Column => cross_room,
+                    //
+                    // In an application's column that centres what is in it, one that
+                    // says nothing of itself is a label, and centred like the rest.
+                    Some(Node::Text { align, .. })
+                        if b.dir == Dir::Column
+                            && !(self.scene.app()
+                                && *align == Align::Start
+                                && matches!(b.align, Align::Center | Align::End)) =>
+                    {
+                        cross_room
+                    }
                     Some(Node::Block(kid)) if b.align == Align::Stretch && auto == Some(Length::Auto) => {
                         let (w, h) = self.bounds(kid);
                         let (min, max) = if b.dir == Dir::Row { h } else { w };

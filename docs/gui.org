@@ -372,7 +372,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key as a keycap   |
 | =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a tint of its tone; several that wrap |
 | =(ui-button words :tag :icon :key :kind :help :busy)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help= |
-| =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :count :key)=. The mark glides when =CURRENT= changes, and is what =tab-style= says |
+| =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key)=. The mark glides when =CURRENT= changes, and is what =tab-style= says |
 | =(ui-field ...)=                                | The page's filter, for =/=                 |
 | =(ui-card ...)= =(ui-divider)=                    | A panel; a hairline                      |
 | =(ui-item ... :tag f)=                          | A row the keyboard goes to               |
@@ -383,6 +383,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-table columns rows)=                       | A few rows, each cell a node             |
 | =(ui-code code :language :title :numbers :mark :on-line :actions)= | Code in its colours, with a header |
 | =(ui-empty icon title words button ...)=        | A designed "nothing here"                |
+| =(ui-notice icon title words node ...)=         | The same with anything under the words   |
 
 A tone is =:good=, =:warn=, =:bad=, =:info= or =:accent=, or the name of a face. Colours are
 faces, and beside the theme's there are =text=, =secondary= and =tertiary= for words,
@@ -449,7 +450,7 @@ blockarg  := ":pad" edges | ":gap" i32 | ":dir" ("row"|"column") | ":wrap" bool
            | ":width" length | ":height" length | (":min-"|":max-")("width"|"height") i32
            | ":align" (align | "stretch") | ":justify" (align | "between")
            | ":grow" 0..=1000 | ":shrink" bool | ":place" "(" (i32 | "nil")*4 ")"
-           | ":above" i32 | ":below" i32 | ":scroll" bool
+           | ":above" i32 | ":below" i32 | ":when-empty" bool | ":scroll" bool
            | ":background" face | ":tint" 0..=100 | ":border" face
            | ":corners" ("nil"|"card"|"control"|"pill") | ":lift" 0..=64
            | ":strip" "(" ("tabs"|"segments") u16 ")"
@@ -462,7 +463,7 @@ run       := "(" "run" (string | style)* ")" | "(" "icon" (string | ":spin" bool
            | "(" "image-run" (imageid | ":width" u32 | ":height" u32
                              | ":depth" u32 | ":tag" tag)* ")"
 style     := ":size" 1..=65535 | ":bold" bool | ":italic" bool | ":family" family
-           | ":face" face | ":ground" ("code"|"chip"|"key") | ":rise" i8 | ":tag" tag
+           | ":face" face | ":ground" ("code"|"chip"|"key"|"mark") | ":rise" i8 | ":tag" tag
 rowsarg   := table | ":template" node | ":height" i32 | ":search" "(" column* ")"
            | ":keep" "(" ("(" column string* ")")* ")" | ":tag" tag
 imgarg    := imageid | ":width" u32 | ":height" u32 | ":depth" u32

@@ -854,6 +854,24 @@ fn a_filter_puts_first_what_begins_with_the_words() {
     assert_eq!(ids("1", &[]), ["1", "15"], "by number");
     assert_eq!(ids("", &[(2, vec!["done".into()])]), ["1", "70"]);
     assert!(ids("zebra", &[]).is_empty());
+    // A cell with several values in it, which are not searched for but are.
+    let tags = Rows::new("1\tArray, Hash Table\n2\tHash\n3\tArray\n".into());
+    assert_eq!(tags.filter("", &[], &[(1, vec!["Hash Table".into()])]), [0]);
+    assert_eq!(tags.filter("", &[], &[(1, vec!["Array".into()])]), [0, 2]);
+}
+
+/// What a page says when nothing is left has no room while something is.
+#[test]
+fn a_list_with_no_rows_left_makes_room_for_saying_so() {
+    let (mut p, list) = listing(TABLE);
+    let nothing = p.0.push(Node::Rect { w: Length::Fill, h: Length::Px(40), fill: None });
+    let said = p.0.push(Node::Block(Block { empty: true, children: vec![nothing], ..Block::default() }));
+    let root = p.0.push(Node::Block(Block { width: Length::Fill, children: vec![list, said], ..Block::default() }));
+    p.0.set_root(root);
+    let screen = Rect { x: 0, y: 0, w: 200, h: 200 };
+    assert!(layout(&p.0, screen, &Fake).rect_of(nothing).is_none());
+    p.0.type_in(|f| f.text = "zebra".into());
+    assert_eq!(layout(&p.0, screen, &Fake).rect_of(nothing).map(|r| (r.y, r.h)), Some((0, 40)));
 }
 
 #[test]
@@ -942,4 +960,20 @@ fn a_long_listing_costs_its_nodes_and_not_its_depth() {
     let asked = Counting(Cell::new(0));
     layout(&p.0, Rect { x: 0, y: 0, w: 100, h: 100 }, &asked);
     assert!(asked.0.get() < 10, "{} measurements of one word", asked.0.get());
+}
+
+/// A label in a column that centres what is in it is centred with it, as a page of the
+/// web would. In a document a paragraph has the whole measure whatever its parent does.
+#[test]
+fn a_label_is_centred_with_what_is_round_it() {
+    for (app, x) in [(true, 84), (false, 0)] {
+        let mut scene = Scene::default();
+        scene.set_app(app);
+        let words = Run::Text { text: "abcd".into(), style: Style::default(), tag: None };
+        let label = scene.push(Node::Text { runs: vec![words], align: Align::Start, lines: 0, leading: 0 });
+        let root = scene.push(Node::Block(Block { width: Length::Fill, align: Align::Center, children: vec![label], ..Block::default() }));
+        scene.set_root(root);
+        let at = layout(&scene, Rect { x: 0, y: 0, w: 200, h: 100 }, &Fake).rect_of(label).unwrap();
+        assert_eq!(at.x, x, "{at:?}");
+    }
 }

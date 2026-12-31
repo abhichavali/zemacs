@@ -414,6 +414,7 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 "place" => b.place = place(value)?,
                 "above" => b.above = int32(value, ":above")?,
                 "below" => b.below = int32(value, ":below")?,
+                "when-empty" => b.empty = boolean(value, ":when-empty")?,
                 "scroll" => b.scroll = boolean(value, ":scroll")?,
                 "background" => skin.background = face(value, ":background")?,
                 "tint" => skin.tint = ranged(value, ":tint", 0, 100)? as u8,
@@ -547,6 +548,7 @@ fn style_key(style: &mut Style, key: &str, value: &Form) -> Result<bool, String>
                 ("code", Ground::Code),
                 ("chip", Ground::Chip),
                 ("key", Ground::Key),
+                ("mark", Ground::Mark),
             ])?
         }
         "rise" => style.rise = ranged(value, ":rise", -100, 100)? as i8,

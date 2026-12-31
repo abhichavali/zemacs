@@ -20,6 +20,7 @@ Three rules live here rather than in Lisp, so there is one place to check them:
   nothing here or in `leetcode.lisp' evaluates it.
 """
 
+import collections
 import json
 import os
 import re
@@ -277,6 +278,60 @@ def problems(p):
     return {"rows": "\n".join(map(row, _list[p["url"]]))}
 
 
+def started(p):
+    """The problems with a solution file in the folder: 0001-two-sum.py is two-sum's."""
+    try:
+        names = os.listdir(os.path.expanduser(p["folder"]))
+    except OSError:
+        return set()
+    return {name.rsplit(".", 1)[0].partition("-")[2] for name in names}
+
+
+def cells(item, begun):
+    """One row of the page: the cells are what `*lc-columns*' in leetcode.lisp says."""
+    state = ("solved" if item.get("solved") else
+             "started" if item.get("tried") or item["slug"] in begun else "")
+    return "\t".join(re.sub(r"\s+", " ", str(cell or "")) for cell in (
+        state, item["id"], item["title"], item["difficulty"], ", ".join(item.get("tags") or []),
+        item["slug"], item.get("track"), item.get("step"), item.get("concept")))
+
+
+def browse(p):
+    """The page's rows, the tags there are, most used first, and how many problems of
+    each difficulty are solved. The list is kept as `problems' keeps it; `fresh' asks
+    the server for it again."""
+    if p["url"] not in _list or p.get("fresh"):
+        fetch_list(p)
+    else:
+        threading.Thread(target=refresh_list, args=(p,), daemon=True).start()
+    items, begun = _list[p["url"]], started(p)
+    solved = {}
+    for item in items:
+        count = solved.setdefault(item["difficulty"], [0, 0])
+        count[0] += bool(item.get("solved"))
+        count[1] += 1
+    tags = collections.Counter(tag for item in items for tag in item.get("tags") or [])
+    return {"rows": "\n".join(cells(item, begun) for item in items), "total": len(items),
+            "tags": [tag for tag, _ in tags.most_common()],
+            "solved": [[name, *solved[name]] for name in ("Easy", "Medium", "Hard") if name in solved]}
+
+
+def neighbour(p):
+    """The problem after this one, or with `by' -1 the one before, in the order of the
+    list; a track's in its own. None at either end."""
+    if p["url"] not in _list:
+        fetch_list(p)
+    items = _list[p["url"]]
+    here = next((item for item in items if item["slug"] == p["problem"]), None)
+    if here is None:
+        return None
+    row = [item for item in items if item.get("track") == here.get("track")]
+    if here.get("track"):
+        row.sort(key=lambda item: item.get("step") or 0)
+    at = row.index(here) + int(p["by"])
+    return open_problem({**p, "problem": row[at]["slug"]}) if 0 <= at < len(row) else None
+
+
 def in_folder(p, problem):
     """PROBLEM with the path of its solution file, which is there afterwards."""
     name = problem.get("filename")
@@ -304,6 +359,22 @@ def random_problem(p):
 def tracks(p):
     """The ordered courses the server has, [] from one that is older than them."""
     return http(p, "").get("tracks") or []
+
+
+def track_list(p):
+    """The tracks with how far along each is: how many are solved, and the first that
+    is not, which is what `next_problem' opens."""
+    found = tracks(p)
+    if found and p["url"] not in _list:
+        fetch_list(p)
+    out = []
+    for track in found:
+        steps = [item for item in _list[p["url"]] if item.get("track") == track["track"]]
+        left = sorted((item for item in steps if not item.get("solved")),
+                      key=lambda item: item.get("step") or 0)
+        out.append({**track, "problems": len(steps) or track.get("problems") or 0,
+                    "solved": len(steps) - len(left), "next": left[0] if left else None})
+    return out
 
 
 def next_problem(p):
@@ -391,8 +462,8 @@ def poll():
             delay = min(delay * 2, 60)
 
 
-METHODS = {f.__name__: f for f in (sign_in, wait_for_sign_in, cancel_sign_in, problems, open_problem, random_problem,
-                                   tracks, next_problem, read_problem, run, solution, history, submission, listen)}
+METHODS = {f.__name__: f for f in (sign_in, wait_for_sign_in, cancel_sign_in, problems, browse, open_problem, random_problem,
+                                   neighbour, tracks, track_list, next_problem, read_problem, run, solution, history, submission, listen)}
 
 
 def handle(msg):

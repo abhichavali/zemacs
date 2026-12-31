@@ -239,6 +239,10 @@ pub enum SceneEdit {
     Type(String),
 }
 
+/// The verbs [`Editor::scene_action`] has, which are nothing where there is no page.
+const SCENE_VERBS: [&str; 7] =
+    ["scene-search", "scene-next", "scene-previous", "scene-down", "scene-up", "scene-top", "scene-bottom"];
+
 impl Editor {
     /// Whether what is typed goes into a field of the page being looked at.
     pub fn typing_in_scene(&self) -> bool {
@@ -257,6 +261,48 @@ impl Editor {
             SceneEdit::Focus(on) => scene.focus_field(on),
             SceneEdit::Type(text) => scene.type_in(|f| (f.caret, f.text) = (text.len(), text)),
         }
+    }
+
+    /// What the keys of a page do, by the name a keymap has for it; `false` for a name
+    /// that is not one of these.
+    ///
+    /// Here and not in Lisp, though it is Lisp that binds them: what is typed after `/`
+    /// has to find the field already there, and a form is run a moment later.
+    ///
+    /// A list is gone through by its rows. Any other page with items is too, and
+    /// scrolls where there is no further one, since there is more on it than those.
+    pub(crate) fn scene_action(&mut self, name: &str) -> bool {
+        let height = self.viewport_px.1;
+        let Some(scene) = self.buffer.scene.as_mut() else { return SCENE_VERBS.contains(&name) };
+        let (by, part) = match name {
+            "scene-search" => {
+                scene.focus_field(true);
+                return true;
+            }
+            "scene-top" | "scene-bottom" => {
+                let end = name == "scene-bottom";
+                scene.scroll = if end { i32::MAX / 4 } else { 0 };
+                if scene.count() > 0 {
+                    scene.select(if end { i64::MAX } else { 0 });
+                }
+                return true;
+            }
+            "scene-next" => (1, height / 10),
+            "scene-previous" => (-1, -height / 10),
+            "scene-down" => (8, height / 2),
+            "scene-up" => (-8, -height / 2),
+            _ => return false,
+        };
+        let (was, step) = (scene.selected, by == 1 || by == -1);
+        if scene.count() > 0 && (step || scene.tally() > 0) {
+            self.edit_scene(SceneEdit::Move(by));
+        }
+        if let Some(scene) = self.buffer.scene.as_mut() {
+            if scene.selected == was {
+                scene.scroll = (scene.scroll + part).max(0);
+            }
+        }
+        true
     }
 
     /// A key while the page's field has the keyboard: the letters and what edits
@@ -636,5 +682,70 @@ mod tests {
         assert!(ed.buffer.scene.is_none());
         ed.switch_buffer(index(&ed, "*one*"));
         assert_eq!(page_text(&ed.buffer).as_deref(), Some("one"));
+    }
+
+    const PAGE: &str = "1\tTwo Sum\n2\tAdd Two Numbers\n3\tLongest\n";
+
+    /// A page with a filter over a list of three rows, on the live buffer.
+    fn browsing() -> Editor {
+        let mut ed = fresh("");
+        let mut scene = Scene::default();
+        let template = scene.push(Node::Rect { w: zemacs_gui::Length::Fill, h: zemacs_gui::Length::Px(1), fill: None });
+        let list = scene.push(Node::List(zemacs_gui::List {
+            table: 7,
+            rows: Default::default(),
+            shown: [].into(),
+            template,
+            height: 10,
+            search: vec![1],
+            keep: vec![],
+            tag: Some(40),
+        }));
+        scene.set_root(list);
+        scene.set_field(Field { text: String::new(), caret: 0, placeholder: String::new().into(), active: false, tag: Some(9) });
+        ed.viewport_px = (400, 300);
+        ed.apply(EditorCommand::SceneTable(7, std::sync::Arc::new(zemacs_gui::Rows::new(PAGE.into()))));
+        ed.apply(EditorCommand::SetScene(Some(scene)));
+        ed.mode = Mode::Normal;
+        ed
+    }
+
+    /// `/` opens the field at once: the letter after it is typed there, whatever Lisp is
+    /// busy with. The rows are filtered here, and Enter does what the first one's click does.
+    #[test]
+    fn what_is_typed_after_a_slash_filters_the_page() {
+        let mut ed = browsing();
+        assert!(ed.run_action("scene-search").is_empty());
+        let said: Vec<_> = "two".chars().flat_map(|c| ed.handle_key(Key::Char(c))).collect();
+        assert_eq!(said.last(), Some(&EditorCommand::CallLisp("(%scene-click 9 \"two\")".into())), "and is told to Lisp");
+        let scene = ed.buffer.scene.as_ref().unwrap();
+        assert_eq!((scene.tally(), scene.field().unwrap().text.as_str()), (2, "two"));
+        assert_eq!(ed.handle_key(Key::Enter), [EditorCommand::CallLisp("(scene-activate)".into())]);
+        assert!(!ed.typing_in_scene());
+        // Escape leaves the words there and gives the keys back.
+        ed.run_action("scene-search");
+        ed.handle_key(Key::Esc);
+        assert_eq!((ed.typing_in_scene(), ed.buffer.scene.as_ref().unwrap().tally()), (false, 2));
+    }
+
+    #[test]
+    fn the_keys_go_through_a_list_and_scroll_a_page_that_has_none() {
+        let mut ed = browsing();
+        let on = |ed: &Editor| ed.buffer.scene.as_ref().map(|s| (s.selected, s.scroll)).unwrap();
+        for (verb, at) in [("scene-next", 0), ("scene-next", 1), ("scene-bottom", 2), ("scene-previous", 1), ("scene-top", 0), ("scene-down", 2)] {
+            ed.run_action(verb);
+            assert_eq!(on(&ed).0, Some(at), "{verb}");
+        }
+        let mut page = Scene::default();
+        let root = page.push(Node::Rect { w: zemacs_gui::Length::Fill, h: zemacs_gui::Length::Px(9000), fill: None });
+        page.set_root(root);
+        ed.apply(EditorCommand::SetScene(None));
+        ed.apply(EditorCommand::SetScene(Some(page)));
+        ed.run_action("scene-down");
+        ed.run_action("scene-next");
+        assert_eq!(on(&ed), (None, 180));
+        ed.run_action("scene-up");
+        ed.run_action("scene-up");
+        assert_eq!(on(&ed), (None, 0), "and stops at the top");
     }
 }

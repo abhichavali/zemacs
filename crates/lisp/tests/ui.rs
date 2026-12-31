@@ -166,7 +166,7 @@ fn a_page_of_widgets_is_filtered_walked_and_clicked() {
                (ui-table '((60 nil :title "When") (:fill nil :title "What" :align :end :above 200))
                          (list (list nil (ui-label "now") (ui-label "this")) (list #'scene-set (ui-icon "check") (ui-label "that"))))
                (ui-code (format nil "def f():~%~%    return 1") :language "python" :title "f.py" :numbers 7 :mark 9
-                        :on-line (lambda (n) (message (format nil "LINE ~d" n)))
+                        :on-line (lambda (n) (when (= n 9) (lambda () (message (format nil "LINE ~d" n)))))
                         :actions (ui-button nil :icon "copy" :help "Copy" :busy t))
                (ui-empty "offline" "Nothing" "Nobody home." (ui-button "Again" :icon "refresh"))))"#
             .into(),

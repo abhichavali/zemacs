@@ -321,13 +321,16 @@ pub enum Ground {
     Chip,
     /// The name of a key.
     Key,
+    /// A stretch marked out of what is round it, tight about its letters so that
+    /// nothing moves: where two answers differ.
+    Mark,
 }
 
 impl Ground {
     /// Points of air on each side of the words, and above and below them.
     pub(crate) fn pad(self) -> (i32, i32) {
         match self {
-            Ground::None => (0, 0),
+            Ground::None | Ground::Mark => (0, 0),
             Ground::Code => (3, 0),
             Ground::Chip => (7, 2),
             Ground::Key => (5, 1),
@@ -472,6 +475,8 @@ pub struct Block {
     /// room across: a column of a wide window that a narrow one leaves out.
     pub above: i32,
     pub below: i32,
+    /// Only there when the page's lists have no row to show.
+    pub empty: bool,
     /// Its children scroll inside it, and it is as tall as it is.
     pub scroll: bool,
     /// What it looks like. `None` is nothing at all.

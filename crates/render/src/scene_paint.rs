@@ -731,6 +731,11 @@ impl Renderer {
                 self.fill_rounded(r.x, r.y, r.w, r.h, self.radius().min(r.h / 2), rgb(ground));
                 rgb(if plain { mix(faint, text, 0.25) } else { legible(own, ground, text) })
             }
+            Ground::Mark => {
+                let ground = mix(under(page), own, 0.28);
+                self.fill_rounded(r.x, r.y, r.w, r.h, small.min(self.pt(2)), rgb(ground));
+                rgb(legible(own, ground, text))
+            }
             Ground::Key => {
                 let y = self.pt(1);
                 let r = Area { y: r.y - y, h: r.h + 2 * y, ..r };

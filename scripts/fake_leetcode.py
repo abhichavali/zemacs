@@ -1,12 +1,14 @@
 """A stand-in for the LeetCode server `leetcode-mode' talks to, for tests.
 
-    python3 scripts/fake_leetcode.py [PORT]      # prints the port it got
+    python3 scripts/fake_leetcode.py [PORT [MANY]]      # prints the port it got
 
 Speaks version 1 of the editor protocol (the real server's `/protocol' page) for
 a handful of problems, on 127.0.0.1 only. It judges Two Sum
 by running the code, in a child with a time limit, so a test can send it a
 syntax error or an endless loop; point it at nothing but your own files. The C and
-C++ problems, which are the track, it only compiles: what does is accepted.
+C++ problems, which are the track, it only compiles: what does is accepted. With MANY it
+has that many more problems, which are Two Sum under other names: a list as long as the
+real one, to look at and to time.
 
 For a test to steer and to read back:
   POST /click/SLUG    what "Open in editor" on the site does
@@ -104,6 +106,28 @@ PROBLEMS = [problem(1, "two-sum", "Two Sum", "Easy", ["Array", "Hash Table"]),
             step(2, "owning-buffer", "Owning Buffer", "cpp",
                  "#include <memory>\nclass Buffer { std::unique_ptr<int[]> data; };\n",
                  ["smallest-and-largest"])]
+EXPLANATION = """Keep what each number still *needs* in a table, and look there before adding to it.
+
+- Every number is looked at **once**
+- `seen[n]` is where `n` was
+
+It takes O(n) time and O(n) space."""
+
+
+def many(count):
+    """COUNT problems with names, topics and difficulties like the real ones."""
+    kinds = ("Longest", "Shortest", "Maximum", "Minimum", "Number of", "Valid", "Merge", "Design", "Reverse", "Split")
+    what = ("Substring", "Subarray Sum", "Palindrome Partitions", "Binary Tree Paths", "Intervals", "Islands",
+            "Linked List", "Matrix Cells", "Increasing Subsequence", "Parentheses", "LRU Cache", "Word Ladder", "Stock Trades")
+    more = ("", " II", " III", " in a Circular Array", " With Cooldown", " After Deletions", " Without Repeating Characters After at Most K Replacements")
+    topics = ("Array", "String", "Hash Table", "Dynamic Programming", "Math", "Sorting", "Greedy", "Tree", "Graph",
+              "Binary Search", "Two Pointers", "Stack", "Heap", "Sliding Window")
+    for n in range(count):
+        title = f"{kinds[n % 10]} {what[n // 10 % 13]}{more[n // 130 % 7]}"
+        yield {**problem(700 + n, f"{title.lower().replace(' ', '-')}-{n}", title, ("Easy", "Medium", "Medium", "Hard")[n * 7 % 4],
+                         list(dict.fromkeys(topics[n * k % 14] for k in (1, 3, 5)[:1 + n % 3]))), "solved": n % 9 == 0}
+
+
 CASES = ["nums = [2,7,11,15], target = 9", "nums = [3,2,4], target = 6", "nums = [3,3], target = 6"]
 
 JUDGE = """
@@ -279,7 +303,7 @@ class Server(BaseHTTPRequestHandler):
             p = next((p for p in PROBLEMS if part[1] in (p["slug"], str(p["id"]))), None)
             if p is None:
                 return self.error(404, "not_found", f"There is no problem named {part[1]}.")
-            return self.answer(200, {"code": SOLUTION} if part[2:] == ["solution"] else p)
+            return self.answer(200, {"code": SOLUTION, "explanation": EXPLANATION} if part[2:] == ["solution"] else p)
         if part == ["submissions"] and body is not None:
             if state["busy"]:  # the first run finds the judge occupied, once
                 state["busy"] -= 1
@@ -305,6 +329,7 @@ class Server(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    PROBLEMS += many(int(sys.argv[2]) if len(sys.argv) > 2 else 0)
     server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 0), Server)
     server.daemon_threads = True
     print(server.server_port, flush=True)

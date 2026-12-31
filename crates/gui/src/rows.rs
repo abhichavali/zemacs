@@ -81,7 +81,8 @@ impl Rows {
     }
 
     /// The rows with every one of `words` in some column of `search`, and a value
-    /// `keep` allows in each column it names.
+    /// `keep` allows in each column it names. A cell may hold several values with a
+    /// comma and a space between them, as tags do, and then one is enough.
     ///
     /// Best first when something was typed: a row whose earliest column begins with
     /// the words, then one where a word of it does, then the rest. In the table's
@@ -91,7 +92,10 @@ impl Rows {
         let words: Vec<&str> = words.split_whitespace().collect();
         let mut out: Vec<(usize, u32)> = Vec::with_capacity(self.len());
         for row in 0..self.len() {
-            let allowed = |(col, any): &(u16, Vec<String>)| any.iter().any(|v| v == self.cell(row, usize::from(*col)));
+            let allowed = |(col, any): &(u16, Vec<String>)| {
+                let cell = self.cell(row, usize::from(*col));
+                any.iter().any(|v| v == cell || cell.split(", ").any(|c| c == v))
+            };
             if !keep.iter().all(allowed) {
                 continue;
             }

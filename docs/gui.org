@@ -313,8 +313,13 @@ buffer. That is the whole integration, and it is why the field is on the buffer
 rather than on the window: a scene follows its document between panes, which is
 exactly what =math-code-edit='s split needs.
 
-Scrolling is the scene's own: a =y= offset in pixels, moved by the wheel and by
-the motions bound in the mode. The cursor does not exist here.
+Scrolling is the scene's own: a =y= offset in pixels, moved by the wheel, by the
+motions bound in the mode and by the scroll bar, which every page longer than its
+window has at its right edge (=crates/render/src/scroll_bar.rs=). The cursor does not
+exist here.
+
+A scene is painted over the look's backdrop, and has none of its own to paint: a
+block with a =:background= covers it, and everything else lets it through.
 
 *A swap carries the scroll across.* Installing a scene on a buffer that already
 has one keeps the offset the reader was at and ignores whatever the incoming
@@ -363,7 +368,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 
 | Widget                                        | What it is                               |
 |-----------------------------------------------+------------------------------------------|
-| =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer stay and the rest scrolls, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
+| =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar=, a list of them or a title, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
 | =(ui-bar ...)=                                  | A strip for a header or a footer: its children in a row |
 | =(ui-row ...)= =(ui-column ...)= =(ui-space)=     | Side by side with their middles in line; down the page; all the room there is, to push what follows to the far end |
 | =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a small quiet one for a group |

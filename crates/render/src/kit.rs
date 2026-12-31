@@ -352,8 +352,8 @@ pub(crate) enum Moving {
     Row(&'static str),
     /// The cursor of a window: which, and which of its four numbers.
     Cursor(usize, u8),
-    /// The scroll bar of a window.
-    Bar(usize),
+    /// A scroll bar, by its window and which one there.
+    Bar(crate::BarId),
     /// A tab's place, by its buffer, and the mark under the current one.
     Tab(u64),
     TabMark(u8),

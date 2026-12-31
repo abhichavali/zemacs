@@ -40,6 +40,9 @@ pub struct Layout {
     /// What scrolls, by number: the blocks that say so, or the page itself when
     /// none does. [`Scene::scroll`] is how far the first has.
     pub regions: Vec<Region>,
+    /// Whether that is the page itself. It is then cut off where the window is, and
+    /// not where the margins it was laid out inside begin.
+    pub page: bool,
 }
 
 /// Something that scrolls.
@@ -116,6 +119,9 @@ impl Layout {
 
     /// The part of the viewport that shows any of `region`, on screen.
     pub fn view(&self, region: Option<usize>, viewport: Rect, scrolled: &dyn Fn(usize) -> i32) -> Rect {
+        if self.page {
+            return viewport;
+        }
         let (mut out, mut at) = (viewport, region);
         while let Some(r) = at.and_then(|n| self.regions.get(n)) {
             let y = r.view.y - self.offset(r.parent, scrolled);
@@ -177,7 +183,7 @@ pub fn layout(scene: &Scene, viewport: Rect, m: &dyn Measure) -> Layout {
     let ctx = Ctx::new(scene, m, None);
     let own = scene.nodes.iter().any(|n| matches!(n, Node::Block(b) if b.scroll));
     let (w, h) = ctx.measure(root, viewport.w, viewport.h, 0);
-    let mut out = Layout::default();
+    let mut out = Layout { page: !own, ..Layout::default() };
     if !own {
         out.regions.push(Region { view: viewport, parent: None, height: h });
     }
@@ -201,7 +207,8 @@ pub fn row(scene: &Scene, list: &List, row: u32, w: i32, h: i32, m: &dyn Measure
     out
 }
 
-/// What is under `(x, y)`, with the page scrolled as `scene` says.
+/// What is under `(x, y)`, with the page scrolled as `scene` says and seen in `window`,
+/// which is what [`Layout::view`] is given to paint it.
 ///
 /// Innermost wins, because paint order puts a child after its parent and this
 /// walks backwards. Inside a paragraph it goes further still and resolves to
@@ -212,16 +219,15 @@ pub fn row(scene: &Scene, list: &List, row: u32, w: i32, h: i32, m: &dyn Measure
 /// The node id comes back even when there is no tag, so a mode can tell "you
 /// clicked the figure, which means nothing" from "you clicked outside the
 /// scene".
-pub fn hit(layout: &Layout, scene: &Scene, x: i32, y: i32) -> Option<Hit> {
+pub fn hit(layout: &Layout, scene: &Scene, window: Rect, x: i32, y: i32) -> Option<Hit> {
     let scrolled = |n| scene.scrolled(n);
-    let everywhere = Rect { x: i32::MIN / 2, y: i32::MIN / 2, w: i32::MAX, h: i32::MAX };
     // Asked once for a stretch of frames that scroll together, and not for each.
     let mut last: Option<(Option<usize>, i32, bool)> = None;
     for f in layout.frames.iter().rev() {
         let (region, off, seen) = match last {
             Some(l @ (region, ..)) if region == f.region => l,
             _ => {
-                let seen = layout.view(f.region, everywhere, &scrolled).contains(x, y);
+                let seen = layout.view(f.region, window, &scrolled).contains(x, y);
                 (f.region, layout.offset(f.region, &scrolled), seen)
             }
         };

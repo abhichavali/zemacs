@@ -8,6 +8,7 @@
 //! image nothing.
 
 use super::*;
+use crate::scroll_bar::Extent;
 use kit::Moving;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -27,8 +28,6 @@ pub(crate) struct Scenes {
     /// The rows of lists that have been on screen, by the scene's build, the list,
     /// the row and the width.
     rows: HashMap<(u64, NodeId, u32, i32), Rc<Layout>>,
-    /// Where the pointer is, in this window's pixels.
-    pointer: Option<(i32, i32)>,
     /// What the button went down on, while it is.
     pressed: Option<(WindowId, Hit)>,
     /// Where each region of each page is drawn, short of where it is going.
@@ -202,18 +201,18 @@ fn boxed(r: zemacs_gui::Rect) -> Area {
     Area { x: r.x, y: r.y, w: r.w, h: r.h }
 }
 
+/// And back.
+fn unboxed(a: Area) -> zemacs_gui::Rect {
+    zemacs_gui::Rect { x: a.x, y: a.y, w: a.w, h: a.h }
+}
+
 impl Renderer {
     // --- what the pointer does --------------------------------------------
-
-    /// The pointer moved to `at`, or out of the window.
-    pub fn point_at(&mut self, at: Option<(i32, i32)>) {
-        self.scenes.pointer = at;
-    }
 
     /// The button went down on the page under the pointer, or came up. Answers what
     /// it went down on, if that is still what it is on.
     pub fn press_scene(&mut self, editor: &Editor, frame_index: usize, down: bool) -> Option<(WindowId, Hit)> {
-        let under = self.scenes.pointer.and_then(|(x, y)| self.scene_hit(editor, frame_index, x, y));
+        let under = self.bars.pointer.and_then(|(x, y)| self.scene_hit(editor, frame_index, x, y));
         let under = under.filter(|(_, h)| h.tag.is_some());
         match down {
             true => self.scenes.pressed = under,
@@ -235,12 +234,10 @@ impl Renderer {
         let pane = frame.pane_at(self.content_area(), x, y)?;
         let buf = editor.buffer_by_id(frame.window(pane.window)?.buffer)?;
         let scene = buf.scene.as_ref().filter(|_| buf.video.is_none())?;
-        let viewport = area_rect(scene_area(area_of(pane.rect), modeline_h(self.line_h, &editor.settings), scene));
-        if !on(area_of(viewport), x, y) {
-            return None;
-        }
-        let layout = self.take_scene_layout(scene, viewport);
-        Some((pane.window, zemacs_gui::hit(&layout, scene, x, y)?))
+        let (pane_area, rim) = (area_of(pane.rect), self.rim(&editor.settings));
+        let whole = above_modeline(pane_area, rim);
+        let layout = self.take_scene_layout(scene, area_rect(scene_area(pane_area, rim, scene)));
+        Some((pane.window, zemacs_gui::hit(&layout, scene, unboxed(whole), x, y)?))
     }
 
     // --- the page ----------------------------------------------------------
@@ -248,11 +245,16 @@ impl Renderer {
     /// One pane's page, laid out and painted where [`Renderer::draw_document`]
     /// would have painted its text.
     ///
-    /// Everything is clipped to `area`, and to the region it scrolls in.
-    pub(crate) fn draw_pane_scene(&mut self, editor: &Editor, scene: &Scene, area: Area, window: WindowId, active: bool) {
+    /// It is laid out in `area`, and `whole` is the pane down to its modeline. A
+    /// document that is scrolled goes under the edge of the window, over the margin
+    /// its first line starts below, and what a box on it casts may fall into the
+    /// margins at its sides. Nothing of it paints the page's own ground, which is the
+    /// theme's backdrop and drawn already.
+    pub(crate) fn draw_pane_scene(&mut self, editor: &Editor, win: &Window, scene: &Scene, area: Area, whole: Area, active: bool) {
         if area.w <= 0 || area.h <= 0 {
             return; // SDL dislikes an empty clip, and there is nowhere to draw
         }
+        let window = win.id;
         let viewport = area_rect(area);
         let layout = self.take_scene_layout(scene, viewport);
         let now = self.motions.now();
@@ -265,14 +267,19 @@ impl Renderer {
                 glide.step(scene.stamp(), to, layout.regions[n].view.h, ms, now)
             })
             .collect();
+        let everything = unboxed(whole);
         // Nothing lights up behind something that has the pointer for itself.
         let free = editor.prompt.is_none() && editor.context_menu.is_none();
-        let hot = self.scenes.pointer.filter(|&(x, y)| free && on(area, x, y)).and_then(|(x, y)| {
+        let hot = self.bars.pointer.filter(|&(x, y)| free && on(whole, x, y)).and_then(|(x, y)| {
             let over = editor.frames.iter().find_map(|f| {
                 f.window(window)?;
                 Some(f.pane_at(self.content_area(), x, y)?.window == window)
             });
-            zemacs_gui::hit(&layout, scene, x, y).filter(|_| over == Some(true))
+            let barred = layout.regions.iter().enumerate().any(|(n, r)| {
+                let at = if layout.page { whole } else { boxed(r.view) };
+                r.parent.is_none() && layout.furthest(n) > 0 && self.in_bar(at, x, y)
+            });
+            zemacs_gui::hit(&layout, scene, everything, x, y).filter(|_| over == Some(true) && !barred)
         });
         let mut page = Page {
             editor,
@@ -293,9 +300,8 @@ impl Renderer {
         // Folded in though what moves is drawn somewhere else for it: two places
         // that both show nothing would be one picture.
         self.mark([TAG_SCENE, u64::from(scene.scroll as u32), layout.frames.len() as u64, pack(area.w, area.h)]);
-        let everything = zemacs_gui::Rect { x: area.x, y: area.y, w: area.w, h: area.h };
         let mut within = None;
-        let (mut off, mut view) = (0, area);
+        let (mut off, mut view) = (0, whole);
         for f in &layout.frames {
             if within != Some(f.region) {
                 within = Some(f.region);
@@ -319,7 +325,7 @@ impl Renderer {
             }
             self.draw_node(&mut page, f, r, view);
         }
-        self.draw_thumbs(&page, area);
+        self.draw_bars(&page, win, whole);
 
         match restore {
             sdl3::render::ClippingRect::Some(p) => {
@@ -438,7 +444,7 @@ impl Renderer {
         if b.item && page.chosen.is_some_and(|(id, _)| id == f.node) {
             let corners = if corners == Corners::Square { Corners::Control } else { corners };
             let radius = self.corner(corners, r);
-            self.draw_chosen(page, r, radius);
+            self.chosen_item(page, r, radius);
         }
         if let Some((kind, n)) = skin.and_then(|s| s.strip) {
             self.scene_strip(page, b, f, r, kind, n);
@@ -446,7 +452,7 @@ impl Renderer {
     }
 
     /// The highlight of the item the keyboard is on, gliding from the last.
-    fn draw_chosen(&mut self, page: &Page, r: Area, radius: i32) {
+    fn chosen_item(&mut self, page: &Page, r: Area, radius: i32) {
         let mut at = r;
         // From page coordinates, so that scrolling under it does not move it.
         let off = page.scrolled.first().copied().unwrap_or(0);
@@ -518,7 +524,7 @@ impl Renderer {
         let row_at = |n: usize| Area { y: r.y + n as i32 * h, h, ..r };
         if let Some((_, n)) = page.chosen.filter(|(id, _)| *id == f.node) {
             let at = inset(row_at(n));
-            self.draw_chosen(page, at, self.corner(Corners::Control, at));
+            self.chosen_item(page, at, self.corner(Corners::Control, at));
         }
         for n in first..last {
             let at = row_at(n);
@@ -559,30 +565,17 @@ impl Renderer {
         laid
     }
 
-    /// Where a page has got to, along its edge while it moves or is pointed at.
-    fn draw_thumbs(&mut self, page: &Page, area: Area) {
-        self.set_clip(area);
-        for (n, region) in page.layout.regions.iter().enumerate() {
-            let far = page.layout.furthest(n);
-            if far == 0 || region.parent.is_some() {
-                continue;
-            }
-            let v = boxed(region.view);
-            let near = self.scenes.pointer.is_some_and(|(x, y)| on(v, x, y) && on(area, x, y));
-            let gliding = self.scenes.glides.get(&(page.window, n)).is_some_and(|g| g.off != 0.0);
-            let shown = f32::from(u8::from(near || gliding));
-            let key = (page.window as u64) << 8 | n as u64;
-            let t = self.toward(Moving::Hover("thumb", key), shown).clamp(0.0, 1.0);
-            if t == 0.0 {
-                continue;
-            }
-            let (w, gap) = (self.pt(5), self.pt(3));
-            let tall = (v.h - 2 * gap) * v.h / region.height.max(1);
-            let tall = tall.max(self.pt(28)).min(v.h);
-            let y = v.y + gap + (v.h - 2 * gap - tall) * page.scrolled[n].clamp(0, far) / far;
-            let radius = if self.radius() == 0 { 0 } else { w / 2 };
-            let ink = rgba(page.inks.ink(ink::TEXT), (52.0 * t) as u8);
-            self.fill_rounded(v.x + v.w - w - gap, y, w, tall, radius, ink);
+    /// The bars of what scrolls: each over its own part of the page, so that one beside
+    /// a list begins under the head that stays.
+    ///
+    /// ponytail: none for a part inside another that scrolls, which the wheel turns all
+    /// the same. Its bar would have to be cut where the outer one cuts it.
+    fn draw_bars(&mut self, page: &Page, win: &Window, whole: Area) {
+        for (n, region) in page.layout.regions.iter().enumerate().filter(|(_, r)| r.parent.is_none()) {
+            let at = if page.layout.page { whole } else { boxed(region.view) };
+            self.set_clip(at);
+            let extent = Extent::of_page(region.height, page.scrolled[n], region.view.h);
+            self.draw_bar(page.editor, win, n, at, extent);
         }
     }
 
@@ -681,7 +674,7 @@ impl Renderer {
                         };
                         let (h, ascent) = self.line(*style);
                         let over = Area { x: left, y: baseline - ascent, w: p.width, h };
-                        let colour = self.draw_ground(page, *style, over);
+                        let colour = self.run_ground(page, *style, over);
                         let lift = ascent * i32::from(style.rise) / 100;
                         let mut x = (left + p.pad.0) as f32;
                         x = self.draw_run_at(s, x, baseline - lift, colour, *style);
@@ -710,7 +703,7 @@ impl Renderer {
     }
 
     /// What is behind a run, and the colour its letters are then in.
-    fn draw_ground(&mut self, page: &Page, style: Style, r: Area) -> Color {
+    fn run_ground(&mut self, page: &Page, style: Style, r: Area) -> Color {
         let own = page.inks.of(style.face);
         let (text, faint) = (page.inks.ink(ink::TEXT), page.inks.ink(ink::SECONDARY));
         let under = |p: &Page| p.under(r.x + r.w / 2, r.y + r.h / 2);
@@ -802,21 +795,26 @@ fn hot_in(page: &Page, b: &Block, f: &SceneFrame) -> bool {
     page.hot.is_some_and(|h| h.node == f.node || (b.tag.is_some() && h.tag == b.tag))
 }
 
-/// The rectangle a page is laid out in, in a pane with a strip `status_h` tall at
-/// its foot. An application's page has all of it, and its own margins; a document
-/// has the margins a file's text does.
+/// The part of a pane above its modeline.
+fn above_modeline(pane: Area, rim: Rim) -> Area {
+    Area { h: (pane.h - modeline_rect(pane, rim.foot).h).max(0), ..pane }
+}
+
+/// The rectangle a page is laid out in, in a pane with these margins. An application's
+/// page has all of the pane, and its own margins; a document has the ones a file's
+/// text does.
 ///
 /// The one place this is decided, so that the paint, the wheel and the hit test
-/// cannot disagree about it. They would otherwise disagree by a padding and a
+/// cannot disagree about it. They would otherwise disagree by a margin and a
 /// modeline, which is a click landing in the paragraph above the one under the
 /// pointer.
-pub(crate) fn scene_area(pane: Area, status_h: i32, scene: &Scene) -> Area {
+pub(crate) fn scene_area(pane: Area, rim: Rim, scene: &Scene) -> Area {
     match scene.app() {
-        true => Area { h: (pane.h - status_h).max(0), ..pane },
+        true => above_modeline(pane, rim),
         // **No measure**, for the reason the dashboard takes none: a scene sets its
         // own, and narrowing the pane underneath it would be the setting reaching
         // past the document it is about.
-        false => doc_rect(pane, status_h, 0),
+        false => doc_rect(pane, rim, 0),
     }
 }
 

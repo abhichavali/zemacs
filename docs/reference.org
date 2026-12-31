@@ -2073,7 +2073,7 @@ theme may say besides its colours.
 | =(set-cursor-blink word)=               | =(cursor-blink)=              | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
 | =(set-motion word)=                     | =(motion)=                    | ="none"=, ="quick"=, ="smooth"=, ="springy"=; default ="smooth"=. How panels, tabs and hovers come and go. ="none"= is at once. |
 | =(set-current-line-style word)=         | =(current-line-style)=        | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
-| =(set-indent-guides word)=              | =(indent-guides)=             | ="none"=, ="line"=, ="dots"=; default ="line"=. Down the indentation of code. |
+| =(set-indent-guides word)=              | =(indent-guides)=             | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | =(set-scroll-bar word)=                 | =(scroll-bar)=                | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
 | =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
 | =(set-backdrop-strength n)=             | =(backdrop-strength)=         | Percent, 0–100, default =50=. How much of it there is. |

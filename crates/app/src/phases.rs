@@ -533,6 +533,7 @@ impl App {
         crate::video::fit(editor, &mut self.renderers)?;
         let films = self.videos.frames();
         for (i, renderer) in self.renderers.iter_mut().enumerate() {
+            renderer.set_attended(self.focused);
             renderer.render(editor, i, screens, films.clone())?;
         }
         self.videos.drew(editor, &self.renderers);

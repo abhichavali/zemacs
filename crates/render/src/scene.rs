@@ -245,8 +245,7 @@ impl Renderer {
             .panes(self.content_area())
             .into_iter()
             .find(|p| p.window == frame.current)?;
-        let status_h = modeline_h(self.line_h, &editor.settings);
-        Some(area_rect(scene_paint::scene_area(area_of(pane.rect), status_h, scene)))
+        Some(area_rect(scene_paint::scene_area(area_of(pane.rect), self.rim(&editor.settings), scene)))
     }
 
     /// The focused pane's scene, laid out where it will be painted, with that

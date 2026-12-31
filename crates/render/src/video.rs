@@ -76,13 +76,13 @@ impl Renderer {
     pub fn film_rooms(&self, editor: &Editor, frame_index: usize, rooms: &mut HashMap<BufferId, Room>) {
         let Some(frame) = editor.frames.get(frame_index) else { return };
         let set = &editor.settings;
-        let (density, status_h) = (dpi_scale(&self.canvas), modeline_h(self.line_h, set));
+        let (density, rim) = (dpi_scale(&self.canvas), self.rim(set));
         for p in frame.panes(self.content_area()) {
             let Some(w) = frame.window(p.window) else { continue };
             let Some(buf) = editor.buffer_by_id(w.buffer).filter(|b| b.has_films()) else { continue };
             let zoom = w.zoom.max(100);
             let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
-            let doc = doc_rect(area_of(p.rect), status_h, measure_px(buf, set, cell_w));
+            let doc = doc_rect(area_of(p.rect), rim, measure_px(buf, set, cell_w));
             // In whole cells, or it would wrap; and two lines less than there are,
             // for the end of the text that asks for it, over it, and one below.
             let width = visible_cols(doc.w - gutter_w(buf, set, cell_w), cell_w) as i32 * cell_w;

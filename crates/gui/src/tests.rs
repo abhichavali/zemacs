@@ -130,7 +130,8 @@ fn stack(block: Block, kids: Vec<Node>, viewport: Rect) -> Layout {
 
 /// The node and the tag under a point.
 fn under(s: &Scene, out: &Layout, x: i32, y: i32) -> Option<(NodeId, Option<Tag>)> {
-    hit(out, s, x, y).map(|h| (h.node, h.tag))
+    let window = Rect { x: 0, y: 0, w: 1000, h: 1000 };
+    hit(out, s, window, x, y).map(|h| (h.node, h.tag))
 }
 
 /// What each line reads as, which is the only readable way to assert that a
@@ -554,7 +555,7 @@ fn a_scrolled_page_is_the_same_layout_looked_at_from_further_down() {
     s.scroll = 40;
     assert_eq!((s.stamp(), layout(&s, view, &Fake)), (stamp, out.clone()));
     assert_eq!(under(&s, &out, 5, 240).map(|h| h.0), Some(b));
-    assert_eq!(under(&s, &out, 5, 90), None, "what has gone off the top is not under anything");
+    assert_eq!(hit(&out, &s, view, 5, 90), None, "what has gone off the top is not under anything");
     assert_eq!(out.furthest(0), 100);
 }
 
@@ -881,7 +882,7 @@ fn a_list_is_one_box_and_a_row_of_it_is_laid_out_when_asked_for() {
     // A line of sixteen and four of air, four times.
     assert_eq!((at(&out, list), out.furthest(0)), ((0, 0, 200, 80), 30));
     p.0.scroll = 30;
-    assert_eq!(hit(&out, &p.0, 5, 0), Some(Hit { node: list, tag: Some(5), row: Some(1) }));
+    assert_eq!(hit(&out, &p.0, Rect { x: 0, y: 0, w: 100, h: 100 }, 5, 0), Some(Hit { node: list, tag: Some(5), row: Some(1) }));
     let Some(Node::List(l)) = p.0.node(list) else { panic!("no list") };
     let one = row(&p.0, l, l.shown[0], 200, 20, &Fake);
     let runs = |n: usize| one.frames[n].runs.clone().expect("a cell");
@@ -960,6 +961,27 @@ fn a_long_listing_costs_its_nodes_and_not_its_depth() {
     let asked = Counting(Cell::new(0));
     layout(&p.0, Rect { x: 0, y: 0, w: 100, h: 100 }, &asked);
     assert!(asked.0.get() < 10, "{} measurements of one word", asked.0.get());
+}
+
+/// A page that scrolls as a whole goes on under the margins it was laid out inside,
+/// up to the edge of its window, and can be clicked there; a part of one stops where
+/// it does.
+#[test]
+fn a_page_scrolls_under_its_margins_and_a_part_of_one_does_not() {
+    for whole in [true, false] {
+        let mut p = Page::new();
+        let rows: Vec<NodeId> = (0..10).map(|_| p.sized(Fill, Px(30))).collect();
+        let body = Block { width: Fill, height: if whole { Length::Auto } else { Fill }, scroll: !whole, ..Block::default() };
+        let root = p.block(body, rows.clone());
+        p.0.set_root(root);
+        p.0.scroll = 30;
+        let out = layout(&p.0, Rect { x: 40, y: 20, w: 100, h: 100 }, &Fake);
+        let window = Rect { x: 0, y: 0, w: 180, h: 130 };
+        let view = out.view(Some(0), window, &|_| 30);
+        assert_eq!(view, if whole { window } else { Rect { x: 40, y: 20, w: 100, h: 100 } });
+        // The first row, ten pixels of it in the margin.
+        assert_eq!(under(&p.0, &out, 50, 12).map(|h| h.0), whole.then_some(rows[0]));
+    }
 }
 
 /// A label in a column that centres what is in it is centred with it, as a page of the

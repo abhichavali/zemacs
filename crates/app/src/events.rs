@@ -7,6 +7,7 @@ use sdl3::keyboard::Scancode;
 
 use super::*;
 use zemacs_core::tabs::TabEdit;
+use zemacs_render::BarId;
 use zemacs_core::Cursors as EdCursors; // `Cursors` here is the pointer's shapes
 
 pub(crate) enum InputEvent {
@@ -139,6 +140,8 @@ enum Held {
     Row(Option<i64>, (i32, i32)),
     /// Files, off their rows. See `carry.rs`.
     Files(Box<carry::Load>),
+    /// The thumb of a scroll bar, and where along it.
+    Bar(BarId, i32),
     /// A tab, which goes where it is dragged; or with `closes` the cross on it, which
     /// counts if the pointer comes up on it too.
     Tab { buffer: zemacs_core::BufferId, closes: bool },
@@ -201,6 +204,11 @@ impl Mouse {
         self.drag = Some(Drag { frame: index, held: Held::Row(Some(key), at), at });
     }
 
+    /// Take hold of a window's scroll bar in frame `index`.
+    pub(crate) fn grab_bar(&mut self, index: usize, bar: BarId, grip: i32, at: (i32, i32)) {
+        self.drag = Some(Drag { frame: index, held: Held::Bar(bar, grip), at });
+    }
+
     /// Take hold of a tab of frame `index`, or of its cross.
     fn grab_tab(&mut self, index: usize, buffer: zemacs_core::BufferId, closes: bool, at: (i32, i32)) {
         self.drag = Some(Drag { frame: index, held: Held::Tab { buffer, closes }, at });
@@ -249,7 +257,7 @@ impl Mouse {
                 frame.hover = on.then_some((*window, *button));
                 true
             }
-            Held::Row(..) | Held::Files(_) | Held::Tab { .. } => true,
+            Held::Row(..) | Held::Files(_) | Held::Bar(..) | Held::Tab { .. } => true,
         };
         if !goes {
             self.drag = None;
@@ -267,6 +275,7 @@ impl Mouse {
                 Held::Button(..) => frame.hover = None,
                 // Nothing has moved yet, or a tab has, which is where it is now.
                 Held::Row(..) | Held::Files(_) | Held::Tab { .. } => {}
+                Held::Bar(..) => {} // the text stays where it was let go
             }
         }
         true
@@ -554,6 +563,10 @@ impl App {
             }
             return;
         }
+        if let Some(Drag { held: Held::Bar(bar, grip), .. }) = &self.mouse.drag {
+            let (bar, grip) = (*bar, *grip);
+            return self.drag_bar(editor, i, bar, grip, to);
+        }
         if let Some(Drag { held: Held::Tab { buffer, closes }, .. }) = &self.mouse.drag {
             let (buffer, closes) = (*buffer, *closes);
             editor.frames[i].hover_tab = self.renderers[i].tab_at(to.0, to.1).filter(|t| t.0 == buffer);
@@ -570,6 +583,45 @@ impl App {
         }
     }
 
+    /// The scroll bar at pixel `(x, y)` of frame `i`, unless that is a divider's:
+    /// one is taken hold of a little either side of where it is drawn, and there is
+    /// more of a thumb than that to miss it by. Nor is it one a float lies over.
+    fn bar_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<(BarId, i32)> {
+        let (renderer, frame) = (&self.renderers[i], &editor.frames[i]);
+        let area = renderer.content_area();
+        let seen = |w: WindowId| frame.divider_at(area, x, y).is_none() && frame.window_at(area, x, y) == Some(w);
+        renderer.bar_at(x, y).filter(|((w, _), _)| seen(*w))
+    }
+
+    /// The thumb of a scroll bar has been dragged to `to`. Its window has
+    /// the keyboard, since the press on it gave it that, and so is the live one.
+    fn drag_bar(&mut self, editor: &mut Editor, i: usize, bar: BarId, grip: i32, to: (i32, i32)) {
+        let (window, region) = bar;
+        if let Some(drag) = &mut self.mouse.drag {
+            drag.at = to;
+        }
+        if editor.frames.get(i).is_none_or(|f| f.current != window) {
+            return;
+        }
+        let Some(part) = self.renderers[i].bar_fraction(bar, grip, to.1) else { return };
+        if editor.buffer.scene.is_some() {
+            let Some(layout) = self.renderers[i].scene_layout(editor, i) else { return };
+            let at = (part * layout.furthest(region) as f32).round() as i32;
+            if let Some(scene) = &mut editor.buffer.scene {
+                scene.scroll_to(region, at);
+            }
+            // Where the hand is, and not on its way there.
+            return self.renderers[i].scene_moved(window, region, at);
+        }
+        // How far down the first line on screen can be, which is the same number
+        // the thumb was drawn by.
+        let lines = editor.buffer.last_line() + 1;
+        let past = editor.settings.scroll_past_end && !editor.buffer.kind.is_generated();
+        let most = lines.saturating_sub(if past { 1 } else { editor.view.viewport_lines });
+        let top = f64::from(part) * most as f64;
+        self.dispatch(editor, EditorCommand::ScrollTo(top as usize, (top.fract() * 1000.0) as u32));
+    }
+
     /// The button came up with something held.
     fn drop_held(&mut self, editor: &mut Editor, drag: Drag) {
         let Some(frame) = editor.frames.get_mut(drag.frame) else {
@@ -577,6 +629,12 @@ impl App {
         };
         match drag.held {
             Held::Divider(..) | Held::Row(..) | Held::Tab { closes: false, .. } => {}
+            Held::Bar(..) => {
+                if let Some(r) = self.renderers.get_mut(drag.frame) {
+                    r.hold_bar(None);
+                    r.point_at(Some(drag.at));
+                }
+            }
             Held::Tab { buffer, closes: true } => {
                 if self.renderers[drag.frame].tab_at(drag.at.0, drag.at.1) == Some((buffer, true)) {
                     self.dispatch(editor, EditorCommand::Tabs(TabEdit::Close { buffer, asked: false }));
@@ -630,6 +688,7 @@ impl App {
                 if self.mouse.files().is_some() {
                     editor.apply(EditorCommand::Message(String::new())); // "dragging ..."
                 }
+                self.renderers.iter_mut().for_each(|r| r.hold_bar(None));
                 self.mouse.call_off(&mut editor.frames)
             }
             _ => self.mouse.dragging().is_some(),
@@ -772,6 +831,7 @@ impl App {
                         // here, and until it is, every key but Escape is the
                         // drag's: see `key_while_dragging`.
                         if frame.is_some() && self.mouse.dragging() == frame {
+                            self.renderers.iter_mut().for_each(|r| r.hold_bar(None));
                             self.mouse.call_off(&mut editor.frames);
                         }
                     }
@@ -898,6 +958,16 @@ impl App {
                     } else {
                         self.mouse.grab(&editor.frames[i], i, area, window, grip, (x, y));
                     }
+                    return ControlFlow::Continue(());
+                }
+                // Then a scroll bar, which lies over whatever its window shows and
+                // beside the divider at its edge.
+                if let Some((bar, grip)) = self.bar_under(editor, i, x, y) {
+                    self.dispatch(editor, EditorCommand::FocusWindow(bar.0));
+                    self.glide = 0.0; // or what is left of a notch would pull against the hand
+                    self.renderers[i].hold_bar(Some(bar));
+                    self.mouse.grab_bar(i, bar, grip, (x, y));
+                    self.drag_bar(editor, i, bar, grip, (x, y));
                     return ControlFlow::Continue(());
                 }
                 if let Some(url) = self.link_under(editor, i, x, y) {
@@ -1113,8 +1183,9 @@ impl App {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
                         self.point(i, x, y);
-                        let on_a_link = self.link_under(editor, i, x, y).is_some()
-                            || self.renderers[i].scene_hit(editor, i, x, y).is_some_and(|(_, h)| h.tag.is_some());
+                        let on_a_link = self.bar_under(editor, i, x, y).is_none()
+                            && (self.link_under(editor, i, x, y).is_some()
+                                || self.renderers[i].scene_hit(editor, i, x, y).is_some_and(|(_, h)| h.tag.is_some()));
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
                                 true => SystemCursor::Hand,
@@ -1366,7 +1437,8 @@ fn cell_at(editor: &Editor, renderers: &[Renderer], x: i32, y: i32) -> (usize, u
     let (cell_w, line_h) = renderer.cell_size();
     // The mouse only ever reaches the session whose buffer is live, so that is
     // the pane the pixels are relative to.
-    let (rect, _) = terminal_rect(editor, renderers, editor.buffer.id);
+    let (pane, _) = terminal_rect(editor, renderers, editor.buffer.id);
+    let rect = renderer.terminal_area(&editor.settings, pane);
     let cell_w = cell_w.max(1);
     let dx = (x - rect.x).max(0);
     let col = (dx / cell_w) as usize;

@@ -23,6 +23,13 @@ pub fn question(repo: &Path, argv: &[String]) -> Option<String> {
                 renamed |= value.starts_with("alias.");
                 rest = tail;
             }
+            // These take the next word too. Read as the verb it would be a command
+            // nobody knows, and the `reset --hard` after it would run unasked.
+            [flag, _, tail @ ..]
+                if matches!(flag.as_str(), "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env" | "--attr-source") =>
+            {
+                rest = tail
+            }
             [flag, tail @ ..] if flag.starts_with('-') => rest = tail,
             [verb, tail @ ..] => {
                 rest = tail;
@@ -84,10 +91,12 @@ fn destructive(repo: &Path, verb: &str, args: &[String]) -> Option<String> {
     let named: Vec<&str> = paths.iter().map(String::as_str).collect();
     let ask = |s: String| Some(s);
     match verb {
-        "reset" if long("hard", 2) => {
+        "reset" if long("hard", 1) => {
             let to = if words.is_empty() { "HEAD" } else { word(0) };
             ask(format!("Reset --hard to {to}, discarding all uncommitted changes?"))
         }
+        // Keeps what is not staged, and only that.
+        "reset" if long("merge", 1) => ask("Reset --merge, discarding what is staged?".into()),
         "push" => {
             let gone = words.iter().skip(1).find(|w| w.starts_with(':')).map(|w| &w[1..]);
             if long("delete", 1) || letter('d') {
@@ -112,7 +121,8 @@ fn destructive(repo: &Path, verb: &str, args: &[String]) -> Option<String> {
             ask(format!("Drop {} for good?", if word(1).is_empty() { "the newest stash" } else { word(1) }))
         }
         "stash" if word(0) == "clear" => ask("Drop every stash for good?".into()),
-        "clean" if letter('f') || long("force", 1) => {
+        // Without `-f` git refuses, unless `clean.requireForce` is off.
+        "clean" if !(letter('n') || long("dry-run", 1)) => {
             ask(format!("Delete the untracked files{}? There is no copy of them.", listed(&named)))
         }
         "checkout" | "switch" if letter('f') || long("force", 1) || long("discard-changes", 2) => {
@@ -122,10 +132,15 @@ fn destructive(repo: &Path, verb: &str, args: &[String]) -> Option<String> {
         "switch" if letter('C') || long("force-create", 6) => ask(format!("Move the branch {}, whatever it points at now?", word(0))),
         "checkout" => {
             // A path need not come after `--`: `git checkout main.rs` puts the
-            // file back too, when nothing else is called that.
-            let bare = words.iter().filter(|w| **w == "." || repo.join(w).exists());
+            // file back too, when nothing else is called that. Nor need it be a
+            // file: no branch can have `*`, `?`, `[` or `:` in its name, so a
+            // word with one is a pattern of paths.
+            let bare = words.iter().filter(|w| **w == "." || w.contains(['*', '?', '[', ':']) || repo.join(w).exists());
             let all: Vec<&str> = bare.copied().chain(named.iter().copied()).collect();
             let side = if long("ours", 2) { "Take our side of" } else if long("theirs", 2) { "Take their side of" } else { "Discard the uncommitted changes to" };
+            if long("pathspec-from-file", 1) {
+                return ask(format!("{side} every file in that list?"));
+            }
             (!all.is_empty()).then(|| format!("{side}{}?", listed(&all)))
         }
         "restore" if !(long("staged", 3) || letter('S')) || long("worktree", 1) || letter('W') => {
@@ -143,6 +158,9 @@ fn destructive(repo: &Path, verb: &str, args: &[String]) -> Option<String> {
         }
         "remote" if matches!(word(0), "remove" | "rm") => ask(format!("Remove the remote {} and its branches here?", word(1))),
         "submodule" if word(0) == "deinit" => ask(format!("Empty the submodule{}?", listed(&[&words[1..], &named[..]].concat()))),
+        "submodule" if word(0) == "update" && (letter('f') || long("force", 1)) => {
+            ask(format!("Discard the uncommitted changes in the submodule{}?", listed(&[&words[1..], &named[..]].concat())))
+        }
         "rm" if !long("cached", 1) => ask(format!("Delete{} from the working tree?", listed(&[&words[..], &named[..]].concat()))),
         "reflog" if matches!(word(0), "expire" | "delete") => ask("Forget those reflog entries, and what only they lead back to?".into()),
         "update-ref" if letter('d') || long("delete", 1) => ask(format!("Delete {}?", word(0))),
@@ -174,7 +192,8 @@ mod tests {
             "checkout -f main", "checkout HEAD~1 -- a.rs", "checkout --ours -- a.rs", "checkout -B main", "restore a.rs", "restore --staged --worktree a.rs",
             "switch --discard-changes main", "rebase --abort", "merge --abort", "cherry-pick --abort", "revert --abort", "am --abort",
             "tag -d v1", "worktree remove --force ../x", "remote remove origin", "rm a.rs", "rm -f a.rs", "reflog expire --all",
-            "-c alias.x=reset x",
+            "-c alias.x=reset x", "checkout *.rs", "checkout :/", "checkout --pathspec-from-file=list", "reset --merge", "reset --h",
+            "--git-dir .git --work-tree . reset --hard", "-c clean.requireForce=false clean", "submodule update --init --force",
         ] {
             assert!(asked(line).is_some(), "git {line} ran without asking");
         }
@@ -186,7 +205,7 @@ mod tests {
             "reset HEAD~1", "reset --soft x", "reset --keep main", "branch topic", "branch -d topic", "branch -m new", "push", "push -u origin main",
             "push --dry-run origin", "stash push -m f", "stash pop", "clean -n", "checkout main", "checkout -b topic", "checkout --track origin/x",
             "restore --staged a.rs", "switch main", "rebase --continue", "rebase --skip", "rebase -i HEAD~3", "merge topic", "commit --amend",
-            "tag v1", "worktree add ../x", "remote add o url", "rm --cached a.rs", "fetch --all", "pull --rebase", "bisect reset", "",
+            "tag v1", "worktree add ../x", "remote add o url", "rm --cached a.rs", "fetch --all", "pull --rebase", "bisect reset", "submodule update --init", "clean --dry-run", "--git-dir .git status", "",
         ] {
             assert_eq!(asked(line), None, "git {line}");
         }

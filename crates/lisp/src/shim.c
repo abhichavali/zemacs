@@ -583,21 +583,16 @@ static cl_object f_replace_buffer_range(cl_object id, cl_object version, cl_obje
  * cell and not the listing. */
 extern void rs_page_begin(void);
 extern void rs_page_row(long key);
+extern void rs_page_row_prop(const char *name, const char *text, long n);
 extern void rs_page_cell(const char *text);
 extern void rs_page_prop(const char *name, const char *text, long n);
 extern int rs_page_draw(long buffer, long cursor);
+extern int rs_page_dress(long buffer);
 extern long rs_string_width(const char *text);
 
-static void page_cell(cl_object cell) {
-  cl_object text = ECL_CONSP(cell) ? ECL_CONS_CAR(cell) : cell;
-  if (text != ECL_NIL && !ECL_STRINGP(text))
-    return;
-  char *s = dup_utf8_or_empty(text);
-  rs_page_cell(s);
-  free(s);
-  if (!ECL_CONSP(cell))
-    return;
-  for (cl_object p = ECL_CONS_CDR(cell); ECL_CONSP(p) && ECL_CONSP(ECL_CONS_CDR(p));
+/* Hand every property of the list PROPS to TAKE. */
+static void page_props(cl_object props, void (*take)(const char *, const char *, long)) {
+  for (cl_object p = props; ECL_CONSP(p) && ECL_CONSP(ECL_CONS_CDR(p));
        p = ECL_CONS_CDR(ECL_CONS_CDR(p))) {
     cl_object name = ECL_CONS_CAR(p), value = ECL_CONS_CAR(ECL_CONS_CDR(p));
     /* NIL is "no opinion", which is what leaving the property out says. */
@@ -617,10 +612,29 @@ static void page_cell(cl_object cell) {
     /* `:scale 1.5', in the hundredths `overlay-scale' carries. */
     if (strcmp(n, "SCALE") == 0 && cl_realp(value) != ECL_NIL)
       number = (long)(ecl_to_double(value) * 100 + 0.5);
-    rs_page_prop(n, v ? v : "", number);
+    take(n, v ? v : "", number);
     free(v);
     free(n);
   }
+}
+
+static void page_cell(cl_object cell) {
+  cl_object text = ECL_CONSP(cell) ? ECL_CONS_CAR(cell) : cell;
+  if (text != ECL_NIL && !ECL_STRINGP(text))
+    return;
+  char *s = dup_utf8_or_empty(text);
+  rs_page_cell(s);
+  free(s);
+  if (ECL_CONSP(cell))
+    page_props(ECL_CONS_CDR(cell), rs_page_prop);
+}
+
+/* A row's KEY, or (KEY . PROPERTIES), the properties those of the line. */
+static void page_key(cl_object key) {
+  cl_object n = ECL_CONSP(key) ? ECL_CONS_CAR(key) : key;
+  rs_page_row(ECL_FIXNUMP(n) ? (long)ecl_fixnum(n) : 0);
+  if (ECL_CONSP(key))
+    page_props(ECL_CONS_CDR(key), rs_page_row_prop);
 }
 
 /* The columns TEXT takes: the one question about it whose answer is the
@@ -640,9 +654,7 @@ static cl_object f_string_width(cl_object text) {
   return ecl_make_fixnum(n);
 }
 
-/* CURSOR is NIL to keep it on the row it is on, T for the first row that has a
- * positive key, or the key of the one it goes to. */
-static cl_object f_draw_page(cl_object buffer, cl_object rows, cl_object cursor) {
+static void page_rows(cl_object rows) {
   rs_page_begin();
   for (; ECL_CONSP(rows); rows = ECL_CONS_CDR(rows)) {
     cl_object row = ECL_CONS_CAR(rows);
@@ -650,13 +662,25 @@ static cl_object f_draw_page(cl_object buffer, cl_object rows, cl_object cursor)
       rs_page_row(0);
       continue;
     }
-    cl_object key = ECL_CONS_CAR(row);
-    rs_page_row(ECL_FIXNUMP(key) ? (long)ecl_fixnum(key) : 0);
+    page_key(ECL_CONS_CAR(row));
     for (cl_object c = ECL_CONS_CDR(row); ECL_CONSP(c); c = ECL_CONS_CDR(c))
       page_cell(ECL_CONS_CAR(c));
   }
+}
+
+/* CURSOR is NIL to keep it on the row it is on, T for the first row that has a
+ * positive key, or the key of the one it goes to. */
+static cl_object f_draw_page(cl_object buffer, cl_object rows, cl_object cursor) {
+  page_rows(rows);
   long at = ECL_FIXNUMP(cursor) ? (long)ecl_fixnum(cursor) : (cursor == ECL_NIL ? 0 : -1);
   return rs_page_draw((long)ecl_to_fixnum(buffer), at) ? ECL_T : ECL_NIL;
+}
+
+/* The same rows for a buffer whose text is somebody's own to write: how its lines
+ * are drawn, and not what they say. */
+static cl_object f_dress_page(cl_object buffer, cl_object rows) {
+  page_rows(rows);
+  return rs_page_dress((long)ecl_to_fixnum(buffer)) ? ECL_T : ECL_NIL;
 }
 
 /* The handle is a fixnum, so a marker is a value the reader and PRINT already
@@ -1635,6 +1659,13 @@ static const char *OVERLAY_FORM =
     "       (:strike (zemacs::%do \"overlay-strike\" nil ov (if value 1 0)))"
     /* The text on a rounded tab tinted with a face. */
     "       (:badge (zemacs::%do \"overlay-badge\" (zemacs::%overlay-face value) ov 0))"
+    /* How a run of a page's line is set, where the page says how its lines are
+     * drawn: `docs/reference.org', "A page that looks like an application". */
+    "       ((:ui :dim :wide :right)"
+    "        (zemacs::%do (format nil \"overlay-~(~a~)\" key) nil ov (or value 0)))"
+    "       ((:shape :tint :place :cut)"
+    "        (zemacs::%do (format nil \"overlay-~(~a~)\" key) (zemacs::%overlay-face value) ov 0))"
+    "       (:click (zemacs::%do \"overlay-click\" (and value (string value)) ov 0))"
     /* `center' or `right': where the overlay's lines sit between the margins. */
     "       (:hang (zemacs::%do \"overlay-hang\" nil ov (or value 0)))"
     "       (:align (zemacs::%do \"overlay-align\" (zemacs::%overlay-face value) ov 0))"
@@ -1997,6 +2028,7 @@ void zemacs_boot(void) {
   defprim("REPLACE-REGION", (cl_objectfn_fixed)f_replace_region, 3);
   defprim("%REPLACE-BUFFER-RANGE", (cl_objectfn_fixed)f_replace_buffer_range, 5);
   defprim("%DRAW-PAGE", (cl_objectfn_fixed)f_draw_page, 3);
+  defprim("%DRESS-PAGE", (cl_objectfn_fixed)f_dress_page, 2);
   defprim("STRING-WIDTH", (cl_objectfn_fixed)f_string_width, 1);
   defprim("%MAKE-MARKER", (cl_objectfn_fixed)f_make_marker, 2);
   defprim("SET-MARKER", (cl_objectfn_fixed)f_set_marker, 2);

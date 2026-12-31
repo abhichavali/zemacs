@@ -175,6 +175,7 @@ impl Buffer {
     fn splice(&mut self, start: usize, removed: usize, text: &str) {
         let start = start.min(self.len_chars());
         let removed = removed.min(self.len_chars() - start);
+        self.splice_page(start, removed, text);
         if removed > 0 {
             self.text.remove(start..start + removed);
         }
@@ -185,8 +186,6 @@ impl Buffer {
         self.markers.adjust(start, removed, inserted);
         self.overlays.adjust(start, removed, inserted);
         self.git.adjust(start, removed, inserted);
-        // Keys are by line, and this may have made or taken one.
-        self.page.clear();
         self.adjust_highlights(start, removed, inserted, text);
         for c in &mut self.carets {
             c.adjust(start, removed, inserted);
@@ -307,6 +306,7 @@ impl Buffer {
         self.git.clear();
         self.highlights.clear();
         self.page.clear();
+        self.sheet = false;
     }
 
     pub(crate) fn insert_char(&mut self, c: char) {

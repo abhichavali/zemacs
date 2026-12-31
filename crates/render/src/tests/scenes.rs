@@ -114,12 +114,12 @@ fn no_scene_style_can_name_a_face_outside_the_cache_bound() {
     }
     assert!(keys.len() <= MAX_FACES, "{} faces, bound is {MAX_FACES}", keys.len());
     // And the bound is what it says it is: four steps, two weights, two
-    // slants, three families, and the chrome's own three sizes with the coding
+    // slants, three families, and the chrome's own four sizes with the coding
     // face behind each. Asserting the *number* and not only the
     // inequality is what turns "a family was added and `MAX_FACES` was not"
     // into a failing test rather than a cache that silently clears itself
     // every few frames.
-    assert_eq!(MAX_FACES, 48 + 24);
+    assert_eq!(MAX_FACES, 48 + 32);
     assert_eq!(keys.len(), 48, "the whole key space of a scene should be reachable");
 }
 

@@ -90,7 +90,14 @@ pub enum ReadOnly {
 /// like this lived in more than one place the two disagreed about every org
 /// buffer. It is in core rather than beside `gutter_on` because core is one of
 /// the three.
+///
+/// Never one that is a sheet: its lines say for themselves whether they go on
+/// under themselves, and `j` goes from thing to thing there and not from row to
+/// row. See [`page`].
 pub fn wraps(buf: &Buffer, set: &Settings) -> bool {
+    if buf.is_sheet() {
+        return false;
+    }
     buf.line_overflow.unwrap_or(set.line_overflow) == LineOverflow::Wrap
 }
 
@@ -218,6 +225,10 @@ pub struct Buffer {
     /// every other buffer, and gone with the first edit that is not a redraw.
     /// See [`page`].
     pub(crate) page: Vec<PageLine>,
+    /// Whether any of those says how it is drawn: see [`Buffer::is_sheet`].
+    pub(crate) sheet: bool,
+    /// The overlays [`Editor::dress_page`] laid over the text the last time.
+    pub(crate) dressing: Vec<crate::OverlayId>,
     /// What has happened to this text, for anything that has to keep a copy of
     /// it in step — the syntax thread's tree, the image, a language server.
     ///
@@ -316,6 +327,8 @@ impl Buffer {
             visited: None,
             highlights: Vec::new(),
             page: Vec::new(),
+            sheet: false,
+            dressing: Vec::new(),
             changes: Changes::default(),
             undo: Vec::new(),
             redo: Vec::new(),

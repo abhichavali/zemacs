@@ -14,7 +14,7 @@ use crate::display::{
 };
 use crate::overlay::{fold_hiding, Align, ImagePlace, Overlay, Panel};
 use crate::video::{picture, Film};
-use crate::{wraps, Buffer, Editor, HlKind};
+use crate::{unit, wraps, Buffer, Editor, HlKind, RowLook};
 
 /// What the renderer measured about a window's pane the last time it drew it.
 /// All zero until then, which every reader takes as "count buffer lines" — so a
@@ -26,8 +26,12 @@ pub struct Pane {
     /// Pixels between the gutter and the right edge.
     pub text_w: i32,
     pub cell_w: i32,
+    /// Pixels in a line of the text.
     pub line_h: i32,
     pub ascent: i32,
+    /// Pixels in one of `rows`: a line of the text, which is what 0 says as well, or
+    /// one, on a sheet (see [`unit`]).
+    pub row_h: i32,
 }
 
 /// The pane facts a row count needs and a `Buffer` cannot carry: the em box
@@ -281,7 +285,7 @@ pub struct Laid<'a> {
     /// empty for a line where nothing is: see [`closed_up`].
     close: Vec<i32>,
     /// Columns every row but the first is moved in by, once it is known to fit.
-    hang: usize,
+    pub hang: usize,
 }
 
 impl Laid<'_> {
@@ -421,6 +425,9 @@ pub fn lay_out<'a>(
     if fold_hiding(on.iter().copied(), start).is_some() {
         return None;
     }
+    if let Some(look) = buf.row_look(l) {
+        return Some(lay_row(m, buf, l, look, &on, text_w, tab_width));
+    }
     let style = line_style(on.iter().copied(), start, end);
     let b = line_box(&style, text_w, m.cell_w);
     // Not where it would leave less than half of the row, nor on a line that is put
@@ -497,6 +504,66 @@ pub fn lay_out<'a>(
     Some(laid)
 }
 
+/// Cells between the edge of a sheet and what is on it, on either side. Inside of
+/// a card and outside of one alike, so that a heading is in line with the names in
+/// the cards under it.
+pub const SHEET_PAD: i32 = 1;
+
+/// Where the text of a line of a sheet is, from the page's left edge, and how much
+/// room there is for it, in pixels.
+pub fn sheet_text(look: &RowLook, text_w: i32, cell_w: i32) -> (i32, i32) {
+    let x = (SHEET_PAD + i32::from(look.inset) + look.gutter() as i32) * cell_w;
+    (x, (text_w - x - SHEET_PAD * cell_w).max(0))
+}
+
+/// [`Laid`] for a line of a sheet, whose rows are pixels: the air over it, the text,
+/// the air under it.
+///
+/// What is on it is one visual row, unless it wraps, and *where* on that row is the
+/// renderer's to say: only it knows how wide a word is in a font whose letters are
+/// not all as wide as each other. So [`Laid::x`] is of use only on a wrapping line.
+fn lay_row<'a>(
+    m: Metrics<'a>,
+    buf: &'a Buffer,
+    l: usize,
+    look: RowLook,
+    on: &[&'a Overlay],
+    text_w: i32,
+    tab_width: usize,
+) -> Laid<'a> {
+    let start = buf.line_start(l);
+    let end = start + buf.line_len(l);
+    let mut cells = expand_line(&buf.slice_string(start, end), tab_width);
+    let subs = display_subs(on.iter().copied(), start, end);
+    if !subs.is_empty() {
+        cells = substitute(&cells, &subs);
+    }
+    let (indent, w) = sheet_text(&look, text_w, m.cell_w);
+    let cols = visible_cols(w, m.cell_w);
+    // What goes on goes on under the first word, past the mark of a changed line and
+    // as far in as the line is, or the shape of the code is gone.
+    let word = |c: char| c.is_alphanumeric() || "([{<\"'`#/*&@$_".contains(c);
+    let first = cells.iter().position(|c| word(c.0)).unwrap_or(0);
+    let hang = first.min(cols / 3);
+    let breaks = if look.wrap { wrap_breaks_hanging(&cells, cols, hang) } else { vec![0] };
+    let (above, tall, below) = look.px(m.line_h);
+    Laid {
+        style: LineStyle::default(),
+        b: LineBox { cw: m.cell_w, tall, indent, cols },
+        head: above,
+        body: tall * breaks.len(),
+        foot: below,
+        cells,
+        breaks,
+        within: Vec::new(),
+        above: Vec::new(),
+        under: Vec::new(),
+        line_h: 1,
+        close: Vec::new(),
+        hang,
+    }
+}
+
 /// Display rows line `l` must own because of the pictures in its text.
 ///
 /// A fragment spanning several source lines is charged only the shortfall,
@@ -546,6 +613,14 @@ pub fn line_rows(
 ) -> usize {
     // Every line of a code buffer nobody has decorated: no cells to count.
     let start = buf.line_start(l);
+    // Nor of a sheet, unless the line may go on under itself.
+    if let Some(look) = buf.row_look(l) {
+        let one = || visible_cols(sheet_text(&look, text_w, m.cell_w).1, m.cell_w) >= buf.line_len(l) * tab_width.max(2);
+        if (!look.wrap || one()) && fold_hiding(buf.overlays_on(start, start), start).is_none() {
+            let (above, tall, below) = look.px(m.line_h);
+            return above + tall + below;
+        }
+    }
     if !wrap && buf.overlays_on(start, start + buf.line_len(l)).is_empty() {
         return 1;
     }
@@ -673,7 +748,28 @@ impl Editor {
 
     /// Rows a "screenful" is: the pane's rows, or its lines before any frame.
     pub(crate) fn page_rows(&self) -> usize {
-        if self.rows_known() { self.view.pane.rows } else { self.view.viewport_lines }
+        if self.rows_known() { self.pane_rows() } else { self.view.viewport_lines }
+    }
+
+    /// The rows the pane has of the buffer that is in it now. It was measured with
+    /// the last one in it, and the first frame of a page after a file, or of a file
+    /// after a page, has to be scrolled before it can be measured again.
+    fn pane_rows(&self) -> usize {
+        let p = self.view.pane;
+        let was = if p.row_h > 0 { p.row_h } else { p.line_h.max(1) };
+        match unit(&self.buffer, p.line_h) {
+            now if now == was => p.rows,
+            now => (p.rows * was as usize / now as usize).max(1),
+        }
+    }
+
+    /// Rows that a line of the text is, for whoever counts in those: one, and on a
+    /// sheet as many as it is pixels high.
+    pub(crate) fn rows_in_line(&self) -> usize {
+        match self.rows_known() && self.buffer.is_sheet() {
+            true => self.view.pane.line_h.max(1) as usize,
+            false => 1,
+        }
     }
 
     fn metrics(&self) -> Metrics<'_> {
@@ -703,7 +799,7 @@ impl Editor {
             (last, usize::MAX)
         } else {
             // The last row of the document on the last row of the pane.
-            self.rows_back(last, self.rows_of(last).saturating_sub(1), self.view.pane.rows - 1)
+            self.rows_back(last, self.rows_of(last).saturating_sub(1), self.pane_rows() - 1)
         }
     }
 
@@ -752,8 +848,14 @@ impl Editor {
     /// Whether point is drawn with the view's top at `top`: any row of it, not
     /// all. A heading or a figure is several rows, and demanding all of them
     /// pulled the view straight back each time the wheel moved it partway in.
+    ///
+    /// On a sheet it is all of them, but for a line taller than the pane: a row
+    /// there is a pixel, and a name with one pixel showing is not shown.
     fn point_shown(&self, (line, r0, r1): (usize, usize, usize), top: (usize, usize)) -> bool {
-        (line, r1) >= top && (line, r0) <= self.rows_fwd(top.0, top.1, self.view.pane.rows - 1)
+        if self.buffer.is_sheet() && r1 - r0 < self.pane_rows() {
+            return (line, r0) >= top && (line, r1) <= self.rows_fwd(top.0, top.1, self.pane_rows() - 1);
+        }
+        (line, r1) >= top && (line, r0) <= self.rows_fwd(top.0, top.1, self.pane_rows() - 1)
     }
 
     /// The cursor's line, and the first and last display row of it point is on.
@@ -763,12 +865,51 @@ impl Editor {
             return (line, 0, 0);
         };
         let last = laid.rows().max(1) - 1;
+        // The row and not the air round it, which may be off the screen.
+        if self.buffer.is_sheet() {
+            return (line, laid.head, laid.head + laid.body - 1);
+        }
         if laid.breaks.len() == 1 {
             return (line, 0, last);
         }
         let r = wrap_row_of(&laid.breaks, visual_col(&laid.cells, col));
         let first = laid.head + r * laid.b.tall;
         (line, first.min(last), (first + laid.b.tall - 1).min(last))
+    }
+
+    /// [`Editor::step_line`], past the lines of a sheet that say there is nothing to
+    /// do on them; the line itself when there are no others that way.
+    pub(crate) fn step_row(&self, line: usize, down: bool) -> usize {
+        let mut at = line;
+        loop {
+            match self.step_line(at, down) {
+                next if next == at => return line,
+                next if !self.passed_over(next) => return next,
+                next => at = next,
+            }
+        }
+    }
+
+    fn passed_over(&self, line: usize) -> bool {
+        self.buffer.row_look(line).is_some_and(|l| l.skip)
+    }
+
+    /// Where on line `to` the cursor goes from where it is on `from`, on a sheet: to
+    /// the column its page gave that line when it is in the one it gave this, and to
+    /// the same column when somebody has moved it along the line.
+    pub(crate) fn along(&self, from: usize, to: usize) -> usize {
+        let buf = &self.buffer;
+        let col = buf.cursor_line_col().1;
+        // On, the way it was going, from a line there is nothing to do on; back, at
+        // the end of the page.
+        let to = match self.passed_over(to) {
+            true => [to > from, to <= from].iter().map(|&down| self.step_row(to, down)).find(|&l| l != to).unwrap_or(to),
+            false => to,
+        };
+        match buf.line_start(from) + col == buf.row_start(from) {
+            true => buf.row_start(to),
+            false => buf.line_start(to) + col.min(buf.line_len(to).saturating_sub(1)),
+        }
     }
 
     /// Char offset of cell column `vcol` on display row `row` of `line`.
@@ -801,9 +942,19 @@ impl Editor {
             false => self.rows_fwd(line, row, n),
         });
         let top = self.top();
-        let bottom = self.rows_fwd(top.0, top.1, self.view.pane.rows - 1);
+        let bottom = self.rows_fwd(top.0, top.1, self.pane_rows() - 1);
         let (line, r0, r1) = self.cursor_rows();
         if self.point_shown((line, r0, r1), top) {
+            return;
+        }
+        if self.buffer.is_sheet() {
+            // Onto the first or the last line that is all there, or `apply` would
+            // take the view straight back to it.
+            let (to, down) = if (line, r0) < top { (top.0, true) } else { (bottom.0, false) };
+            let whole = std::iter::successors(Some(to), |&l| Some(self.step_line(l, down)).filter(|&n| n != l))
+                .take(8)
+                .find(|&l| self.laid(l).is_some_and(|d| self.point_shown((l, d.head, d.head + d.body - 1), top)));
+            self.buffer.cursor = self.along(line, whole.unwrap_or(to));
             return;
         }
         let to = if (line, r0) < top {
@@ -824,7 +975,7 @@ impl Editor {
         if !self.rows_known() {
             return;
         }
-        let h = self.view.pane.line_h.max(1);
+        let h = unit(&self.buffer, self.view.pane.line_h);
         let total = sub_row_px(self.view.scroll, self.view.scroll_row, self.view.scroll_px) + d;
         self.scroll_rows(total.div_euclid(h) as i64);
         let t = self.top();
@@ -839,7 +990,7 @@ impl Editor {
     /// Put the cursor's row at the top (`0`), middle (`1`) or bottom (`2`).
     pub(crate) fn recenter(&mut self, place: u8) {
         let (line, r0, r1) = self.cursor_rows();
-        let rows = self.view.pane.rows;
+        let rows = self.pane_rows();
         self.set_top(match place {
             0 => (line, r0),
             1 => self.rows_back(line, r0, rows / 2),
@@ -850,14 +1001,21 @@ impl Editor {
     /// `ensure_cursor_visible`, counted in rows: the least movement of the view
     /// that puts point on screen — see [`Editor::point_shown`] for "on".
     pub(crate) fn ensure_cursor_rows_visible(&mut self) {
-        let (line, r0, r1) = self.cursor_rows();
+        let (line, mut r0, mut r1) = self.cursor_rows();
         let top = self.top();
+        if self.buffer.is_sheet() && !self.point_shown((line, r0, r1), top) {
+            // With its air, so that a card is not drawn against the pane's edge.
+            (r0, r1) = (0, self.rows_of(line).max(1) - 1);
+        }
         self.set_top(if self.point_shown((line, r0, r1), top) {
             top // only the end-of-document clamp
         } else if (line, r0) < top {
-            (line, r0)
+            // On the first line of a sheet that anybody can be on, its title is on
+            // the screen as well.
+            let first = self.buffer.is_sheet() && self.step_row(line, false) == line;
+            if first { (0, 0) } else { (line, r0) }
         } else {
-            self.rows_back(line, r1, self.view.pane.rows - 1)
+            self.rows_back(line, r1, self.pane_rows() - 1)
         });
     }
 }
@@ -877,7 +1035,7 @@ mod tests {
         ed.buffer = Buffer::from_str(&text);
         ed.settings.line_overflow = LineOverflow::Wrap;
         ed.view.wrap_cols = 40;
-        ed.view.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+        ed.view.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15, ..Default::default() };
         ed
     }
 
@@ -921,7 +1079,7 @@ mod tests {
         let mut ed = Editor::new();
         ed.mode = Mode::Normal;
         ed.buffer = Buffer::from_str(&format!("above\n[[fig.png]]\n{}", "below\n".repeat(30)));
-        ed.view.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+        ed.view.pane = Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15, ..Default::default() };
         // 200 px tall: eleven rows on a 20 px line, taller than the pane.
         ed.add_image(1, crate::overlay::Image { width: 40, height: 200, depth: 0, rgba: vec![0; 40 * 200 * 4] });
         let fig = ed.buffer.line_start(1);
@@ -977,7 +1135,7 @@ mod tests {
         ed.buffer = Buffer::from_str(text);
         ed.settings.line_overflow = LineOverflow::Wrap;
         ed.view.wrap_cols = cols;
-        ed.view.pane = Pane { rows: 10, text_w: cols as i32 * 10, cell_w: 10, line_h: 20, ascent: 15 };
+        ed.view.pane = Pane { rows: 10, text_w: cols as i32 * 10, cell_w: 10, line_h: 20, ascent: 15, ..Default::default() };
         ed
     }
 

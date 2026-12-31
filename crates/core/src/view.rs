@@ -210,7 +210,7 @@ impl Editor {
         // Once a frame has been drawn a "line" here is a row of the screen,
         // which is what the wheel always meant by one.
         if self.rows_known() {
-            return self.scroll_rows(delta as i64);
+            return self.scroll_rows(delta as i64 * self.rows_in_line() as i64);
         }
         let h = self.view.viewport_lines.max(1);
         let max = self.max_scroll() as i64;
@@ -339,7 +339,7 @@ mod tests {
             let mut ed = Editor::new();
             ed.mode = Mode::Normal;
             ed.buffer = Buffer::from_str(&"a line\n".repeat(40));
-            ed.view.pane = rows::Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15 };
+            ed.view.pane = rows::Pane { rows: 10, text_w: 400, cell_w: 10, line_h: 20, ascent: 15, ..Default::default() };
             let at = ed.buffer.line_start(9);
             ed.apply(EditorCommand::MoveTo(at));
             assert_eq!(ed.view.scroll, 0, "the last line that fits");

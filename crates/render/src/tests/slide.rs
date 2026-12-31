@@ -20,8 +20,8 @@ struct Pane1 {
 
 impl Pane1 {
     fn at(line: usize) -> Self {
-        let pane = Pane { rows: 40, text_w: 800, cell_w: 10, line_h: H, ascent: 15 };
-        let view = View { buffer: 1, pane, top: (line, 0), px: (0, 0, 0) };
+        let pane = Pane { rows: 40, text_w: 800, cell_w: 10, line_h: H, ascent: 15, ..Default::default() };
+        let view = View { buffer: 1, pane, row_h: H, top: (line, 0), px: (0, 0, 0) };
         let now = Instant::now();
         Pane1 { slide: Slide::new(view, now), view, now, ms: 100 }
     }

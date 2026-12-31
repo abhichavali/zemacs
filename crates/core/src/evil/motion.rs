@@ -96,9 +96,12 @@ impl Editor {
             false => {
                 let mut l = line;
                 for _ in 0..n {
-                    l = self.step_line(l, down);
+                    l = self.step_row(l, down);
                 }
-                buf.line_start(l) + self.held_col(col).min(buf.line_len(l))
+                match buf.is_sheet() {
+                    true => self.along(line, l),
+                    false => buf.line_start(l) + self.held_col(col).min(buf.line_len(l)),
+                }
             }
         };
         Motion {
@@ -206,8 +209,13 @@ impl Editor {
             // why they read `scroll` and `viewport_lines`.
             "H" | "M" | "L" => {
                 let h = self.view.viewport_lines.max(1);
-                let top = self.view.scroll.min(buf.last_line());
-                let bottom = (self.view.scroll + h - 1).min(buf.last_line());
+                let mut top = self.view.scroll.min(buf.last_line());
+                let mut bottom = (self.view.scroll + h - 1).min(buf.last_line());
+                // A sheet's first and last lines are seldom all there.
+                if self.rows_in_line() > 1 && bottom > top + 2 {
+                    top += usize::from(self.view.scroll_row > 0);
+                    bottom -= usize::from(bottom < buf.last_line());
+                }
                 let target = match seq {
                     "H" => (top + n - 1).min(bottom),
                     "L" => bottom.saturating_sub(n - 1).max(top),
@@ -278,15 +286,23 @@ impl Editor {
                     Some(c) => (c - 1).min(last),
                     None => last,
                 };
-                (buf.first_non_blank(target), Span::Linewise)
+                (self.start_of(target), Span::Linewise)
             }
             "g g" => (
-                buf.first_non_blank(self.pending.count.unwrap_or(1).saturating_sub(1)),
+                self.start_of(self.pending.count.unwrap_or(1).saturating_sub(1)),
                 Span::Linewise,
             ),
             _ => return None,
         };
         Some(Motion { target, span })
+    }
+
+    /// Where `gg` and `G` put the cursor on line `line`.
+    fn start_of(&self, line: usize) -> usize {
+        match self.buffer.is_sheet() {
+            true => self.along(self.buffer.cursor_line_col().0, line.min(self.buffer.last_line())),
+            false => self.buffer.first_non_blank(line),
+        }
     }
 
     /// The word under the cursor, for `*` and `#`.
@@ -347,7 +363,7 @@ impl Editor {
     /// `C-f`/`C-b` — a screenful, less the two rows of overlap vim keeps so
     /// that the line you were reading is still on the new screen.
     pub(super) fn scroll_page(&mut self, down: bool, n: usize) -> Vec<EditorCommand> {
-        self.scroll_by(down, self.page_rows().saturating_sub(2).max(1) * n)
+        self.scroll_by(down, self.page_rows().saturating_sub(2 * self.rows_in_line()).max(1) * n)
     }
 
     pub(super) fn scroll_half(&mut self, down: bool) -> Vec<EditorCommand> {
@@ -374,6 +390,13 @@ impl Editor {
             return vec![EditorCommand::MoveTo(self.visual_target(down, n, self.cursor_vcol()))];
         }
         let (line, col) = self.buffer.cursor_line_col();
+        if self.rows_in_line() > 1 {
+            let to = match down {
+                true => self.rows_fwd(line, 0, n).0,
+                false => self.rows_back(line, 0, n).0,
+            };
+            return vec![EditorCommand::MoveTo(self.along(line, to))];
+        }
         let target = match down {
             true => (line + n).min(self.buffer.last_line()),
             false => line.saturating_sub(n),
@@ -391,7 +414,8 @@ impl Editor {
             return vec![];
         }
         if self.rows_known() {
-            self.scroll_rows(if down { n as i64 } else { -(n as i64) });
+            let n = (n * self.rows_in_line()) as i64;
+            self.scroll_rows(if down { n } else { -n });
             return vec![];
         }
         let h = self.view.viewport_lines.max(1);

@@ -716,6 +716,7 @@ impl App {
                     // Nothing has to touch `hovered`: it records whether a box
                     // was up, so taking one down is itself the invalidation.
                     WindowEvent::MouseLeave => {
+                        self.forget_pointer();
                         editor.tooltip = None;
                         if let Some(frame) = frame.and_then(|i| editor.frames.get_mut(i)) {
                             frame.hover = None;
@@ -863,7 +864,7 @@ impl App {
                         self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
                         return ControlFlow::Continue(());
                     }
-                    if self.click_video(editor, i, x, y) {
+                    if self.click_video(editor, i, x, y) || self.click_sheet(editor, i, (x, y), clicks) {
                         return ControlFlow::Continue(());
                     }
                     // A pane showing a scene has no character to land
@@ -1041,7 +1042,7 @@ impl App {
                 None => {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
-                        let on_a_link = self.link_under(editor, i, x, y).is_some();
+                        let on_a_link = self.over_sheet(editor, i, x, y) || self.link_under(editor, i, x, y).is_some();
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
                                 true => SystemCursor::Hand,

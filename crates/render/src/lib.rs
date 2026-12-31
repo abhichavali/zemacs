@@ -61,6 +61,10 @@
 //!   the clip, fills and rounded panels, glyph and image blits, and the
 //!   textures behind them.
 //! - `document.rs` — one pane's text (`draw_document`) and a terminal's grid.
+//! - `page.rs` — a page that says how its lines are drawn (a *sheet*, as magit's
+//!   are): its cards, chips, keys and graph, and the highlight that is its cursor.
+//! - `sheet.rs` — where everything on one of those is, for the drawing and for the
+//!   mouse.
 //! - `ligature.rs` — programming ligatures: which operators of a row are drawn
 //!   as one string, and the textures of the ones the font joins.
 //! - `git_marks.rs` — the bars beside changed lines and the inline blame.
@@ -104,7 +108,7 @@ use zemacs_core::rows::{
     Metrics, Pane, Picture, PICTURE_CELL, SCALE_STEPS,
 };
 use zemacs_core::{
-    dashboard::Row as Dash, fold_starts_in, Buffer, BufferId, BufferKind,
+    dashboard::Row as Dash, fold_starts_in, Align, Buffer, BufferId, BufferKind,
     CompletionStyle, Editor, FaceStyle, HlKind, Image, ImageId, LineOverflow, Mode, Overlay,
     Completion, ContextMenu, Hide, Settings, Span, Theme, Viewport, Window,
 };
@@ -128,8 +132,10 @@ mod kit;
 mod ligature;
 mod lines;
 mod mode_line;
+mod page;
 mod popup;
 mod scene;
+mod sheet;
 mod slide;
 mod transient;
 mod typeface;
@@ -142,6 +148,7 @@ pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
+pub use sheet::PageHit;
 use boxes::*;
 use draw::*;
 use font::*;
@@ -151,6 +158,7 @@ use lines::*;
 use mode_line::*;
 use popup::*;
 use scene::*;
+use sheet::*;
 use typeface::*;
 
 /// Outer margin, in pixels, around the text area and inside the modeline.
@@ -220,6 +228,10 @@ pub struct Renderer {
     /// and its accent.
     shade: Color,
     glow: Color,
+    /// Where the pointer is, for what lights up under it: [`Renderer::set_pointer`].
+    pointer: Option<(i32, i32)>,
+    /// Where the highlight of each window that shows a sheet has got to.
+    glides: HashMap<zemacs_core::WindowId, page::Glide>,
     /// How solid what is being drawn is: [`Renderer::faded`].
     alpha: f32,
     motions: Motions,

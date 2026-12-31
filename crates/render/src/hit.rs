@@ -51,6 +51,9 @@ impl Renderer {
             line_h: scaled(self.line_h, zoom),
             ascent: self.ascent,
         };
+        if buf.is_sheet() {
+            return self.page_hit(editor, frame_index, x, y).map(|hit| (hit.window, hit.at));
+        }
         let at = offset_at(m, buf, win, &editor.settings, area_of(p.rect), status_h, x, y);
         Some((p.window, at))
     }
@@ -80,6 +83,10 @@ impl Renderer {
                 ascent: self.ascent,
             };
             let status_h = modeline_h(self.line_h, &editor.settings);
+            if buf.is_sheet() {
+                let doc = doc_rect(area_of(p.rect), status_h, measure_px(buf, &editor.settings, m.cell_w));
+                return Some(self.sheet_lines(m, buf, win, doc));
+            }
             Some(lines_in(m, buf, win, &editor.settings, area_of(p.rect), status_h))
         };
         seen().unwrap_or_default()

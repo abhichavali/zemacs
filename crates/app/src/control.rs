@@ -594,6 +594,7 @@ impl Control {
                     return Err("no window to point at".into());
                 }
                 app.hover(editor, i, x, y);
+                let hand = app.over_sheet(editor, i, x, y);
                 // ponytail: read off `editor.buffer`, so in a split this names the
                 // line as the *live* buffer counts it. Right for the focused pane
                 // and a lie for any other, and the fix is `buffer_by_id` on the
@@ -605,6 +606,7 @@ impl Control {
                     "x": x,
                     "y": y,
                     "line": line,
+                    "hand": hand,
                     "tooltip": editor.tooltip.as_ref().map(|t| t.text.clone()),
                 }))
             }

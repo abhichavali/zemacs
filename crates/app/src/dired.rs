@@ -1440,7 +1440,7 @@ impl Dired {
     /// the names, in the columns the shipped look has them.
     fn plain(&self) -> Vec<PageRow> {
         let cell = |text: String, face| PageCell { text, face: Some(face), ..Default::default() };
-        let line = |text: String, face| PageRow { key: 0, cells: vec![cell(format!("  {text}"), face)] };
+        let line = |text: String, face| PageRow { cells: vec![cell(format!("  {text}"), face)], ..Default::default() };
         let count = self.files.iter().filter(|f| f.parent == 0 && !f.entry.is_dot()).count();
         let mut rows = vec![
             line(self.dir.as_deref().unwrap_or(Path::new("")).display().to_string(), HlKind::Heading1),
@@ -1464,6 +1464,7 @@ impl Dired {
                         ..cell(format!("{}{slash}", f.entry.name.to_string_lossy()), face)
                     },
                 ],
+                ..Default::default()
             }
         }));
         rows
@@ -2614,6 +2615,7 @@ mod tests {
         let row = |name: &str| PageRow {
             key: dired.ids[&dir.join(name)],
             cells: vec![PageCell { text: name.into(), ..Default::default() }],
+            ..Default::default()
         };
         let page = vec![row("b.txt")];
         editor.draw_page(editor.buffer.id, page, PageCursor::First);

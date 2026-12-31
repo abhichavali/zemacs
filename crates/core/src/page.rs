@@ -14,8 +14,17 @@
 //!
 //! A cell that only names a face becomes a highlight span, which costs three
 //! words. Anything more is an overlay, as it would be if a config had made one.
+//!
+//! **A page may also be a sheet**, which is what makes a list of commits look
+//! like an application's and not like a listing. It is one as soon as any of its
+//! rows says something about itself in a [`RowLook`]: how tall it is, how much air
+//! it has, which card it is a part of. The text, the keys and every motion stay
+//! what they were. What changes is who draws it (`crates/render/src/page.rs`) and
+//! what a *row* of the view is: a pixel, because the lines of a sheet are not all
+//! as tall as each other. See [`Buffer::is_sheet`] and [`unit`].
 
 use super::*;
+use std::sync::Arc;
 
 /// One line of a page.
 #[derive(Clone, Debug, Default)]
@@ -26,6 +35,150 @@ pub struct PageRow {
     /// there only when it lists nothing.
     pub key: i64,
     pub cells: Vec<PageCell>,
+    /// How the line is drawn. Anything but the default makes the page a sheet.
+    pub look: RowLook,
+}
+
+/// How a line of a sheet is drawn. Heights are in percent of a line of the text,
+/// so that they follow the font, the window's zoom and the look's density, and so
+/// that core can count them without asking a font.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowLook {
+    /// The height of the row itself: what the highlight covers. 0 is 100.
+    pub tall: u16,
+    /// Air over it and under it. Above the first line of a card, and under the
+    /// last, it is outside of the card.
+    pub above: u16,
+    pub below: u16,
+    /// Lines next to each other with the same number, other than 0, are on one
+    /// card: a rounded ground, with the look's line round it.
+    pub card: u32,
+    /// The same of a part of a card, such as a hunk: all of the part the cursor is
+    /// in is marked at the card's edge, since that is what a key will act on.
+    pub part: u32,
+    /// A ground of its own, from edge to edge of the card: a line that was added.
+    pub ground: Option<HlKind>,
+    /// The line's numbers in the file before and after, 0 for none, in a gutter
+    /// that is no part of the text. [`RowLook::digits`] is how many digits each of
+    /// the two columns has room for, 0 being no column, and a line with digits and
+    /// no numbers has the gutter all the same.
+    pub numbers: (u32, u32),
+    pub digits: (u8, u8),
+    /// Columns the row starts in from the left, for something that is in the
+    /// thing above it.
+    pub inset: u8,
+    /// Whether a line too long for the page goes on under itself, which only one
+    /// that is all in the coding font can. The others are cut with an ellipsis.
+    pub wrap: bool,
+    /// A hairline over it.
+    pub rule: bool,
+    /// Drawn on a deeper shade of the card, as the name of a file over its lines.
+    pub head: bool,
+    /// The colour the card leans to, said by its lines: a rebase that has stopped is
+    /// a card in the theme's warning colour.
+    pub tone: Option<HlKind>,
+    /// `j` and `k` go past it: a gap, a title, a row of buttons. There is nothing to
+    /// do with one, and a highlight that goes out for a key press looks broken.
+    pub skip: bool,
+}
+
+impl RowLook {
+    /// The air above, the row and the air below, in pixels, where a line of the
+    /// text is `line_h` high.
+    pub fn px(&self, line_h: i32) -> (usize, usize, usize) {
+        let of = |pct: u16| (line_h * i32::from(pct) / 100).max(0) as usize;
+        (of(self.above), of(if self.tall == 0 { 100 } else { self.tall }).max(1), of(self.below))
+    }
+
+    /// Cells its numbers take: each with a blank after it.
+    pub fn gutter(&self) -> usize {
+        [self.digits.0, self.digits.1].iter().filter(|&&n| n > 0).map(|&n| usize::from(n) + 1).sum()
+    }
+}
+
+/// How the text of a cell of a sheet is set. On an overlay, as every other look of
+/// a run is; a page drawn as text ignores it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CellLook {
+    /// Percent of `ui-size`, in the editor's own face; 0 is the coding font, a cell
+    /// to a character. What follows it on the line starts where it ends.
+    pub ui: u16,
+    /// Percent of the text's strength: 62 is secondary, 42 tertiary, 0 is full.
+    pub dim: u8,
+    pub shape: Shape,
+    /// The colour of the shape's ground: the text's own, when there is none.
+    pub tint: Option<HlKind>,
+    /// Cells it takes whatever it says, so that a column is one. 0 is its own width.
+    pub wide: u8,
+    /// Where in those it is.
+    pub place: Option<Align>,
+    /// Against the right edge, and how much it matters: on a page too narrow for
+    /// all of a row the cells with the least go first. 0 follows the text.
+    pub right: u8,
+    /// Which end of it is cut when the row is too long. The cells that say so are
+    /// cut before the others, the ones cut at the front first of all.
+    pub cut: Option<Trim>,
+    /// What a click does: the name of a command, or a form. The pointer is a hand
+    /// over it, and neighbours that do the same thing light up as one.
+    pub click: Option<Arc<str>>,
+}
+
+/// What is drawn behind a cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    None,
+    /// A tinted block with round corners: a branch, a count.
+    Chip,
+    /// A key.
+    Key,
+    /// Nothing until the pointer is over it.
+    Button,
+    /// A line of a graph: `●`, `│`, `╱`, `╲` and `─` as one curve down the rows.
+    Graph,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trim {
+    /// A directory: its end is the part that says which.
+    Front,
+    Back,
+}
+
+/// One thing said of a [`CellLook`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CellEdit {
+    Ui(u16),
+    Dim(u8),
+    Shape(Shape),
+    Tint(Option<HlKind>),
+    Wide(u8),
+    Place(Option<Align>),
+    Right(u8),
+    Cut(Option<Trim>),
+    Click(Option<Arc<str>>),
+}
+
+impl CellLook {
+    pub fn put(&mut self, edit: CellEdit) {
+        match edit {
+            CellEdit::Ui(n) => self.ui = n,
+            CellEdit::Dim(n) => self.dim = n,
+            CellEdit::Shape(s) => self.shape = s,
+            CellEdit::Tint(k) => self.tint = k,
+            CellEdit::Wide(n) => self.wide = n,
+            CellEdit::Place(a) => self.place = a,
+            CellEdit::Right(n) => self.right = n,
+            CellEdit::Cut(c) => self.cut = c,
+            CellEdit::Click(c) => self.click = c,
+        }
+    }
+}
+
+/// Pixels in a row of a view on `buf`: a line of the text, whose rows are all that
+/// high, or one, on a sheet, where a line has as many as it is tall.
+pub fn unit(buf: &Buffer, line_h: i32) -> i32 {
+    if buf.is_sheet() { 1 } else { line_h.max(1) }
 }
 
 /// A piece of a line, and how it looks.
@@ -41,12 +194,98 @@ pub struct PageCell {
     pub home: bool,
 }
 
+/// What a cell of a sheet is, said one after the other:
+/// `PageCell::new("main").ui(100).chip(Some(HlKind::Function))`.
+impl PageCell {
+    pub fn new(text: impl Into<String>) -> PageCell {
+        PageCell { text: text.into(), ..Default::default() }
+    }
+
+    fn put(mut self, edit: CellEdit) -> PageCell {
+        self.looks.push(OverlayEdit::Cell(0, edit));
+        self
+    }
+
+    pub fn face(mut self, kind: Option<HlKind>) -> PageCell {
+        self.face = kind;
+        self
+    }
+
+    pub fn bold(mut self) -> PageCell {
+        self.looks.push(OverlayEdit::Bold(0, Some(true)));
+        self
+    }
+
+    /// In the editor's own face, at `pct` percent of `ui-size`.
+    pub fn ui(self, pct: u16) -> PageCell {
+        self.put(CellEdit::Ui(pct))
+    }
+
+    /// At `pct` percent of its strength.
+    pub fn dim(self, pct: u8) -> PageCell {
+        self.put(CellEdit::Dim(pct))
+    }
+
+    /// On a tinted block, of the text's own colour when `tint` is none.
+    pub fn chip(self, tint: Option<HlKind>) -> PageCell {
+        self.put(CellEdit::Shape(Shape::Chip)).put(CellEdit::Tint(tint))
+    }
+
+    /// As a key, a button, or a line of a graph.
+    pub fn shape(self, shape: Shape) -> PageCell {
+        self.put(CellEdit::Shape(shape))
+    }
+
+    /// `cells` wide whatever it says, starting at the left of that.
+    pub fn wide(self, cells: usize) -> PageCell {
+        self.put(CellEdit::Wide(cells.min(255) as u8))
+    }
+
+    /// In the middle of those cells, or at the right of them.
+    pub fn place(self, at: Align) -> PageCell {
+        self.put(CellEdit::Place(Some(at)))
+    }
+
+    /// Against the right edge, going first of the ones there when `rank` is lowest.
+    pub fn right(self, rank: u8) -> PageCell {
+        self.put(CellEdit::Right(rank))
+    }
+
+    pub fn cut(self, end: Trim) -> PageCell {
+        self.put(CellEdit::Cut(Some(end)))
+    }
+
+    /// What a click on it does: a command's name, or a form.
+    pub fn click(self, what: impl Into<Arc<str>>) -> PageCell {
+        self.put(CellEdit::Click(Some(what.into())))
+    }
+
+    /// `shown` in place of its text, which stays what is copied and searched.
+    pub fn shown(mut self, shown: impl Into<String>) -> PageCell {
+        self.looks.push(OverlayEdit::Display(0, Some(shown.into())));
+        self
+    }
+
+    /// The icon in the file at `path`, when there is one.
+    pub fn icon(mut self, path: Option<Arc<str>>) -> PageCell {
+        self.looks.extend(path.map(|p| OverlayEdit::Icon(0, Some(p))));
+        self
+    }
+
+    /// Where the cursor belongs on the line.
+    pub fn home(mut self) -> PageCell {
+        self.home = true;
+        self
+    }
+}
+
 /// What a page says about one of its lines, kept on the buffer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PageLine {
     pub key: i64,
     /// The column [`PageCell::home`] landed on.
     pub home: usize,
+    pub look: RowLook,
 }
 
 /// Where the cursor goes when a page has been drawn.
@@ -62,6 +301,35 @@ pub enum PageCursor {
 }
 
 impl Buffer {
+    /// Whether this is a page whose lines say how they are drawn.
+    pub fn is_sheet(&self) -> bool {
+        self.sheet
+    }
+
+    /// How line `line` of a sheet is drawn, and `None` of every other buffer.
+    pub fn row_look(&self, line: usize) -> Option<RowLook> {
+        self.sheet.then(|| self.page.get(line).map(|l| l.look).unwrap_or_default())
+    }
+
+    /// An edit is about to replace `removed` characters at `start` with `text`.
+    ///
+    /// What a page says is by line, and this may make lines or take them. The looks
+    /// go with their lines, or a list being edited would lose its shape at the first
+    /// key; a new line looks like the one it came out of. Of a page that is not a
+    /// sheet nothing is kept: what its lines are about is what the text said.
+    pub(crate) fn splice_page(&mut self, start: usize, removed: usize, text: &str) {
+        if !self.sheet {
+            return self.page.clear();
+        }
+        let first = self.text.char_to_line(start);
+        let gone = self.text.char_to_line(start + removed) - first;
+        let new = Rope::from_str(text).len_lines() - 1;
+        let len = self.page.len();
+        let (from, to) = ((first + 1).min(len), (first + 1 + gone).min(len));
+        let like = PageLine { key: 0, ..self.page.get(first).copied().unwrap_or_default() };
+        self.page.splice(from..to, std::iter::repeat_n(like, new));
+    }
+
     /// The key of line `line` (0-based), or 0 when it has none.
     pub fn row_key(&self, line: usize) -> i64 {
         self.page.get(line).map_or(0, |l| l.key)
@@ -119,6 +387,44 @@ impl Buffer {
 }
 
 impl Editor {
+    /// Draw the text of buffer `id` as a sheet and leave it what it is: a message
+    /// being written, a list being edited. `rows` say of its lines what
+    /// [`Editor::draw_page`] would be told, each with the line's own text cut into
+    /// cells; one whose cells are not the line's text gives it its height and its
+    /// card and nothing else. What was laid over it the last time is taken off.
+    pub fn dress_page(&mut self, id: BufferId, rows: Vec<PageRow>) -> bool {
+        let mut next = self.next_overlay_id;
+        let Some(buf) = self.buffer_by_id_mut(id) else { return false };
+        for old in std::mem::take(&mut buf.dressing) {
+            buf.overlays.edit(OverlayEdit::Delete(old));
+        }
+        buf.page.clear();
+        for (line, row) in rows.into_iter().take(buf.len_lines()).enumerate() {
+            let mut at = buf.line_start(line);
+            let len: usize = row.cells.iter().map(|c| c.text.chars().count()).sum();
+            let cells = if len == buf.line_len(line) { row.cells } else { Vec::new() };
+            let mut home = 0;
+            for mut cell in cells {
+                let end = at + cell.text.chars().count();
+                if cell.home {
+                    home = at - buf.line_start(line);
+                }
+                cell.looks.extend(cell.face.map(|kind| OverlayEdit::Face(0, Some(kind))));
+                if at < end && !cell.looks.is_empty() {
+                    buf.overlays.add_with(next, at, end, |o| cell.looks.into_iter().for_each(|look| o.put(look)));
+                    buf.dressing.push(next);
+                    next += 1;
+                }
+                at = end;
+            }
+            buf.page.push(PageLine { key: row.key, home, look: row.look });
+        }
+        buf.sheet = buf.page.iter().any(|l| l.look != RowLook::default());
+        self.next_overlay_id = next;
+        self.touch();
+        true
+    }
+
     /// Replace everything in buffer `id` with `rows`. `false`, and nothing
     /// done, when there is no such buffer or it holds a file: a page is
     /// something a mode can draw again, and a file is not.
@@ -171,7 +477,7 @@ impl Editor {
                     looks.push((cell_at, at, cell));
                 }
             }
-            page.push(PageLine { key: row.key, home: home.unwrap_or(usize::MAX) });
+            page.push(PageLine { key: row.key, home: home.unwrap_or(usize::MAX), look: row.look });
         }
 
         let old = std::mem::take(&mut buf.page);
@@ -210,6 +516,7 @@ impl Editor {
                 l.home = all.chars().position(|c| c != ' ').unwrap_or(0);
             }
         }
+        buf.sheet = page.iter().any(|l| l.look != RowLook::default());
         buf.page = page;
         buf.highlights = spans;
         for (start, end, cell) in looks {
@@ -272,11 +579,12 @@ mod tests {
                 PageCell { text: "  ".into(), ..Default::default() },
                 PageCell { text: name.into(), face: Some(HlKind::Type), home: true, ..Default::default() },
             ],
+            ..Default::default()
         }
     }
 
     fn listing(names: &[(i64, &str)]) -> Vec<PageRow> {
-        let head = PageRow { key: 0, cells: vec![PageCell { text: "a heading".into(), ..Default::default() }] };
+        let head = PageRow { cells: vec![PageCell { text: "a heading".into(), ..Default::default() }], ..Default::default() };
         std::iter::once(head).chain(names.iter().map(|&(k, n)| row(k, n))).collect()
     }
 
@@ -393,7 +701,7 @@ mod tests {
             looks: vec![OverlayEdit::Icon(0, Some("/x/folder.svg".into()))],
             ..Default::default()
         };
-        ed.draw_page(ed.buffer.id, vec![PageRow { key: 1, cells: vec![icon] }], PageCursor::First);
+        ed.draw_page(ed.buffer.id, vec![PageRow { key: 1, cells: vec![icon], ..Default::default() }], PageCursor::First);
         assert_eq!(ed.buffer.overlays().len(), 1);
         assert_eq!(ed.buffer.overlays()[0].icon.as_deref(), Some("/x/folder.svg"));
         // Drawn again, it is one overlay and not two.

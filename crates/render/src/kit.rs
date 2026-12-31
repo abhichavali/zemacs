@@ -18,9 +18,9 @@ pub(crate) struct Ui {
     pub italic: bool,
 }
 
-/// The sizes chrome comes in: a caption, a label, a heading. Closed, because the
-/// face cache's bound counts them.
-pub(crate) const UI_STEPS: [i32; 3] = [88, 100, 120];
+/// The sizes chrome comes in: a caption, a label, a heading, the title of a page.
+/// Closed, because the face cache's bound counts them.
+pub(crate) const UI_STEPS: [i32; 4] = [88, 100, 120, 160];
 
 impl Ui {
     pub(crate) const fn body() -> Self {
@@ -98,6 +98,11 @@ impl Renderer {
     pub(crate) fn ui_h(&self, ui: Ui) -> i32 {
         let key = self.ui_key(ui);
         self.face_font(key).map_or_else(|| self.line_h * self.look.ui_size * ui.pct / 10_000, |f| f.line_spacing()).max(1)
+    }
+
+    /// How far under the top of a line of [`Renderer::ui_text`] its letters stand.
+    pub(crate) fn ui_rise(&self, ui: Ui) -> i32 {
+        self.face_font(self.ui_key(ui)).map_or(self.ascent, Font::ascent)
     }
 
     /// How wide `s` is drawn by [`Renderer::ui_text`].
@@ -326,6 +331,8 @@ pub(crate) enum Moving {
     /// A tab's place, by its buffer, and the mark under the current one.
     Tab(u64),
     TabMark(u8),
+    /// The highlight of a window's page: how far it has come, and how high it is.
+    PageRow(usize, u8),
     /// Something under the pointer.
     Hover(&'static str, u64),
 }

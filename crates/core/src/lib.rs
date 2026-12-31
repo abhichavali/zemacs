@@ -35,7 +35,8 @@
 //!   takes and scrolling by them; characters to cells, and where a line wraps.
 //! - `handles.rs` — markers, overlays and bitmaps as Lisp holds them, by number.
 //! - `marker.rs`, `overlay.rs` — one buffer's table of each.
-//! - `page.rs` — a whole page drawn in one go, and what each of its lines is.
+//! - `page.rs` — a whole page drawn in one go, what each of its lines is, and
+//!   how the lines of a *sheet* are drawn: their height, their card, their cells.
 //! - `listing.rs` — what dired has on screen, where Lisp can read it.
 //! - `keys.rs` — `Key` and its tokens, `Mode`, how a sequence is spelled.
 //! - `evil/` — what a key does. It has a map of its own.
@@ -117,7 +118,7 @@ pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt
 pub use overlay::{
     fold_hiding, fold_starts_in, Align, Hide, Image, ImageId, ImagePlace, Intangible, Overlay, OverlayEdit, OverlayId, Panel,
 };
-pub use page::{PageCell, PageCursor, PageLine, PageRow};
+pub use page::{unit, CellEdit, CellLook, PageCell, PageCursor, PageLine, PageRow, RowLook};
 pub use popup::{Completion, ContextMenu, Notice, Tooltip};
 pub use section::{Section, Sections};
 pub use settings::{LineOverflow, Settings};

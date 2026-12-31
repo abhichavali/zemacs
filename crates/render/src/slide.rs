@@ -21,7 +21,7 @@ const FIRST: f32 = 1.0 / 120.0;
 
 /// A wrapped line's rows above point's that [`Renderer::pin_cursor`] will draw
 /// out of sight.
-const PIN_ROWS: usize = 64;
+const PIN_ROWS: i32 = 64;
 
 /// What a pane showed: a slide only makes sense between two views of the same
 /// buffer, laid out in the same pane at the same size.
@@ -29,13 +29,16 @@ const PIN_ROWS: usize = 64;
 pub(crate) struct View {
     pub buffer: BufferId,
     pub pane: Pane,
+    /// Pixels in a row: see [`zemacs_core::unit`].
+    pub row_h: i32,
     pub top: (usize, usize),
     pub px: (usize, usize, i32),
 }
 
 impl View {
-    pub(crate) fn of(win: &Window) -> Self {
-        View { buffer: win.buffer, pane: win.view.pane, top: (win.view.scroll, win.view.scroll_row), px: win.view.scroll_px }
+    pub(crate) fn of(win: &Window, buf: &Buffer) -> Self {
+        let row_h = zemacs_core::unit(buf, win.view.pane.line_h);
+        View { buffer: win.buffer, pane: win.view.pane, row_h, top: (win.view.scroll, win.view.scroll_row), px: win.view.scroll_px }
     }
 
     fn sub(&self) -> i32 {
@@ -89,14 +92,14 @@ impl Slide {
             false => now.duration_since(self.at).as_secs_f32(),
         };
         self.at = now;
-        if ms == 0 || (from.buffer, from.pane) != (to.buffer, to.pane) {
+        if ms == 0 || (from.buffer, from.pane, from.row_h) != (to.buffer, to.pane, to.row_h) {
             return self.settle();
         }
         // The wheel stamps `scroll_px` each time it moves the view. Compared with
         // the last frame's rather than only tested for a match, because the top
         // of a file matches the zeroes it starts with.
         let wheel = to.px != from.px && (to.px.0, to.px.1) == to.top;
-        let h = to.pane.line_h.max(1);
+        let h = to.row_h;
         if to.top != from.top && !wheel {
             // Past a screenful the two views share no line for the eye to
             // follow, and a blur in between says less than the jump.
@@ -195,8 +198,8 @@ impl Renderer {
         let rows_of = |l| line_rows(m, buf, l, p.text_w, wrap, set.tab_width);
         let last = buf.last_line();
 
-        let mut slide = slide.unwrap_or_else(|| Slide::new(View::of(win), now));
-        slide.step(View::of(win), set.scroll_animation, now, last, rows_of);
+        let mut slide = slide.unwrap_or_else(|| Slide::new(View::of(win, buf), now));
+        slide.step(View::of(win, buf), set.scroll_animation, now, last, rows_of);
         let drawn = slide.window(win);
         self.slides.insert(win.id, slide);
 
@@ -224,13 +227,13 @@ impl Renderer {
         status_h: i32,
         rows_of: impl Fn(usize) -> usize,
     ) {
-        let h = win.view.pane.line_h;
+        let h = zemacs_core::unit(buf, win.view.pane.line_h);
         // The live buffer's, which the active pane's is.
         let (line, r0, r1) = editor.cursor_rows();
         let tall = (r1 - r0 + 1) as i32 * h;
         let floor = win.view.pane.rows as i32 * h - tall;
         let y = |w: &Window| {
-            let v = View::of(w);
+            let v = View::of(w, buf);
             // Two screens: the slide's reach, and point's within the view. And to
             // the line after a final newline, where Insert may be.
             rows_between(&rows_of, buf.len_lines() - 1, v.top, (line, r0), 2 * win.view.pane.rows)
@@ -244,7 +247,7 @@ impl Renderer {
         // since the rows above it are drawn and clipped away to keep the gutter
         // right. It slides in with the text instead. Upgrade path: a first row
         // for `draw_document` that is not taken for the line's own.
-        if !(0..=floor).contains(&rest) || (0..=floor).contains(&y) || r0 > PIN_ROWS {
+        if !(0..=floor).contains(&rest) || (0..=floor).contains(&y) || r0 as i32 * h > PIN_ROWS * win.view.pane.line_h {
             return;
         }
         let doc = doc_rect(pane, status_h, 0);

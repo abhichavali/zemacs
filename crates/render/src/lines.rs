@@ -220,7 +220,7 @@ pub(crate) fn visible_lines(
     // removing rows, the second and fourth by claiming extra ones, the third by
     // narrowing the line into an earlier wrap — which is why this is not simply
     // the overflow mode.
-    if !wrap && !buf.overlays().iter().any(reshapes_lines) {
+    if !wrap && !buf.is_sheet() && !buf.overlays().iter().any(reshapes_lines) {
         return rows;
     }
     // The top line may start partway down: the rows above the edge are not

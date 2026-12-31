@@ -89,6 +89,8 @@ impl Renderer {
             density,
             shade: Color::RGB(0, 0, 0),
             glow: Color::RGB(255, 255, 255),
+            pointer: None,
+            glides: HashMap::new(),
             alpha: 1.0,
             motions: Motions::new(),
             blurs: HashMap::new(),
@@ -378,7 +380,10 @@ impl Renderer {
                 .window(p.window)
                 .map_or(100, |w| w.zoom.max(100));
             let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
-            let rows = doc_lines(pane, status_h, line_h);
+            let shown = editor.frames[frame_index].window(p.window).map(|w| w.buffer);
+            let rows = shown
+                .and_then(|id| editor.buffer_by_id(id))
+                .map_or(0, |buf| doc_rows(pane, status_h, buf, line_h));
             // Wrapping breaks the one-row-per-line assumption this used to be a
             // division by, so the lines have to be laid out to be counted.
             let laid_out = editor.frames[frame_index]
@@ -395,7 +400,7 @@ impl Renderer {
                     let m = Metrics { editor, cell_w, line_h, ascent: self.ascent };
                     // Everything core needs to count rows the way this pane
                     // spends them — see `zemacs_core::rows`.
-                    let measured = Pane { rows, text_w, cell_w, line_h, ascent: self.ascent };
+                    let measured = Pane { rows, text_w, cell_w, line_h, ascent: self.ascent, row_h: zemacs_core::unit(buf, line_h) };
                     Some((visible_lines(m, buf, scroll, rows, text_w, set), cols, measured))
                 });
             // `cols` goes back too, and it is not decoration: `j` and `k` move

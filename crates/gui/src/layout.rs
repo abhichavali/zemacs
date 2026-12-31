@@ -300,14 +300,9 @@ fn content(
     inner_h: i32,
     depth: u32,
 ) -> (i32, i32) {
-    let (mut main, mut cross) = (0, 0);
-    for &c in &b.children {
-        let (w, h) = measure(scene, c, m, inner_w, inner_h, depth + 1);
-        let (cm, cc) = along(b.dir, w, h);
-        let fills = scene.node(c).map(|n| declared(n, b.dir)) == Some(Length::Fill);
-        main += if fills { 0 } else { cm };
-        cross = cross.max(cc);
-    }
+    let wants = wants(scene, b, m, inner_w, inner_h, depth);
+    let mut main: i32 = wants.iter().filter(|w| !w.fill).map(|w| w.main).sum();
+    let cross = wants.iter().map(|w| w.cross).max().unwrap_or(0);
     // Between children, never around them. A child naming a node that does not
     // exist still takes its turn — it contributes no size but keeps its gap, so
     // that this walk and the one that places them agree about which child is
@@ -373,11 +368,56 @@ fn place(
     }
 }
 
-/// What one child asked for, kept between the two loops below.
+/// What one child asked for: its extent along the stacking axis and across it.
 struct Want {
     main: i32,
     cross: i32,
     fill: bool,
+}
+
+/// What each of a block's children wants in a content box of `inner_w` by `inner_h`,
+/// and for a `Fill` one what it gets.
+///
+/// Asked on the way down, where it decides how large the block is, and on the way up,
+/// where it decides where they go, and it has to be one answer: the text of a list item
+/// fills what its bullet leaves of a row, and measured in *all* of the row it came out a
+/// line shorter than it was then drawn, over the item after it.
+fn wants(scene: &Scene, b: &Block, m: &dyn Measure, inner_w: i32, inner_h: i32, depth: u32) -> Vec<Want> {
+    let ask = |c: NodeId, w: i32, h: i32| {
+        let (w, h) = measure(scene, c, m, w, h, depth + 1);
+        along(b.dir, w, h)
+    };
+    let fills = |c: NodeId| scene.node(c).map(|n| declared(n, b.dir)) == Some(Length::Fill);
+    let mut out: Vec<Want> = b
+        .children
+        .iter()
+        .map(|&c| match fills(c) {
+            true => Want { main: 0, cross: 0, fill: true },
+            false => {
+                let (main, cross) = ask(c, inner_w, inner_h);
+                Want { main, cross, fill: false }
+            }
+        })
+        .collect();
+    let count = out.iter().filter(|w| w.fill).count() as i32;
+    if count > 0 {
+        let (avail, _) = along(b.dir, inner_w, inner_h);
+        let gaps = b.gap * (b.children.len() as i32 - 1).max(0);
+        let left = (avail - out.iter().map(|w| w.main).sum::<i32>() - gaps).max(0);
+        // The pixels that do not divide evenly go to the earliest `Fill` siblings,
+        // one each. Dropping them instead would leave a seam at the end of the
+        // block that is one pixel wide and perfectly visible.
+        let (share, mut extra) = (left / count, left % count);
+        for (want, &c) in out.iter_mut().zip(&b.children).filter(|(w, _)| w.fill) {
+            want.main = share + i32::from(extra > 0);
+            extra -= i32::from(extra > 0);
+            want.cross = match b.dir {
+                Dir::Row => ask(c, want.main, inner_h).1,
+                Dir::Column => ask(c, inner_w, want.main).1,
+            };
+        }
+    }
+    out
 }
 
 fn children(
@@ -395,48 +435,20 @@ fn children(
         w: (rect.w - 2 * b.pad).max(0),
         h: (rect.h - 2 * b.pad).max(0),
     };
-    let (main_avail, cross_avail) = along(b.dir, inner.w, inner.h);
-
-    let mut wants = Vec::with_capacity(b.children.len());
-    let mut fixed_main = 0;
-    let mut fills = 0;
-    for &c in &b.children {
-        let (w, h) = measure(scene, c, m, inner.w, inner.h, depth + 1);
-        let (main, mut cross) = along(b.dir, w, h);
-        let node = scene.node(c);
-        let fill = node.map(|n| declared(n, b.dir)) == Some(Length::Fill);
+    let (_, cross_avail) = along(b.dir, inner.w, inner.h);
+    let mut at = 0;
+    for (want, &c) in wants(scene, b, m, inner.w, inner.h, depth).iter().zip(&b.children) {
+        let main = want.main;
         // A paragraph down a column is a block box: it takes the whole measure
         // it was given and is ragged only on the right. That is what an `Align`
         // on the paragraph aligns *within*, and it is deliberately not what the
         // walk down reported — which is the longest line, so that an `Auto`
         // parent still shrinks to the prose. Across a row a paragraph is a
         // column of prose instead, and takes its own height.
-        if b.dir == Dir::Column && matches!(node, Some(Node::Text { .. })) {
-            cross = cross_avail;
-        }
-        if fill {
-            fills += 1;
-        } else {
-            fixed_main += main;
-        }
-        wants.push(Want { main: if fill { 0 } else { main }, cross, fill });
-    }
-
-    let gaps = b.gap * (b.children.len() as i32 - 1).max(0);
-    let left = (main_avail - fixed_main - gaps).max(0);
-    let share = if fills > 0 { left / fills } else { 0 };
-    // The pixels that do not divide evenly go to the earliest `Fill` siblings,
-    // one each. Dropping them instead would leave a seam at the end of the
-    // block that is one pixel wide and perfectly visible.
-    let mut extra = if fills > 0 { left % fills } else { 0 };
-
-    let mut at = 0;
-    for (i, &c) in b.children.iter().enumerate() {
-        let Want { mut main, cross, fill } = wants[i];
-        if fill {
-            main = share + i32::from(extra > 0);
-            extra -= i32::from(extra > 0);
-        }
+        let cross = match (b.dir, scene.node(c)) {
+            (Dir::Column, Some(Node::Text { .. })) => cross_avail,
+            _ => want.cross,
+        };
         let slack = (cross_avail - cross).max(0);
         let off = match b.align {
             Align::Start => 0,
@@ -991,6 +1003,29 @@ mod tests {
         assert_eq!(h, vec![(0, 10), (10, 46), (56, 45)]);
         // Across the stack they take the whole content box.
         assert!(out.frames[1..].iter().all(|f| f.rect.w == 200));
+    }
+
+    /// A list item: its words fill what its bullet leaves, and the row is as tall as
+    /// they are *there*, not as they would be with the whole row to themselves.
+    #[test]
+    fn a_row_is_as_tall_as_the_text_that_fills_the_rest_of_it() {
+        let mut s = Scene::default();
+        let bullet = s.push(rect(Px(40), Px(16)));
+        // Eleven characters of 8: one line in 100 pixels, two in the 60 left.
+        let words = s.push(text(vec![run("aaaaa bbbbb")]));
+        let body = s.push(Node::Block(Block { width: Fill, children: vec![words], ..Block::default() }));
+        let item = s.push(Node::Block(Block {
+            dir: Dir::Row,
+            width: Length::Pct(100),
+            children: vec![bullet, body],
+            ..Block::default()
+        }));
+        let after = s.push(rect(Px(10), Px(16)));
+        let root = s.push(Node::Block(Block { children: vec![item, after], ..Block::default() }));
+        s.set_root(root);
+        let out = layout(&s, Rect { x: 0, y: 0, w: 100, h: 500 }, &Fake);
+        assert_eq!(out.rect_of(body).map(|r| (r.w, r.h)), Some((60, 32)));
+        assert_eq!(out.rect_of(after).map(|r| r.y), Some(32), "under the item, not on its second line");
     }
 
     #[test]

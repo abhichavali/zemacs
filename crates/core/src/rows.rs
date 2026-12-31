@@ -788,7 +788,7 @@ impl Editor {
     }
 
     /// The top of the view as the renderer will actually draw it.
-    fn top(&self) -> (usize, usize) {
+    pub(crate) fn top(&self) -> (usize, usize) {
         (self.view.scroll, self.hidden(self.view.scroll, self.view.scroll_row))
     }
 
@@ -894,19 +894,24 @@ impl Editor {
         self.buffer.row_look(line).is_some_and(|l| l.skip)
     }
 
+    /// The line of a sheet a motion from `from` to `to` ends on: `to` itself, or when
+    /// there is nothing to do on that, on the way it was going; back, at the end of the
+    /// page.
+    pub(crate) fn landing(&self, from: usize, to: usize) -> usize {
+        match self.passed_over(to) {
+            true => [to > from, to <= from].iter().map(|&down| self.step_row(to, down)).find(|&l| l != to).unwrap_or(to),
+            false => to,
+        }
+    }
+
     /// Where on line `to` the cursor goes from where it is on `from`, on a sheet: to
-    /// the column its page gave that line when it is in the one it gave this, and to
-    /// the same column when somebody has moved it along the line.
+    /// the column its page gave that line when it is in the one it gave this, or before
+    /// it, and to the same column when somebody has moved it along the line.
     pub(crate) fn along(&self, from: usize, to: usize) -> usize {
         let buf = &self.buffer;
         let col = buf.cursor_line_col().1;
-        // On, the way it was going, from a line there is nothing to do on; back, at
-        // the end of the page.
-        let to = match self.passed_over(to) {
-            true => [to > from, to <= from].iter().map(|&down| self.step_row(to, down)).find(|&l| l != to).unwrap_or(to),
-            false => to,
-        };
-        match buf.line_start(from) + col == buf.row_start(from) {
+        let to = self.landing(from, to);
+        match buf.line_start(from) + col <= buf.row_start(from) {
             true => buf.row_start(to),
             false => buf.line_start(to) + col.min(buf.line_len(to).saturating_sub(1)),
         }

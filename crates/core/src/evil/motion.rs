@@ -300,7 +300,7 @@ impl Editor {
     /// Where `gg` and `G` put the cursor on line `line`.
     fn start_of(&self, line: usize) -> usize {
         match self.buffer.is_sheet() {
-            true => self.along(self.buffer.cursor_line_col().0, line.min(self.buffer.last_line())),
+            true => self.buffer.row_start(self.landing(self.buffer.cursor_line_col().0, line.min(self.buffer.last_line()))),
             false => self.buffer.first_non_blank(line),
         }
     }

@@ -401,8 +401,8 @@ impl Editor {
         buf.page.clear();
         for (line, row) in rows.into_iter().take(buf.len_lines()).enumerate() {
             let mut at = buf.line_start(line);
-            let len: usize = row.cells.iter().map(|c| c.text.chars().count()).sum();
-            let cells = if len == buf.line_len(line) { row.cells } else { Vec::new() };
+            let said: String = row.cells.iter().map(|c| c.text.as_str()).collect();
+            let cells = if said == buf.slice_string(at, at + buf.line_len(line)) { row.cells } else { Vec::new() };
             let mut home = 0;
             for mut cell in cells {
                 let end = at + cell.text.chars().count();
@@ -707,5 +707,105 @@ mod tests {
         // Drawn again, it is one overlay and not two.
         ed.draw_page(ed.buffer.id, vec![row(1, "plain")], PageCursor::Keep);
         assert!(ed.buffer.overlays().is_empty());
+    }
+
+    // --- sheets -----------------------------------------------------------
+
+    /// A title nobody goes to, and under it `n` rows two lines high with a gap after
+    /// every fifth, in a pane four hundred pixels high whose lines are twenty.
+    fn sheet(n: i64) -> Editor {
+        let mut ed = Editor::new();
+        ed.show_named(BufferKind::Dired, Some("/tmp"), "");
+        ed.mode = crate::Mode::Normal;
+        let gap = |tall| PageRow { look: RowLook { tall, skip: true, ..Default::default() }, cells: vec![PageCell::new("--")], key: 0 };
+        let mut rows = vec![gap(300)];
+        for key in 1..=n {
+            let look = RowLook { tall: 200, ..Default::default() };
+            rows.push(PageRow { key, look, cells: vec![PageCell::new("  "), PageCell::new(format!("row {key}")).ui(100)] });
+            if key % 5 == 0 {
+                rows.push(gap(50));
+            }
+        }
+        ed.draw_page(ed.buffer.id, rows, PageCursor::First);
+        ed.view.pane = crate::rows::Pane { rows: 400, text_w: 400, cell_w: 10, line_h: 20, row_h: 1, ascent: 15 };
+        ed.ensure_cursor_visible();
+        ed
+    }
+
+    fn press(ed: &mut Editor, keys: &str) {
+        for c in keys.chars() {
+            for cmd in ed.handle_key(crate::Key::Char(c)) {
+                ed.apply(cmd);
+            }
+        }
+    }
+
+    #[test]
+    fn a_motion_goes_from_thing_to_thing_past_what_is_between_them() {
+        let mut ed = sheet(12);
+        assert_eq!(on(&ed), (1, 2));
+        press(&mut ed, "4j");
+        assert_eq!(on(&ed), (5, 2));
+        press(&mut ed, "j");
+        assert_eq!(on(&ed), (6, 2), "the gap is not a place to be");
+        press(&mut ed, "k");
+        assert_eq!(on(&ed), (5, 2));
+        // Along the line it is a text like any other, and that is kept.
+        press(&mut ed, "llj");
+        assert_eq!(on(&ed), (6, 4));
+        press(&mut ed, "G");
+        assert_eq!(on(&ed).0, 12);
+        press(&mut ed, "gg");
+        assert_eq!(on(&ed), (1, 2), "and the title is not where a page starts");
+        press(&mut ed, "k");
+        assert_eq!(on(&ed).0, 1);
+    }
+
+    /// Core and the renderer count the same pixels, or the cursor is off the page.
+    #[test]
+    fn a_sheet_scrolls_by_how_high_its_rows_are() {
+        let mut ed = sheet(40);
+        assert_eq!((ed.view.scroll, ed.view.scroll_row), (0, 0), "a page opens with its title over it");
+        // 60 of the title and eight rows of 40: 380 of 400 pixels.
+        press(&mut ed, "6j");
+        assert_eq!(on(&ed).0, 7);
+        assert_eq!((ed.view.scroll, ed.view.scroll_row), (0, 0));
+        press(&mut ed, "20j");
+        let (line, first, last) = ed.cursor_rows();
+        assert_eq!(last - first + 1, 40, "a row is as many rows as it is pixels");
+        let (top, bottom) = (ed.top(), ed.rows_fwd(ed.top().0, ed.top().1, 399));
+        assert!((line, first) >= top && (line, last) <= bottom, "{top:?} {first} {last} {bottom:?}");
+        press(&mut ed, "gg");
+        assert_eq!((ed.view.scroll, ed.view.scroll_row), (0, 0), "all the way, and not to the first row");
+    }
+
+    #[test]
+    fn a_text_is_dressed_and_stays_somebodys_own() {
+        let mut ed = Editor::new();
+        ed.load("pick a\npick b\n# note", None, None);
+        let id = ed.buffer.id;
+        let rows = || {
+            let step = |t: &str| PageRow {
+                key: 1,
+                look: RowLook { tall: 140, ..Default::default() },
+                cells: vec![PageCell::new("pick").chip(None), PageCell::new(t)],
+            };
+            // The last is not what its line says, and so is given its height alone.
+            vec![step(" a"), step(" b"), step(" c")]
+        };
+        assert!(ed.dress_page(id, rows()));
+        assert_eq!(ed.buffer.overlays().len(), 2);
+        assert!(ed.dress_page(id, rows()));
+        assert_eq!(ed.buffer.overlays().len(), 2, "what was laid over it before is taken off");
+        assert_eq!(ed.buffer.text.to_string(), "pick a\npick b\n# note");
+        assert!(ed.buffer.is_sheet());
+
+        // A line more keeps every other as it was.
+        ed.apply(EditorCommand::MoveTo(6));
+        ed.apply(EditorCommand::InsertText("\nexec make".into()));
+        let tall = |ed: &Editor| (0..4).map(|l| ed.buffer.row_look(l).unwrap().tall).collect::<Vec<_>>();
+        assert_eq!(tall(&ed), [140; 4]);
+        assert!(ed.dress_page(id, Vec::new()));
+        assert!(!ed.buffer.is_sheet() && ed.buffer.overlays().is_empty(), "undressed, it is a text");
     }
 }

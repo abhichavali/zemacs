@@ -926,6 +926,73 @@ fn a_file_is_dragged_off_its_row_and_let_go() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The mouse on a page whose lines are things. What is in the coding font would be
+/// found by dividing, so the button here is set in the other one, at the right edge,
+/// where only the renderer knows how far along it is.
+#[test]
+fn a_page_of_things_is_clicked() {
+    let mut z = Zemacs::start();
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+    let id = std::cell::Cell::new(0);
+    let req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id.set(id.get() + 1);
+        (args["id"], args["op"]) = (id.get().into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id.get()).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    let form = r#"(progn
+        (defvar *pressed* nil)
+        (defun press-it () (push (line-number) *pressed*) (message (format nil "PRESSED ~s" *pressed*)))
+        (create-buffer "*things*")
+        (%draw-page (first (%query "buffer-text-info" 0 0))
+          '(((0 :tall 200 :skip t) ("Things" :ui 160 :weight "bold"))
+            ((1 :tall 150) ("  ") ("the first of them" :ui 100 :point t) ("Press" :ui 88 :shape "button" :right 2 :click "press-it"))
+            ((0 :tall 60 :skip t) "--")
+            ((2 :tall 150) ("  ") ("the second" :ui 100 :point t) ("Press" :ui 88 :shape "button" :right 2 :click "press-it")))
+          t)
+        (message "DRAWN"))"#;
+    req(&mut z, "eval", serde_json::json!({ "form": form }));
+    z.until("the page", |f| (f["event"] == "message" && f["text"] == "DRAWN").then_some(()));
+    // Drawn once, so that there is a page to point at.
+    let shot = std::env::temp_dir().join(format!("zthings-{}.png", std::process::id()));
+    req(&mut z, "screenshot", serde_json::json!({ "path": shot }));
+    let _ = std::fs::remove_file(&shot);
+    let line = |z: &mut Zemacs| req(z, "state", none())["line"].as_i64().unwrap();
+    assert_eq!(line(&mut z), 2, "a page opens on the first thing on it");
+
+    // Every place that is something to press, row by row, as the pointer finds them.
+    let mut hands: Vec<Vec<(i64, i64)>> = Vec::new();
+    let mut before = false;
+    for y in (0..400).step_by(6) {
+        let on: Vec<(i64, i64)> = (0..2400)
+            .step_by(12)
+            .filter(|x| req(&mut z, "mouse", serde_json::json!({ "x": x, "y": y }))["hand"] == true)
+            .map(|x| (x, y))
+            .collect();
+        match (on.is_empty(), before) {
+            (false, false) => hands.push(on.clone()),
+            (false, true) => hands.last_mut().unwrap().extend(&on),
+            _ => {}
+        }
+        before = !on.is_empty();
+    }
+    assert_eq!(hands.len(), 2, "two buttons: {hands:?}");
+    let second = hands[1][hands[1].len() / 2];
+    assert!(second.0 > 400, "at the right edge: {second:?}");
+
+    // One on a row is about that row, wherever the cursor was.
+    req(&mut z, "drag", serde_json::json!({ "points": [second] }));
+    z.until("the press", |f| (f["event"] == "message" && f["text"] == "PRESSED (4)").then_some(()));
+    // A click on what is no button is a click on the thing.
+    req(&mut z, "drag", serde_json::json!({ "points": [(60, hands[0][0].1)] }));
+    assert_eq!(line(&mut z), 2);
+    // And one between two things leaves the cursor where it is.
+    let between = (hands[0].last().unwrap().1 + hands[1][0].1) / 2;
+    req(&mut z, "drag", serde_json::json!({ "points": [(60, between)] }));
+    assert_ne!(line(&mut z), 3);
+}
+
 /// `zemacs .` lists the directory the shell was in and `zemacs new.txt` starts a
 /// file that is not there yet — both as absolute paths, so neither depends on
 /// where the process stands later. Each used to leave you on the dashboard with

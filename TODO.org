@@ -15,6 +15,28 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE Org, written the way it looks
+An org file is drawn as the document it is while it is being written, and what is in it is
+put there by name. The guide's "Org" has the keys, [[file:docs/reference.org][the reference]] the parts.
+
+- =(org-parse)= is one pass in Rust that says what a document is made of, with every number
+  and label in it. =runtime/modes/org-document.lisp= turns that into overlays and compares
+  them with the ones there are, so a redraw touches what changed: 3 ms for a few pages.
+- Everything it needed is a property of an overlay and nothing about org: =hide=, =panel=,
+  =badge=, =align=, =hang=, =image-place=, =intangible=, =priority=.
+- LaTeX runs on a thread, a whole batch in one run, with the preamble dumped as a format. A
+  paper of 728 fragments is drawn 1.9 s after it is first opened, 0.65 s after that, and was
+  45 s of a stopped image before.
+- What a program does with point in hidden text is let alone until its form ends
+  (=Editor::settle_point=), or every command that writes a =#+= line would write it elsewhere.
+- Enter, Tab and Backspace in lists, blocks, captions and tables are in
+  =crates/core/src/evil/prose.rs=, since the next letter does not wait for Lisp.
+
+Open: letters stay monospaced, because the grid is. =SPC m X= still translates line by line,
+and knows nothing of figures, tables or references. Numbers shared between kinds of theorem,
+one style of citation, and moving a list item takes only itself. All in
+[[file:docs/boundary.org][boundary.org]], "A document on a grid of cells".
+
 * DONE Magit, near enough Emacs' that a hand does not notice
 Every page is a tree of sections, every verb's letter opens a panel of git's own
 switches, and git runs off the main thread. The guide's "Git with magit" has the keys and

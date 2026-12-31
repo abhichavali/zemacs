@@ -654,6 +654,8 @@ cannot do is what the grid cannot:
   columns are cut, with a =…=, but for the row being typed in.
 - =*org-block-styles*= and the counters know =theorem= and its kind each by its own number.
   Numbers shared between kinds, or by section, are LaTeX's =\newtheorem= and are not read.
+- =SPC m X= (=org-export.lisp=) translates line by line and knows none of this: figures,
+  tables and references come out as they are spelled.
 - a =.bib= file is read for authors, a year and a title. There is one style of citation.
 
 ** Folding does not follow the scroll position exactly

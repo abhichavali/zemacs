@@ -56,9 +56,9 @@ Magit's keys, panels and pages from <code>SPC g g</code>: stage a line, fix up a
 </tr>
 <tr>
 <td valign="top">
-<img src="assets/readme/org.png" alt="An org file shown as a typeset page, with headings, inline code and coloured source blocks">
-<h3>Org, typeset</h3>
-Outlines, tables, TODOs, an agenda, LaTeX and figures. <code>SPC m z</code> turns the file into a page to read.
+<img src="assets/readme/org.png" alt="An org file being edited, drawn as a paper: a centred title, an abstract in a box, numbered equations, a comment and a theorem">
+<h3>Org, written the way it looks</h3>
+Titles, theorems, equations, figures with captions, comments and citations, drawn as you type them. <code>/</code> puts something in, <code>@</code> refers to it.
 </td>
 <td valign="top">
 <img src="assets/readme/arcade.gif" alt="Two ASCII fighters trading blows on the dashboard of the arcade theme">

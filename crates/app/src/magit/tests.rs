@@ -205,16 +205,32 @@ fn discarding_asks_and_then_puts_the_file_back() {
 }
 
 #[test]
-fn a_file_with_changes_on_both_sides_keeps_its_staged_half() {
-    let mut r = Repo::new("both", &[("a.txt", "a\n")]);
+fn a_staged_change_beside_others_goes_from_both_places_or_from_neither() {
+    // What is not staged is on the same line, so the file cannot take the staged
+    // half back out: nothing may go from the index either.
+    let mut r = Repo::new("both", &[("a.txt", "a\n"), ("b.txt", TEN)]);
     r.write("a.txt", "b\n");
     r.git(&["add", "a.txt"]);
     r.write("a.txt", "c\n");
     r.status();
     r.on("Staged");
     r.run("discard");
-    assert!(r.magit.asked.is_none() && r.editor.status.contains("unstaged changes as well"), "{}", r.editor.status);
+    r.yes();
     assert_eq!(r.read("a.txt"), "c\n");
+    assert_eq!(r.git(&["show", ":a.txt"]).trim(), "b", "still staged: {}", r.editor.status);
+
+    // And elsewhere in the file: the staged half goes, the other stays.
+    r.git(&["reset", "-q", "--hard"]);
+    r.write("b.txt", &TEN.replacen("2\n", "second\n", 1));
+    r.git(&["add", "b.txt"]);
+    let both = r.read("b.txt") + "another\n";
+    r.write("b.txt", &both);
+    r.status();
+    r.on("Staged");
+    r.run("discard");
+    r.yes();
+    assert_eq!(r.staged(), "");
+    assert_eq!(r.read("b.txt"), format!("{TEN}another\n"));
 }
 
 #[test]

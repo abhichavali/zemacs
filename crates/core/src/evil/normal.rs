@@ -121,9 +121,14 @@ impl Editor {
             return cmds;
         }
 
-        // 3. Counts, before any key lands in the sequence.
+        // 3. Counts, before any key lands in the sequence. A digit that a keymap
+        // has claimed is its command when it comes first, which is how `2` in
+        // magit shows two levels: there `12j` is out of reach, `52j` is not, and
+        // with a selection up digits count as they do anywhere else.
         if let Key::Char(c @ '0'..='9') = key {
-            if c != '0' || self.pending.count.is_some() {
+            let digit = c.to_string();
+            let bound = idle && (self.mode_binding(&digit).is_some() || self.keymap_lookup(&digit).is_some());
+            if !bound && (c != '0' || self.pending.count.is_some()) {
                 let d = c.to_digit(10).unwrap() as usize;
                 // Capped, not wrapping: holding a digit at key-repeat rate
                 // overflows a usize in well under a second, and dev builds

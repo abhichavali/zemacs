@@ -45,6 +45,13 @@ impl Step {
         Step::Git { argv, stdin: Some(patch) }
     }
 
+    /// Whether another machine has a say in how long it takes, which nobody
+    /// should wait for with their hands on the keys.
+    pub fn is_far(&self) -> bool {
+        const FAR: [&str; 7] = ["push", "pull", "fetch", "clone", "submodule", "remote", "ls-remote"];
+        matches!(self, Step::Git { argv, .. } if argv.iter().any(|a| FAR.contains(&a.as_str())))
+    }
+
     /// As it would be typed, for the process buffer.
     pub fn shown(&self) -> String {
         match self {

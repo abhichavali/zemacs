@@ -1380,6 +1380,7 @@ where they parted. One commit is compared with the files here."
 ;;; M o O: remotes, submodules, subtrees
 
 (define-transient magit-remote "Remote"
+  (:value "-f")
   ("Arguments"
    ("- f" "Fetch after adding" "-f"))
   ("Remotes"

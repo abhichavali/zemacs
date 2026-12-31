@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use zemacs_core::Editor;
 use zemacs_git::{self as git, Side, Step};
 
@@ -239,9 +239,15 @@ impl View {
                     steps.push(on(&["checkout"], &rest));
                 }
                 (Some(Area::Staged), Target::Files { files, .. }) => {
-                    self.only_staged(files)?;
                     for f in files {
                         let d = self.tree.diffs.iter().find(|d| d.side == Side::Staged && d.path == *f);
+                        if self.changed_twice(f) {
+                            let whole = d.filter(|d| d.what == "modified").with_context(|| {
+                                format!("{} has unstaged changes as well: stage or discard those first", f.display())
+                            })?;
+                            steps.extend(self.out_of_both(whole.whole()));
+                            continue;
+                        }
                         let from = d.and_then(|d| d.from.clone());
                         // Out of the index first, whatever it is; then the file.
                         let both: Vec<PathBuf> = std::iter::once(f.clone()).chain(from.clone()).collect();
@@ -258,10 +264,13 @@ impl View {
                 }
                 (Some(Area::Unstaged), t) => steps.push(self.apply(&["-R"], self.patch(t, true)?)),
                 (Some(Area::Staged), t) => {
-                    if let Target::Hunks { diff, .. } | Target::Lines { diff, .. } = t {
-                        self.only_staged(std::slice::from_ref(&self.tree.diffs[*diff].path))?;
+                    let patch = self.patch(t, true)?;
+                    match t {
+                        Target::Hunks { diff, .. } | Target::Lines { diff, .. } if self.changed_twice(&self.tree.diffs[*diff].path) => {
+                            steps.extend(self.out_of_both(patch));
+                        }
+                        _ => steps.push(self.apply(&["--index", "-R"], patch)),
                     }
-                    steps.push(self.apply(&["--index", "-R"], self.patch(t, true)?));
                 }
                 _ => bail!("nothing to discard"),
             }
@@ -272,15 +281,20 @@ impl View {
         Ok(Work::new(&self.repo, steps).asking(question))
     }
 
-    /// Refuse a file with changes on both sides of the index: taking back the
-    /// staged half would have to guess what becomes of the other.
-    fn only_staged(&self, files: &[PathBuf]) -> Result<()> {
+    /// Whether a file has changes that are not staged beside the ones that are.
+    fn changed_twice(&self, file: &Path) -> bool {
         let t = &self.tree;
-        let both = (0..t.nodes.len()).find(|&i| t.nodes[i].kind == "file" && self.area(i) == Area::Unstaged && t.nodes[i].path.as_ref().is_some_and(|p| files.contains(p)));
-        match both {
-            Some(i) => bail!("{} has unstaged changes as well: stage or discard those first", t.nodes[i].value),
-            None => Ok(()),
-        }
+        (0..t.nodes.len()).any(|i| t.nodes[i].kind == "file" && self.area(i) == Area::Unstaged && t.nodes[i].path.as_deref() == Some(file))
+    }
+
+    /// Take a staged change out of the file and then out of the index.
+    ///
+    /// `--index` wants the two to be the same, and here they are not. The file
+    /// goes first: a patch goes in whole or not at all, so when what is not
+    /// staged is on the same lines, git says so and nothing has happened yet.
+    /// The index cannot refuse, for the patch was made from it.
+    fn out_of_both(&self, patch: String) -> [Step; 2] {
+        [self.apply(&["-R"], patch.clone()), self.apply(&["--cached", "-R"], patch)]
     }
 
     fn is(&self, file: &Path, what: &str) -> bool {

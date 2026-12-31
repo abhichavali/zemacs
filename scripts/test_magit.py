@@ -48,7 +48,9 @@ for name in list(os.environ):
 os.makedirs(os.environ["HOME"])
 with open(os.path.join(os.environ["HOME"], ".gitconfig"), "w") as f:
     f.write("[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n"
-            "[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n")
+            "[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n"
+            # A submodule from a directory beside it, which git refuses unasked.
+            "[protocol \"file\"]\n\tallow = always\n")
 
 failures = []
 PARTS = []
@@ -494,6 +496,144 @@ def files(z):
     r.status().on("f1.txt").keys("<tab>").on("+line nine").keys("<ret>")
     r.until(lambda: z.state()["buffer"] == "f1.txt" and _line(z) == "line nine", "the line in the file")
     check(True, "RET on a line of an unstaged diff goes to that line of the file")
+
+
+@part
+def sections(z):
+    r = Repo(z, "sections")
+    for f in ("f1.txt", "f2.txt"):
+        r.edit(f, "line 2\n", "line two\n")
+        r.edit(f, "line 18\n", "line eighteen\n")
+    r.status().keys("M-1").until(lambda: "f1.txt" not in r.text(), "headings only")
+    r.keys("M-2").until(lambda: "f1.txt" in r.text() and "@@" not in r.text(), "files")
+    r.keys("M-3").until(lambda: r.text().count("@@") == 8 and "line two" not in r.text(), "hunks")
+    r.keys("M-4").until(lambda: r.text().count("+line") == 4, "everything")
+    check(True, "M-1 to M-4 show headings, files, hunks and lines")
+    r.on("f2.txt").keys("2").until(lambda: r.text().count("@@") == 4, "one file closed")
+    check(True, "2 does it to the section at the cursor")
+    r.on("+line eighteen").keys("^")
+    r.until(lambda: "f1.txt" in _line(z), "the file")
+    r.keys("M-n").until(lambda: "f2.txt" in _line(z), "the file after it")
+    r.keys("p").until(lambda: "@@ -15" in _line(z), "the last hunk before")
+    r.keys("g c").until(lambda: "Recent commits" in _line(z), "the commits")
+    check(True, "^, M-n, p and g c go where they say")
+    r.on("f1.txt").keys("<tab>").until(lambda: "@@" not in r.text(), "it closed")
+    r.on("f2.txt").keys("<tab>").until(lambda: r.text().count("@@") == 4, "it open")
+    r.write("f3.txt", "changed\n")
+    r.keys("g r").until(lambda: "f3.txt" in r.text(), "the new change")
+    check(r.text().count("@@") == 4, "what was open is open after a refresh, and what was closed is closed")
+    r.keys("+").until(lambda: "@@ -1,6 +1,6 @@" in r.text(), "a line more of context")
+    r.keys("=").until(lambda: "@@ -1,5 +1,5 @@" in r.text(), "a line less")
+    check(True, "+ and = change how much is shown around a change")
+    r.on("commit 2").keys("y s").until(lambda: z.state()["status"] == r.git("rev-parse", "HEAD~1"), "its hash")
+    r.on("f2.txt").keys("y y g g 5 j").until(lambda: z.state()["line"] == 6, "five lines down")
+    check(True, "y s copies a commit's hash, and 5 j is still a motion")
+
+
+@part
+def applying(z):
+    r = Repo(z, "applying")
+    r.edit("f1.txt", "line 2\n", "line two\n")
+    r.edit("f1.txt", "line 18\n", "line eighteen\n")
+    r.git("commit", "-qam", "two places")
+    r.status().on("two places").keys("<ret>").shows("+line two")
+    r.on("+line two").keys("-").yes("Reverse").until(lambda: "line 2\n" in r.read("f1.txt"), "it undone in the file")
+    check("line eighteen" in r.read("f1.txt"), "- on a hunk of a commit takes that hunk back out of the files")
+    r.keys("a").until(lambda: "line two\n" in r.read("f1.txt"), "it put back")
+    check(True, "a puts it in again")
+    r.edit("f1.txt", "line 5\nline 6\n", "line five\nline six\n")
+    r.edit("f1.txt", "line 15\n", "line fifteen\n")
+    r.status().keys("M-4").on("+line fifteen").keys("x").yes("Discard").until(lambda: "line 15\n" in r.read("f1.txt"), "that hunk gone")
+    check("line five" in r.read("f1.txt"), "x on a hunk discards that hunk")
+    r.on("+line six").keys("v x").yes("Discard").until(lambda: "line six" not in r.read("f1.txt"), "that line gone")
+    check("line five" in r.read("f1.txt"), "x on a selected line discards that line")
+    r.git("add", "-A")
+    r.edit("f1.txt", "line 12\n", "line twelve\n")
+    r.status().keys("M-4").on("+line five").keys("x").yes("iscard").git_says("", "diff", "--cached")
+    check("line twelve" in r.read("f1.txt") and "line five" not in r.read("f1.txt"),
+          "x on a staged hunk takes it out of the index and the file, and leaves the rest")
+
+
+@part
+def slowness(z):
+    r = Repo(z, "slow")
+    r.remote()
+    hook = os.path.join(r.dir, ".git/hooks/pre-push")
+    with open(hook, "w") as f:
+        f.write("#!/bin/sh\nsleep 1.5\n")
+    os.chmod(hook, 0o755)
+    r.git("commit", "-q", "--allow-empty", "-m", "slow")
+    r.status().keys("P u")
+    r.shows("Unpushed")
+    worst = 0
+    begun = time.time()
+    for n in range(20):
+        at = time.time()
+        r.keys("g g" if n % 2 else "G")
+        r.until(lambda: (z.state()["line"] == 1) == bool(n % 2), "the cursor to move")
+        worst = max(worst, time.time() - at)
+    check(time.time() - begun < 1.2 and worst < 0.1, "the cursor moves while a push is waiting (%.0f ms at worst)" % (worst * 1000))
+    r.until(lambda: "Unpushed" not in r.text(), "the page read again when it is done")
+    check(True, "and the page is read again when it is done")
+
+@part
+def seldom(z):
+    """The panels a week goes by without."""
+    r = Repo(z, "seldom")
+    r.write(".hidden", "x\n")
+    r.write("log.tmp", "x\n")
+    r.status().on("log.tmp").keys("i t").answer("Ignore", "").until(lambda: os.path.exists(os.path.join(r.dir, ".gitignore")), "the file")
+    r.git_says(lambda s: "log.tmp" not in s, "status", "--porcelain")
+    check(True, "i t ignores the file at the cursor: %r" % r.read(".gitignore"))
+    r.git("add", "-A"), r.git("commit", "-qm", "hidden")
+    r.status().keys("K").answer("Untrack", ".hidden").git_says("D  .hidden\n?? .hidden", "status", "--porcelain")
+    r.git("reset", "-q", "--hard")
+    r.keys("R").answer("Rename", "f1.txt").answer("Rename f1.txt to", "g1.txt").git_says("R  f1.txt -> g1.txt", "status", "--porcelain")
+    check(True, "K untracks and R renames")
+    r.git("commit", "-qam", "renamed")
+    r.status().on("commit 2").keys("T T").answer("Edit the note of", "").message("a note").git_says("a note", "notes", "show", "HEAD~3")
+    check(True, "T T writes a note")
+    r.status().on("commit 2").keys("X s").answer("keeping the index", "").git_says("commit 2", "log", "-1", "--format=%s")
+    r.git_says(lambda s: "f3.txt" in s, "diff", "--cached", "--name-only")
+    r.keys("l r").shows("moving to")
+    r.on("renamed").keys("X h").answer("Hard reset to", "").yes("eset").git_says("renamed", "log", "-1", "--format=%s")
+    check(True, "X s moves the branch, and X h in the reflog takes it back")
+    r.status().keys("d r").answer("Diff range", "HEAD~2..HEAD").shows("g1.txt")
+    check(z.state()["buffer"].startswith("magit-diff"), "d r shows a range")
+    r.status().on("renamed").keys("W c").until(lambda: any(f.endswith(".patch") for f in os.listdir(r.dir)), "the patch")
+    name = [f for f in os.listdir(r.dir) if f.endswith(".patch")][0]
+    r.git("reset", "-q", "--hard", "HEAD~1")
+    r.status().keys("w w").answer("Apply patch file", os.path.join(r.dir, name)).git_says("renamed", "log", "-1", "--format=%s")
+    check(True, "W c writes a patch and w w applies one")
+    os.remove(os.path.join(r.dir, name))
+    r.git("checkout", "-q", "-b", "side"), r.git("commit", "-q", "--allow-empty", "-m", "s1"), r.write("s.txt", "s\n")
+    r.git("add", "-A"), r.git("commit", "-qm", "s2"), r.git("checkout", "-q", "main")
+    r.status().keys("m p").answer("Preview merging", "side").shows("s.txt")
+    check(r.git("log", "-1", "--format=%s") == "renamed", "m p shows a merge and makes none")
+    r.keys("q").keys("m s").answer("Squash merge", "side").git_says("A  s.txt", "status", "--porcelain")
+    r.git("reset", "-q", "--hard")
+    r.status().keys("m a").answer("Absorb", "side").git_says("", "for-each-ref", "refs/heads/side")
+    check(os.path.exists(os.path.join(r.dir, "s.txt")), "m a merges a branch and deletes it")
+    r.git("branch", "old", "HEAD~2")
+    r.status().keys("b x").answer("Reset branch", "old").answer("Reset old to", "HEAD").yes("old")
+    r.git_says(r.git("rev-parse", "HEAD"), "rev-parse", "old")
+    r.keys("b k").answer("Delete branch", "old").git_says("", "for-each-ref", "refs/heads/old")
+    check(True, "b x moves a branch, after asking, and b k deletes a merged one")
+    other = Repo(z, "library")
+    r.status().keys("M a").answer("Remote name", "lib").answer("URL of lib", other.dir).git_says("lib", "remote")
+    r.git_says(lambda b: "lib/main" in b, "branch", "-r")
+    r.status().keys("M r").answer("Rename remote", "lib").answer("Rename lib to", "bib").git_says("bib", "remote")
+    r.keys("M k").answer("Remove remote", "bib").yes("bib").git_says("", "remote")
+    check(True, "M adds, fetches, renames and removes a remote")
+    r.keys("o a").answer("Add submodule", other.dir).answer("Path for it", "").git_says(lambda s: "library" in s, "submodule", "status")
+    check(os.path.exists(os.path.join(r.dir, "library/f1.txt")), "o a adds a submodule")
+    r.status().keys("! !").answer("git ", "tag from-prompt").git_says("from-prompt", "tag")
+    r.keys("! !").answer("git ", "tag -d from-prompt").yes("Delete the tag").git_says("", "tag")
+    check(True, "! ! runs what is typed, and asks when it would lose something")
+    into = os.path.join(TMP, "cloned")
+    r.keys("C C").answer("Clone", other.dir).answer("Into", into)
+    r.until(lambda: z.state()["buffer"] == "magit: cloned", "the clone's page", timeout=10)
+    check(os.path.exists(os.path.join(into, "f1.txt")), "C C clones and shows it")
 
 
 def _line(z):

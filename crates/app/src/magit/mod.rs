@@ -17,7 +17,7 @@
 //! a hunk staged ought to be gone from the list by the next frame and not by the
 //! one after, so a quick command is *waited for*, for [`PATIENCE`]: long enough
 //! for any local git, and too short for a slow disk or a hook to be felt as the
-//! editor hanging.
+//! editor hanging. One that talks to another machine is not waited for at all.
 
 mod act;
 mod view;
@@ -450,6 +450,7 @@ impl Magit {
             steps: work.steps.clone(),
             given_up: false,
         };
+        let far = job.steps.iter().any(Step::is_far);
         let (pid, tell, repo, steps) = (job.pid.clone(), self.tell.clone(), work.repo, work.steps);
         let shown = job.shown.clone();
         self.jobs.push(job);
@@ -469,10 +470,12 @@ impl Magit {
             let _ = tell.send(News::Done { job: id });
             zemacs_core::wake();
         });
-        self.settle(editor, |m, _| {
-            let running = m.jobs.iter().any(|j| j.id == id) && m.writing.as_ref().is_none_or(|w| w.job != id);
-            !running && !m.views.iter().any(View::is_behind)
-        });
+        if !far {
+            self.settle(editor, |m, _| {
+                let running = m.jobs.iter().any(|j| j.id == id) && m.writing.as_ref().is_none_or(|w| w.job != id);
+                !running && !m.views.iter().any(View::is_behind)
+            });
+        }
         if self.jobs.iter().any(|j| j.id == id) && self.writing.is_none() {
             editor.apply(EditorCommand::Status(format!("{shown} …")));
         }
@@ -796,7 +799,7 @@ impl Magit {
         let i = self.index(editor).context("this is not a page of magit's")?;
         let here = self.views[i].node_at(editor);
         let v = &mut self.views[i];
-        let level = level.parse::<usize>().unwrap_or(1);
+        let level = level.parse::<usize>().unwrap_or(1).max(1);
         let mut later = None;
         match how {
             "toggle" => {
@@ -808,11 +811,20 @@ impl Magit {
                     later = Some(at);
                 }
             }
-            "level" | "cycle" => {
+            "cycle" => {
                 let at = here.context("nothing here")?;
-                let top = if how == "cycle" { at } else { v.tree.ancestors(at).last().unwrap_or(at) };
-                let level = if how == "cycle" { next_level(v, &[top]) } else { level };
-                v.tree.show_level(top, level, &mut v.open);
+                let level = next_level(v, &[at]);
+                v.tree.show_level(at, level, &mut v.open);
+            }
+            "level" => {
+                // A level is counted from the top of the page and shown around
+                // the cursor: 2 anywhere in a file closes that file, and leaves
+                // the one beside it.
+                let mut at = here.context("nothing here")?;
+                while v.tree.depth(at) + 1 > level {
+                    at = v.tree.nodes[at].parent.context("nothing here")?;
+                }
+                v.tree.show_level(at, level - v.tree.depth(at), &mut v.open);
             }
             _ => {
                 let tops: Vec<usize> = v.tree.children(None).filter(|&n| v.tree.can_open(n)).collect();

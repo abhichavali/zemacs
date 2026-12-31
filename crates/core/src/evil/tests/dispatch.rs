@@ -801,3 +801,22 @@ fn a_game_on_the_dashboard_takes_the_plain_keys_until_escape() {
     });
     assert_eq!(ed.handle_key(Key::Char('i')), [EditorCommand::CallLisp("(inbox)".into())]);
 }
+
+#[test]
+fn a_digit_a_keymap_has_claimed_is_its_command_and_counts_everywhere_else() {
+    let mut ed = fresh("a\nb\nc\nd\ne\nf\ng\nh\n");
+    ed.mode = Mode::Magit;
+    ed.apply(EditorCommand::BindKey { mode: "magit".into(), keys: "2".into(), command: "level-two".into() });
+    let cmds = ed.handle_key(Key::Char('2'));
+    assert!(matches!(&cmds[..], [EditorCommand::CallLisp(f)] if f.contains("level-two")), "{cmds:?}");
+    // One that is not bound begins a count, and any goes on with one.
+    for c in "3j".chars() {
+        for cmd in ed.handle_key(Key::Char(c)) {
+            ed.apply(cmd);
+        }
+    }
+    assert_eq!(ed.buffer.cursor_line_col().0, 3);
+    ed.apply(EditorCommand::MoveTo(0));
+    ed.handle_key(Key::Char('3'));
+    assert!(ed.handle_key(Key::Char('2')).is_empty(), "the second digit of a count");
+}

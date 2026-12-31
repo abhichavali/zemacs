@@ -115,12 +115,19 @@ impl Sequence {
                 "revert" => ("V V", "V s", "V a"),
                 _ => ("w w", "w s", "w a"),
             };
-            let advice = match self.conflicts.len() {
-                0 => format!("{go} to go on"),
-                n => format!("{n} conflict{} to resolve and stage, then {go}", if n == 1 { "" } else { "s" }),
+            let mut advice = match self.conflicts.len() {
+                0 => vec![cell(go, Face::Key), cell(" to go on", Face::Dim)],
+                n => vec![
+                    cell(format!("{n} conflict{} to resolve and stage, then ", if n == 1 { "" } else { "s" }), Face::Dim),
+                    cell(go, Face::Key),
+                ],
             };
-            let skip = if skip.is_empty() { String::new() } else { format!(", {skip} to skip this one") };
-            let mut rows = vec![vec![cell(format!("{advice}{skip}, {stop} to give up"), Face::Dim)]];
+            for (key, what) in [(skip, " to skip this one"), (stop, " to give up")] {
+                if !key.is_empty() {
+                    advice.extend([cell(", ", Face::Dim), cell(key, Face::Key), cell(what, Face::Dim)]);
+                }
+            }
+            let mut rows = vec![advice];
             if let Some(c) = &self.stopped {
                 rows.push(vec![cell("stopped at ", Face::Dim), cell(format!("{} ", c.hash), Face::Hash), cell(&c.subject, Face::Plain)]);
             }
@@ -133,7 +140,8 @@ impl Sequence {
             }
         }
         if self.bisect {
-            let mut rows = vec![vec![cell("B g good, B b bad, B k skip, B r to end it", Face::Dim)]];
+            let keys = [("B g", " good, "), ("B b", " bad, "), ("B k", " skip, "), ("B r", " to end it")];
+            let mut rows = vec![keys.iter().flat_map(|(key, what)| [cell(*key, Face::Key), cell(*what, Face::Dim)]).collect::<Vec<_>>()];
             rows.extend(self.bisected.iter().map(|l| vec![cell(l, Face::Plain)]));
             t.add(None, Node { kind: "bisect", head: vec![cell("Bisecting", Face::Warn)], body: Body::Rows(rows), open: true, gap: true, ..Default::default() });
         }

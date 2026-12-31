@@ -529,7 +529,9 @@ def sections(z):
     r.keys("=").until(lambda: "@@ -1,5 +1,5 @@" in r.text(), "a line less")
     check(True, "+ and = change how much is shown around a change")
     r.on("commit 2").keys("y s").until(lambda: z.state()["status"] == r.git("rev-parse", "HEAD~1"), "its hash")
-    r.on("f2.txt").keys("y y g g 5 j").until(lambda: z.state()["line"] == 6, "five lines down")
+    # Rows and not lines: a motion goes past the title, the buttons and the gaps.
+    r.on("f2.txt").keys("y y g g").until(lambda: "Head:" in _line(z), "the first row")
+    r.keys("5 j").until(lambda: "@@ -15" in _line(z), "five rows down")
     check(True, "y s copies a commit's hash, and 5 j is still a motion")
 
 
@@ -573,7 +575,7 @@ def slowness(z):
     for n in range(20):
         at = time.time()
         r.keys("g g" if n % 2 else "G")
-        r.until(lambda: (z.state()["line"] == 1) == bool(n % 2), "the cursor to move")
+        r.until(lambda: ("Head:" in _line(z)) == bool(n % 2), "the cursor to move")
         worst = max(worst, time.time() - at)
     check(time.time() - begun < 1.2 and worst < 0.1, "the cursor moves while a push is waiting (%.0f ms at worst)" % (worst * 1000))
     r.until(lambda: "Unpushed" not in r.text(), "the page read again when it is done")
@@ -658,8 +660,9 @@ def panels(z):
     # The first press takes away the value that is there, the second asks.
     r.keys("- n - n").answer("How many", "2").until(lambda: "-n2" in str(z.screen()), "the value in the panel")
     r.keys("l").until(lambda: z.state()["buffer"] == "magit-log: panels", "the log")
-    check(r.text().strip().count("\n") == 1, "an option asked for in the panel limits the log")
-    r.keys("+").until(lambda: r.text().strip().count("\n") == 2, "twice as many")
+    # Under a line that says what the page is.
+    check(r.text().strip().count("\n") == 2, "an option asked for in the panel limits the log")
+    r.keys("+").until(lambda: r.text().strip().count("\n") == 3, "twice as many")
     check(True, "+ in a log shows more of it")
     r.keys("L").until(lambda: "*- n" in str(z.screen()) and "-n4" in str(z.screen()), "the page's own arguments")
     check(True, "L starts from what the page shows")

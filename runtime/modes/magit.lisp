@@ -450,31 +450,93 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
                   *rebase-actions*)
          t)))
 
-(defun %rebase-face (start end face)
-  (let ((ov (make-overlay start end)))
-    (when ov (overlay-put ov 'face face))))
+;;; What the list looks like. The text is git's file and nothing is added to it: a
+;;; line is cut into cells, and each says how it is set. So an action is a word on a
+;;; block of its colour, the hash is out of the way at the edge, a commit that is
+;;; melded into the one before it stands under it, and the legend is a list of keys.
+
+(defparameter *rebase-faces*
+  '(("reword" . "function") ("edit" . "warning") ("squash" . "keyword") ("fixup" . "keyword")
+    ("drop" . "error") ("exec" . "string") ("break" . "warning"))
+  "The colour each action is in. `pick' has none: it is what happens anyway.")
+
+(defun %rebase-action (line)
+  "The whole word for the action LINE begins with, which may be one letter."
+  (let ((word (%rebase-word line)))
+    (find-if (lambda (action) (or (string= word action) (char= (char word 0) (char action 0))))
+             (if (= (length word) 1) *rebase-actions* (list word)))))
+
+(defun %rebase-step-row (line n lastp)
+  "The row for LINE, a step, the Nth line of the list, and LASTP the last."
+  (let* ((action (%rebase-action line)) (word (length (%rebase-word line)))
+         (face (cdr (assoc action *rebase-faces* :test #'string=)))
+         (melds (member action '("squash" "fixup") :test #'string=))
+         (gone (string= action "drop"))
+         (at (min (length line) (1+ word)))
+         (end (when (member action '("pick" "reword" "edit" "squash" "fixup" "drop") :test #'string=)
+                (position #\Space line :start at)))
+         (subject (if end (1+ end) at))
+         ;; A newer git writes the subject as a comment.
+         (mark (if (eql (search "# " (subseq line subject)) 0) 2 0)))
+    (list* (list n :tall 140 :card 1 :inset (if melds 3 0) :above (when (= n 1) 60) :below (when lastp 30))
+           (list (subseq line 0 word) :display action :ui 88 :weight "bold" :shape "chip"
+                 :tint face :face face :dim (if face nil 62) :wide 8)
+           (list (subseq line word at) :display "")
+           (append
+            (when end (list (list (subseq line at end) :ui 88 :dim 42 :right 3)
+                            (list (subseq line end (+ subject mark)) :display "")))
+            (list (list (subseq line (+ subject (if end mark 0)))
+                        :ui (when end 100) :cut "back" :strike gone :dim (when gone 42)))))))
+
+(defun %rebase-legend-row (line)
+  "The row for LINE, which is one of git's comments."
+  (let* ((text (or (position-if (lambda (c) (not (find c "# "))) line) (length line)))
+         (equals (search " = " line)) (comma (search ", " line))
+         (keyp (and (eql text 2) (eql comma 3)))
+         (command (when keyp
+                    (cdr (assoc (char line 2)
+                                '((#\p . "git-rebase-pick") (#\r . "git-rebase-reword")
+                                  (#\e . "git-rebase-edit") (#\s . "git-rebase-squash")
+                                  (#\f . "git-rebase-fixup") (#\d . "git-rebase-drop")
+                                  (#\x . "git-rebase-exec") (#\b . "git-rebase-break")))))))
+    (cond ((= text (length line)) (list '(0 :tall 50) (list line :display "")))
+          (keyp
+           (list* '(0 :tall 115)
+                  (list (subseq line 0 2) :display "")
+                  (list (subseq line 2 3) :ui 88 :shape "key" :click command :wide 3)
+                  (list (subseq line 3 5) :display "")
+                  (list (subseq line 5 equals) :ui 88 :dim 80 :wide (when equals 20) :cut "back" :click command)
+                  (when equals
+                    (list (list (subseq line equals (+ equals 3)) :display "")
+                          (list (subseq line (+ equals 3)) :ui 88 :dim 62 :cut "back")))))
+          ;; What goes on from the line above goes on under what it said.
+          ((> text 4)
+           (list '(0 :tall 90)
+                 (list (subseq line 0 text) :display " " :wide 23)
+                 (list (subseq line text) :ui 88 :dim 62 :cut "back")))
+          (t
+           (let ((title (eql (search "# Rebase " line) 0)))
+             (list (if title '(0 :tall 130 :above 60) '(0 :tall 120))
+                   (list (subseq line 0 text) :display "")
+                   (list (subseq line text) :ui (if title 100 88) :weight (when title "bold")
+                         :dim (if title nil 62) :cut "back")))))))
 
 (defun %rebase-refresh-faces ()
-  "Colour the list: the action as a keyword, the hash as a constant, the
-legend as comments. Overlays rather than a language, because the buffer has
-none — and re-laid from scratch after every edit this file makes, which is
-nothing on a list this short.
+  "Draw the list as it now is: see `%rebase-step-row'."
+  (%dress-page (first (%query "buffer-text-info" 0 0))
+               (loop for n from 1 to (line-count)
+                     for line = (line-string n)
+                     collect (cond ((and (plusp (length line)) (char= (char line 0) #\#))
+                                    (%rebase-legend-row line))
+                                   ((%rebase-step-p line)
+                                    (%rebase-step-row line n (not (and (< n (line-count))
+                                                                       (%rebase-step-p (line-string (1+ n)))))))
+                                   (t (list '(0 :wrap t) line))))))
 
-ponytail: a line typed by hand in Insert is plain until the next action key;
-the upgrade is an after-change hook, which the editor does not offer."
-  (remove-overlays)
-  (loop for n from 1 to (line-count)
-        for line = (line-string n)
-        for start = (line-start n)
-        do (cond ((and (plusp (length line)) (char= (char line 0) #\#))
-                  (%rebase-face start (+ start (length line)) "comment"))
-                 ((%rebase-step-p line)
-                  (let* ((word (length (%rebase-word line)))
-                         (hash-end (and (< word (length line))
-                                        (position #\Space line :start (1+ word)))))
-                    (%rebase-face start (+ start word) "keyword")
-                    (when hash-end
-                      (%rebase-face (+ start word 1) (+ start hash-end) "constant")))))))
+(defun %rebase-changed ()
+  "On `*after-change-functions*': what was typed, or undone, is drawn like the rest."
+  (when (string= (major-mode) "git-rebase-mode") (%rebase-refresh-faces)))
+(add-hook '*after-change-functions* '%rebase-changed)
 
 (define-derived-mode git-rebase-mode nil
   (%rebase-refresh-faces))

@@ -6,7 +6,8 @@
 //! one [`EditorCommand::Git`], a verb and its arguments between unit separators:
 //! `stage`, `show log --graph main`, `run push origin`.
 //!
-//! - `view.rs`: a buffer: the page it shows, what is folded, how it is drawn.
+//! - `view.rs`: a buffer: the page it shows, what is folded, which lines that is.
+//! - `look.rs`: how each of those lines is drawn.
 //! - `act.rs`: what `s u x - a` do to the thing under the cursor.
 //! - `write.rs`: the message or rebase list git is waiting for.
 //! - here: the verbs, the threads, and the question before anything that loses
@@ -20,6 +21,7 @@
 //! editor hanging. One that talks to another machine is not waited for at all.
 
 mod act;
+mod look;
 mod view;
 mod write;
 

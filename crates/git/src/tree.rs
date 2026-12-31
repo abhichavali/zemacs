@@ -37,6 +37,8 @@ pub enum Face {
     Author,
     Warn,
     Error,
+    /// A key to press, in a line of advice.
+    Key,
     /// A line of a diff that is only context, and the heading of a hunk.
     Context,
     Hunk,
@@ -64,6 +66,10 @@ pub enum Band {
     Added,
     Removed,
     Hunk,
+    /// What the page is of, over everything on it, and the row of buttons under
+    /// that. Neither is of a section: the app puts them in.
+    Title,
+    Actions,
 }
 
 /// What a section holds besides other sections.

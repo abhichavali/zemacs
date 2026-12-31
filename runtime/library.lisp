@@ -2158,6 +2158,12 @@ buffer."
 ;;;                   becomes a tick, and `*bold*' shows its asterisks only
 ;;;                   while the cursor is in it. After `lsp.lisp' so it finds the
 ;;;                   `after-change-hook' that file installs.
+;;;   org-document.lisp
+;;;                   an org file drawn as the document it is, while it is being
+;;;                   written: title, boxes, figures over captions, aligned
+;;;                   tables, references as what they refer to, and none of the
+;;;                   lines that say so. After `org-modern.lisp', which draws the
+;;;                   words themselves and whose mode body turns it on.
 ;;;   org-fold.lisp   code folding's policy half: what an org subtree *is*, and
 ;;;                   the `z a' / `z M' / `z R' commands over the one thing Rust
 ;;;                   owns — an overlay carrying `fold' makes the lines after its
@@ -2172,6 +2178,10 @@ buffer."
 ;;;                   walking its cells. After both files above because its
 ;;;                   keys hand off to `org-cycle', `org-global-cycle' and
 ;;;                   `org-open-at-point' outside a table.
+;;;   org-writing.lisp
+;;;                   `/' for something to put in, `@' for something to refer to,
+;;;                   captions, comments. After `lsp.lisp', whose popup those are
+;;;                   in, and after everything that draws what they insert.
 ;;;   org-agenda.lisp `org-todo-list' (`SPC m g') and `org-agenda-tags'
 ;;;                   (`SPC m G'): every unfinished headline, as a scanner over
 ;;;                   `xref-show'. Reads `*org-todo-keywords*' from

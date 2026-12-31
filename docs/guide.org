@@ -286,10 +286,57 @@ A project is the nearest directory above the file you are in holding =.git=,
 
 * Org
 
-=.org= files open in =org-mode=: headings, lists, tables, TODOs, links, LaTeX and
-figures, drawn with real bold and italics. =org-modern= draws bullets for stars
-and hides markup until the cursor is on it. Equations are typeset in headings, lists,
-tables, links, bold and italics; in ~=verbatim=~ and =~code~= they stay as you typed them.
+=.org= files are drawn as the document they are, and you type into that. A title is
+set as one, an abstract is a box with "Abstract" over it, a comment is a yellow note
+beside the text, theorems are numbered, a figure is the picture over its caption, and a
+reference reads =(3)= or =Theorem 1= or =(Knuth, 1984)=. The lines org needs for all that
+(=#+begin_…=, =#+name:=, property drawers) are in the file and not on the screen. In a
+buffer, =SPC m ?= opens this page.
+
+** Putting things in
+
+You do not have to know how org spells anything. At the start of a line, type =/=:
+
+| You type        | You get                                                       |
+|-----------------+---------------------------------------------------------------|
+| =/=               | Everything there is: headings, lists, equations, figures, tables, code, theorems, comments, footnotes. Go on typing to narrow it, =<ret>= or =<tab>= takes it |
+| =@= in a sentence | Everything to refer to: equations, figures, tables, theorems, sections, and the sources in your =.bib= file. What has no name yet gets one |
+| =\eqref{=, =\cite{=  | The same list, of the ones that fit there                     |
+
+| Keys                        | Does                                                  |
+|-----------------------------+-------------------------------------------------------|
+| =SPC m n=                     | The same as =/=, from Normal mode                       |
+| =SPC m r=                     | Refer to something here                               |
+| =SPC m C=                     | Write the caption of this figure, table or listing    |
+| =SPC m w=, =SPC m W=            | Make this block another kind, or put the paragraph or the selection in one; take the box off |
+| =SPC m k=                     | Comment on this paragraph, or on the words selected   |
+| =SPC m K=, =] k=, =[ k=           | Every comment; the next, the previous                 |
+| =SPC m R=                     | Mark a comment resolved, or open it again             |
+| =SPC m .=                     | Show the lines behind what you are on (a figure's file and size, a block's options, how a reference is spelled) until you leave it |
+| =SPC m /=                     | The whole file as it is on disk, and back             |
+
+=<ret>= in a list starts the next item, =<tab>= and =S-<tab>= move it in and out, and =<ret>=
+on an empty one ends the list. The same key on an empty last line leaves a theorem or a
+comment, and in a caption it goes on under the figure. In a table =<tab>= is the next
+cell, with a new row after the last. A table wider than the page has its widest columns
+cut short, and the row you are typing in is shown whole. =RET= in Normal mode on a reference goes to what it
+refers to, and the line at the bottom says what that is as you pass over one.
+
+A reference in red is to something that is not there.
+
+** Equations
+
+=$x$= and =\(x\)= in a sentence and =\[…\]= or =\begin{equation}= on lines of their own are
+typeset by LaTeX as soon as you leave them. While you are in a displayed one the
+picture is under what you type and keeps up with it. The =\newcommand= and
+=\usepackage= lines of the file (=#+latex_header:=, or a file they =\input=) are used.
+What has been typeset once is kept, so a long paper is there when you open it.
+
+If LaTeX refuses an equation it stays spelled out and the status line says why. Equations
+follow the size of the text, the theme and the width by themselves; =M-x
+org-latex-refresh= does it by hand.
+
+** Headings, TODOs and the rest
 
 | Keys                          | Does                                                |
 |-------------------------------+-----------------------------------------------------|
@@ -304,7 +351,7 @@ tables, links, bold and italics; in ~=verbatim=~ and =~code~= they stay as you t
 | =SPC m s=, =SPC m d=              | Schedule; set a deadline                            |
 | =SPC m g=, =SPC m G=              | Every open TODO in the agenda files; items by tag    |
 | =C-c C-l=, =SPC m p=; =C-c l=, =SPC m y= | Insert a link; store one to here             |
-| =RET=, =SPC m o=                  | Follow the link under point                         |
+| =RET=, =SPC m o=                  | Follow the link or the reference under point        |
 | =SPC m b=, =SPC m i=, =SPC m c=     | Bold, italic, code around the selection, or off again |
 | =C-c r=, =SPC m e=; =SPC m E=       | Typeset LaTeX fragments as images; take them off    |
 | =SPC m f=, =SPC m F=; =M-v=         | Draw figures inline, take them off; paste an image  |
@@ -314,12 +361,15 @@ tables, links, bold and italics; in ~=verbatim=~ and =~code~= they stay as you t
 | =SPC m X=                       | Translate the buffer to LaTeX                       |
 | =SPC n n=                       | Open your notes file (=*todo-file*=)                  |
 
+Headings are numbered when the file says =#+options: num:t=.
+
 On the printed page (=SPC m z=, and every help page) =j k C-d C-u C-f C-b g g G=
 scroll and =RET= follows links. =*org-agenda-files*= says which files the agenda
 reads. =SPC n m= transcribes a photographed page of handwriting into LaTeX (see
-"Markdown cells are org" under Notebooks). Equations follow the text size: after
-a zoom or a font change they are typeset again by themselves, and
-=M-x org-latex-refresh= does it by hand.
+"Markdown cells are org" under Notebooks).
+
+If you would rather see every =#+= line all the time, put =(setf *org-document* nil)= in
+your config.
 
 * Git with magit
 

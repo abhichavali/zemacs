@@ -28,7 +28,7 @@ below. It is kept true by the rule in
 | `crates/dired` | `zemacs-dired` | `src/lib.rs` | Directory listings and file operations; what a listing looks like is `runtime/modes/dired.lisp` |
 | `crates/project` | `zemacs-project` | `src/lib.rs` | Project roots, file lists, recent projects, ripgrep search |
 | `crates/tramp` | `zemacs-tramp` | `src/lib.rs` | `/ssh:host:/path` names and remote IO |
-| `crates/latex` | `zemacs-latex` | `src/lib.rs` | One LaTeX fragment to a bitmap (`latex` + `dvipng`) |
+| `crates/latex` | `zemacs-latex` | `src/lib.rs` | LaTeX fragments to bitmaps, a batch at a time on a thread of its own (`latex` + `dvipng`) |
 | `crates/figure` | `zemacs-figure` | `src/lib.rs` | One image file (PNG, JPEG, SVG) to a bitmap, or an icon to a mask |
 | `crates/video` | `zemacs-video` | `src/lib.rs`, `src/player.m` | One film's player: AVFoundation on macOS, a refusal elsewhere. What to play is `crates/core/src/video.rs`, which player does it `crates/app/src/video.rs`, the picture `crates/render/src/video.rs` |
 | `crates/drag` | `zemacs-drag` | `src/lib.rs`, `src/drag.m` | Files dragged out of a window, by AppKit; other systems do nothing. The app's half is `crates/app/src/carry.rs` |

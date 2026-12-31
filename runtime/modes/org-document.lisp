@@ -452,18 +452,56 @@ figure is. It is as wide as the text at the most, whatever this says."
 over it, or anything else drawn in its place, is as wide as it is on the screen."
   (%query "drawn-width" beg end))
 
+(defvar *org-held* nil
+  "The line that was left as it is because it was being typed, or NIL.")
+
 (defparameter *org-table-gap* 3 "Columns between two columns of a table.")
 
 (defun %org-cell-spans (text beg end)
   "Where the bars of the row BEG..END are."
   (loop for i from beg below end when (char= (char text i) #\|) collect i))
 
+(defvar *org-cells-cut* nil "Whether a table was last drawn with cells that end in `…'.")
+
 (defun %org-cell-width (text a b)
   "How many columns the cell A..B is drawn in. Only asked of the editor when it may
 not be its own length."
   (if (find-if (lambda (c) (or (> (char-code c) 126) (find c "\\$*/=~+[<_"))) text :start a :end b)
-      (drawn-width a b)
+      (let ((cut (and *org-cells-cut*
+                      (find-if (lambda (o) (and (overlay-get (first o) :org-cut) (<= a (second o))))
+                               (%org-doc-overlays a b)))))
+        ;; What is behind the `…' there now is not drawn, so it is as long as it is.
+        (if cut
+            (+ (drawn-width a (min b (second cut))) (max 0 (- b (second cut))))
+            (drawn-width a b)))
       (- b a)))
+
+(defun %org-fit-widths (widths room)
+  "WIDTHS with the widest of them made narrower until they come to ROOM, as far as
+that goes: a column of a few letters is no column."
+  (let ((widths (copy-list widths)))
+    (loop for widest = (reduce #'max widths :initial-value 0)
+          while (and (> (reduce #'+ widths) room) (> widest 8))
+          do (decf (nth (position widest widths) widths)))
+    widths))
+
+(defun %look-cut-cell (cell column text)
+  "CELL as `%look-row' takes one, with what COLUMN has no room for drawn as `…'."
+  (destructuring-bind (open a b width) cell
+    (if (or (null a) (<= width column))
+        cell
+        ;; By halves: an equation in it is far longer than it is drawn, so where to
+        ;; cut is no sum, and each guess at it is a question to the editor.
+        (let ((cut (loop with low = (1+ a) with high = (1- b)
+                         for middle = (ceiling (+ low high) 2)
+                         while (< low high)
+                         do (if (<= (%org-cell-width text a middle) (1- column))
+                                (setf low middle)
+                                (setf high (1- middle)))
+                         finally (return low))))
+          (%look cut b 'display "…" 'face "comment" 'intangible t :priority +org-priority+ :org-cut t)
+          (setf *org-cells-cut* t)
+          (list open a b (1+ (%org-cell-width text a cut)))))))
 
 (defun %org-table-rows (text beg end)
   "The lines of the table BEG..END, each (BEG END CELLS), and a cell (OPEN FROM TO
@@ -497,8 +535,9 @@ be put there together."
         out)
       *org-hidden*))
 
-(defun %look-table (item text)
-  "A table in the middle of the page, in columns, under its caption."
+(defun %look-table (item text &optional here)
+  "A table in the middle of the page, in columns, under its caption. One that is wider
+than the page has its widest columns cut, but for the row on HERE."
   (destructuring-bind (beg end caption rest number) (rest item)
     (%look-hidden rest)
     (when caption
@@ -515,7 +554,10 @@ be put there together."
                                                     for (nil a b) = (nth k r)
                                                     when a collect (subseq text a b))))
                                    (and texts (> (* 2 (count-if #'%org-table-number-p texts)) (length texts))))))
-           (total (+ (reduce #'+ widths) (* *org-table-gap* (max 0 (1- columns)))))
+           (gaps (* *org-table-gap* (max 0 (1- columns))))
+           ;; One for the blank after the last cell, which is there to be typed in.
+           (fitted (%org-fit-widths widths (- (%org-text-columns) gaps 1)))
+           (total (+ (reduce #'+ fitted) gaps))
            (head (and (find :rule rows :key #'third) (not (eq (third (first rows)) :rule)))))
       (when (plusp columns)
         (%look beg end 'align 'center :org-table t)
@@ -528,7 +570,16 @@ be put there together."
                       :priority +org-priority+))
               (t
                (when head (%look from stop 'weight 'bold))
-               (%look-row text from stop cells widths rights)))))))))
+               (cond
+                 ((equal fitted widths) (%look-row text from stop cells widths rights))
+                 ;; The row being typed in is all there, however far it goes on.
+                 ((and here (<= (first here) from) (<= stop (second here)))
+                  (setf *org-held* (line-number))
+                  (%look-row text from stop cells widths rights))
+                 (t (%look-row text from stop
+                               (loop for cell in cells for column in fitted
+                                     collect (%look-cut-cell cell column text))
+                               fitted rights)))))))))))
 
 (defun %look-row (text from stop cells widths rights)
   "The blanks and bars of one row, as one piece between each two cells. In front of an
@@ -631,9 +682,6 @@ of a block the ones in front of its text."
             (push (list item) runs))))
     (nreverse runs)))
 
-(defvar *org-held* nil
-  "The line that was left as it is because it was being typed, or NIL.")
-
 (defun %org-held-p (item here)
   "Whether ITEM would hide the line HERE, (BEG END), out from under the typing of it:
 the `#+end_quote' whose last letter makes the block a block."
@@ -668,7 +716,7 @@ the line being typed on."
             (:heading (%look-heading item))
             (:block (%look-block item limit))
             (:figure (when *org-document-figures* (%look-figure item)))
-            (:table (%look-table item text)))))
+            (:table (%look-table item text here)))))
       (dolist (m mentions)
         (unless (%org-open-p (first m) (second m) open) (%look-mention m text table bib)))
       (nreverse out))))
@@ -695,7 +743,7 @@ the line being typed on."
                    (:figure
                     (let ((id (image-file (%org-expand-file (first value)) (second value))))
                       (when id (overlay-put ov 'image id))))
-                   ((:opens :mention :shows :org-table) (overlay-put ov key value))
+                   ((:opens :mention :shows :org-table :org-cut) (overlay-put ov key value))
                    (t (when value (overlay-put ov key value)))))
         ov))))
 
@@ -860,6 +908,10 @@ where you are after every one you put in, and the line would jump each time."
            (open (%org-open-range))
            (typing (string= (evil-state) "insert")))
       (when (and *org-held* (not (and typing (= *org-held* (line-number)))))
+        (org-document-refresh))
+      ;; Typing in a row that ends in `…' somewhere: all of it, from here on.
+      (when (and typing *org-cells-cut* (null *org-held*)
+                 (find-if (lambda (o) (overlay-get (first o) :org-cut)) (%org-doc-overlays (line-start) (line-end))))
         (org-document-refresh))
       (when (and *org-open* (or (null open) (< point (first open)) (> point (second open))))
         (%org-close-source))

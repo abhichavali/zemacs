@@ -141,6 +141,14 @@ buffer text with =with-output-to-string= and then issues a single =replace-regio
 over the whole buffer. N separate edits would be N undo steps with N windows for
 a keystroke to land in.
 
+** Where point is mid-form
+
+Text can be drawn as something else, or not at all, and the cursor does not rest in it
+(=intangible=, =hide= in [[file:reference.org][reference.org]], Overlays). That holds between forms and not within
+one: =(goto-char x)= is at =x= until the form ends, so an =(insert …)= after it goes there,
+and then =Editor::settle_point= takes the cursor to where it can be seen. So a function that
+moves point and is read back by *another* form may find it somewhere else.
+
 ** Undo grouping follows the same rule
 
 Each mutating primitive checkpoints first, so each is *one* user-level edit that

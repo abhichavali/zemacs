@@ -229,6 +229,14 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*todo-file*=             | What =open-todo= opens.                                          |
 | =*project-directory*=     | Where =project-clone= puts checkouts.                            |
 | =*org-agenda-files*=      | Files the org agenda scans; unset means the current buffer.    |
+| =*org-document*=          | Org files are drawn as documents, with their =#+= lines out of sight. =T=; =NIL= shows every line. |
+| =*org-block-styles*=      | What each =#+begin_NAME= block is drawn as: =(push '("axiom" :label "Axiom" :face "constant") *org-block-styles*)=. |
+| =*org-insert-menu*=       | What =/= offers in an org file, besides the blocks: =(NAME WHAT WORDS BADGE)=. |
+| =*org-comment-author*=    | A name to put on the comments you write in org files. =NIL= for none. |
+| =*org-document-figures*=  | Figures are drawn in org files. =T=.                             |
+| =*org-latex-auto*=        | Equations are typeset by themselves. =T=.                        |
+| =*org-latex-live*=        | The equation you are in is typeset under what you type. =T=.     |
+| =*completion-sources*=    | Functions that offer something in the popup while you type: see the reference. |
 | =*mathsync-key-file*=     | OpenRouter key for handwriting transcription.                  |
 | =*claude-model*=          | The model =SPC a c=, the chat window and =ai-reformat= ask, by its API name, such as ="claude-opus-5-6"= (the default, unless =$ZEMACS_CLAUDE_MODEL= names another). =M-x claude-model= picks one for the session. Set *below* =(load-runtime-modules)=. |
 | =*claude-ant*=            | Anthropic's =ant= command, which =SPC a c= runs on: a name looked for on =PATH= and where its installers put it, or a whole path. Default ="ant"=. Same placement. |

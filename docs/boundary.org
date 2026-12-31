@@ -626,6 +626,22 @@ That is now a line of Lisp rather than a hole in the boundary.
   pointer still on the mark", so unlike =Editor::completion= this cannot be a
   predicate.
 
+** A document on a grid of cells
+
+=runtime/modes/org-document.lisp= draws an org file as a page while it is edited. What it
+cannot do is what the grid cannot:
+
+- the letters are the editor's monospaced ones. Text of different widths in one line needs
+  a renderer that measures runs; =org-frozen-mode= has one, in a scene, and nothing can be
+  typed there. Only the images close up to the text (=closed_up= in
+  =crates/core/src/rows.rs=).
+- a row is a whole number of lines tall, and a panel's edges are at the edges of rows.
+- a cell does not wrap inside its column. In a table wider than the text the widest
+  columns are cut, with a =…=, but for the row being typed in.
+- =*org-block-styles*= and the counters know =theorem= and its kind each by its own number.
+  Numbers shared between kinds, or by section, are LaTeX's =\newtheorem= and are not read.
+- a =.bib= file is read for authors, a year and a title. There is one style of citation.
+
 ** Folding does not follow the scroll position exactly
 
 =crates/render/src/lines.rs=, =visible_lines=. A folded line counts as a *line* and

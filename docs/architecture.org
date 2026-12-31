@@ -38,7 +38,7 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 | =zemacs-dired=   | =crates/dired/src/lib.rs=    | Directory listing and file operations; =runtime/modes/dired.lisp= draws the page | —                                                   |
 | =zemacs-project= | =crates/project/src/lib.rs=  | Project roots, file lists, recent projects, ripgrep search            | =zemacs-tramp=                                      |
 | =zemacs-tramp=   | =crates/tramp/src/lib.rs=    | =/ssh:host:/path= names (=path.rs=) and remote IO on a worker thread   | —                                                   |
-| =zemacs-latex=   | =crates/latex/src/lib.rs=    | One LaTeX fragment → RGBA (=latex= → DVI → =dvipng=)                   | —                                                   |
+| =zemacs-latex=   | =crates/latex/src/lib.rs=    | LaTeX fragments → RGBA, a batch at a time on a thread of its own (=latex= → DVI → =dvipng=), cached on disk | —                                                   |
 | =zemacs-figure=  | =crates/figure/src/lib.rs=   | One image file (PNG, JPEG, SVG) → RGBA                                 | —                                                   |
 | =zemacs-video=   | =crates/video/src/lib.rs=    | A film's player: AVFoundation through =player.m=, its pictures as they fall due, and a stub elsewhere | —                                                   |
 | =zemacs-drag=    | =crates/drag/src/lib.rs=, =drag.m= | Files dragged out of a window as macOS drags files (AppKit); does nothing on other systems | —                                                   |
@@ -62,6 +62,7 @@ Three consequences of that graph decide where code can go:
 | main                                  | =main= in =crates/app/src/main.rs=             | SDL events, key translation, =App::dispatch=, draw, present. The only thread with a window.       |
 | =zemacs-lisp=                         | =zemacs_lisp::spawn=                           | Owns the ECL image. Evaluates queued forms *one at a time* from a =String= channel.               |
 | =zemacs-syntax=                       | =zemacs_syntax::spawn_worker=                  | tree-sitter parses; answers spans tagged with the revision they were computed from.              |
+| =zemacs-latex=                        | =crates/latex/src/lib.rs= (first equation)       | Typesets what =latex-overlay= asked for, a batch in one run of =latex= and =dvipng=, and puts the images on their overlays. |
 | =zemacs-tramp=                        | =zemacs_tramp::spawn_worker=                   | Remote file operations over ssh, strictly in order.                                               |
 | =zemacs-rpc-in-N= / =-out-N= / =-err-N= | =zemacs_rpc= per child (language servers etc.) | Read, write and drain stderr for one JSON-RPC child.                                              |
 | terminal event loop                   | =zemacs_term= (=alacritty_terminal::EventLoop=) per terminal | Reads the PTY and updates that terminal's grid.                                          |

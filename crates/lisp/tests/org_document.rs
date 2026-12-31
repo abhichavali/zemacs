@@ -232,6 +232,19 @@ fn an_org_file_is_drawn_as_the_document_it_is() {
     assert!(!long.contains('|'));
     assert_eq!(short.find("10").unwrap() + 2, long.find("2000").unwrap() + 4);
 
+    // One wider than the page has its widest columns cut, and stays in its columns.
+    let wide = format!("| a | {} |\n|--+--|\n| 1 | two |\n", "long words ".repeat(20).trim());
+    open(&shared, &lisp, &dir, "wide.org", &wide);
+    let head = drawn(&shared, 1).unwrap();
+    assert!(head.ends_with('…') && head.starts_with("a   long words"), "{head}");
+    assert!(head.chars().count() <= 80, "{head}");
+    // The row being typed in is all there.
+    v("(set-evil-state \"insert\") (goto-char 2) (org-document-appear)");
+    assert!(drawn(&shared, 1).unwrap().ends_with("long words"));
+    v("(set-evil-state \"normal\") (goto-char (point-max)) (org-document-appear)");
+    assert!(drawn(&shared, 1).unwrap().ends_with('…'));
+    open(&shared, &lisp, &dir, "paper.org", PAPER);
+
     // --- its source ----------------------------------------------------------
     v("(goto-char (search-forward \"print\" 0)) (org-edit-source)");
     assert_eq!(line("#+begin_src"), some("#+begin_src python :results output"));

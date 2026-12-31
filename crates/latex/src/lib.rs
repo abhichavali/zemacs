@@ -11,8 +11,19 @@
 //! Emacs user has already exercised, and its output is exactly what we want —
 //! a tight-cropped, transparent-background, single-colour bitmap.
 //!
-//! Three things make the difference between "renders" and "usable":
+//! What makes the difference between "renders" and "usable":
 //!
+//! * **Many at a time.** Nearly all of a cold render is `latex` starting up and
+//!   reading `amsmath`, not typesetting. So a run takes as many fragments as are
+//!   waiting, one per page, and the preamble is dumped once into a format file
+//!   that later runs load instead of reading. A paper with 367 different
+//!   equations took 45 s at one process pair each and takes about 0.1 s in one
+//!   batch; a single fragment takes about 45 ms, which is what lets an equation
+//!   be previewed while it is being typed. [`render_all`] is that, and
+//!   [`Queue`] is a thread that does it for whoever cannot wait.
+//! * **A bad fragment is its own problem.** Every fragment is set in a box of its
+//!   own between two marks in the log, so an error is charged to the fragment it
+//!   happened in, and the ones after it are set again if it took them with it.
 //! * **Transparent background, themed foreground.** The image lands on the
 //!   editor's own background, so `-bg Transparent` and `-fg` the theme colour.
 //!   dvipng then writes a 16-entry palette whose colour is constant and whose
@@ -21,23 +32,20 @@
 //! * **Depth.** Text sits on a baseline; `$x_1$` hangs below it. [`Preview::depth`]
 //!   is how far, in pixels, so an inline preview can be placed against a line of
 //!   text instead of floating.
-//! * **Cache.** A cold render is a few hundred milliseconds. Keyed on the
-//!   generated document plus dpi plus colour and kept on disk, a re-preview is
-//!   a file read and a PNG decode, and it survives a restart.
-//!
-//! ponytail: `\begin{equation}` gets its equation number typeset at the article
-//! class's `\textwidth`, so a numbered display fragment renders as wide as a
-//! paper's text column with the number stranded on the right. `\[…\]` and
-//! `equation*` do not. Fixing it means either measuring the fragment and
-//! setting `\textwidth` to it, or `\usepackage{geometry}` — neither is worth it
-//! until someone complains.
+//! * **Width.** A numbered equation has its number at the right margin, so it is
+//!   set at the width of the text it is in ([`Setting::width`]) and drawn against
+//!   that margin. Nothing else depends on the width.
+//! * **Cache.** Keyed on everything that decides the pixels and kept on disk, a
+//!   re-preview is a file read and a PNG decode, and it survives a restart.
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
@@ -52,20 +60,67 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// prints in these, and dvipng's `-D` is in real dots per inch.
 const TEX_PT_PER_INCH: f64 = 72.27;
 
-/// Marker `\typeout`ed with the fragment's depth. Anything that cannot appear
+/// Marks `\typeout`ed around each fragment of a run. Anything that cannot appear
 /// in TeX's own log chatter will do.
-const DEPTH_TAG: &str = "ZEMACSDEPTH";
+const BEGIN_TAG: &str = "ZEMACSBEGIN";
+const END_TAG: &str = "ZEMACSEND";
 
-/// Every document we build. `amsmath` and `amssymb` because real math needs
-/// `align`, `\text` and half the symbols people actually type; `\pagestyle
-/// {empty}` because a page number is ink, and `-T tight` would crop to include
-/// it and everything between.
+/// The most fragments one run is given. A run's results arrive together, so this
+/// is how long a screenful waits for the rest of a long document, against the
+/// 40 ms a run costs whatever is in it.
+const BATCH: usize = 64;
+
+/// What every document starts with. `amsmath` and `amssymb` because real math
+/// needs `align`, `\text` and half the symbols people actually type; the rest
+/// are what papers reach for, and only where they are installed, since a small
+/// TeX has not got them all. `\pagestyle{empty}` because a page number is ink,
+/// and `-T tight` would crop to include it and everything between.
 const PREAMBLE: &str = concat!(
     "\\documentclass{article}\n",
     "\\usepackage{amsmath}\n",
     "\\usepackage{amssymb}\n",
+    "\\IfFileExists{mathtools.sty}{\\usepackage{mathtools}}{}\n",
+    "\\IfFileExists{bm.sty}{\\usepackage{bm}}{}\n",
+    "\\IfFileExists{mathrsfs.sty}{\\usepackage{mathrsfs}}{}\n",
+    "\\IfFileExists{cancel.sty}{\\usepackage{cancel}}{}\n",
+    "\\IfFileExists{xcolor.sty}{\\usepackage{xcolor}}{}\n",
     "\\pagestyle{empty}\n",
+    "\\nofiles\n",
 );
+
+/// What the pages of a run are made with: a fragment's box is measured, reported
+/// and shipped, and a display one is set in a column of the width asked for. A box
+/// an error left empty is made one of nothing, since TeX ships no page for a void
+/// one and every page after it would be taken for the fragment before its own.
+const MACROS: &str = concat!(
+    "\\newcommand\\ZemacsEnd[1]{\\typeout{ZEMACSEND #1 \\the\\dp0}\\ifvoid0 \\setbox0\\hbox{}\\fi\\shipout\\box0 }\n",
+    "\\newcommand\\ZemacsWidth[1]{\\hsize#1\\textwidth#1\\columnwidth#1\\linewidth#1\\parindent0pt }\n",
+);
+
+/// Packages that lay out a page, or need another engine. A fragment has no page,
+/// so leaving them out of a preview changes nothing in it, and some of them stop
+/// `latex` outright.
+const LAYOUT_PACKAGES: &[&str] = &[
+    "geometry", "hyperref", "fancyhdr", "titlesec", "setspace", "parskip", "inputenc", "fontenc",
+    "babel", "fontspec", "polyglossia", "graphicx", "caption", "subcaption", "float", "enumitem",
+    "listings", "minted", "biblatex", "natbib", "cleveref", "microtype", "authblk", "lineno",
+    "fullpage", "a4wide", "tocloft", "url", "booktabs", "longtable", "wrapfig", "rotating", "ulem",
+    "capt-of",
+];
+
+/// Everything but the fragment itself that decides how it comes out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Setting {
+    /// dvipng's resolution. See [`dpi_for_em`].
+    pub dpi: u32,
+    /// The colour of the glyphs.
+    pub color: (u8, u8, u8),
+    /// The document's own preamble lines: `\newcommand`s and `\usepackage`s.
+    pub preamble: String,
+    /// The column a display fragment is set in, in TeX points, and 0 for
+    /// `article`'s own 345. Only a numbered equation comes out differently.
+    pub width: u32,
+}
 
 /// A rendered fragment.
 #[derive(Clone, PartialEq, Eq)]
@@ -101,32 +156,85 @@ impl std::fmt::Debug for Preview {
 
 /// Render one fragment, delimiters and all — `$x^2$`, `\[…\]`,
 /// `\begin{align}…\end{align}` are all pasted into the document body verbatim,
-/// because each is already valid LaTeX there.
+/// because each is already valid LaTeX there. A display fragment may have
+/// `\setcounter{equation}{N}` in front of it, which is how it gets its number.
 ///
-/// `dpi` is dvipng's resolution (see [`dpi_for_em`]) and `color` is the RGB the
-/// glyphs are drawn in. Hits the disk cache first; a cold render shells out.
+/// Hits the disk cache first; a cold render shells out.
 ///
 /// Errors are for the status line: a missing toolchain, a TeX syntax error (the
 /// offending `!` line from the log), a timeout. Never panics.
-pub fn render(source: &str, dpi: u32, color: (u8, u8, u8)) -> Result<Preview> {
+pub fn render(source: &str, setting: &Setting) -> Result<Preview> {
+    render_all(&[source], setting).pop().expect("one answer per fragment")
+}
+
+/// The fragment as the cache has it, without running anything.
+pub fn cached(source: &str, setting: &Setting) -> Option<Preview> {
+    load(&cache_path(source, setting)?, setting.color)
+}
+
+/// [`render`], for as many fragments as there are, in one run of TeX: one answer
+/// each, in order.
+pub fn render_all(sources: &[&str], setting: &Setting) -> Vec<Result<Preview>> {
+    let mut out: Vec<Option<Result<Preview>>> = sources
+        .iter()
+        .map(|source| match refuse(source) {
+            Some(why) => Some(Err(anyhow!("{why}"))),
+            None => cached(source, setting).map(Ok),
+        })
+        .collect();
+    let mut left: Vec<usize> = (0..sources.len()).filter(|&i| out[i].is_none()).collect();
+    while !left.is_empty() {
+        let batch: Vec<usize> = left.drain(..left.len().min(BATCH)).collect();
+        let these: Vec<&str> = batch.iter().map(|&i| sources[i]).collect();
+        match run_tex(&these, setting) {
+            Ok(done) => {
+                let mut again = Vec::new();
+                for (&i, one) in batch.iter().zip(done) {
+                    match one {
+                        Set::Done(answer) => out[i] = Some(answer),
+                        Set::Lost => again.push(i),
+                    }
+                }
+                // At least one fragment of every run has an answer, so this ends.
+                left.splice(0..0, again);
+            }
+            // No TeX, or no answer from it: the same for every one of them.
+            Err(e) => {
+                let why = format!("{e:#}");
+                for i in batch.into_iter().chain(left.drain(..)) {
+                    out[i] = Some(Err(anyhow!("{why}")));
+                }
+            }
+        }
+    }
+    out.into_iter().map(|one| one.expect("every fragment was answered")).collect()
+}
+
+/// Why a fragment is not worth a run, if it is not.
+///
+/// The braces are the one that matters: an unclosed one takes the rest of the
+/// run's document as its argument, so every fragment after it would be lost with
+/// it. It is also what every fragment looks like half-typed.
+fn refuse(source: &str) -> Option<&'static str> {
     if source.trim().is_empty() {
         // LaTeX is perfectly happy to typeset nothing, and dvipng crops it to a
         // 1x1 transparent dot. Better to say so than to hand back a ghost.
-        bail!("nothing to preview");
+        return Some("nothing to preview");
     }
-    let doc = document(source);
-    let cached = cache_path(&doc, dpi, color);
-    if let Some(preview) = cached.as_deref().and_then(|p| load(p, color)) {
-        return Ok(preview);
+    let (mut depth, mut chars) = (0i32, source.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => drop(chars.next()),
+            '%' => drop(chars.find(|&c| c == '\n')),
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return Some("a } with no {");
+        }
     }
-    let (png, depth_pt) = run_tex(&doc, dpi, color)?;
-    let depth = (depth_pt * f64::from(dpi) / TEX_PT_PER_INCH).round().max(0.0) as u32;
-    // Store before decoding: a cache we failed to write is not an error, and a
-    // decode failure is one we want reported rather than silently re-run.
-    if let Some(path) = cached {
-        store(&path, depth, &png);
-    }
-    decode(&png, depth, color)
+    (depth > 0).then_some("a { with no }")
 }
 
 /// Are both binaries there? For a caller that would rather say "install TeX
@@ -152,95 +260,242 @@ pub fn dpi_for_em(px: f32) -> u32 {
 
 // --- the document ---------------------------------------------------------
 
+/// A fragment without the `\setcounter{equation}{N}` it may start with.
+fn unnumbered(source: &str) -> &str {
+    let s = source.trim_start();
+    match s.strip_prefix("\\setcounter{equation}{") {
+        Some(rest) => rest.split_once('}').map_or(s, |(_, s)| s.trim_start()),
+        None => s,
+    }
+}
+
 /// Is this display math, i.e. does it belong on a line of its own? Display math
 /// cannot go in an `\hbox`, which is how the inline case measures its depth.
-fn is_display(source: &str) -> bool {
-    let s = source.trim_start();
+pub fn is_display(source: &str) -> bool {
+    let s = unnumbered(source);
     s.starts_with("$$") || s.starts_with("\\[") || s.starts_with("\\begin{")
 }
 
-/// Wrap a fragment in a document.
+/// Whether a fragment has an equation number, and so depends on the width it is
+/// set at: amsmath's numbering environments, or any `\tag`.
+pub fn is_numbered(source: &str) -> bool {
+    let s = unnumbered(source);
+    let env = s.strip_prefix("\\begin{").and_then(|r| r.split_once('}')).map_or("", |(name, _)| name);
+    let numbers = ["equation", "align", "gather", "multline", "flalign", "alignat", "eqnarray"];
+    is_display(source) && (s.contains("\\tag{") || numbers.contains(&env))
+}
+
+/// The document one run typesets: a page per fragment, each set in a box of its
+/// own between two marks in the log.
 ///
-/// The inline case is boxed so TeX can be *asked* for the depth: `\the\dp0` in
-/// the log is exact and needs nothing installed. dvipng's own `--depth` would
-/// be the obvious answer and is what Emacs' preview-latex uses, but it only
-/// means anything when `preview.sty` is loaded — without it dvipng measures
-/// from the page origin and reports a constant ~170px offset. `preview.sty` is
+/// Boxed so TeX can be *asked* for the depth: `\the\dp0` is exact and needs
+/// nothing installed. dvipng's own `--depth` would be the obvious answer and is
+/// what Emacs' preview-latex uses, but it only means anything when `preview.sty`
+/// is loaded — without it dvipng measures from the page origin. `preview.sty` is
 /// not in BasicTeX, so requiring it would make previews work on some TeX
 /// installs and not others.
-fn document(source: &str) -> String {
-    let body = if is_display(source) {
-        // Display math is on its own line; there is no surrounding text for a
-        // baseline to line up with, so the depth is not interesting.
-        format!("\\noindent {source}\n")
-    } else {
-        format!(
-            "\\setbox0=\\hbox{{{source}}}\n\\typeout{{{DEPTH_TAG} \\the\\dp0}}\n\\noindent\\box0\n"
-        )
+fn document(sources: &[&str], width: u32) -> String {
+    let mut out = String::from("\\begin{document}\n");
+    let width = if width == 0 { 345 } else { width };
+    for (i, source) in sources.iter().enumerate() {
+        let set = match is_display(source) {
+            true => format!("\\vbox{{\\ZemacsWidth{{{width}pt}}{source}\n}}"),
+            false => format!("\\hbox{{{source}}}"),
+        };
+        out += &format!("\\typeout{{{BEGIN_TAG} {i}}}\\setbox0{set}\n\\ZemacsEnd{{{i}}}\n");
+    }
+    out + "\\end{document}\n"
+}
+
+/// The preamble a run is set with: ours, and what of the document's own means
+/// anything to a fragment.
+fn preamble(own: &str) -> String {
+    let own: Vec<String> = own.lines().filter_map(own_line).collect();
+    format!("{PREAMBLE}{}\n{MACROS}", own.join("\n"))
+}
+
+/// One preamble line of the document's, as a preview wants it. A `\usepackage` is
+/// for the packages that are installed and are about more than the page: a
+/// missing one stops TeX, and with it every equation in the file.
+fn own_line(line: &str) -> Option<String> {
+    let line = line.trim();
+    let Some(rest) = line.strip_prefix("\\usepackage") else {
+        return (!line.is_empty()).then(|| line.to_string());
     };
-    format!("{PREAMBLE}\\begin{{document}}\n{body}\\end{{document}}\n")
+    let (options, names) = match rest.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').map(|(o, names)| (format!("[{o}]"), names))?,
+        None => (String::new(), rest),
+    };
+    let names = names.strip_prefix('{')?.split_once('}')?.0;
+    let kept: Vec<String> = names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !LAYOUT_PACKAGES.contains(name))
+        .map(|name| format!("\\IfFileExists{{{name}.sty}}{{\\usepackage{options}{{{name}}}}}{{}}"))
+        .collect();
+    (!kept.is_empty()).then(|| kept.join("\n"))
 }
 
 // --- shelling out ---------------------------------------------------------
 
-/// Run the two children in a scratch directory, returning the PNG bytes and the
-/// fragment's depth in TeX points.
-fn run_tex(doc: &str, dpi: u32, color: (u8, u8, u8)) -> Result<(Vec<u8>, f64)> {
+/// What became of one fragment of a run.
+enum Set {
+    Done(Result<Preview>),
+    /// An earlier one's error took it along, so it has not been tried at all.
+    Lost,
+}
+
+/// Run the two children in a scratch directory, and say what became of each
+/// fragment. At least one is [`Set::Done`]. An error is about the run as a whole.
+fn run_tex(sources: &[&str], setting: &Setting) -> Result<Vec<Set>> {
     let dir = TempDir::new()?;
-    let tex = dir.0.join("f.tex");
-    fs::write(&tex, doc).context("writing the LaTeX job")?;
+    let head = preamble(&setting.preamble);
+    let body = document(sources, setting.width);
 
-    // `-halt-on-error` and `nonstopmode` together are what stop TeX sitting at
-    // its `?` prompt forever on a bad fragment; a null stdin means even a
-    // prompt we did not anticipate reads EOF and gives up. `-no-shell-escape`
-    // because the fragment comes out of a buffer, and `\write18` in an org file
-    // someone mailed you should not run commands.
-    let ok = run(
-        &program("latex"),
-        &[
-            "-interaction=nonstopmode",
-            "-halt-on-error",
-            "-no-shell-escape",
-            "f.tex",
-        ],
-        &dir.0,
-    )?;
-    let log = fs::read_to_string(dir.0.join("f.log")).unwrap_or_default();
-    if !ok {
-        bail!("{}", tex_error(&log));
+    let format = format_file(&head);
+    let mut log = match &format {
+        Some(path) => typeset(&dir.0, &body, Some(path))?,
+        None => String::new(),
+    };
+    // No format, or one that TeX will not load, which is what an update of TeX
+    // makes of it. Reading the preamble is slower and always works.
+    if !log.contains(BEGIN_TAG) {
+        if let Some(path) = &format {
+            let _ = fs::remove_file(path);
+        }
+        log = typeset(&dir.0, &format!("{head}{body}"), None)?;
+    }
+    if !log.contains(BEGIN_TAG) {
+        bail!("{}", tex_error(&log).unwrap_or_else(|| "LaTeX could not start".into()));
     }
 
-    let fg = format!(
-        "rgb {:.3} {:.3} {:.3}",
-        f64::from(color.0) / 255.0,
-        f64::from(color.1) / 255.0,
-        f64::from(color.2) / 255.0
-    );
-    // `-T tight` crops to the ink, which is what makes the result a fragment
-    // rather than a page with a fragment in the corner.
-    let ok = run(
-        &program("dvipng"),
-        &[
-            "-q",
-            "-D",
-            &dpi.to_string(),
-            "-T",
-            "tight",
-            "-bg",
-            "Transparent",
-            "-fg",
-            &fg,
-            "-o",
-            "f.png",
-            "f.dvi",
-        ],
-        &dir.0,
-    )?;
-    if !ok {
-        bail!("dvipng could not convert the fragment");
+    let verdicts = verdicts(&log, sources.len());
+    // A page for every fragment that got to its end, in order.
+    let pages: Vec<usize> = (0..sources.len()).filter(|&i| verdicts[i].depth.is_some()).collect();
+    if pages.iter().any(|&i| verdicts[i].error.is_none()) {
+        rasterise(&dir.0, setting)?;
     }
-    let png = fs::read(dir.0.join("f.png")).context("dvipng wrote no image")?;
-    Ok((png, depth_pt(&log)))
+    let image = |i: usize, depth: f64| -> Result<Preview> {
+        let page = pages.iter().position(|&p| p == i).expect("it has a depth, so it has a page") + 1;
+        let png = fs::read(dir.0.join(format!("f{page}.png"))).context("dvipng wrote no image")?;
+        let depth = (depth * f64::from(setting.dpi) / TEX_PT_PER_INCH).round().max(0.0) as u32;
+        // Store before decoding: a cache we failed to write is not an error, and a
+        // decode failure is one we want reported rather than silently re-run.
+        if let Some(path) = cache_path(sources[i], setting) {
+            store(&path, depth, &png);
+        }
+        decode(&png, depth, setting.color)
+    };
+
+    let mut lost = false;
+    Ok(verdicts
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| match (v.error, v.depth) {
+            _ if lost => Set::Lost,
+            (Some(why), depth) => {
+                lost = depth.is_none();
+                Set::Done(Err(anyhow!("{why}")))
+            }
+            (None, Some(depth)) => Set::Done(image(i, depth)),
+            // It never ended and nothing was said about it. TeX gives up after a
+            // hundred errors, say: whoever is first here is to blame or alone.
+            (None, None) => {
+                lost = true;
+                Set::Done(Err(anyhow!("LaTeX failed to typeset the fragment")))
+            }
+        })
+        .collect())
+}
+
+/// One run of `latex` over `tex`, as its log.
+///
+/// `nonstopmode` is what stops TeX sitting at its `?` prompt forever on a bad
+/// fragment; a null stdin means even a prompt we did not anticipate reads EOF and
+/// gives up. Not `-halt-on-error`: the next fragment is worth going on for.
+/// `-no-shell-escape` because the fragment comes out of a buffer, and `\write18`
+/// in an org file someone mailed you should not run commands.
+fn typeset(dir: &Path, tex: &str, format: Option<&Path>) -> Result<String> {
+    fs::write(dir.join("f.tex"), tex).context("writing the LaTeX job")?;
+    let _ = fs::remove_file(dir.join("f.log"));
+    let format = format.map(|f| format!("-fmt={}", f.with_extension("").display()));
+    let mut args = vec!["-interaction=nonstopmode", "-no-shell-escape"];
+    args.extend(format.as_deref());
+    args.push("f.tex");
+    run(&program("latex"), &args, dir)?;
+    let log = fs::read(dir.join("f.log")).unwrap_or_default();
+    Ok(String::from_utf8_lossy(&log).into_owned())
+}
+
+/// Every page of `f.dvi` as `f1.png`, `f2.png`, ...
+///
+/// `-T tight` crops to the ink, which is what makes the result a fragment rather
+/// than a page with a fragment in the corner.
+fn rasterise(dir: &Path, setting: &Setting) -> Result<()> {
+    let (r, g, b) = setting.color;
+    let part = |v: u8| f64::from(v) / 255.0;
+    let fg = format!("rgb {:.3} {:.3} {:.3}", part(r), part(g), part(b));
+    let dpi = setting.dpi.to_string();
+    let args = ["-q", "-D", &dpi, "-T", "tight", "-bg", "Transparent", "-fg", &fg, "-o", "f%d.png", "f.dvi"];
+    match run(&program("dvipng"), &args, dir)? {
+        true => Ok(()),
+        false => bail!("dvipng could not convert the fragment"),
+    }
+}
+
+/// What a log says about one fragment: the first error between its marks, and its
+/// depth in TeX points if it got to its end.
+#[derive(Debug, Default, PartialEq)]
+struct Verdict {
+    error: Option<String>,
+    depth: Option<f64>,
+}
+
+fn verdicts(log: &str, n: usize) -> Vec<Verdict> {
+    let mut out: Vec<Verdict> = (0..n).map(|_| Verdict::default()).collect();
+    let mut at = None;
+    for line in log.lines() {
+        if let Some(rest) = line.strip_prefix(BEGIN_TAG) {
+            at = rest.trim().parse::<usize>().ok().filter(|&i| i < n);
+        } else if let Some(rest) = line.strip_prefix(END_TAG) {
+            let mut words = rest.split_whitespace();
+            let i = words.next().and_then(|w| w.parse::<usize>().ok()).filter(|&i| i < n);
+            let depth = words.next().and_then(|w| w.strip_suffix("pt")).and_then(|w| w.parse().ok());
+            if let Some(i) = i {
+                out[i].depth = Some(depth.unwrap_or(0.0));
+            }
+            at = None;
+        } else if let (Some(i), Some(why)) = (at, line.strip_prefix("! ")) {
+            out[i].error.get_or_insert_with(|| why.trim_end().to_string());
+        }
+    }
+    out
+}
+
+/// The format file with `head` already read into it, made if there is none. A
+/// format is what `latex` itself is: TeX's memory, dumped. `None` when one cannot
+/// be made, and then the preamble is read by every run.
+fn format_file(head: &str) -> Option<PathBuf> {
+    let dir = cache_dir();
+    fs::create_dir_all(&dir).ok()?;
+    let mut hasher = DefaultHasher::new();
+    head.hash(&mut hasher);
+    let path = dir.join(format!("{:016x}.fmt", hasher.finish()));
+    if path.is_file() {
+        return Some(path);
+    }
+    let scratch = TempDir::new().ok()?;
+    fs::write(scratch.0.join("head.tex"), format!("{head}\\dump\n")).ok()?;
+    let args = ["-ini", "-interaction=nonstopmode", "-no-shell-escape", "-jobname=head", "&latex", "head.tex"];
+    // Its status is not the question: a mistake in the document's own preamble is
+    // reported and stepped over, and the rest is still worth having.
+    run(&program("latex"), &args, &scratch.0).ok()?;
+    // Under a name of its own first, and then renamed: another window may be
+    // making the same one.
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    fs::copy(scratch.0.join("head.fmt"), &part).ok()?;
+    fs::rename(&part, &path).ok()?;
+    Some(path)
 }
 
 /// Spawn `program`, wait for it, kill it if it overruns. `Ok(false)` means it
@@ -277,10 +532,9 @@ fn run(program: &Path, args: &[&str], cwd: &Path) -> Result<bool> {
                     TIMEOUT.as_secs()
                 );
             }
-            // 50 ms rather than 5: this is the wait for a process that takes
-            // the better part of a second, so a tenth of the wakeups costs a
-            // twentieth of a TeX run in added latency and nobody can see it.
-            None => std::thread::sleep(Duration::from_millis(50)),
+            // 2 ms: a run is some 40 of them, and somebody may be typing the
+            // equation it is for. It used to be 50, which doubled a warm run.
+            None => std::thread::sleep(Duration::from_millis(2)),
         }
     }
 }
@@ -299,23 +553,10 @@ fn program(name: &str) -> PathBuf {
 }
 
 /// The first real complaint in a TeX log. TeX writes errors as a line starting
-/// `!`, followed by context; the first one is the one that mattered, since
-/// `-halt-on-error` stopped there.
-fn tex_error(log: &str) -> String {
-    log.lines()
-        .find(|l| l.starts_with('!'))
-        .map(|l| l.trim_start_matches("! ").trim_end().to_string())
-        .unwrap_or_else(|| "LaTeX failed to typeset the fragment".into())
-}
-
-/// The depth `\typeout`ed into the log, in TeX points. Display fragments never
-/// emit one, and a truncated log is not worth failing over — both give 0.
-fn depth_pt(log: &str) -> f64 {
-    log.lines()
-        .find_map(|l| l.strip_prefix(DEPTH_TAG))
-        .and_then(|rest| rest.trim().strip_suffix("pt"))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0.0)
+/// `!`, followed by context.
+fn tex_error(log: &str) -> Option<String> {
+    let line = log.lines().find(|l| l.starts_with('!'))?;
+    Some(line.trim_start_matches("! ").trim_end().to_string())
 }
 
 /// A scratch directory that deletes itself. TeX scatters `.aux`, `.log` and
@@ -406,24 +647,32 @@ pub fn cache_dir() -> PathBuf {
     }
 }
 
-/// The cache file for a job, creating the directory on the way. `None` when the
-/// directory cannot be made — then every render is a cold one, which is slow
+/// The cache file for a fragment, creating the directory on the way. `None` when
+/// the directory cannot be made — then every render is a cold one, which is slow
 /// but correct.
 ///
-/// Hashing the *generated document* rather than the fragment means a change to
-/// [`PREAMBLE`] invalidates every entry for free.
+/// Hashing the *preamble* along with the fragment means a change to
+/// [`PREAMBLE`] invalidates every entry for free. The width is only in it for a
+/// fragment that it changes, so resizing a window costs the numbered equations.
 ///
 /// ponytail: `DefaultHasher` is SipHash-1-3 with a fixed key. It is not
 /// promised to be stable across Rust releases, so a toolchain upgrade costs one
 /// cold cache; and a 64-bit collision would show the wrong preview, which needs
 /// ~4 billion distinct fragments to become likely. A real digest is one
 /// dependency away if either ever matters.
-fn cache_path(doc: &str, dpi: u32, color: (u8, u8, u8)) -> Option<PathBuf> {
+fn cache_path(source: &str, setting: &Setting) -> Option<PathBuf> {
     let dir = cache_dir();
     fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(format!("{:016x}.preview", key(source, setting))))
+}
+
+/// A number for exactly what decides a fragment's pixels: equal for two that come
+/// out the same.
+pub fn key(source: &str, setting: &Setting) -> u64 {
+    let width = if is_numbered(source) { setting.width } else { 0 };
     let mut hasher = DefaultHasher::new();
-    (doc, dpi, color).hash(&mut hasher);
-    Some(dir.join(format!("{:016x}.preview", hasher.finish())))
+    (source, preamble(&setting.preamble), width, setting.dpi, setting.color).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// An entry is the depth in decimal, a newline, then dvipng's PNG verbatim —
@@ -451,69 +700,89 @@ fn store(path: &Path, depth: u32, png: &[u8]) {
 
 // --- background rendering -------------------------------------------------
 
-/// A rendering thread.
-///
-/// Same shape as `zemacs_syntax::Worker`: [`Worker::request`] hands over a job
-/// and returns immediately, [`Worker::poll`] picks up what has finished. A
-/// LaTeX run is hundreds of milliseconds and the editor must not spend them
-/// waiting.
-///
-/// Unlike the syntax worker this queue does **not** coalesce. There, a burst of
-/// requests is the same buffer typed at repeatedly and only the newest matters;
-/// here each request is a different fragment, and dropping the older ones would
-/// mean previewing one equation out of a screenful.
-pub struct Worker {
-    requests: crossbeam_channel::Sender<Job>,
-    results: crossbeam_channel::Receiver<(u64, Result<Preview, String>)>,
+/// One fragment to render, under a name of the caller's.
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub id: u64,
+    pub source: String,
+    pub setting: Setting,
 }
 
-struct Job {
-    id: u64,
-    source: String,
-    dpi: u32,
-    color: (u8, u8, u8),
+/// What a [`Queue`] hands back: the jobs of a run, each with its answer.
+pub type Finished = Vec<(Job, Result<Preview, String>)>;
+
+/// A thread that renders whatever is waiting, as many to a run as there are.
+///
+/// The thread that asks must not wait: it is the one that evaluates every binding
+/// and hook. So [`Queue::push`] returns at once and `done` is called, on the
+/// queue's thread, with each run's answers.
+///
+/// The order is the caller's, first come first served, except that an `urgent` job
+/// goes to the front: it is the equation under somebody's cursor. A job with the
+/// name of one still waiting takes its place, which is what a burst of keystrokes
+/// in one equation is.
+pub struct Queue {
+    waiting: Arc<(Mutex<VecDeque<Job>>, Condvar)>,
 }
 
-/// Spawn the rendering thread. It exits when the [`Worker`] is dropped.
-pub fn spawn_worker() -> Worker {
-    let (req_tx, req_rx) = crossbeam_channel::unbounded::<Job>();
-    let (res_tx, res_rx) = crossbeam_channel::unbounded();
-    std::thread::Builder::new()
-        .name("zemacs-latex".into())
-        .spawn(move || {
-            while let Ok(job) = req_rx.recv() {
+impl Queue {
+    pub fn new(done: impl Fn(Finished) + Send + 'static) -> Queue {
+        let waiting: Arc<(Mutex<VecDeque<Job>>, Condvar)> = Arc::default();
+        let theirs = waiting.clone();
+        std::thread::Builder::new()
+            .name("zemacs-latex".into())
+            .spawn(move || loop {
+                let batch = {
+                    let (lock, arrived) = &*theirs;
+                    let mut jobs = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while jobs.is_empty() {
+                        jobs = arrived.wait(jobs).unwrap_or_else(|e| e.into_inner());
+                    }
+                    take_run(&mut jobs)
+                };
+                let sources: Vec<&str> = batch.iter().map(|j| j.source.as_str()).collect();
+                let answers = render_all(&sources, &batch[0].setting);
                 // `{:#}` flattens anyhow's context chain into one line, which is
                 // the shape a status line wants.
-                let result = render(&job.source, job.dpi, job.color).map_err(|e| format!("{e:#}"));
-                if res_tx.send((job.id, result)).is_err() {
-                    break;
-                }
-            }
-        })
-        .expect("failed to spawn latex thread");
-    Worker {
-        requests: req_tx,
-        results: res_rx,
+                let answers = answers.into_iter().map(|a| a.map_err(|e| format!("{e:#}")));
+                let finished = batch.iter().cloned().zip(answers).collect();
+                done(finished);
+            })
+            .expect("failed to spawn latex thread");
+        Queue { waiting }
+    }
+
+    /// Queue a fragment. Never blocks.
+    pub fn push(&self, job: Job, urgent: bool) {
+        let (lock, arrived) = &*self.waiting;
+        let mut jobs = lock.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.retain(|j| j.id != job.id);
+        match urgent {
+            true => jobs.push_front(job),
+            false => jobs.push_back(job),
+        }
+        arrived.notify_one();
+    }
+
+    /// Forget everything still waiting.
+    pub fn clear(&self) {
+        self.waiting.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
-impl Worker {
-    /// Queue a fragment. `id` is the caller's — a fragment's char offset, say —
-    /// and comes back untouched with the result. Never blocks.
-    pub fn request(&self, id: u64, source: &str, dpi: u32, color: (u8, u8, u8)) {
-        let _ = self.requests.send(Job {
-            id,
-            source: source.to_string(),
-            dpi,
-            color,
-        });
+/// The next run's jobs: the first in the queue, and those after it that are set
+/// the same way, since a run has one size, one colour and one preamble.
+fn take_run(jobs: &mut VecDeque<Job>) -> Vec<Job> {
+    let setting = jobs.front().expect("something is waiting").setting.clone();
+    let (mut run, mut rest) = (Vec::new(), VecDeque::new());
+    for job in jobs.drain(..) {
+        match run.len() < BATCH && job.setting == setting {
+            true => run.push(job),
+            false => rest.push_back(job),
+        }
     }
-
-    /// One finished job, or `None`. Call it in a `while let` — several can
-    /// finish between two frames and each one is a different fragment.
-    pub fn poll(&self) -> Option<(u64, Result<Preview, String>)> {
-        self.results.try_recv().ok()
-    }
+    *jobs = rest;
+    run
 }
 
 #[cfg(test)]
@@ -521,6 +790,10 @@ mod tests {
     use super::*;
 
     const FG: (u8, u8, u8) = (220, 220, 220);
+
+    fn at(dpi: u32) -> Setting {
+        Setting { dpi, color: FG, ..Setting::default() }
+    }
 
     /// Every test that shells out is guarded on this: a machine without TeX
     /// should report "nothing to run here", not a wall of failures.
@@ -542,7 +815,7 @@ mod tests {
         if !toolchain() {
             return;
         }
-        let p = render("$E = mc^2$", 200, FG).expect("render failed");
+        let p = render("$E = mc^2$", &at(200)).expect("render failed");
         assert!(p.width > 20 && p.width < 2000, "{p:?}");
         assert!(p.height > 5 && p.height < 500, "{p:?}");
         assert_eq!(p.rgba.len(), (p.width * p.height * 4) as usize);
@@ -563,8 +836,8 @@ mod tests {
         if !toolchain() {
             return;
         }
-        assert_eq!(render("$xx$", 200, FG).unwrap().depth, 0);
-        assert!(render("$x_1$", 200, FG).unwrap().depth > 0);
+        assert_eq!(render("$xx$", &at(200)).unwrap().depth, 0);
+        assert!(render("$x_1$", &at(200)).unwrap().depth > 0);
     }
 
     #[test]
@@ -577,7 +850,7 @@ mod tests {
             "\\[x + y\\]",
             "\\begin{align}a &= b\\\\c &= d\\end{align}",
         ] {
-            let p = render(src, 150, FG).unwrap_or_else(|e| panic!("{src}: {e:#}"));
+            let p = render(src, &at(150)).unwrap_or_else(|e| panic!("{src}: {e:#}"));
             assert!(p.width > 0 && p.height > 0, "{src}: {p:?}");
         }
     }
@@ -588,14 +861,14 @@ mod tests {
             return;
         }
         let (src, dpi) = ("$1 + 1 = 2$", unique_dpi());
-        let path = cache_path(&document(src), dpi, FG).expect("no cache directory");
+        let path = cache_path(src, &at(dpi)).expect("no cache directory");
         let _ = fs::remove_file(&path);
 
-        let cold = render(src, dpi, FG).expect("cold render failed");
+        let cold = render(src, &at(dpi)).expect("cold render failed");
         assert!(path.is_file(), "nothing was cached at {}", path.display());
 
         let start = Instant::now();
-        let warm = render(src, dpi, FG).expect("warm render failed");
+        let warm = render(src, &at(dpi)).expect("warm render failed");
         assert_eq!(cold, warm, "the cache returned different pixels");
         assert!(
             start.elapsed() < Duration::from_millis(100),
@@ -625,7 +898,7 @@ mod tests {
             return;
         }
         let start = Instant::now();
-        let err = render("$\\thisIsNotACommand$", 150, FG).unwrap_err();
+        let err = render("$\\thisIsNotACommand$", &at(150)).unwrap_err();
         // TeX would sit at its `?` prompt forever without nonstopmode.
         assert!(start.elapsed() < TIMEOUT, "it hung");
         let msg = format!("{err:#}");
@@ -639,7 +912,7 @@ mod tests {
         if !toolchain() {
             return;
         }
-        assert!(render("", 150, FG).is_err());
+        assert!(render("", &at(150)).is_err());
     }
 
     #[test]
@@ -663,30 +936,117 @@ mod tests {
         assert!(!path.exists(), "{} survived", path.display());
     }
 
+    /// The whole reason a run takes many: what goes wrong in one is about that one.
     #[test]
-    fn the_worker_returns_every_job_it_was_given() {
+    fn a_bad_fragment_in_a_run_does_not_cost_the_others_theirs() {
         if !toolchain() {
             return;
         }
-        let worker = spawn_worker();
-        for (id, src) in ["$a$", "$b$", "$\\notacommand$"].iter().enumerate() {
-            worker.request(id as u64, src, 150, FG);
+        let good = render("$a_1$", &at(140)).unwrap();
+        let sources = [
+            "$a_1$",
+            "$\\thisIsNotACommand$",
+            "$\\frac{1}{2$",                                // never closed: not run at all
+            "\\[\\begin{matrix}a\\]",                      // closed by the wrong thing
+            "\\begin{tikzpicture}\\draw(0,0);\\end{tikzpicture}",
+            "$a_1 $",                                       // the same pixels, another name
+            "\\begin{align}a &= b\\\\ c &= d\\end{align}",
+        ];
+        let out = render_all(&sources, &at(140));
+        let worked: Vec<bool> = out.iter().map(|r| r.is_ok()).collect();
+        assert_eq!(worked, [true, false, false, false, false, true, true], "{out:?}");
+        assert_eq!(out[5].as_ref().unwrap(), &good);
+        let why = format!("{:#}", out[1].as_ref().unwrap_err());
+        assert!(why.contains("Undefined control sequence"), "{why}");
+    }
+
+    #[test]
+    fn a_numbered_equation_is_as_wide_as_the_text_and_has_the_number_it_was_given() {
+        if !toolchain() {
+            return;
         }
-        let mut seen = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while seen.len() < 3 && Instant::now() < deadline {
-            while let Some((id, result)) = worker.poll() {
-                seen.push((id, result.is_ok()));
+        let set = |width| Setting { width, ..at(144) };
+        let eq = "\\begin{equation}a = b\\end{equation}";
+        let (narrow, wide) = (render(eq, &set(300)).unwrap(), render(eq, &set(500)).unwrap());
+        // From the equation in the middle to the number at the edge: half of what
+        // the column grew by, at two pixels to the point.
+        let grew = wide.width as i32 - narrow.width as i32;
+        assert!((grew - 199).abs() < 5, "{narrow:?} {wide:?}");
+        let seventh = render(&format!("\\setcounter{{equation}}{{6}}{eq}"), &set(300)).unwrap();
+        assert_ne!(seventh.rgba, narrow.rgba, "(7) looks like (1)");
+        // ...and nothing else cares how wide the text is.
+        assert_eq!(key("\\[a = b\\]", &set(300)), key("\\[a = b\\]", &set(500)));
+        assert_ne!(key(eq, &set(300)), key(eq, &set(500)));
+    }
+
+    #[test]
+    fn a_documents_own_macros_are_there_and_its_page_layout_is_not() {
+        if !toolchain() {
+            return;
+        }
+        let setting = Setting {
+            preamble: "\\usepackage[margin=1in]{geometry}\n\\usepackage{no-such-package}\n\\newcommand{\\RR}{\\mathbb{R}}".into(),
+            ..at(150)
+        };
+        let theirs = render("$x \\in \\RR$", &setting).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(theirs, render("$x \\in \\mathbb{R}$", &at(150)).unwrap());
+        assert_eq!(own_line("\\usepackage[margin=1in]{geometry}"), None);
+        assert_eq!(own_line("  "), None);
+        assert_eq!(
+            own_line("\\usepackage{bm, geometry}").as_deref(),
+            Some("\\IfFileExists{bm.sty}{\\usepackage{bm}}{}")
+        );
+    }
+
+    #[test]
+    fn braces_are_counted_the_way_tex_does() {
+        for ok in ["$x$", "$\\{a\\}$", "$\\frac{1}{2}$", "\\[a % }\n\\]"] {
+            assert_eq!(refuse(ok), None, "{ok}");
+        }
+        for bad in ["", "  ", "$\\frac{1}{2$", "$a}$", "$\\{a}$"] {
+            assert!(refuse(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_queue_answers_every_job_and_an_urgent_one_goes_first() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let queue = Queue::new(move |finished| tx.send(finished).unwrap());
+        // A run already under way, so that the rest have to wait and be sorted.
+        let job = |id: u64, source: &str, dpi| Job { id, source: source.into(), setting: at(dpi) };
+        for (id, source) in [(0, "$a$"), (1, "$b$"), (2, "$\\notacommand$")] {
+            queue.push(job(id, source, 150), false);
+        }
+        queue.push(job(3, "$c$", 151), true);
+        let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(60));
+        while seen.len() < 4 && Instant::now() < end {
+            for (job, answer) in rx.recv_timeout(Duration::from_secs(60)).into_iter().flatten() {
+                seen.push((job.id, answer.is_ok()));
             }
-            std::thread::sleep(Duration::from_millis(10));
         }
         seen.sort();
-        assert_eq!(seen, [(0, true), (1, true), (2, false)]);
+        let works = toolchain();
+        assert_eq!(seen, [(0, works), (1, works), (2, false), (3, works)]);
+    }
+
+    #[test]
+    fn a_run_is_the_jobs_set_the_same_way_and_the_rest_keep_their_order() {
+        let job = |id, dpi| Job { id, source: "$x$".into(), setting: at(dpi) };
+        let mut jobs = VecDeque::from([job(0, 100), job(1, 125), job(2, 100), job(3, 125)]);
+        let ids = |jobs: &[Job]| jobs.iter().map(|j| j.id).collect::<Vec<_>>();
+        assert_eq!(ids(&take_run(&mut jobs)), [0, 2]);
+        assert_eq!(ids(&take_run(&mut jobs)), [1, 3]);
     }
 
     #[test]
     fn display_math_is_told_apart_from_inline() {
-        for src in ["$$x$$", "\\[x\\]", "\\begin{equation}x\\end{equation}", "  $$x$$"] {
+        for src in [
+            "$$x$$",
+            "\\[x\\]",
+            "\\begin{equation}x\\end{equation}",
+            "  $$x$$",
+            "\\setcounter{equation}{3}\\begin{align}x\\end{align}",
+        ] {
             assert!(is_display(src), "{src}");
         }
         for src in ["$x$", "\\(x\\)", "$x$$y$"] {
@@ -695,18 +1055,18 @@ mod tests {
     }
 
     #[test]
-    fn a_depth_is_read_out_of_the_log_and_a_missing_one_is_zero() {
-        assert_eq!(depth_pt("blah\nZEMACSDEPTH 1.49998pt\nblah"), 1.49998);
-        assert_eq!(depth_pt("ZEMACSDEPTH 0.0pt"), 0.0);
-        assert_eq!(depth_pt("no depth here"), 0.0);
-        assert_eq!(depth_pt("ZEMACSDEPTH mangled"), 0.0);
-    }
-
-    #[test]
-    fn the_first_bang_line_of_a_log_is_the_error() {
-        let log = "This is pdfTeX\n! Undefined control sequence.\nl.6 \\foo\n! Emergency stop.";
-        assert_eq!(tex_error(log), "Undefined control sequence.");
-        assert!(tex_error("nothing wrong here").contains("failed"));
+    fn a_log_says_what_became_of_each_fragment() {
+        let log = "This is pdfTeX\n! Not about any of them.\nZEMACSBEGIN 0\nZEMACSEND 0 1.49998pt\n\
+                   ZEMACSBEGIN 1\n! Undefined control sequence.\nl.6 \\foo\n! Emergency.\nZEMACSEND 1 0.0pt\n\
+                   ZEMACSBEGIN 2\n! Missing $ inserted.\n";
+        let got = verdicts(log, 4);
+        let wrong = |why: &str| Some(why.to_string());
+        assert_eq!(got[0], Verdict { error: None, depth: Some(1.49998) });
+        assert_eq!(got[1], Verdict { error: wrong("Undefined control sequence."), depth: Some(0.0) });
+        assert_eq!(got[2], Verdict { error: wrong("Missing $ inserted."), depth: None });
+        assert_eq!(got[3], Verdict::default());
+        assert_eq!(tex_error(log).as_deref(), Some("Not about any of them."));
+        assert_eq!(tex_error("nothing wrong here"), None);
     }
 
     #[test]

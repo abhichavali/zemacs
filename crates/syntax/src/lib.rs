@@ -38,7 +38,9 @@
 
 mod markdown;
 mod org;
+mod org_doc;
 
+pub use org_doc::{org_document, About, Block, Document, Item, Label};
 pub use org::{bullets, latex_fragment_at, latex_fragments, Bullet, BulletKind, LatexFragment};
 
 use std::borrow::Cow;
@@ -1784,7 +1786,8 @@ mod tests {
         let spans = highlight("org", src);
         assert_eq!(
             all(src, &spans, HlKind::Keyword),
-            ["#+TITLE: x", "#+BEGIN_SRC rust", "#+end_src"]
+            // The title itself is not: people read it.
+            ["#+TITLE: ", "#+BEGIN_SRC rust", "#+end_src"]
         );
         assert_eq!(all(src, &spans, HlKind::Comment), ["# a comment"]);
         // block contents are left plain rather than read as prose
@@ -1990,8 +1993,24 @@ mod tests {
     #[test]
     fn a_dollar_inside_a_source_block_or_a_comment_is_not_math() {
         let src = "#+begin_src sh\necho $HOME and $x$\n#+end_src\n\
-                   # $y$ in a comment\n#+TITLE: $z$\nreal $w$ here\n";
+                   # $y$ in a comment\n#+OPTIONS: $z$\nreal $w$ here\n";
         assert_eq!(fragments(src), ["$w$"]);
+    }
+
+    /// A frame around some prose does not make it something else.
+    #[test]
+    fn a_dollar_in_a_caption_a_title_or_an_abstract_is_math() {
+        let src = "#+title: The $a$ paper\n#+begin_abstract\nIt has $b$.\n#+end_abstract\n\
+                   #+caption: Where $c$ is.\n[[x.png]]\n#+begin_example\n$d$\n#+end_example\n";
+        assert_eq!(fragments(src), ["$a$", "$b$", "$c$"]);
+        let spans = highlight("org", "#+begin_quote\nsome *bold* words\n#+end_quote\n#+caption: *b* c\n");
+        assert_eq!(spans.iter().filter(|s| s.kind == HlKind::Bold).count(), 2);
+    }
+
+    #[test]
+    fn a_link_in_brackets_of_its_own_is_the_link() {
+        let src = "as in [[[ref-18][18]]]\n";
+        assert_eq!(all(src, &highlight("org", src), HlKind::Link), ["ref-18", "18"]);
     }
 
     #[test]
@@ -2045,6 +2064,7 @@ mod tests {
         assert_eq!(
             fragments(src),
             [
+                "$math$",
                 "$x_1$",
                 "\\(y\\)",
                 "\\begin{align}\na &= b\n\\end{align}",

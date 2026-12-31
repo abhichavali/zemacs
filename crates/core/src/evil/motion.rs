@@ -59,7 +59,16 @@ impl Editor {
     /// `O` needs no equivalent. A fold's first line stays drawn and the cursor
     /// can only ever be on a drawn line, so "above the cursor's line" is already
     /// above the fold.
+    ///
+    /// Lines that are *hidden* rather than folded are not under this one unless
+    /// they say so: `o` on the last line of an abstract is still in the abstract,
+    /// whose end is the hidden line after it. See [`Hide`](crate::overlay::Hide).
     pub(super) fn open_below_line(&self, line: usize) -> usize {
+        let hidden = |l: usize| l < self.buffer.len_lines() && self.buffer.line_hidden(l);
+        if hidden(line + 1) {
+            let with = |&l: &usize| hidden(l) && self.buffer.hidden_with_above(l);
+            return (line + 1..).take_while(with).last().unwrap_or(line);
+        }
         match self.step_line(line, true) {
             l if l == line => self.buffer.last_line(),
             l => l - 1,

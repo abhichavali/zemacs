@@ -1608,7 +1608,31 @@ static const char *OVERLAY_FORM =
      * own colour. The cells it covers keep their width. */
     "       (:icon"
     "        (zemacs::%do \"overlay-icon\" (and value (string value)) ov 0))"
-    "       (:fold (zemacs::%do \"overlay-fold\" nil ov (if value 1 0)))))"
+    "       (:fold (zemacs::%do \"overlay-fold\" nil ov (if value 1 0)))"
+    /* Lines that are not drawn at all, the overlay's first one too: T, or
+     * `with-above' for ones that belong to the drawn line over them, which is
+     * where `o' on that line then opens its new one. */
+    "       (:hide"
+    "        (zemacs::%do \"overlay-hide\" nil ov"
+    "                     (cond ((null value) 0)"
+    "                           ((string-equal value \"with-above\") 2)"
+    "                           (t 1))))"
+    "       (:underline (zemacs::%do \"overlay-underline\" nil ov (if value 1 0)))"
+    "       (:strike (zemacs::%do \"overlay-strike\" nil ov (if value 1 0)))"
+    /* The text on a rounded tab tinted with a face. */
+    "       (:badge (zemacs::%do \"overlay-badge\" (zemacs::%overlay-face value) ov 0))"
+    /* `center' or `right': where the overlay's lines sit between the margins. */
+    "       (:align (zemacs::%do \"overlay-align\" (zemacs::%overlay-face value) ov 0))"
+    /* A box behind the lines, the width of the text, tinted with a face. FACE
+     * has a stripe of the colour down its left edge, `(FACE)' has none. */
+    "       (:panel"
+    "        (zemacs::%do \"overlay-panel\""
+    "                     (zemacs::%overlay-face (if (consp value) (car value) value))"
+    "                     ov (if (consp value) 0 1)))"
+    /* `above' or `under': the image goes on rows of its own beside the text
+     * rather than in place of it. */
+    "       (:image-place"
+    "        (zemacs::%do \"overlay-image-place\" (zemacs::%overlay-face value) ov 0))))"
     "   value)"
     " (defun zemacs::overlay-get (ov prop)"
     "   (getf (gethash ov zemacs::*overlay-properties*)"
@@ -1638,6 +1662,9 @@ static const char *OVERLAY_FORM =
     /* `(START END DISPLAY-P)' per fragment, in order. The one reader answered
      * outside `query.rs' — org's scanner is downstream of core. */
     " (defun zemacs::latex-fragments () (zemacs::%query \"latex-fragments\" 0 0))"
+    /* `(ITEMS LABELS)': what the live org buffer is made of, and what in it can be
+     * referred to. The shapes are above `org_document' in `lib.rs'. */
+    " (defun zemacs::org-document () (zemacs::%query \"org-document\" 0 0))"
     /* The other one: `(FIRST-LINE LAST-LINE)' per structural range in the live
      * buffer, outermost first, from the same tree-sitter parse that colours it.
      * *Lines*, because a fold hides whole lines and the caller was going to
@@ -1664,6 +1691,7 @@ static const char *OVERLAY_FORM =
     /* A reader is a noun, not a command: keep it out of the M-x list the same
      * way every other reader is kept out. */
     " (pushnew \"latex-fragments\" zemacs::*readers* :test #'string=)"
+    " (pushnew \"org-document\" zemacs::*readers* :test #'string=)"
     " (pushnew \"fold-ranges\" zemacs::*readers* :test #'string=)"
     " (pushnew \"project-recent\" zemacs::*readers* :test #'string=)"
     " (pushnew \"git-refs\" zemacs::*readers* :test #'string=)"
@@ -1679,6 +1707,20 @@ static const char *OVERLAY_FORM =
      * have. */
     " (defun zemacs::latex-preview (source &optional scale)"
     "   (zemacs::%latex-preview source (if scale (round (* 100 scale)) 100)))"
+    /* The same for an overlay, and without waiting: SOURCE is typeset on a thread
+     * of its own and put on OV when it is done, which is at once for anything
+     * typeset before. OV keeps the image it had until then. URGENT goes ahead of
+     * whatever is waiting: it is the equation somebody is typing. A refusal comes
+     * back as `(latex-overlay-failed OV WHY)'. */
+    " (defun zemacs::latex-overlay (ov source &optional scale urgent)"
+    "   (let ((size (if scale (round (* 100 scale)) 100)))"
+    "     (zemacs::%do \"latex-overlay\" source ov (if urgent (- size) size))))"
+    " (export (intern \"LATEX-OVERLAY\" \"ZEMACS\") \"ZEMACS\")"
+    /* The `\\newcommand's and `\\usepackage's the live buffer's equations are set
+     * with. */
+    " (defun zemacs::latex-preamble (text)"
+    "   (zemacs::%do \"latex-preamble\" text 0 0))"
+    " (export (intern \"LATEX-PREAMBLE\" \"ZEMACS\") \"ZEMACS\")"
     /* The other producer of an `image' id: a *file*, rather than a LaTeX run.
      * WIDTH is in ems and may be fractional, which is why the primitive
      * underneath takes hundredths — the same percentage `overlay-scale' sends

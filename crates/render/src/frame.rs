@@ -386,6 +386,11 @@ impl Renderer {
             // Core clamps scrolling against this one, and it belongs to
             // whichever window is being typed into.
             if focused && p.window == current {
+                // Said out loud, because a numbered equation is typeset at the
+                // width of the text and its number is at the end of that.
+                if editor.view.pane.text_w != measured.text_w {
+                    editor.pending_hooks.push("text-width-changed-hook".into());
+                }
                 editor.view.pane = measured;
                 editor.view.viewport_lines = lines;
                 editor.view.wrap_cols = cols;

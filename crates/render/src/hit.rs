@@ -261,25 +261,20 @@ pub struct LineOnScreen {
 }
 
 /// One buffer line of a pane, laid out.
-struct Drawn {
+struct Drawn<'a> {
     line: usize,
     /// Its first row, counted from the top line's own first one, and how many.
     row: usize,
     height: usize,
-    b: LineBox,
-    cells: Vec<(char, usize)>,
-    breaks: Vec<usize>,
+    laid: Laid<'a>,
 }
 
 /// The text area of a pane, and the lines in it from the top.
 ///
 /// The drawing loop's twin, and it has to stay one: rows are spent on lines in
-/// the same order, a folded line is skipped without spending a row, a wrapped
-/// line spends the same number the draw pass gives it, and a line carrying a
-/// tall image spends the rows that image claimed. Anything else and a click
-/// lands on a character other than the one under the pointer — which is what it
-/// did under every display equation in the file, by one row per row the bitmap
-/// had grown its line by.
+/// the same order, a folded line is skipped without spending a row, and what a
+/// line spends is [`lay_out`]'s to say, here as there. Anything else and a click
+/// lands on a character other than the one under the pointer.
 struct Walk<'a> {
     m: Metrics<'a>,
     buf: &'a Buffer,
@@ -321,25 +316,19 @@ impl<'a> Walk<'a> {
     }
 }
 
-impl Iterator for Walk<'_> {
-    type Item = Drawn;
+impl<'a> Iterator for Walk<'a> {
+    type Item = Drawn<'a>;
 
-    fn next(&mut self) -> Option<Drawn> {
+    fn next(&mut self) -> Option<Drawn<'a>> {
         while self.row < self.end && self.line < self.buf.len_lines() {
             let (line, buf) = (self.line, self.buf);
             self.line += 1;
-            if buf.fold_over(line).is_some() {
+            let Some(laid) = lay_out(self.m, buf, line, self.text.w, self.wrap, self.set.tab_width) else {
                 continue; // spans a line, occupies no row — as in the draw loop
-            }
-            let start = buf.line_start(line);
-            let end = start + buf.line_len(line);
-            let b = line_box(&line_style(buf.overlays_on(start, end), start, end), self.text.w, self.m.cell_w);
-            let cells = line_cells(buf, line, self.set.tab_width);
-            let breaks = if self.wrap { wrap_breaks(&cells, b.cols) } else { vec![0] };
-            let height = (breaks.len() * b.tall).max(image_tall(self.m, buf, line)) + film_rows(self.m, buf, line);
-            let row = self.row;
+            };
+            let (row, height) = (self.row, laid.rows());
             self.row += height;
-            return Some(Drawn { line, row, height, b, cells, breaks });
+            return Some(Drawn { line, row, height, laid });
         }
         None
     }
@@ -361,17 +350,18 @@ pub(crate) fn lines_in(
         let y = text.y + (d.row as i32 - hidden) * m.line_h - px;
         let (top, bottom) = (y.max(text.y), (y + d.height as i32 * m.line_h).min(text.y + text.h));
         let home = buf.row_start(d.line) - buf.line_start(d.line);
-        let at = |cell: usize| text.x + d.b.indent + cell.min(d.b.cols) as i32 * d.b.cw;
+        let Laid { b, cells, breaks, .. } = &d.laid;
+        let at = |cell: usize| text.x + b.indent + d.laid.shift(0) + cell.min(b.cols) as i32 * b.cw;
         // Of the longest of its rows, when it is on several.
-        let ends = (0..d.breaks.len()).map(|r| {
-            let (from, to) = wrap_row_range(&d.breaks, r, d.cells.len());
-            d.cells[from..to].iter().rposition(|&(c, _)| c != ' ').map_or(0, |last| last + 1)
+        let ends = (0..breaks.len()).map(|r| {
+            let (from, to) = wrap_row_range(breaks, r, cells.len());
+            cells[from..to].iter().rposition(|&(c, _)| c != ' ').map_or(0, |last| last + 1)
         });
         (bottom > top).then(|| LineOnScreen {
             line: d.line,
             band: zemacs_core::Rect::new(text.x, top, text.w, bottom - top),
             end: at(ends.max().unwrap_or(0)),
-            home: at(d.cells.iter().position(|&(_, src)| src >= home).unwrap_or(0)),
+            home: at(cells.iter().position(|&(_, src)| src >= home).unwrap_or(0)),
         })
     })
     .collect()
@@ -407,19 +397,11 @@ pub(crate) fn offset_at(
     let want_row = ((y - walk.text.y).max(0) + walk.px) as usize / m.line_h.max(1) as usize + walk.hidden;
     let want_x = (x - walk.text.x).max(0);
 
-    let Some(Drawn { line, row, b, cells, breaks, .. }) = walk.find(|d| want_row < d.row + d.height) else {
+    let Some(Drawn { line, row, laid, .. }) = walk.find(|d| want_row < d.row + d.height) else {
         // Below the last line. Emacs puts point at the end of the buffer, and so
         // does a click in the empty space under a short file.
         return buf.len_chars();
     };
-    // Clamped at `cols` on the right, and it is the margin outside a
-    // centred measure that made it matter: without it, a pointer out in
-    // the white space answered whatever character the *untruncated* line
-    // has that far along — a character nothing on screen is showing.
-    // `cols` and not `cols - 1` so that "one cell past the last
-    // character", where the cursor may legitimately sit at end of line,
-    // still lands there.
-    let want_col = (((want_x - b.indent).max(0) / b.cw.max(1)) as usize).min(b.cols);
     // The cell the pointer is over, then the *source* character that
     // cell was expanded from: a tab is one character across several
     // cells and 漢 is one character across two, so this last step is
@@ -431,13 +413,22 @@ pub(crate) fn offset_at(
     // all — the draw loop stops at `drawn_rows` — so a pointer in the
     // white space beside a display equation belongs on the row the
     // equation's own source is on rather than one line past it.
-    let vr = ((want_row - row) / b.tall.max(1)).min(breaks.len() - 1);
+    let Laid { b, cells, breaks, .. } = &laid;
+    let vr = ((want_row - row).saturating_sub(laid.head) / b.tall.max(1)).min(breaks.len() - 1);
+    // Clamped at `cols` on the right, and it is the margin outside a
+    // centred measure that made it matter: without it, a pointer out in
+    // the white space answered whatever character the *untruncated* line
+    // has that far along — a character nothing on screen is showing.
+    // `cols` and not `cols - 1` so that "one cell past the last
+    // character", where the cursor may legitimately sit at end of line,
+    // still lands there.
+    let want_col = (((want_x - b.indent - laid.shift(vr)).max(0) / b.cw.max(1)) as usize).min(b.cols);
     // The row's own range, as the draw loop has it, and not `vr * cols`:
     // word wrap moves a word down whole, so a row can end short of the
     // edge, and counting in whole rows put every click on a
     // continuation row late by the slack of the rows above — a word or
     // two into the paragraph.
-    let (rs, re) = wrap_row_range(&breaks, vr, cells.len());
+    let (rs, re) = wrap_row_range(breaks, vr, cells.len());
     let cell = rs + want_col;
     let src = match cells.get(cell) {
         Some(&(_, i)) if cell < re => i,

@@ -14,11 +14,9 @@ impl Editor {
     // rather than the way it is stored — press `j` in the middle of a long line
     // and you land on the row below, not four screenfuls of prose later.
     //
-    // Everything here is arithmetic over `display::line_cells`, the *same*
-    // function the renderer lays a line out with, because a `j` that computed
-    // cells differently would put the cursor where the block is not drawn. The
-    // only thing core cannot work out is how many cells fit — `wrap_cols`, which
-    // the renderer parks alongside `viewport_lines`.
+    // Everything here is asked of `rows::lay_out`, the *same* function the
+    // renderer lays a line out with, because a `j` that computed rows differently
+    // would put the cursor where the block is not drawn.
 
     /// Whether motion counts screen rows. Wrapping off means one row per line
     /// and this whole path is the identity; `wrap_cols == 0` means nothing has
@@ -27,25 +25,19 @@ impl Editor {
         wraps(&self.buffer, &self.settings) && self.view.wrap_cols > 0
     }
 
-    /// The cells of buffer line `line`, exactly as the renderer lays it out —
-    /// overlays and all, which is what makes `j` land in the column the glyph is
-    /// really drawn in on a line whose stars became a bullet or whose `[ ]`
-    /// became one box.
+    /// The cells of line `line` and where its rows start, exactly as the renderer
+    /// lays it out, overlays and pictures and all: which is what makes `j` land in
+    /// the column the glyph is really drawn in on a line whose stars became a
+    /// bullet, or whose `$x_1$` became a picture of it.
     ///
-    /// A pure function of (text, overlays, tab width), and that matters because
-    /// org-appear changes a line's overlays as the cursor moves onto it: the
-    /// answer here is always for the overlays as they stand *now*, which is what
-    /// the frame just drew, so nothing is self-referential and a `j` measured on
-    /// a revealed line lands on the substituted one below it by its own cells.
-    ///
-    /// ponytail: an overlay carrying an *image* and no `display` string still
-    /// counts as its raw text, because the cells a bitmap reserves are pixels
-    /// over a cell width core does not have — see [`display::display_subs`].
-    /// Ceiling: a line with a LaTeX preview on it, off by the difference between
-    /// the fragment's source and the bitmap's width. Upgrade path: the renderer
-    /// parks a cell width on the editor the way it already parks `wrap_cols`.
-    fn line_cells(&self, line: usize) -> Vec<display::Cell> {
-        rows::line_cells(&self.buffer, line, self.settings.tab_width)
+    /// Always for the overlays as they stand *now*, which is what the frame just
+    /// drew. That matters because org-appear changes a line's overlays as the
+    /// cursor moves onto it.
+    fn line_cells(&self, line: usize) -> (Vec<display::Cell>, Vec<usize>) {
+        match self.laid(line) {
+            Some(laid) => (laid.cells, laid.breaks),
+            None => (Vec::new(), vec![0]),
+        }
     }
 
     /// Cell column the cursor is drawn in, *within its display row* — the thing
@@ -54,16 +46,12 @@ impl Editor {
     /// sideways down the screen.
     pub(crate) fn cursor_vcol(&self) -> usize {
         let (line, col) = self.buffer.cursor_line_col();
-        let cells = self.line_cells(line);
+        let (cells, breaks) = self.line_cells(line);
         let vc = display::visual_col(&cells, col);
         // The offset into the cursor's *own* row, which used to be `vc % cols`.
         // It is a subtraction now for the reason `wrap_breaks` exists: rows no
         // longer start at multiples of the width, so the modulus was the wrong
         // number the moment a line broke between words instead of at the edge.
-        // `max(1)` for the same reason [`Editor::visual_target`] does it: the
-        // two have to agree about where the rows are, and `g j` is reachable
-        // with nothing drawn yet (`wrap_cols == 0`).
-        let breaks = display::wrap_breaks(&cells, self.view.wrap_cols.max(1));
         vc - breaks[display::wrap_row_of(&breaks, vc)]
     }
 
@@ -74,11 +62,9 @@ impl Editor {
     /// height depends on its own contents and there is no closed form. `n` is a
     /// count and counts are small; the walk touches one line per row crossed.
     pub(crate) fn visual_target(&self, down: bool, n: usize, vcol: usize) -> usize {
-        let cols = self.view.wrap_cols.max(1);
         let buf = &self.buffer;
         let (mut line, col) = buf.cursor_line_col();
-        let mut cells = self.line_cells(line);
-        let mut breaks = display::wrap_breaks(&cells, cols);
+        let (mut cells, mut breaks) = self.line_cells(line);
         let mut row = display::wrap_row_of(&breaks, display::visual_col(&cells, col));
         for _ in 0..n {
             // Crossing into another buffer line goes through `step_line`, which
@@ -93,8 +79,7 @@ impl Editor {
                     l if l == line => break,
                     l => {
                         line = l;
-                        cells = self.line_cells(line);
-                        breaks = display::wrap_breaks(&cells, cols);
+                        (cells, breaks) = self.line_cells(line);
                         row = match down {
                             true => 0,
                             false => breaks.len() - 1,
@@ -119,8 +104,19 @@ impl Editor {
         // the fold's own first line, which is the one still drawn. This runs at
         // the end of every `apply`, so it is the backstop behind `step_line`
         // rather than a second copy of it.
-        if let Some(head) = self.buffer.fold_over(self.buffer.cursor_line_col().0) {
+        let line = self.buffer.cursor_line_col().0;
+        if let Some(head) = self.buffer.fold_over(line) {
             self.buffer.cursor = head;
+            // A line that is hidden rather than folded has no drawn head to come
+            // back to, so it is the next drawn line, or the last one there is.
+            let head = self.buffer.cursor_line_col().0;
+            if self.buffer.fold_over(head).is_some() {
+                let to = match self.step_line(line, true) {
+                    l if l == line => self.step_line(line, false),
+                    l => l,
+                };
+                self.buffer.cursor = self.buffer.line_start(to);
+            }
         }
         if self.mode == Mode::Insert {
             self.buffer.cursor = self.buffer.cursor.min(self.buffer.len_chars());
@@ -305,9 +301,9 @@ mod tests {
             Some("type here".into()),
         )));
         let text_of = |c: Vec<display::Cell>| c.iter().map(|&(c, _)| c).collect::<String>();
-        assert_eq!(text_of(ed.line_cells(1)), "type here");
+        assert_eq!(text_of(ed.line_cells(1).0), "type here");
         // ...and a blank line nothing was put on is still blank, so this is the
         // overlay's doing and not a newline that grew a column.
-        assert!(text_of(ed.line_cells(3)).is_empty());
+        assert!(text_of(ed.line_cells(3).0).is_empty());
     }
 }

@@ -8,6 +8,8 @@
 //! - `overlays.rs` — display strings, overlay faces, images and the rows they
 //!   claim, folds, type scale and line attributes.
 //! - `git_marks.rs` — which marks a line gets.
+//! - `layout.rs` — what lines are laid out as: hidden ones, centred ones, boxes,
+//!   and pictures in, over and under the text.
 //! - `hit.rs` — clicks, the wheel, mouse coordinates and the modeline click.
 //! - `chrome.rs` — popups and panels, the dashboard menu, the modeline and its
 //!   bevel, truncation of chrome text.
@@ -22,6 +24,7 @@
 mod chrome;
 mod git_marks;
 mod hit;
+mod layout;
 mod ligature;
 mod lines;
 mod overlays;
@@ -40,34 +43,25 @@ mod window_zoom;
 
 use super::*;
 use super::{dashboard::*, frame::*, hit::*};
+use zemacs_core::display::{expand_line, substitute};
+use zemacs_core::fold_hiding;
+use zemacs_core::rows::{line_box, line_style, picture_cells, LineBox, LineStyle};
 
 fn span(start: usize, end: usize, kind: HlKind) -> Span {
     Span { start, end, kind }
 }
 
+/// An overlay with nothing on it, made the way every one is.
 fn overlay(id: u64, start: usize, end: usize) -> Overlay {
-    Overlay {
-        icon: None,
-        film: None,
-        id,
-        start,
-        end,
-        face: None,
-        background: None,
-        fg_rgb: None,
-        bg_rgb: None,
-        display: None,
-        image: None,
-        scale: None,
-        bold: None,
-        italic: None,
-        line_background: None,
-        line_prefix: None,
-        gutter: None,
-        gutter_face: None,
-        help_echo: None,
-        fold: false,
-    }
+    let mut all = zemacs_core::overlay::Overlays::default();
+    all.add(id, start, end);
+    all.all()[0].clone()
+}
+
+/// Rows the pictures in line `l`'s text make it own, in a pane wide enough to
+/// leave each its size.
+fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
+    lay_out(m, buf, l, 100_000, false, 4).map_or(1, |laid| laid.body)
 }
 
 /// A pane's [`Metrics`] for the three counting functions, in the 20/15 em

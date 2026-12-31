@@ -124,6 +124,14 @@ impl Editor {
                     ],
                 }
             }
+            // Not into a line that is not on the screen: under the last line of an
+            // abstract is a hidden `#+end_abstract`, and joining this line to it
+            // would undo the block without a word. Back past it instead, into the
+            // text that looks like it is in front of the cursor.
+            Key::Backspace if self.hidden_beside(false) => {
+                let above = self.step_line(self.buffer.line_of(self.buffer.cursor), false);
+                vec![EditorCommand::MoveTo(self.buffer.line_end(above))]
+            }
             Key::Backspace => vec![EditorCommand::DeleteBackward],
             Key::MetaBackspace => self.delete_word_backward(),
             Key::Left | Key::ShiftLeft => vec![EditorCommand::MoveCursor(Direction::Left)],
@@ -157,6 +165,7 @@ impl Editor {
             // since there is no way to type one in Insert.
             Key::PageDown => self.scroll_page(true, 1),
             Key::PageUp => self.scroll_page(false, 1),
+            Key::Delete if self.hidden_beside(true) => vec![],
             Key::Delete => vec![EditorCommand::DeleteForward],
             // Nothing, rather than the tab it used to type by arriving here as
             // `Tab`: nobody presses `⇧⇥` wanting whitespace. The keymap above
@@ -275,6 +284,20 @@ impl Editor {
             EditorCommand::Checkpoint,
             EditorCommand::DeleteRange(start, end),
         ]
+    }
+
+    /// Whether the character a Backspace takes, or a Delete (`forward`), is the
+    /// newline between this line and one that is hidden.
+    fn hidden_beside(&self, forward: bool) -> bool {
+        let (line, col) = self.buffer.cursor_line_col();
+        match forward {
+            true => {
+                col == self.buffer.line_len(line)
+                    && line < self.buffer.last_line()
+                    && self.buffer.line_hidden(line + 1)
+            }
+            false => col == 0 && line > 0 && self.buffer.line_hidden(line - 1),
+        }
     }
 
     /// What a newline typed at point should put on the line it opens.

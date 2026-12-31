@@ -149,35 +149,36 @@ impl Renderer {
             let len = buf.line_len(line);
             let end = start + len;
 
-            // Everything on the line, once, for the four questions below.
-            let on = buf.overlays_on(start, end);
-            let on = || on.iter().copied();
-
-            // A folded line occupies no row at all — the one thing an overlay
-            // could not do before, since every other payload replaces cells and
-            // this makes them stop existing. `row` is deliberately not advanced:
-            // the pane's rows are spent on lines that are drawn.
+            // A line that is folded or hidden occupies no row at all — the one
+            // thing an overlay could not do before, since every other payload
+            // replaces cells and this makes them stop existing. `row` is
+            // deliberately not advanced: the pane's rows are spent on lines that
+            // are drawn.
             //
             // The highlight cursor is *not* advanced past it either, and must
             // not be: `spans_for_line` only retires a span that ends before the
             // line it is asked about, so skipping here leaves the walk exactly
             // where the next drawn line needs it.
-            if fold_hiding(on(), start).is_some() {
+            //
+            // Otherwise everything about where things go on it: `Laid`, which the
+            // row counts and the click map have from the same function.
+            let Some(laid) = lay_out(metrics, buf, line, text_w, wrap, set.tab_width) else {
                 line += 1;
                 continue;
-            }
+            };
+            let on = buf.overlays_on(start, end);
+            let on = || on.iter().copied();
 
             let (next, runs) = spans_for_line(spans, si, start, end);
             si = next;
 
             let ov_runs = overlays_for_line(on(), start, end);
             let links = buf.links_on(line);
-            // What the overlays say about the *line*, resolved before its cells
-            // because the cell width it decides is the unit everything below is
-            // measured in. `pct` is the type size; 100 is the body, and on a
-            // buffer with no typesetting overlays every derived quantity here
-            // collapses to what it was before any of this existed.
-            let style = line_style(on(), start, end);
+            // What the overlays say about the *line*. `pct` is the type size; 100
+            // is the body, and on a buffer with no typesetting overlays every
+            // derived quantity here collapses to what it was before any of this
+            // existed.
+            let Laid { style, b: lb, cells, breaks, .. } = &laid;
             let pct = style.scale.max(100);
             // What the glyphs are rasterised at: this line's own scale on top of
             // the window's, snapped back onto the closed step set both were
@@ -187,8 +188,6 @@ impl Renderer {
             // nearest step rather than at the exact product. At zoom 100, which
             // is every unzoomed pane, this is `pct` and nothing has moved.
             let draw_pct = scale_step((u32::from(pct) * u32::from(zoom) / 100) as u16);
-            let lb = line_box(&style, text_w, cell_w);
-            let lx0 = x0 + lb.indent;
             let row_h = lb.tall as i32 * line_h;
             // Where the type sits inside the block of rows it claimed: on the
             // bottom, so the slack is *above* the line. That is the right way up
@@ -197,60 +196,6 @@ impl Renderer {
             // that cannot spill: the em box is `line_h * pct/100` tall and the
             // block is `ceil(pct/100)` rows of `line_h`.
             let drop = row_h - scaled(line_h, pct);
-            let mut cells = expand_line(&buf.slice_string(start, end), set.tab_width);
-            // `display` and an image both *replace* the cells they cover, which
-            // is what makes wrapping, the cursor and the selection follow the
-            // substitution instead of having to be told about it separately.
-            //
-            // An overlay reaching onto later lines substitutes on the first one
-            // and blanks the rest: one image, then the empty rows its own source
-            // lines have become.
-            let mut images: Vec<(usize, &zemacs_core::Overlay)> = Vec::new();
-            // Rows this line must own whatever its text says — the one thing in
-            // the renderer that makes a row's height variable. See `need` below.
-            //
-            // Asked of [`image_tall`] rather than accumulated in the loop below,
-            // which is where it used to be: `line_rows`, `visible_lines` and
-            // `offset_at` had no way to ask, so they counted a line's text rows
-            // and the draw pass counted more. One function, four callers, and
-            // they can no longer drift apart.
-            let tall = image_tall(metrics, buf, line);
-            if !ov_runs.is_empty() {
-                // Images first, `display` strings after, and the order is the
-                // rule rather than a tidy-up: [`substitute`] gives the earliest
-                // start the range, and the sort below is stable, so an overlay
-                // carrying both draws as an image — while one whose bitmap has
-                // not been rasterised yet still falls back to its string.
-                let mut subs: Vec<(usize, usize, String)> = Vec::new();
-                for &(s, e, o) in &ov_runs {
-                    let Some((width, ..)) = zemacs_core::video::picture(editor, o) else {
-                        continue; // no bitmap: `display_subs` below has the say
-                    };
-                    if o.start < start {
-                        // A continuation row of a multi-line fragment: blank,
-                        // and no blit — the bitmap belongs to the first row.
-                        subs.push((s, e, String::new()));
-                        continue;
-                    }
-                    images.push((s, o));
-                    subs.push((s, e, " ".repeat(image_cells(width, lb.cw))));
-                }
-                // The half core also computes, from the same list, so that the
-                // cells `j` counted and the cells drawn here are the same cells.
-                subs.extend(display_subs(
-                    ov_runs.iter().map(|&(_, _, o)| o),
-                    start,
-                    end,
-                ));
-                if !subs.is_empty() {
-                    subs.sort_by_key(|&(s, _, _)| s);
-                    cells = substitute(&cells, &subs);
-                    // The blit needs a *column*, and the substitution is what
-                    // decided which one, so this cannot be worked out earlier.
-                    images = placed_images(&cells, images);
-                }
-            }
-
             // Shapes to draw over their own blanks, as (first char, how many
             // cells they have, which). The text underneath is left alone, so
             // the columns are what they would be without them.
@@ -268,8 +213,8 @@ impl Renderer {
                 .map(|&(s, e)| {
                     let b = e.min(end + 1) - start;
                     (
-                        visual_col(&cells, s.max(start) - start),
-                        if b > len { cells.len() + 1 } else { visual_col(&cells, b) },
+                        visual_col(cells, s.max(start) - start),
+                        if b > len { cells.len() + 1 } else { visual_col(cells, b) },
                     )
                 })
                 .collect();
@@ -281,47 +226,18 @@ impl Renderer {
                 .filter(|&&(s, e)| e > start && s < end)
                 .map(|&(s, e)| {
                     (
-                        visual_col(&cells, s.max(start) - start),
-                        visual_col(&cells, e.min(end) - start),
+                        visual_col(cells, s.max(start) - start),
+                        visual_col(cells, e.min(end) - start),
                     )
                 })
                 .collect();
 
-            // Rows this line wants. Three claims, resolved as a `max` on one
-            // integer rather than a table: what its text needs at its own type
-            // size, and never fewer than what an image on it needs.
-            //
-            // A *visual* row — one pass across the pane — is `lb.tall` display
-            // rows, which is how a scaled line is taller without any fractional
-            // row heights existing anywhere. `image_rows` established the shape
-            // (a line may own several rows) and this reuses it rather than
-            // teaching `doc_lines`, `line_rows`, `cursor_pane_row`, `scroll` and
-            // `offset_at` about pixels.
+            // Rows this line wants: `Laid::rows`. A *visual* row — one pass across
+            // the pane — is `lb.tall` display rows, which is how a scaled line is
+            // taller without any fractional row heights existing anywhere.
             //
             // A line taller than the rows left in the pane is cut at the bottom
             // edge; scrolling on shows the rest, cut at the top edge instead.
-            //
-            // `tall` is `image_tall`, which `line_rows` and `offset_at` now ask
-            // too — so `need` here, the row count `scroll` clamps against and the
-            // row a click lands on are the same arithmetic in three places
-            // instead of one place and two approximations of it.
-            //
-            // ponytail: the *cells* an image reserves are still counted by the
-            // renderer alone — `image_cells` above is a pixel width over a cell
-            // width, and core's `Editor::line_cells` counts the fragment's source
-            // text instead. Ceiling: `j` onto a line carrying an inline `$x_1$`
-            // lands off by the difference. Rows were the half that mattered,
-            // because rows are what `scroll` and a click are counted in; columns
-            // want the cell width parked on the editor beside `wrap_cols`.
-            // Where this line breaks, once, for every question below: the row
-            // count, the cursor's row and column, and the range each row draws.
-            // Truncation is the degenerate list — one row holding everything —
-            // so the loop below needs no second shape for it.
-            let breaks = if wrap {
-                wrap_breaks(&cells, lb.cols)
-            } else {
-                vec![0]
-            };
             let text_rows = breaks.len();
             // Rows of the top line above the pane's edge (`hidden_rows`): whole
             // visual rows are skipped, and the rest of them lift the line that
@@ -331,24 +247,32 @@ impl Renderer {
                 true => hidden_rows(metrics, buf, line, text_w, wrap, set.tab_width, win.view.scroll_row),
                 false => 0,
             };
-            let skip = (hidden / lb.tall).min(text_rows - 1);
+            let skip = (hidden.saturating_sub(laid.head) / lb.tall).min(text_rows - 1);
             let lift = hidden - skip * lb.tall;
-            // ...and then the films under it, whose own text it is.
-            let above = (text_rows * lb.tall).max(tall);
-            let need = above + film_rows(metrics, buf, line) - skip * lb.tall - lift;
+            let need = laid.rows() - hidden;
             let fits = need.min(rows - row);
-            let shown_rows = drawn_rows(fits, lb.tall, text_rows - skip);
+            // The text's own rows, after the ones the pictures over it take.
+            let left = (rows - row + lift).saturating_sub(laid.head);
+            let shown_rows = drawn_rows(left.min(laid.body - skip * lb.tall), lb.tall, text_rows - skip);
+            // Where display row `r` of this line is, the ones off the top included.
+            let y_of = |r: usize| doc.y + (row as i32 - hidden as i32 + r as i32) * line_h - px;
+
+            if let Some((panel, from, to)) = style.panel {
+                let bottom = y_of(laid.rows()).min(doc.y + doc.h);
+                let area = Area { x: x0, y: y_of(0), w: text_w, h: bottom - y_of(0) };
+                self.draw_panel(editor, buf, line, (from, to), panel, area, line_h);
+            }
 
             // Only the focused window of the focused frame gets a cursor: two
             // blocks on screen at once is two claims about where typing goes.
             let cursor_at = (active && line == cur_line).then(|| {
-                cursor_pos(visual_col(&cells, cur_col), &breaks, cells.len(), lb.cols)
+                cursor_pos(visual_col(cells, cur_col), breaks, cells.len(), lb.cols)
             });
             let others_at: Vec<(usize, usize)> = others
                 .iter()
                 .filter(|&&at| (start..=end).contains(&at))
                 .map(|&at| {
-                    cursor_pos(visual_col(&cells, at - start), &breaks, cells.len(), lb.cols)
+                    cursor_pos(visual_col(cells, at - start), breaks, cells.len(), lb.cols)
                 })
                 .collect();
 
@@ -362,12 +286,13 @@ impl Renderer {
             let folds_here = fold_starts_in(on(), start, end);
 
             let mut ri = 0usize;
-            for (r, (rs, re)) in wrap_rows(&breaks, cells.len())
+            for (r, (rs, re)) in wrap_rows(breaks, cells.len())
                 .skip(skip)
                 .take(shown_rows)
                 .enumerate()
             {
-                let y = doc.y + ((row + r * lb.tall) as i32 - lift as i32) * line_h - px;
+                let y = y_of(laid.head + (r + skip) * lb.tall);
+                let lx0 = x0 + lb.indent + laid.shift(r + skip);
                 // Where this row's *type* goes. Body text sits at the top of its
                 // one row, as it always has, because `drop` is zero when nothing
                 // scaled the line.
@@ -389,6 +314,7 @@ impl Renderer {
                 // the current-line stripe rather than sitting under it — both are
                 // backgrounds, and the one a config asked for by name wins.
                 match style.background {
+                    _ if style.panel.is_some() => {}
                     Some(k) => {
                         let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
                         self.fill(pane.x, y, pane.w, row_h, c);
@@ -397,6 +323,17 @@ impl Renderer {
                         self.fill(pane.x, y, pane.w, row_h, cur_bg);
                     }
                     None => {}
+                }
+                // Tabs behind their text, under everything that says where you are.
+                for &(s, e, o) in &ov_runs {
+                    let Some(k) = o.badge else { continue };
+                    if let Some((a, b)) = row_span((visual_col(cells, s), visual_col(cells, e)), rs, re) {
+                        let accent = crate::git_marks::face_color(&editor.theme, k, fg);
+                        let (x, h) = (lx0 + a as i32 * lb.cw, scaled(line_h, pct));
+                        let inset = (h / 12).max(1);
+                        let w = (b - a) as i32 * lb.cw;
+                        self.fill_rounded(x, ty + inset, w, h - 2 * inset, h / 4, rgb(mix(bg, accent, 0.18)));
+                    }
                 }
                 // Overlay backgrounds go under the selection and the cursor: a
                 // config painting a range must not be able to hide where the
@@ -444,7 +381,7 @@ impl Renderer {
                         Some(k) => rgb(crate::git_marks::face_color(&editor.theme, k, fg)),
                         None => rgb(fg),
                     };
-                    self.draw_run(p, x0, ty, c, Cut::plain(draw_pct));
+                    self.draw_run(p, x0 + lb.indent - str_cells(p) as i32 * lb.cw, ty, c, Cut::plain(draw_pct));
                 }
 
                 // An *absolute* number belongs to the buffer line, not to each
@@ -560,14 +497,21 @@ impl Renderer {
                     // arithmetic. A proportional face here would put them in two
                     // different places on every line with a wide letter in it.
                     let cut = Cut { pct: draw_pct, bold, italic, family: Family::Mono };
-                    if linked {
+                    let (under, through) = overlay_rules(&ov_runs, src);
+                    if (linked || under) && ch != PICTURE_CELL {
                         self.fill(x, y + row_h - 2, lb.cw, 1, color);
+                    }
+                    if through && ch != PICTURE_CELL {
+                        self.fill(x, ty + scaled(line_h, pct) * 11 / 20, lb.cw, (line_h / 18).max(1), color);
                     }
                     if let Some(&(_, n, path)) = icons.iter().find(|i| i.0 == src) {
                         // As tall as the letters beside it look, and inside the
                         // cells it was given: an icon must not reach the name.
                         let px = (n * lb.cw).min(row_h) * 94 / 100;
                         self.draw_icon(path, x + (n * lb.cw - px) / 2, y + (row_h - px) / 2, px, color);
+                    }
+                    if ch == PICTURE_CELL {
+                        continue;
                     }
                     if ligatures && ops.hold(&cells[rs..rs + shown], col, block_cursor, on_cursor) {
                         ops.gather(ch, x, (color, cut), |run, x, ink| {
@@ -581,14 +525,14 @@ impl Renderer {
                 // reserved. One that started on an earlier display row is
                 // skipped rather than clipped — a wrapped line's continuation
                 // has no column for it.
-                for &(vc, o) in &images {
-                    if vc < rs || vc >= re {
+                for p in &laid.within {
+                    if p.col < rs || p.col >= re {
                         continue;
                     }
-                    let x = lx0 + (vc - rs) as i32 * lb.cw;
-                    match (&o.film, o.image) {
+                    let x = lx0 + (p.col - rs) as i32 * lb.cw;
+                    match (&p.overlay.film, p.overlay.image) {
                         (Some(film), _) => self.draw_film(editor, film, win.id, (x, y), video::screen(pane, status_h)),
-                        (None, Some(id)) => self.draw_image(editor, id, x, y),
+                        (None, Some(id)) => self.draw_image(editor, id, p, x, y),
                         (None, None) => {}
                     }
                 }
@@ -636,11 +580,26 @@ impl Renderer {
                     }
                 }
             }
-            let mut under = (row + above) as i32 - hidden as i32;
+            // The pictures beside the text rather than in it, each in the middle of
+            // the rows it has.
+            let mut at = 0;
+            for (p, under) in laid.above.iter().map(|p| (p, false)).chain(laid.under.iter().map(|p| (p, true))) {
+                if under {
+                    at = at.max(laid.head + laid.body);
+                }
+                let tall = laid.picture_rows(p);
+                if let Some((id, image)) = p.overlay.image.and_then(|id| Some((id, editor.image(id)?))) {
+                    let x = x0 + lb.indent + laid.margin(p.w as i32);
+                    let y = y_of(at) + (tall as i32 * line_h - p.h as i32) / 2;
+                    self.blit_image(id, image, x, y, p.w, p.h);
+                }
+                at += tall;
+            }
+            let mut at = at.max(laid.head + laid.body);
             for (column, film) in films_under(buf, line) {
-                let at = (x0 + column as i32 * cell_w, doc.y + under * line_h - px);
-                self.draw_film(editor, film, win.id, at, video::screen(pane, status_h));
-                under += film.size.1.div_ceil(line_h.max(1) as u32) as i32;
+                let place = (x0 + column as i32 * cell_w, y_of(at));
+                self.draw_film(editor, film, win.id, place, video::screen(pane, status_h));
+                at += film.size.1.div_ceil(line_h.max(1) as u32) as usize;
             }
             // Once for all of the line's rows, and after them: the current-line
             // stripe of each is painted across the margin this is in. All of its
@@ -657,6 +616,49 @@ impl Renderer {
         }
         if cut {
             self.set_clip(pane);
+        }
+    }
+
+    /// The part of a [`Panel`](zemacs_core::Panel) behind one line of it, `area`
+    /// being that line's rows. `range` is the overlay the panel is on.
+    ///
+    /// The first line has the round top corners and the last the round bottom
+    /// ones, and where the line beyond is blank the box reaches a little into it:
+    /// text against the edge of its box looks cut off, and a row of nothing to
+    /// put that right would be a row of nothing in every block.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_panel(
+        &mut self,
+        editor: &Editor,
+        buf: &Buffer,
+        line: usize,
+        (from, to): (usize, usize),
+        panel: zemacs_core::Panel,
+        mut area: Area,
+        line_h: i32,
+    ) {
+        let drawn = |l: &usize| buf.fold_over(*l).is_none();
+        let above = (0..line).rev().find(drawn);
+        let below = (line + 1..buf.len_lines()).find(drawn);
+        let first = above.is_none_or(|l| buf.line_end(l) < from);
+        let last = below.is_none_or(|l| buf.line_start(l) >= to);
+        let blank = |l: Option<usize>| l.is_none_or(|l| buf.line_len(l) == 0);
+        let spill = line_h * 2 / 5;
+        if first && blank(above) {
+            area = Area { y: area.y - spill, h: area.h + spill, ..area };
+        }
+        if last && blank(below) {
+            area.h += spill;
+        }
+        let set = &editor.settings;
+        let accent = crate::git_marks::face_color(&editor.theme, panel.face, set.foreground);
+        // A box with a bar has the bar to be known by; one without has only this.
+        let ground = mix(set.background, accent, if panel.bar { 0.09 } else { 0.07 });
+        let radius = line_h / 4;
+        self.fill_round_ends(area.x, area.y, area.w, area.h, radius, rgb(ground), (first, last));
+        if panel.bar {
+            let w = (line_h / 8).max(2);
+            self.fill(area.x, area.y, w, area.h, rgb(mix(set.background, accent, 0.85)));
         }
     }
 

@@ -92,18 +92,17 @@ use sdl3::surface::Surface;
 use sdl3::ttf::{Font, Hinting, Sdl3TtfContext};
 use sdl3::video::WindowContext;
 use zemacs_core::display::{
-    char_cells, display_subs, expand_line, on_line, str_cells, substitute, visual_col, wrap_breaks,
-    wrap_row_of, wrap_row_range,
+    char_cells, on_line, str_cells, visual_col, wrap_breaks, wrap_row_of, wrap_row_range,
 };
 use zemacs_core::modeline;
 use zemacs_core::rows::{
-    film_rows, films_under, hidden_rows, image_rows, image_tall, line_box, line_cells, line_rows, line_style, scale_step,
-    scaled, sub_row_px, visible_cols, LineBox, Metrics, Pane, SCALE_STEPS,
+    films_under, hidden_rows, image_rows, lay_out, line_rows, scale_step, scaled, sub_row_px, visible_cols, Laid,
+    Metrics, Pane, Picture, PICTURE_CELL, SCALE_STEPS,
 };
 use zemacs_core::{
-    dashboard::Row as Dash, fold_hiding, fold_starts_in, Buffer, BufferId, BufferKind,
+    dashboard::Row as Dash, fold_starts_in, Buffer, BufferId, BufferKind,
     CompletionStyle, Editor, FaceStyle, HlKind, Image, ImageId, LineOverflow, Mode, Overlay,
-    Completion, ContextMenu, Settings, Span, Theme, Viewport, Window,
+    Completion, ContextMenu, Hide, Settings, Span, Theme, Viewport, Window,
 };
 // `zemacs_gui::Rect` is deliberately not imported: `Rect` in this file is
 // SDL's, and three rectangle types in one namespace is how a blit ends up in
@@ -129,8 +128,6 @@ mod slide;
 mod video;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-use zemacs_core::rows::LineStyle;
 
 pub use dashboard::Stage;
 pub use font::monospace_fonts;

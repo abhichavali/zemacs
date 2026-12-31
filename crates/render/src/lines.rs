@@ -243,10 +243,17 @@ pub(crate) fn visible_lines(
 /// text alone would. The one predicate [`visible_lines`] skips its whole slow
 /// path on, so anything added to [`LineBox`] belongs here too — and so does
 /// `image`, which is not in [`LineBox`] at all but claims rows just the same
-/// (see [`image_tall`]). Leaving it out is what let a truncating pane holding a
-/// display equation take the fast path and report the pane's full height.
+/// (see [`lay_out`](zemacs_core::rows::lay_out)). Leaving it out is what let a
+/// truncating pane holding a display equation take the fast path and report the
+/// pane's full height.
 pub(crate) fn reshapes_lines(o: &Overlay) -> bool {
-    o.fold || o.scale.is_some() || o.line_prefix.is_some() || o.image.is_some() || o.film.is_some()
+    o.fold
+        || o.hide != Hide::No
+        || o.scale.is_some()
+        || o.line_prefix.is_some()
+        || o.panel.is_some()
+        || o.image.is_some()
+        || o.film.is_some()
 }
 
 /// Visual rows of a line the draw loop actually walks, given the `fits` display
@@ -426,28 +433,11 @@ pub(crate) fn overlay_emphasis(runs: &[OverlayRun], src: usize, base: FaceStyle)
     (bold.unwrap_or(base.bold), italic.unwrap_or(base.italic))
 }
 
-/// The column each image of a line is blitted at, given the source character it
-/// starts on and the line's cells once everything has been substituted.
-///
-/// An image another overlay drew over has no cells, so it has no column and is
-/// left out: an equation in `=verbatim=`, whose run is one `display` string. Asked
-/// for its column anyway, [`visual_col`] answers the front of that string, and the
-/// equation was painted over the word there.
-pub(crate) fn placed_images<T>(
-    cells: &[zemacs_core::display::Cell],
-    images: Vec<(usize, T)>,
-) -> Vec<(usize, T)> {
-    images
-        .into_iter()
-        .filter(|&(src, _)| cells.iter().any(|&(_, i)| i == src))
-        .map(|(src, id)| (visual_col(cells, src), id))
-        .collect()
-}
-
-/// Cells a bitmap `width` pixels across reserves. At least one, so an image
-/// narrower than a cell still hides the character it replaced.
-pub(crate) fn image_cells(width: u32, cell_w: i32) -> usize {
-    (width as usize).div_ceil(cell_w.max(1) as usize).max(1)
+/// Whether the text at line-relative source char `src` has a rule under it, and
+/// one through it.
+pub(crate) fn overlay_rules(runs: &[OverlayRun], src: usize) -> (bool, bool) {
+    let on = runs.iter().filter(|&&(s, e, _)| s <= src && src < e);
+    on.fold((false, false), |(u, s), (_, _, o)| (u || o.underline, s || o.strike))
 }
 
 /// Highlight runs covering `[start, end)`, clipped to it and rebased to

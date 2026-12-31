@@ -129,7 +129,7 @@ impl Editor {
     /// ([`overlay::Overlays::edit`]): it walks every buffer, and doing that on
     /// every delete made clearing a mode's overlays quadratic in the whole editor.
     pub(crate) fn apply_overlay(&mut self, edit: OverlayEdit) {
-        let folds = matches!(edit, OverlayEdit::Fold(..));
+        let folds = matches!(edit, OverlayEdit::Fold(..) | OverlayEdit::Hide(..));
         let elsewhere = edit
             .id()
             .filter(|&id| self.buffer.overlays.span(id).is_none())

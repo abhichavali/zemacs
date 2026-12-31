@@ -80,6 +80,36 @@ pub(crate) fn highlight(text: &str) -> Vec<Span> {
     out
 }
 
+/// Whether a `#+begin_` line opens a block whose lines are not org: code, output,
+/// text for one exporter. Everything else is prose with a frame around it. An
+/// abstract has equations in it and a theorem has words in italics, and reading
+/// them as code is why neither was ever drawn.
+fn opens_opaque(body: &[char]) -> bool {
+    let name = |c: &&char| !c.is_whitespace();
+    eq_ci(&body[2..], "begin_") && is_opaque_block(&body[8..].iter().take_while(name).collect::<String>())
+}
+
+pub(crate) fn is_opaque_block(name: &str) -> bool {
+    ["src", "example", "export", "verbatim", "html", "latex"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Where the text starts on a `#+caption: text` line, or on one of the other
+/// keyword lines that are read by people. `None` for the rest.
+pub(crate) fn prose_after_keyword(line: &[char]) -> Option<usize> {
+    let indent = line.iter().take_while(|c| c.is_whitespace()).count();
+    let body = &line[indent..];
+    if body.first() != Some(&'#') || body.get(1) != Some(&'+') {
+        return None;
+    }
+    let end = body.iter().position(|c| *c == ':')?;
+    let key: String = body[2..end].iter().take_while(|c| **c != '[').collect();
+    let prose = ["caption", "title", "subtitle", "author", "date"].iter().any(|k| key.eq_ignore_ascii_case(k));
+    prose.then(|| {
+        let rest = indent + end + 1;
+        rest + line[rest..].iter().take_while(|c| c.is_whitespace()).count()
+    })
+}
+
 /// Hand each line's chars, its char offset and its char *stride* (the length
 /// including the `\n` that ended it) to `f`.
 ///
@@ -114,6 +144,11 @@ fn line_spans(line: &[char], base: usize, in_block: &mut bool, out: &mut Vec<Spa
     // `#+...` is a directive; `# ...` is a comment. Getting these two the wrong
     // way round paints every directive grey, so they are tested separately.
     let directive = first == '#' && body.get(1) == Some(&'+');
+    if let Some(from) = prose_after_keyword(line).filter(|_| !*in_block) {
+        push(out, base, 0, from, HlKind::Keyword);
+        inline(line, from, base, out);
+        return;
+    }
     if *in_block {
         // Inside a block only the terminator is interesting. An unterminated
         // block quietly swallows the rest of the file, which beats guessing.
@@ -124,7 +159,7 @@ fn line_spans(line: &[char], base: usize, in_block: &mut bool, out: &mut Vec<Spa
         return;
     }
     if directive {
-        *in_block = eq_ci(&body[2..], "begin_");
+        *in_block = opens_opaque(body);
         push(out, base, 0, line.len(), HlKind::Keyword);
         return;
     }
@@ -269,7 +304,8 @@ fn border(c: char) -> bool {
 /// `[[target]]` or `[[target][description]]`, emitting its spans and returning
 /// the index one past the closing `]]`.
 fn link_at(line: &[char], i: usize, base: usize, out: &mut Vec<Span>) -> Option<usize> {
-    if line[i] != '[' || line.get(i + 1) != Some(&'[') {
+    // Not at the first of three: `[[[ref-1][1]]]` is a link with brackets round it.
+    if line[i] != '[' || line.get(i + 1) != Some(&'[') || line.get(i + 2) == Some(&'[') {
         return None;
     }
     let open = i + 2;
@@ -401,8 +437,8 @@ pub struct LatexFragment {
 
 /// Every LaTeX fragment in `text`, in order, non-overlapping.
 ///
-/// Fragments are looked for in prose only: a `$` inside a `#+begin_src` block,
-/// a `# comment` or a `#+keyword:` line is a dollar sign.
+/// Fragments are looked for in prose only: a `$` inside a `#+begin_src` block, a
+/// `# comment` or a `#+keyword:` line is a dollar sign. A caption is prose.
 pub fn latex_fragments(text: &str) -> Vec<LatexFragment> {
     let chars: Vec<char> = text.chars().collect();
     let opaque = opaque_ranges(text);
@@ -570,8 +606,9 @@ fn starts_with(c: &[char], i: usize, word: &str) -> bool {
     i + n <= c.len() && c[i..i + n].iter().copied().eq(word.chars())
 }
 
-/// Char ranges org does not read as prose: `#+begin_…`/`#+end_…` blocks with
-/// their fences, `#` comment lines and `#+keyword:` lines. Sorted, disjoint and
+/// Char ranges org does not read as prose: `#+begin_src…`/`#+end_…` blocks and the
+/// like with their fences, the fences alone of the others ([`is_opaque_block`]),
+/// `#` comment lines and `#+keyword:` lines. Sorted, disjoint and
 /// merged, so a caller can walk them alongside a left-to-right scan.
 ///
 /// Both new scanners need this and [`line_spans`] already implements the same
@@ -591,8 +628,10 @@ fn opaque_ranges(text: &str) -> Vec<(usize, usize)> {
         let opaque = if in_block {
             in_block = !(directive && eq_ci(&body[2..], "end_"));
             true
+        } else if prose_after_keyword(line).is_some() {
+            false
         } else if directive {
-            in_block = eq_ci(&body[2..], "begin_");
+            in_block = opens_opaque(body);
             true
         } else {
             body.first() == Some(&'#') && body.get(1).is_none_or(|c| c.is_whitespace())

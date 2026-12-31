@@ -8,9 +8,11 @@
 //! here and the renderer asks it. What core cannot know, the pane's pixels, the
 //! renderer parks on the window each frame as a [`Pane`].
 
-use crate::display::{str_cells, visual_col, wrap_breaks, wrap_row_of, wrap_row_range, char_at_cell};
-use crate::overlay::{fold_hiding, Overlay};
-use crate::display::on_line;
+use crate::display::{
+    char_at_cell, display_subs, expand_line, on_line, str_cells, substitute, visual_col, wrap_breaks, wrap_row_of,
+    wrap_row_range, Cell,
+};
+use crate::overlay::{fold_hiding, Align, ImagePlace, Overlay, Panel};
 use crate::video::{picture, Film};
 use crate::{wraps, Buffer, Editor, HlKind};
 
@@ -76,7 +78,14 @@ pub struct LineStyle<'a> {
     /// the whole point of it is that it takes no columns off the line — see
     /// [`crate::Overlay::gutter`].
     pub gutter: Option<(&'a str, Option<HlKind>)>,
+    pub align: Option<Align>,
+    /// The box behind the line, and the range of the overlay it is one of the
+    /// lines of: the renderer rounds the corners at the two ends of that.
+    pub panel: Option<(Panel, usize, usize)>,
 }
+
+/// Columns between a [`Panel`]'s edge and the text in it, on either side.
+pub const PANEL_PAD: i32 = 2;
 
 /// One buffer line's grid, once its overlays have had their say.
 ///
@@ -94,9 +103,9 @@ pub struct LineBox {
     /// may own several rows, and a scaled one claims them by the same rule, so
     /// `doc_lines`, `scroll` and the gutter keep counting whole rows.
     pub tall: usize,
-    /// Pixels this line's text is pushed right by its prefix.
+    /// Pixels this line's text is pushed right by its prefix and its panel.
     pub indent: i32,
-    /// Columns of text left after the prefix.
+    /// Columns of text left after those.
     pub cols: usize,
 }
 
@@ -179,6 +188,10 @@ pub fn line_style<'a>(
         if let Some(g) = &o.gutter {
             style.gutter = Some((g.as_str(), o.gutter_face.or(o.face)));
         }
+        style.align = o.align.or(style.align);
+        if let Some(p) = o.panel {
+            style.panel = Some((p, o.start, o.end));
+        }
     }
     style
 }
@@ -193,15 +206,17 @@ pub fn line_style<'a>(
 pub fn line_box(style: &LineStyle, text_w: i32, cell_w: i32) -> LineBox {
     let pct = style.scale.max(100);
     let cw = scaled(cell_w, pct);
-    let indent = match style.prefix {
-        Some((p, _)) => str_cells(p) as i32 * cw,
-        None => 0,
-    };
+    let pad = if style.panel.is_some() { PANEL_PAD * cell_w } else { 0 };
+    let indent = pad
+        + match style.prefix {
+            Some((p, _)) => str_cells(p) as i32 * cw,
+            None => 0,
+        };
     LineBox {
         cw,
         tall: usize::from(pct).div_ceil(100),
         indent,
-        cols: visible_cols(text_w - indent, cw),
+        cols: visible_cols(text_w - indent - pad, cw),
     }
 }
 
@@ -219,54 +234,201 @@ pub fn image_rows(height: u32, depth: u32, line_h: i32, ascent: i32) -> usize {
     1 + (above.max(0) as usize).div_ceil(line_h.max(1) as usize)
 }
 
-/// Display rows buffer line `l` must own because of the bitmaps on it — one
-/// when there are none, which is every line of every file nobody has typeset.
+/// A picture on a line, at the size it is drawn: the one it has, unless the text
+/// is narrower than that.
+#[derive(Clone, Copy, Debug)]
+pub struct Picture<'a> {
+    /// The cell it starts at. Nothing, for one above or under the text.
+    pub col: usize,
+    pub w: u32,
+    pub h: u32,
+    pub depth: u32,
+    pub overlay: &'a Overlay,
+}
+
+/// One buffer line laid out in a pane: which cells, on which rows, with what
+/// pictures among them, above them and under them.
 ///
-/// **The one answer, asked by all four loops that spend rows.** It was written
-/// out inside `Renderer::draw_document` and nowhere else, so the draw pass
-/// grew a line to hold a display equation while [`line_rows`], `visible_lines`
-/// and `offset_at` still charged it the rows its text alone needed. What that
-/// cost: a click below an equation landed a row or two high, and the pane
-/// reported a `viewport_lines` bigger than what it drew — which is the number
-/// core clamps `scroll` against, so the view could run past the end of the file.
-///
-/// The two rules are the draw loop's own and are copied rather than re-derived.
-/// An overlay *starting* on an earlier line contributes nothing here: its bitmap
-/// belongs to that line, and this one is one of the blank rows it already bought.
-/// And a fragment spanning several source lines is charged only the shortfall,
-/// because those later lines are blank rows it owns — which is why
-/// `\begin{equation}` is unchanged and a one-line `$$…$$` is not.
-///
-/// Asks for the line's overlays a second time, after [`line_rows`]. The
-/// `has_images` guard keeps that off every session that has never rasterised
-/// anything, which is nearly all of them.
-pub fn image_tall(m: Metrics, buf: &Buffer, l: usize) -> usize {
-    if !m.editor.has_images() && !buf.overlays.has_films() {
-        return 1;
+/// **The one answer, asked by everybody**: the draw loop, the row count, the
+/// click map and the cursor. Each of them used to work this out for itself, and
+/// each was a chance to disagree with the frame. The last such disagreement was
+/// the images: only the drawing knew how many cells one takes the place of, so a
+/// paragraph with a line of LaTeX in it was counted as many rows as its *source*
+/// wraps to, and everything under it was clicked and scrolled that far out.
+pub struct Laid<'a> {
+    pub style: LineStyle<'a>,
+    pub b: LineBox,
+    pub cells: Vec<Cell>,
+    /// Where each visual row starts in `cells`.
+    pub breaks: Vec<usize>,
+    /// Pictures drawn in the text, in place of some of it.
+    pub within: Vec<Picture<'a>>,
+    /// ... and the ones with rows of their own, over the text and under it.
+    pub above: Vec<Picture<'a>>,
+    pub under: Vec<Picture<'a>>,
+    /// Display rows those three parts take. `foot` counts the films too.
+    pub head: usize,
+    pub body: usize,
+    pub foot: usize,
+    line_h: i32,
+}
+
+impl Laid<'_> {
+    pub fn rows(&self) -> usize {
+        self.head + self.body + self.foot
     }
+
+    /// Display rows a picture above or under the text takes.
+    pub fn picture_rows(&self, p: &Picture) -> usize {
+        (p.h as usize).div_ceil(self.line_h.max(1) as usize).max(1)
+    }
+
+    /// Pixels between the left edge of the text and something `w` wide.
+    pub fn margin(&self, w: i32) -> i32 {
+        let free = (self.b.cols as i32 * self.b.cw - w).max(0);
+        match self.style.align {
+            None => 0,
+            Some(Align::Center) => free / 2,
+            Some(Align::Right) => free,
+        }
+    }
+
+    /// Pixels visual row `r` starts to the right of the left edge of the text.
+    ///
+    /// By the width of what is on it, and a picture is not a whole number of
+    /// cells wide: alone on its row, one that goes to the right margin has to
+    /// reach it, because the last thing in it is an equation's number.
+    pub fn shift(&self, r: usize) -> i32 {
+        if self.style.align.is_none() {
+            return 0;
+        }
+        let (from, to) = wrap_row_range(&self.breaks, r, self.cells.len());
+        let row = &self.cells[from.min(to)..to];
+        // The blanks at either end are not a part of what is being placed.
+        let Some(lead) = row.iter().position(|&(c, _)| c != ' ') else {
+            return self.margin(0);
+        };
+        let cells = row.iter().rposition(|&(c, _)| c != ' ').map_or(0, |last| last + 1) - lead;
+        let slack = match self.within.iter().find(|p| p.col == from + lead) {
+            Some(p) if picture_cells(p.w, self.b.cw) == cells => cells as i32 * self.b.cw - p.w as i32,
+            _ => 0,
+        };
+        self.margin(cells as i32 * self.b.cw - slack) - lead as i32 * self.b.cw
+    }
+}
+
+/// Cells a bitmap `width` pixels across reserves. At least one, so an image
+/// narrower than a cell still hides the character it replaced.
+pub fn picture_cells(width: u32, cell_w: i32) -> usize {
+    (width as usize).div_ceil(cell_w.max(1) as usize).max(1)
+}
+
+/// What a picture's cells hold. Not a space, because a line may be broken at one:
+/// an equation is a word, and the comma after it stays with it.
+pub const PICTURE_CELL: char = '\u{a0}';
+
+/// [`Laid`] for buffer line `l`, or `None` when it is not drawn at all.
+pub fn lay_out<'a>(
+    m: Metrics<'a>,
+    buf: &'a Buffer,
+    l: usize,
+    text_w: i32,
+    wrap: bool,
+    tab_width: usize,
+) -> Option<Laid<'a>> {
     let start = buf.line_start(l);
     let end = start + buf.line_len(l);
-    let mut tall = 1usize;
-    for o in buf.overlays_on(start, end).into_iter().filter(|o| on_line(o, start, end)) {
-        // A continuation row: the bitmap is the earlier line's, and this row is
-        // one of the blank ones the substitution left behind.
+    let on = buf.overlays_on(start, end);
+    if fold_hiding(on.iter().copied(), start).is_some() {
+        return None;
+    }
+    let style = line_style(on.iter().copied(), start, end);
+    let b = line_box(&style, text_w, m.cell_w);
+    let mut cells = expand_line(&buf.slice_string(start, end), tab_width);
+
+    let (mut within, mut above, mut under) = (Vec::new(), Vec::new(), Vec::new());
+    // `display` and an image both *replace* the cells they cover, which is what
+    // makes wrapping, the cursor and the selection follow the substitution
+    // instead of having to be told about it separately. Images first, and the
+    // order is the rule: `substitute` gives the earliest start the range and the
+    // sort is stable, so an overlay carrying both draws as an image, while one
+    // whose bitmap has not been rasterised yet still falls back to its string.
+    let mut subs: Vec<(usize, usize, String)> = Vec::new();
+    let widest = (b.cols as i32 * b.cw).max(b.cw) as u32;
+    for o in on.iter().copied().filter(|o| (o.image.is_some() || o.film.is_some()) && on_line(o, start, end)) {
+        let Some((mut w, mut h, mut depth)) = picture(m.editor, o) else {
+            continue;
+        };
+        // A film has its own ideas about its size, and a pane nobody has
+        // measured has none.
+        if w > widest && o.film.is_none() && text_w > 0 {
+            let fit = |v: u32| (u64::from(v) * u64::from(widest) / u64::from(w)) as u32;
+            (h, depth) = (fit(h).max(1), fit(depth));
+            w = widest;
+        }
+        let placed = Picture { col: 0, w, h, depth, overlay: o };
+        match o.place {
+            _ if o.film.is_some() => {}
+            ImagePlace::In => {}
+            ImagePlace::Above => {
+                above.extend((o.start >= start).then_some(placed));
+                continue;
+            }
+            ImagePlace::Under => {
+                under.extend((o.end <= end + 1).then_some(placed));
+                continue;
+            }
+        }
+        // An overlay reaching onto later lines substitutes on the first one and
+        // blanks the rest: one image, then the empty rows its own source lines
+        // have become.
+        let (from, to) = (o.start.max(start) - start, o.end.min(end) - start);
         if o.start < start {
+            subs.push((from, to, String::new()));
             continue;
         }
-        let Some((_, height, depth)) = picture(m.editor, o) else {
-            continue; // no bitmap yet — the `display` string has the say, and it
-                      // is text, so `line_cells` has already counted it
-        };
-        // The continuation rows the source lines became — but only the ones
-        // still *drawn*. A preview of a `\begin{align}` folds its own rows
-        // away, and a hidden row buys no height: counting it here is what let
-        // the equation's lower half paint over the heading beneath it.
-        let last = buf.text.char_to_line(o.end.saturating_sub(1));
-        let blanked = (l + 1..=last).filter(|&k| buf.fold_over(k).is_none()).count();
-        let want = image_rows(height, depth, m.line_h, m.ascent);
-        tall = tall.max(want.saturating_sub(blanked).max(1));
+        let blank = PICTURE_CELL.to_string().repeat(picture_cells(w, b.cw).min(b.cols.max(1)));
+        subs.push((from, to, blank));
+        within.push(Picture { col: from, ..placed });
     }
-    tall
+    subs.extend(display_subs(on.iter().copied(), start, end));
+    if !subs.is_empty() {
+        subs.sort_by_key(|&(s, _, _)| s);
+        cells = substitute(&cells, &subs);
+        // A blit needs a *column*, and the substitution is what decided which. An
+        // image another overlay drew over has no cells, so it has none and is left
+        // out: an equation in `=verbatim=`, whose run is one `display` string.
+        // Asked for its column anyway, `visual_col` answers the front of that
+        // string, and the equation was painted over the word there.
+        within.retain(|p| cells.iter().any(|&(_, i)| i == p.col));
+        for p in &mut within {
+            p.col = visual_col(&cells, p.col);
+        }
+    }
+
+    let breaks = if wrap { wrap_breaks(&cells, b.cols) } else { vec![0] };
+    let mut laid = Laid { style, b, cells, breaks, within, above, under, head: 0, body: 0, foot: 0, line_h: m.line_h };
+    laid.head = laid.above.iter().map(|p| laid.picture_rows(p)).sum();
+    laid.body = (laid.breaks.len() * b.tall).max(tallest(m, buf, l, &laid.within));
+    laid.foot = laid.under.iter().map(|p| laid.picture_rows(p)).sum::<usize>() + film_rows(m, buf, l);
+    Some(laid)
+}
+
+/// Display rows line `l` must own because of the pictures in its text.
+///
+/// A fragment spanning several source lines is charged only the shortfall,
+/// because those later lines are blank rows it owns, which is why
+/// `\begin{equation}` is unchanged and a one-line `$$…$$` is not. But only the
+/// ones still *drawn*. A preview of a `\begin{align}` folds its own rows away,
+/// and a hidden row buys no height: counting it is what let the equation's lower
+/// half paint over the heading beneath it.
+fn tallest(m: Metrics, buf: &Buffer, l: usize, within: &[Picture]) -> usize {
+    let rows = |p: &Picture| {
+        let last = buf.text.char_to_line(p.overlay.end.saturating_sub(1));
+        let blanked = (l + 1..=last).filter(|&k| buf.fold_over(k).is_none()).count();
+        image_rows(p.h, p.depth, m.line_h, m.ascent).saturating_sub(blanked)
+    };
+    within.iter().map(rows).max().unwrap_or(1).max(1)
 }
 
 /// Display rows buffer line `l` has under its text, for the films drawn there:
@@ -289,18 +451,8 @@ pub fn films_under(buf: &Buffer, l: usize) -> impl Iterator<Item = (usize, &Film
 }
 
 /// Display rows buffer line `l` occupies: none at all when a fold is hiding it,
-/// one when the pane truncates body-size text, and its wrapped height times its
-/// type size otherwise — never fewer than an image on it claimed.
-///
-/// The counting twin of the drawing loop, and the reason folding is a *line*
-/// mechanism rather than another overlay payload: everything else an overlay
-/// carries replaces cells with cells, and this is a height of zero. A scale is
-/// the same mechanism pointing the other way — a height of two or three — which
-/// is why both are resolved here and not in two places.
-///
-/// The final `max` is `Renderer::draw_document`'s `need`, spelled the same
-/// way, and it is the whole of what used to make a pane report more lines than
-/// it drew: the draw loop grew a line to hold its equation and this did not.
+/// one when the pane truncates body-size text, and otherwise its wrapped height
+/// times its type size and the rows its pictures take. See [`lay_out`].
 pub fn line_rows(
     m: Metrics,
     buf: &Buffer,
@@ -309,23 +461,12 @@ pub fn line_rows(
     wrap: bool,
     tab_width: usize,
 ) -> usize {
+    // Every line of a code buffer nobody has decorated: no cells to count.
     let start = buf.line_start(l);
-    let end = start + buf.line_len(l);
-    let on = buf.overlays_on(start, end);
-    let on = || on.iter().copied();
-    if fold_hiding(on(), start).is_some() {
-        return 0;
+    if !wrap && buf.overlays_on(start, start + buf.line_len(l)).is_empty() {
+        return 1;
     }
-    let b = line_box(&line_style(on(), start, end), text_w, m.cell_w);
-    let visual = match wrap {
-        true => {
-            let text = buf.slice_string(start, end);
-            let cells = crate::display::line_cells(&text, tab_width, on(), start, end);
-            wrap_breaks(&cells, b.cols).len()
-        }
-        false => 1,
-    };
-    (visual * b.tall).max(image_tall(m, buf, l)) + film_rows(m, buf, l)
+    lay_out(m, buf, l, text_w, wrap, tab_width).map_or(0, |laid| laid.rows())
 }
 
 /// Display rows of line `l` that sit above the pane's top edge when the view
@@ -490,22 +631,32 @@ impl Editor {
         self.view.scroll_row = self.hidden(line, row);
     }
 
-    /// The buffer line and its box, as wrapped rows: (breaks, cells, tall).
-    fn wrapped(&self, line: usize) -> (Vec<usize>, Vec<crate::display::Cell>, usize) {
+    /// Line `line` as the live pane lays it out.
+    pub(crate) fn laid(&self, line: usize) -> Option<Laid<'_>> {
         let buf = &self.buffer;
-        let start = buf.line_start(line);
-        let end = start + buf.line_len(line);
-        let b = line_box(
-            &line_style(buf.overlays_on(start, end), start, end),
-            self.view.pane.text_w,
-            self.view.pane.cell_w,
-        );
-        let cells = line_cells(buf, line, self.settings.tab_width);
-        let breaks = match wraps(buf, &self.settings) {
-            true => wrap_breaks(&cells, b.cols),
-            false => vec![0],
+        // Before a frame there are no pixels, only the columns a test or a
+        // headless editor was given: one unit to the cell.
+        let (m, text_w) = match self.rows_known() {
+            true => (self.metrics(), self.view.pane.text_w),
+            false => {
+                let m = Metrics { editor: self, cell_w: 1, line_h: 1, ascent: 1 };
+                (m, self.view.wrap_cols.max(1) as i32)
+            }
         };
-        (breaks, cells, b.tall)
+        lay_out(m, buf, line, text_w, wraps(buf, &self.settings), self.settings.tab_width)
+    }
+
+    /// Pixels of text a row has at char `at` of overlay-carrying `buf`, its panel
+    /// and its prefix taken off: what a picture there can be as wide as. Measured
+    /// in the live window's pane, and 0 before that has been drawn.
+    pub fn text_px(&self, buf: &Buffer, at: usize) -> i32 {
+        if !self.rows_known() {
+            return 0;
+        }
+        let line = buf.line_of(at);
+        let (start, end) = (buf.line_start(line), buf.line_end(line));
+        let b = line_box(&line_style(buf.overlays_on(start, end), start, end), self.view.pane.text_w, self.view.pane.cell_w);
+        b.cols as i32 * b.cw
     }
 
     /// Whether point is drawn with the view's top at `top`: any row of it, not
@@ -518,22 +669,27 @@ impl Editor {
     /// The cursor's line, and the first and last display row of it point is on.
     pub fn cursor_rows(&self) -> (usize, usize, usize) {
         let (line, col) = self.buffer.cursor_line_col();
-        let total = self.rows_of(line).max(1);
-        let (breaks, cells, tall) = self.wrapped(line);
-        if breaks.len() == 1 {
-            return (line, 0, total - 1);
+        let Some(laid) = self.laid(line) else {
+            return (line, 0, 0);
+        };
+        let last = laid.rows().max(1) - 1;
+        if laid.breaks.len() == 1 {
+            return (line, 0, last);
         }
-        let r = wrap_row_of(&breaks, visual_col(&cells, col));
-        (line, r * tall, ((r + 1) * tall - 1).min(total - 1))
+        let r = wrap_row_of(&laid.breaks, visual_col(&laid.cells, col));
+        let first = laid.head + r * laid.b.tall;
+        (line, first.min(last), (first + laid.b.tall - 1).min(last))
     }
 
     /// Char offset of cell column `vcol` on display row `row` of `line`.
     fn offset_at_row(&self, line: usize, row: usize, vcol: usize) -> usize {
-        let (breaks, cells, tall) = self.wrapped(line);
-        let r = (row / tall.max(1)).min(breaks.len() - 1);
-        let (start, end) = wrap_row_range(&breaks, r, cells.len());
         let buf = &self.buffer;
-        buf.line_start(line) + char_at_cell(&cells, (start + vcol).min(end), buf.line_len(line))
+        let Some(laid) = self.laid(line) else {
+            return buf.line_start(line);
+        };
+        let r = (row.saturating_sub(laid.head) / laid.b.tall.max(1)).min(laid.breaks.len() - 1);
+        let (start, end) = wrap_row_range(&laid.breaks, r, laid.cells.len());
+        buf.line_start(line) + char_at_cell(&laid.cells, (start + vcol).min(end), buf.line_len(line))
     }
 
     /// The position `n` rows above `(line, row)`, stopping at the first row.

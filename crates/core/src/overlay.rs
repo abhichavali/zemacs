@@ -235,6 +235,63 @@ pub struct Overlay {
     /// `end` is skipped by the renderer *and* stepped over by `j`. See
     /// [`fold_hiding`], which is the one predicate both sides ask.
     pub fold: bool,
+    /// **Take these lines off the screen altogether**, the overlay's first one
+    /// with them and with nothing left to say so: the `#+end_abstract` under an
+    /// abstract that is drawn as one. See [`Hide`].
+    pub hide: Hide,
+    /// A rule under the covered text, and one through it, in the text's colour.
+    pub underline: bool,
+    pub strike: bool,
+    /// The covered text on a rounded tab of this face's colour: a tag, a keyword.
+    pub badge: Option<HlKind>,
+    /// Where the lines this overlay touches sit between the margins. A fact about
+    /// the line like [`Overlay::scale`], and pixels rather than spaces, so a
+    /// centred title stays centred at every size.
+    pub align: Option<Align>,
+    /// A box the width of the text, behind every line this overlay touches.
+    pub panel: Option<Panel>,
+    /// Where [`Overlay::image`] goes. A picture beside its text rather than
+    /// instead of it is how a figure sits on a caption that can still be typed in.
+    pub place: ImagePlace,
+}
+
+/// Whether an overlay's lines are drawn at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hide {
+    #[default]
+    No,
+    /// Not drawn, and `j` steps over them.
+    Yes,
+    /// The same, and they belong to the drawn line above them: `o` there opens a
+    /// line after these and not between. A figure's file name under its caption is
+    /// one of those, and the `#+end_` under a block's last line is not.
+    WithAbove,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Center,
+    Right,
+}
+
+/// See [`Overlay::panel`]. The ground is a tint of `face`, and `bar` a stripe of
+/// the colour itself down the left edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub face: HlKind,
+    pub bar: bool,
+}
+
+/// See [`Overlay::place`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImagePlace {
+    /// Over the covered text.
+    #[default]
+    In,
+    /// On rows of its own, before the text of the overlay's first line.
+    Above,
+    /// ... and after that of its last.
+    Under,
 }
 
 impl Overlay {
@@ -260,6 +317,13 @@ impl Overlay {
             icon: None,
             film: None,
             fold: false,
+            hide: Hide::No,
+            underline: false,
+            strike: false,
+            badge: None,
+            align: None,
+            panel: None,
+            place: ImagePlace::In,
         }
     }
 
@@ -283,6 +347,13 @@ impl Overlay {
             OverlayEdit::HelpEcho(_, s) => self.help_echo = s,
             OverlayEdit::Icon(_, p) => self.icon = p,
             OverlayEdit::Fold(_, f) => self.fold = f,
+            OverlayEdit::Hide(_, h) => self.hide = h,
+            OverlayEdit::Underline(_, on) => self.underline = on,
+            OverlayEdit::Strike(_, on) => self.strike = on,
+            OverlayEdit::Badge(_, k) => self.badge = k,
+            OverlayEdit::Align(_, a) => self.align = a,
+            OverlayEdit::Panel(_, p) => self.panel = p,
+            OverlayEdit::Place(_, p) => self.place = p,
             OverlayEdit::Delete(_) | OverlayEdit::RemoveIn(..) => {}
         }
     }
@@ -300,6 +371,10 @@ impl Overlay {
 /// body hidden underneath. And `< o.end` because the range is half-open, so the
 /// line beginning exactly where a fold ends is outside it.
 ///
+/// An overlay that [`Hide`]s its lines hides the first of them too, so for one of
+/// those the answer is an offset that is not drawn either: only the caller that
+/// puts point somewhere cares, and that is `clamp_cursor`.
+///
 /// Of a buffer this is [`Buffer::fold_over`](crate::Buffer::fold_over).
 pub fn fold_hiding<'a>(
     overlays: impl IntoIterator<Item = &'a Overlay>,
@@ -307,7 +382,10 @@ pub fn fold_hiding<'a>(
 ) -> Option<usize> {
     overlays
         .into_iter()
-        .find(|o| o.fold && o.start < line_start && line_start < o.end)
+        .find(|o| {
+            let first = o.start < line_start || (o.hide != Hide::No && o.start == line_start);
+            (o.fold || o.hide != Hide::No) && first && line_start < o.end
+        })
         .map(|o| o.start)
 }
 
@@ -370,6 +448,15 @@ pub enum OverlayEdit {
     Icon(OverlayId, Option<std::sync::Arc<str>>),
     /// Fold, or unfold, the lines after this overlay's first one.
     Fold(OverlayId, bool),
+    /// Take the overlay's lines off the screen, its first one too.
+    Hide(OverlayId, Hide),
+    Underline(OverlayId, bool),
+    Strike(OverlayId, bool),
+    Badge(OverlayId, Option<HlKind>),
+    Align(OverlayId, Option<Align>),
+    Panel(OverlayId, Option<Panel>),
+    /// Where the overlay's image goes.
+    Place(OverlayId, ImagePlace),
     Delete(OverlayId),
     /// Every overlay overlapping `[start, end)`, as Emacs' `remove-overlays`.
     RemoveIn(usize, usize),
@@ -394,6 +481,13 @@ impl OverlayEdit {
             | OverlayEdit::HelpEcho(id, _)
             | OverlayEdit::Icon(id, _)
             | OverlayEdit::Fold(id, _)
+            | OverlayEdit::Hide(id, _)
+            | OverlayEdit::Underline(id, _)
+            | OverlayEdit::Strike(id, _)
+            | OverlayEdit::Badge(id, _)
+            | OverlayEdit::Align(id, _)
+            | OverlayEdit::Panel(id, _)
+            | OverlayEdit::Place(id, _)
             | OverlayEdit::Delete(id) => Some(id),
             OverlayEdit::RemoveIn(..) => None,
         }
@@ -852,6 +946,22 @@ impl crate::Buffer {
     pub fn fold_over(&self, line: usize) -> Option<usize> {
         let start = self.line_start(line);
         fold_hiding(self.overlays_on(start, start), start)
+    }
+
+    /// Whether `line` is hidden as a part of the drawn line above it.
+    pub(crate) fn hidden_with_above(&self, line: usize) -> bool {
+        let start = self.line_start(line);
+        self.overlays_on(start, start)
+            .into_iter()
+            .any(|o| o.hide == Hide::WithAbove && o.start <= start && start < o.end)
+    }
+
+    /// Whether an overlay hides `line`, rather than a fold.
+    pub(crate) fn line_hidden(&self, line: usize) -> bool {
+        let start = self.line_start(line);
+        self.overlays_on(start, start)
+            .into_iter()
+            .any(|o| o.hide != Hide::No && o.start <= start && start < o.end)
     }
 }
 

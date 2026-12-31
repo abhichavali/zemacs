@@ -76,14 +76,13 @@ impl Renderer {
     /// the text after it — which is only ever a rounding cell, since the
     /// reservation is `ceil(width / cell_w)`. The clip rect keeps it inside the
     /// pane. Upgrade path is a per-line table of cell advances.
-    pub(crate) fn draw_image(&mut self, editor: &Editor, id: ImageId, x: i32, y: i32) {
+    pub(crate) fn draw_image(&mut self, editor: &Editor, id: ImageId, p: &Picture, x: i32, y: i32) {
         let Some(image) = editor.image(id) else {
             return;
         };
-        let (w, h, depth) = (image.width, image.height, image.depth as i32);
-        let rows = image_rows(h, image.depth, self.line_h, self.ascent) as i32;
-        let iy = y + (rows - 1) * self.line_h + self.ascent + depth - h as i32;
-        self.blit_image(id, image, x, iy, w, h);
+        let rows = image_rows(p.h, p.depth, self.line_h, self.ascent) as i32;
+        let iy = y + (rows - 1) * self.line_h + self.ascent + p.depth as i32 - p.h as i32;
+        self.blit_image(id, image, x, iy, p.w, p.h);
     }
 
     /// Upload if this is the first sighting, then blit into `(x, y, w, h)`.
@@ -148,8 +147,27 @@ impl Renderer {
     /// the box is too small to hold one, or when the mask will not upload. A
     /// panel that draws square is a panel that draws.
     pub(crate) fn fill_rounded(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32, color: Color) {
+        self.fill_round_ends(x, y, w, h, radius, color, (true, true));
+    }
+
+    /// [`Renderer::fill_rounded`] with the two top corners, or the two bottom
+    /// ones, left square: a box that is painted a line of text at a time.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_round_ends(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        radius: i32,
+        color: Color,
+        (top, bottom): (bool, bool),
+    ) {
         if w <= 0 || h <= 0 {
             return;
+        }
+        if !top && !bottom {
+            return self.fill(x, y, w, h, color);
         }
         // Never more than half the shorter side, or the two corners on that side
         // would overlap and the bands between them would have negative width.
@@ -172,12 +190,15 @@ impl Renderer {
         tex.set_color_mod(color.r, color.g, color.b);
         tex.set_alpha_mod(color.a);
         let rw = r as u32;
-        for (sx, sy, dx, dy) in [
-            (0, 0, x, y),                            // top-left
-            (r, 0, x + w - r, y),                    // top-right
-            (0, r, x, y + h - r),                    // bottom-left
-            (r, r, x + w - r, y + h - r),            // bottom-right
+        for (on, sx, sy, dx, dy) in [
+            (top, 0, 0, x, y),                       // top-left
+            (top, r, 0, x + w - r, y),               // top-right
+            (bottom, 0, r, x, y + h - r),            // bottom-left
+            (bottom, r, r, x + w - r, y + h - r),    // bottom-right
         ] {
+            if !on {
+                continue;
+            }
             let _ = canvas.copy(tex, Rect::new(sx, sy, rw, rw), Rect::new(dx, dy, rw, rw));
         }
         self.draws += 4;
@@ -196,8 +217,10 @@ impl Renderer {
         // too — and it does not matter which order the pixels land in, since
         // none of these four regions overlaps another.
         self.fill(x, y + r, w, h - 2 * r, color);
-        self.fill(x + r, y, w - 2 * r, r, color);
-        self.fill(x + r, y + h - r, w - 2 * r, r, color);
+        for (round, y) in [(top, y), (bottom, y + h - r)] {
+            let inset = if round { r } else { 0 };
+            self.fill(x + inset, y, w - 2 * inset, r, color);
+        }
     }
 
     /// A floating box: a rounded panel with a one-pixel rounded border.

@@ -66,12 +66,13 @@ pub mod scene;
 use std::ffi::{c_char, c_double, c_int, c_long, CStr, CString};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::Sender;
 use zemacs_core::{
-    CompletionEdit, Editor, EditorCommand, HlKind, Image, ImageId, OverlayEdit, Shared, VideoEdit,
+    Align, BufferId, CompletionEdit, Editor, EditorCommand, Hide, HlKind, Image, ImageId, ImagePlace, OverlayEdit,
+    OverlayId, Panel, Shared, VideoEdit,
 };
 
 extern "C" {
@@ -188,6 +189,65 @@ fn ask(name: &str, a: i64, b: i64) -> String {
     read_editor(|ed| zemacs_core::query::query(ed, name, a, b)).unwrap_or_else(|| "nil".into())
 }
 
+/// A [`zemacs_syntax::Document`] as the image reads one. `ITEMS` is in the order of
+/// the text, each one a keyword and what goes with it:
+///
+/// ```text
+/// (:setting BEG END KEY VALUE)
+/// (:comment BEG END)
+/// (:drawer BEG END NAME)
+/// (:heading BEG END LEVEL NUMBER)
+/// (:equation BEG END COUNTER)
+/// (:block BEG END NAME ARGS OPAQUE TITLED TAIL CAPTION REST NUMBER)
+/// (:figure BEG END LINK PATH WIDTH CAPTION REST NUMBER)
+/// (:table BEG END CAPTION REST NUMBER)
+/// ```
+///
+/// `BEG END` of a block is its `#+begin_` line; `TAIL`, `LINK` and each of `REST`
+/// are `(BEG END)`, and `CAPTION` is `(BEG END TEXT-BEG)`. A label is
+/// `(NAME KIND NUMBER AT TEXT)`.
+fn org_document(doc: &zemacs_syntax::Document) -> String {
+    use zemacs_syntax::{About, Item};
+    let string = zemacs_core::query::lisp_string;
+    let maybe = |s: &Option<String>| s.as_deref().map_or("nil".into(), string);
+    let lines = |l: &(usize, usize)| format!("({} {})", l.0, l.1);
+    let flag = |on: bool| if on { "t" } else { "nil" };
+    let about = |a: &About| {
+        let caption = a.caption.map_or("nil".into(), |((b, e), text)| format!("({b} {e} {text})"));
+        let rest: Vec<String> = a.rest.iter().map(lines).collect();
+        format!("{caption} ({}) {}", rest.join(" "), maybe(&a.number))
+    };
+    let item = |item: &Item| match item {
+        Item::Setting { at, key, value } => format!("(:setting {} {} {} {})", at.0, at.1, string(key), string(value)),
+        Item::Comment { at } => format!("(:comment {} {})", at.0, at.1),
+        Item::Drawer { at, name } => format!("(:drawer {} {} {})", at.0, at.1, string(name)),
+        Item::Heading { at, level, number } => format!("(:heading {} {} {level} {})", at.0, at.1, maybe(number)),
+        Item::Equation { at, counter } => format!("(:equation {} {} {counter})", at.0, at.1),
+        Item::Block(b) => format!(
+            "(:block {} {} {} {} {} {} {} {})",
+            b.head.0,
+            b.head.1,
+            string(&b.name),
+            string(&b.args),
+            flag(b.opaque),
+            flag(b.titled),
+            b.tail.as_ref().map_or("nil".into(), lines),
+            about(&b.about),
+        ),
+        Item::Figure { at, link, path, width, about: a } => {
+            format!("(:figure {} {} {} {} {} {})", at.0, at.1, lines(link), string(path), maybe(width), about(a))
+        }
+        Item::Table { at, about: a } => format!("(:table {} {} {})", at.0, at.1, about(a)),
+    };
+    let items: Vec<String> = doc.items.iter().map(item).collect();
+    let labels: Vec<String> = doc
+        .labels
+        .iter()
+        .map(|l| format!("({} {} {} {} {})", string(&l.name), string(&l.kind), maybe(&l.number), l.at, string(&l.text)))
+        .collect();
+    format!("(({}) ({}))", items.join("\n"), labels.join("\n"))
+}
+
 /// The readers core cannot answer, because answering them needs a crate that
 /// depends *on* core.
 ///
@@ -218,6 +278,12 @@ fn ask_here(name: &str) -> Option<String> {
                 .map(|f| format!("({} {} {})", f.start, f.end, if f.display { "t" } else { "nil" }))
                 .collect();
             Some(format!("({})", rows.join(" ")))
+        }
+        // What the live org buffer is made of, and what in it can be referred to:
+        // `(ITEMS LABELS)`. See [`org_document`].
+        "org-document" => {
+            let text = read_editor(|ed| ed.buffer.text.to_string())?;
+            Some(org_document(&zemacs_syntax::org_document(&text)))
         }
         // Structural folding: the tree-sitter parse the buffer is already
         // coloured by, asked a different question. The *language* comes from the
@@ -847,66 +913,30 @@ pub extern "C" fn rs_make_overlay(start: c_long, end: c_long, buffer: c_long) ->
 /// `image` overlay property takes. 0 means it did not render, and the reason has
 /// already gone to the status line.
 ///
-/// Two short locks with the TeX run *between* them, never inside one. A cold
-/// render is a few hundred milliseconds of shelling out, and holding the editor
-/// across that would freeze the display — the one thing the threading contract
-/// promises never happens. Lisp waits; nothing else does.
+/// Two short locks with the TeX run *between* them, never inside one: a cold
+/// render is some 50 ms of shelling out, and holding the editor across that would
+/// stop the display. Lisp waits; nothing else does. A page of equations is
+/// [`latex_overlay`]'s, which nobody waits for.
 ///
 /// The id is a hash of exactly the inputs that decide the pixels, so previewing
 /// the same fragment again is a lookup: no TeX, no upload, and the renderer's
-/// texture for it is still there. ponytail: masked to 48 bits, because an ECL
-/// fixnum is 62 and the handle has to survive the trip through Lisp as an
-/// ordinary integer. A collision would show the wrong equation and needs about
-/// 2^24 distinct fragments in one session to become likely.
+/// texture for it is still there. ponytail: 48 bits of it, see [`latex_id`]. A
+/// collision would show the wrong equation and needs about 2^24 distinct
+/// fragments in one session to become likely.
 #[no_mangle]
 pub extern "C" fn rs_latex_preview(source: *const c_char, scale: c_long) -> c_long {
-    use std::hash::{Hash, Hasher};
-
     let source = unsafe { str_or_empty(source) };
-    // The em in device pixels, which the renderer parks on the editor, and the
-    // colour body text is drawn in — a preview that does not match both reads as
-    // a pasted screenshot rather than as part of the line.
-    let Some((px, color)) = read_editor(|ed| {
-        let rgb = ed.theme.color(HlKind::Default, ed.settings.foreground);
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        (ed.font_px, (byte(rgb[0]), byte(rgb[1]), byte(rgb[2])))
-    }) else {
+    let Some(setting) = read_editor(|ed| latex_setting(ed, scale, String::new(), 0)) else {
         return 0;
     };
-    // `scale` is a percentage of that em, the unit the whole overlay bridge
-    // carries a fraction in — `overlay-scale` and `%image-file` both send
-    // hundredths for the same reason, that this boundary is integers and
-    // strings. 0 (and anything absurd) means "body size".
-    //
-    // Resolved here rather than in Lisp for `%image-file`'s reason as well: the
-    // em in *device* pixels is something only the renderer knows, so a fragment
-    // sized from `(font-size)` in the image would come out half height on a
-    // Retina display. What Lisp gets to say is the ratio — this equation is a
-    // heading's, this one is a display fragment — which is policy, and policy is
-    // Lisp's.
-    let scale = if (10..=400).contains(&scale) { scale } else { 100 };
-    let dpi = zemacs_latex::dpi_for_em(px * scale as f32 / 100.0);
-
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (&source, dpi, color).hash(&mut hasher);
-    let id = (hasher.finish() & 0xFFFF_FFFF_FFFF).max(1);
+    let id = latex_id(&source, &setting);
     if read_editor(|ed| ed.has_image(id)) == Some(true) {
         return id as c_long;
     }
 
-    match zemacs_latex::render(&source, dpi, color) {
+    match zemacs_latex::render(&source, &setting) {
         Ok(preview) => {
-            with_editor(|ed| {
-                ed.add_image(
-                    id,
-                    Image {
-                        width: preview.width,
-                        height: preview.height,
-                        depth: preview.depth,
-                        rgba: preview.rgba,
-                    },
-                )
-            });
+            with_editor(|ed| ed.add_image(id, bitmap(preview)));
             id as c_long
         }
         // `{:#}` flattens anyhow's context chain onto one line, which is the
@@ -915,6 +945,153 @@ pub extern "C" fn rs_latex_preview(source: *const c_char, scale: c_long) -> c_lo
             emit(EditorCommand::Message(format!("latex: {e:#}")));
             0
         }
+    }
+}
+
+/// How a fragment is typeset in this editor. The em is in device pixels, which
+/// the renderer parks on the editor, and the colour is the one body text is drawn
+/// in: a preview that does not match both reads as a pasted screenshot rather
+/// than as part of the line.
+///
+/// `scale` is a percentage of that em, the unit the whole overlay bridge carries a
+/// fraction in — `overlay-scale` and `%image-file` both send hundredths for the
+/// same reason, that this boundary is integers and strings. 0 (and anything
+/// absurd) means "body size". `width` is in pixels, and 0 for the default.
+///
+/// Resolved here rather than in Lisp for `%image-file`'s reason as well: the em in
+/// *device* pixels is something only the renderer knows, so a fragment sized from
+/// `(font-size)` in the image would come out half height on a Retina display. What
+/// Lisp gets to say is the ratio — this equation is a heading's, this one is a
+/// display fragment — which is policy, and policy is Lisp's.
+fn latex_setting(ed: &Editor, scale: i64, preamble: String, width: i32) -> zemacs_latex::Setting {
+    let rgb = ed.theme.color(HlKind::Default, ed.settings.foreground);
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let scale = if (10..=400).contains(&scale) { scale } else { 100 };
+    let dpi = zemacs_latex::dpi_for_em(ed.font_px * scale as f32 / 100.0);
+    zemacs_latex::Setting {
+        dpi,
+        color: (byte(rgb[0]), byte(rgb[1]), byte(rgb[2])),
+        preamble,
+        // TeX's points, 72.27 to the inch.
+        width: (f64::from(width.max(0)) * 72.27 / f64::from(dpi)) as u32,
+    }
+}
+
+/// The image a fragment comes out as, by name: 48 bits of the hash of what decides
+/// its pixels, since a handle has to survive the trip through Lisp as a fixnum.
+fn latex_id(source: &str, setting: &zemacs_latex::Setting) -> ImageId {
+    (zemacs_latex::key(source, setting) & 0xFFFF_FFFF_FFFF).max(1)
+}
+
+fn bitmap(p: zemacs_latex::Preview) -> Image {
+    Image { width: p.width, height: p.height, depth: p.depth, rgba: p.rgba }
+}
+
+/// Each buffer's own LaTeX preamble, as `latex-preamble` last gave it.
+static PREAMBLES: Mutex<Vec<(BufferId, String)>> = Mutex::new(Vec::new());
+
+/// The thread that typesets what `latex-overlay` asks for.
+static LATEX: OnceLock<zemacs_latex::Queue> = OnceLock::new();
+
+/// Typeset `source` into overlay `ov`, without waiting for it.
+///
+/// What has been typeset before is there at once, off the disk if need be: a
+/// file full of equations opens with them drawn, and one that was only looked at
+/// goes back up in the same frame. Anything else goes to a thread that puts it
+/// on the overlay when it is done, and the overlay keeps the image it had until
+/// then, so an equation being typed does not blink. Only a refusal comes back to
+/// Lisp, as `(latex-overlay-failed OV WHY)`.
+fn latex_overlay(source: String, ov: OverlayId, scale: i64, urgent: bool) {
+    let asked = read_editor(|ed| {
+        let (buf, start, _) = ed.overlay_place(ov)?;
+        let own = PREAMBLES.lock().unwrap_or_else(|e| e.into_inner());
+        let own = own.iter().find(|(id, _)| *id == buf.id).map(|(_, p)| p.clone()).unwrap_or_default();
+        let setting = latex_setting(ed, scale, own, ed.text_px(buf, start));
+        let id = latex_id(&source, &setting);
+        let shown = buf.overlays_on(start, start).iter().any(|o| o.id == ov && o.image == Some(id));
+        Some((setting, id, shown, ed.has_image(id)))
+    });
+    let Some((setting, id, shown, known)) = asked.flatten() else {
+        return;
+    };
+    if shown {
+        return;
+    }
+    let cached = if known { None } else { zemacs_latex::cached(&source, &setting) };
+    if known || cached.is_some() {
+        with_editor(|ed| {
+            if let Some(p) = cached {
+                ed.add_image(id, bitmap(p));
+            }
+            hang_equation(ed, ov, id, &source);
+        });
+        return;
+    }
+    let queue = LATEX.get_or_init(|| zemacs_latex::Queue::new(latex_done));
+    queue.push(zemacs_latex::Job { id: ov, source, setting }, urgent);
+}
+
+/// A run's answers, on the LaTeX thread. All of them under one lock, so a page of
+/// equations arrives in one frame.
+///
+/// Not [`with_editor`]: that holds the frame for a Lisp form to finish, and there
+/// is no form here.
+fn latex_done(finished: zemacs_latex::Finished) {
+    let Some(host) = HOST.get() else { return };
+    let mut refused = Vec::new();
+    {
+        let mut ed = host.editor.lock().unwrap_or_else(|e| e.into_inner());
+        ed.touch();
+        for (job, answer) in finished {
+            // Gone while it was being set: the cursor went into it, say.
+            if ed.overlay_place(job.id).is_none() {
+                continue;
+            }
+            match answer {
+                Ok(p) => {
+                    let id = latex_id(&job.source, &job.setting);
+                    ed.add_image(id, bitmap(p));
+                    hang_equation(&mut ed, job.id, id, &job.source);
+                }
+                Err(why) => refused.push((job.id, why)),
+            }
+        }
+    }
+    zemacs_core::wake_quietly();
+    for (ov, why) in refused {
+        let why = zemacs_core::query::lisp_string(&why);
+        emit(EditorCommand::CallLisp(format!(
+            "(when (fboundp 'latex-overlay-failed) (latex-overlay-failed {ov} {why}))"
+        )));
+    }
+}
+
+/// Put image `id` on overlay `ov`, and see to the lines it is on.
+///
+/// The rows the other lines of its source were go away with the source, and an
+/// equation with a line to itself is in the middle of it, or against the right
+/// margin when it ends in a number. Not before there is an image: that would be a
+/// `\begin{align}` with nothing under it for as long as the typesetting takes.
+fn hang_equation(ed: &mut Editor, ov: OverlayId, id: ImageId, source: &str) {
+    let Some((buf, start, end)) = ed.overlay_place(ov) else { return };
+    let beside = buf.overlays_on(start, start).iter().any(|o| o.id == ov && o.place != ImagePlace::In);
+    let (first, last) = (buf.line_of(start), buf.line_of(end.saturating_sub(1).max(start)));
+    let before = buf.slice_string(buf.line_start(first), start);
+    let after = buf.slice_string(end, buf.line_end(last).max(end));
+    let alone = before.trim().is_empty() && after.trim().chars().all(|c| c.is_ascii_punctuation());
+    let align = match zemacs_latex::is_numbered(source) {
+        true => Align::Right,
+        false => Align::Center,
+    };
+    ed.apply(EditorCommand::Overlay(OverlayEdit::Image(ov, Some(id))));
+    if beside {
+        return;
+    }
+    if alone && zemacs_latex::is_display(source) {
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Align(ov, Some(align))));
+    }
+    if last > first {
+        ed.apply(EditorCommand::Overlay(OverlayEdit::Fold(ov, true)));
     }
 }
 
@@ -1197,6 +1374,43 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // be folded and unfolded without being remade — which is what org's
         // headline cycling does.
         "overlay-fold" => EditorCommand::Overlay(OverlayEdit::Fold(a.max(0) as u64, b != 0)),
+        // The lines gone altogether, the first one too: 1, and 2 for ones that
+        // belong to the line above them. See `zemacs_core::Hide`.
+        "overlay-hide" => EditorCommand::Overlay(OverlayEdit::Hide(
+            a.max(0) as u64,
+            match b {
+                0 => Hide::No,
+                2 => Hide::WithAbove,
+                _ => Hide::Yes,
+            },
+        )),
+        "overlay-underline" => EditorCommand::Overlay(OverlayEdit::Underline(a.max(0) as u64, b != 0)),
+        "overlay-strike" => EditorCommand::Overlay(OverlayEdit::Strike(a.max(0) as u64, b != 0)),
+        "overlay-badge" => {
+            EditorCommand::Overlay(OverlayEdit::Badge(a.max(0) as u64, HlKind::from_name(&arg)))
+        }
+        "overlay-align" => EditorCommand::Overlay(OverlayEdit::Align(
+            a.max(0) as u64,
+            match arg.as_str() {
+                "center" => Some(Align::Center),
+                "right" => Some(Align::Right),
+                _ => None,
+            },
+        )),
+        // A box behind the lines, the width of the text; `b` is whether it has a
+        // stripe of its own colour down the left.
+        "overlay-panel" => EditorCommand::Overlay(OverlayEdit::Panel(
+            a.max(0) as u64,
+            HlKind::from_name(&arg).map(|face| Panel { face, bar: b != 0 }),
+        )),
+        "overlay-image-place" => EditorCommand::Overlay(OverlayEdit::Place(
+            a.max(0) as u64,
+            match arg.as_str() {
+                "above" => ImagePlace::Above,
+                "under" => ImagePlace::Under,
+                _ => ImagePlace::In,
+            },
+        )),
         "delete-overlay" => EditorCommand::Overlay(OverlayEdit::Delete(a.max(0) as u64)),
         "remove-overlays" => {
             let (start, end) = ordered(a as c_long, b as c_long);
@@ -1492,6 +1706,21 @@ pub extern "C" fn rs_do(verb: *const c_char, arg: *const c_char, a: c_long, b: c
         let cmds = with_editor(|ed| ed.run_action(&arg)).unwrap_or_default();
         for cmd in cmds {
             emit(cmd);
+        }
+        return;
+    }
+    // Two verbs about typesetting, which is this crate's and not the editor's.
+    // `b` is the size as a percentage, and below zero for one somebody is looking
+    // at, which goes ahead of whatever is waiting.
+    if verb == "latex-overlay" {
+        return latex_overlay(arg, a.max(0) as OverlayId, (b as i64).abs(), b < 0);
+    }
+    if verb == "latex-preamble" {
+        let id = if a > 0 { a as BufferId } else { read_editor(|ed| ed.buffer.id).unwrap_or(0) };
+        let mut all = PREAMBLES.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(buffer, _)| *buffer != id);
+        if !arg.is_empty() {
+            all.push((id, arg));
         }
         return;
     }

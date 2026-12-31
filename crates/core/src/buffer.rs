@@ -582,7 +582,7 @@ impl Buffer {
     /// shortened, and from a marker restored across an undo. A dozen callers
     /// spelled the guard out for themselves, which is a dozen chances to be the
     /// one that did not.
-    pub(crate) fn line_of(&self, pos: usize) -> usize {
+    pub fn line_of(&self, pos: usize) -> usize {
         self.text.char_to_line(pos.min(self.len_chars()))
     }
 

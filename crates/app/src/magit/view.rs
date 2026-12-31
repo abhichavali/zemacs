@@ -168,14 +168,27 @@ impl View {
     /// Whether the window it is in has a different width from the one it was
     /// laid out for. What stands at the right edge moves with it.
     pub fn resized(&self, editor: &Editor) -> bool {
-        editor.buffer.id == self.buffer && editor.viewport_cols != self.width
+        self.room(editor).is_some_and(|w| w != self.width)
+    }
+
+    /// The columns there are for the page: of the window being typed in, or else
+    /// of the narrowest it is shown in, as a page beside a commit message is.
+    /// `None` when it is nowhere, or not drawn there yet.
+    fn room(&self, editor: &Editor) -> Option<usize> {
+        if editor.buffer.id == self.buffer {
+            return Some(editor.viewport_cols);
+        }
+        let all = editor.frames.iter().flat_map(|f| &f.windows).filter(|w| w.buffer == self.buffer);
+        all.map(|w| w.view.wrap_cols).filter(|&n| n > 0).min()
     }
 
     /// Put the page on screen.
     pub fn draw(&mut self, editor: &mut Editor, cursor: PageCursor) {
         self.refold();
-        if editor.buffer.id == self.buffer || self.width == 0 {
-            self.width = editor.viewport_cols;
+        match self.room(editor) {
+            Some(w) => self.width = w,
+            None if self.width == 0 => self.width = editor.viewport_cols,
+            None => {}
         }
         let width = self.width.max(40);
         // Found now that there are lines to look among.

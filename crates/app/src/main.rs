@@ -50,7 +50,7 @@
 //! - `clipboard.rs` — the system clipboard, and pasting its image.
 //! - `restart.rs` — `load-new-build`: handing the session to a new build of
 //!   this binary, the old process on screen until the new one is.
-//! - `control.rs`, `dired.rs`, `dock.rs`, `magit.rs`, `project.rs`, `term.rs`,
+//! - `control.rs`, `dired.rs`, `dock.rs`, `magit/`, `project.rs`, `term.rs`,
 //!   `video.rs`, `watch.rs` — the halves of `--control`, dired, the dock menu,
 //!   magit, projects, terminals, films and the file watcher that need the OS.
 //! - `git_gutter.rs` — the marks beside changed lines and the inline blame:

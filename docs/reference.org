@@ -1933,11 +1933,15 @@ face — 7:1 for =default=, 3:1 for syntax and markup text, 2.5:1 for comments
 and delimiters, 2:1 for line numbers, 4.5:1 for =modeline-text= on both bars —
 so a theme that ports a lower ratio from its upstream has to say so by name in
 that file's =BELOW_FLOOR= list.
-Fifteen more are about the *editor*, and are optional:
+Twenty more are about the *editor*, and are optional:
 
 : region cursor current-line line-number line-number-current divider
 : error warning match popup popup-border accent
 : git-added git-changed git-removed
+: diff-added diff-removed diff-added-word diff-removed-word diff-hunk
+
+The =diff-= ones are grounds: a line of a diff, the words in it that changed, and the
+heading of a hunk. Unset, they are mixed from =git-added=, =git-removed= and the ground.
 
 Optional means a face left unset falls back to the ratio the renderer mixed
 before it existed — =mix(background, foreground, 0.28)= for =region=, =0.85= for
@@ -2012,14 +2016,14 @@ app layer, which does the work and feeds the result back as buffer text.
 
 | Form                   |    | Verbs                                                        |
 |------------------------+----+--------------------------------------------------------------|
-| =(magit verb)=           | HA | ="status"= ="refresh"= ="toggle"= ="visit"= ="log"= · ="stage"= ="unstage"= ="stage-all"= ="unstage-all"= ="discard"= · ="commit"= ="commit-amend"= ="commit-finish"= ="commit-fixup"= ="commit-instant-fixup"= ="amend"= ="reword"= ="squash"= ="drop-commit"= · ="stash"= ="stash-pop"= ="stash-apply"= ="stash-drop"= · ="fetch"= ="fetch-all"= ="pull"= ="push"= ="push-upstream"= ="push-force"= · ="checkout"= ="checkout-new"= ="branch-create"= ="branch-rename"= ="branch-delete"= ="branch-delete-force"= ="tag"= ="tag-delete"= · ="merge"= ="cherry-pick"= ="revert"= ="rebase"= ="rebase-upstream"= ="rebase-interactive"= ="rebase-finish"= ="rebase-cancel"= ="rebase-modify"= ="rebase-autosquash"= ="continue"= ="abort"= ="rebase-continue"= ="rebase-skip"= ="rebase-abort"= · ="reset-soft"= ="reset-mixed"= ="reset-hard"= · ="resolve-ours"= ="resolve-theirs"= |
+| =(magit verb)=           | HA | See "Magit from Lisp" below: a verb and its fields, which =magit-run= and the =magit-*= commands write for you. |
 | =(dired verb-or-directory)= | HA | ="open"= ="up"= ="enter"= ="mark"= ="unmark"= ="toggle-marks"= ="flag-delete"= ="execute"= ="rename"= ="copy"= ="mkdir"= ="create-file"= ="toggle-hidden"= ="refresh"= — or a *directory* to list, ="~/"= expanded. ="rename"= (=R=, and =SPC f R= from any file) moves every marked file, or the one on the line, or — outside a listing — the buffer's own file. An answer naming an existing directory, or ending in =/=, moves *into* it under the same name; several files need such an answer. A relative answer is relative to the listing, missing directories are made, =~= expands, and a buffer visiting a moved file follows it. |
 | =(terminal verb)=        | HA | ="open"= ="new"= ="close"= ="restart"= ="next"= ="prev"= ="normal"= ="insert"= ="run:NAME:COMMAND"= ="rerun:NAME:COMMAND"= |
 | =(term-send-key key)=    | HA | One keystroke, spelled as =(key-bindings)= spells one.        |
 
 #+begin_src lisp
 (defun git-refresh-and-report ()
-  (magit "refresh")
+  (magit-refresh-all)
   (message "refreshed"))     ; runs first: the git verb lands a frame later
 #+end_src
 
@@ -2089,25 +2093,86 @@ what is taken and what each part of a window does with it, and =crates/drag= giv
 AppKit. None of it is Lisp's: it works on any page =dired-page= draws, by the row numbers
 that =%draw-page= was given, and there is nothing to set.
 
-A git verb may carry *one argument* after a space — =(magit "checkout main")=,
-=(magit "stash a message with spaces")= — which is how a question whose answer
-is data stays in the image: =runtime/modes/magit.lisp= is a dozen =read-string=
-and =completing-read= calls and nothing else. A revision completes over
-=(git-refs)= — every branch, remote branch and tag of the repository behind the
-live buffer — and a branch over =(git-branches)=; both are readers. Everything
-that acts on the commit, file or stash *under the cursor* takes no argument and
-needs no prompt. A verb that can lose work still stops to ask first, and that
-guard is Rust's — see [[file:boundary.org][boundary.org]].
+*** Magit from Lisp
 
-="rebase-interactive"= opens the todo list =git rebase -i= would have handed an
-editor, as a buffer in =git-rebase-mode= (also =magit.lisp=): =p r e s f d= set
-the step under point and move down, =x= and =b= insert an =exec= or a =break=,
-=M-k=/=M-j= move a step, =C-c C-c= is ="rebase-finish"= — which parses the buffer
-and hands git the list whole — and =C-c C-k= is ="rebase-cancel"=.
+The application reads the repository, draws the pages and runs git; every command is
+Lisp over that, in =runtime/modes/magit.lisp= (asking, the cursor, the page's keys) and
+=runtime/modes/magit-commands.lisp= (the panels and what is in them). One of your own is
+a few lines:
 
-Pressing =?= or =h= in the status buffer shows every key it answers to, drawn by
-which-key out of the same table the prefixes are. The labels are Magit's own
-transient wording, declared beside each binding with =which-key-describe=.
+#+begin_src lisp
+(defun my-wip ()
+  "Commit everything as work in progress."
+  (magit-run-all '(("add" "-A") ("commit" "--no-verify" "-m" "WIP"))))
+
+(define-key "magit" "c x" "my-wip")     ; the panel `c' opens lists it
+#+end_src
+
+| Form                                                                                               |    | Effect / answer                                                                                                                                                                                                                                                                                                                                          |
+|----------------------------------------------------------------------------------------------------+----+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =(magit-run (list ARG...) &key then quiet in ask)=                                                 | HA | Run one git command. A list inside the list is spliced and a =NIL= dropped. It returns at once; what git says goes to the status line and to =$=, and the pages of the repository are read again. =:ask= is a better question than the one its arguments make, =:quiet t= says nothing, =:in= is another directory, =:then= a verb to run after success. |
+| =(magit-run-all (list COMMAND...) ...)=                                                            | HA | Several in order, stopping at the first that fails.                                                                                                                                                                                                                                                                                                      |
+| =(typed NAME)=                                                                                     | H  | Marks an argument that somebody typed, or that came out of a repository. git is not run when one looks like a switch.                                                                                                                                                                                                                                    |
+| =(magit-git ARG...)=                                                                               | H  | What =git ARG...= prints, or =NIL= when it fails. It *waits*, so it is for questions; a command that can lose work is not run and answers =NIL=. =magit-git-lines= answers a list of lines.                                                                                                                                                              |
+| =(magit-config KEY)=                                                                               | H  | A value from git's configuration.                                                                                                                                                                                                                                                                                                                        |
+| =(magit-sections)=                                                                                 | R  | The sections the cursor is in, innermost first, as =(KIND VALUE)=: ="commit"= and a hash, ="branch"= and its name, ="file"= and a path, ="hunk"= ="stash"= ="tag"= ="remote"= …                                                                                                                                                                          |
+| =(magit-at-point KIND...)=                                                                         | H  | The value of the innermost one of a kind; =(magit-selected KIND...)= those of a selection.                                                                                                                                                                                                                                                               |
+| =(magit-page)=                                                                                     | R  | =(VIEW ROOT OF)= in a page, or =NIL=. =VIEW= is ="status"= ="log"= ="revision"= ="diff"= ="refs"= ="stash"= ="stashes"= ="reflog"= ="cherry"= ="blame"= ="process"= ="blob"=.                                                                                                                                                                            |
+| =(magit-commit-at-point)= =(magit-branch-at-point)= =(magit-rev-at-point)= =(magit-file-at-point)= | H  | What a command about one of those acts on.                                                                                                                                                                                                                                                                                                               |
+| =(magit-root)= =(magit-current-branch)= =(magit-remotes)= =(magit-upstream)= =(magit-push-remote)= | H  | The repository behind the live buffer.                                                                                                                                                                                                                                                                                                                   |
+| =(magit-read-rev LABEL K)=                                                                         | H  | Ask, completing over branches and tags with the one at the cursor first, and call =K= with the answer. Also =magit-read= =-branch= =-other-branch= =-commit= =-remote= =-file= =-author=. Nothing is called when the answer is empty or the prompt is left.                                                                                              |
+
+Underneath is =(magit VERB)=, one string of fields with =(code-char 31)= between them:
+="show"= a page, ="run"= commands, ="stage"= ="unstage"= ="discard"= ="reverse"= ="apply"=
+what is under the cursor, ="stage-all"= ="unstage-all"=, ="toggle"= ="cycle"= ="level"= and
+the motions, ="commit-finish"= ="commit-cancel"= ="message-older"=, ="refresh"= ="quit"=
+="back"= ="forward"= ="kill"=. A verb lands on the next turn of the main loop. The ones with a
+key and nothing to ask are also commands, =magit-stage= and so on.
+
+*Whatever can lose work asks first*, and the question is Rust's, at the one place every
+command goes through: see [[file:boundary.org][boundary.org]]. It reads git's own
+arguments, so =(magit-run '("push" "--force" "origin" "x"))= asks whoever wrote it.
+
+A page is read on a thread of its own and a command run on another. A local command is
+given a sixth of a second to be done within the frame; one that talks to another machine is
+not waited for.
+
+*** Panels
+
+=runtime/modes/transient.lisp=: Emacs' =transient=. A panel is a command that is a menu of
+its own arguments.
+
+#+begin_src lisp
+(define-transient my-push "Push"
+  (:value "--force-with-lease")                          ; on to start with
+  ("Arguments"
+   ("- f" "Force with lease" "--force-with-lease")       ; a switch
+   ("- o" "Push option" "--push-option=")                ; asks for a value
+   ("- r" "Recurse" "--recurse-submodules=" :choices ("check" "on-demand" "no")))
+  ("Push to"
+   ("p" "origin" my-push-origin)))                       ; a command
+
+(defun my-push-origin ()
+  (magit-run (list "push" (transient-args 'my-push) "origin")))
+
+(define-key "magit" "C-p" "my-push")
+#+end_src
+
+| Form                                                 |   | Effect / answer                                                                                                                                                                                                                                                                                                                                                                       |
+|------------------------------------------------------+---+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =(define-transient NAME TITLE [OPTION...] GROUP...)= | M | The command =NAME=. A group is =(TITLE ROW...)= or =(TITLE :when WORD ROW...)=; a row =(KEY LABEL WHAT)=, with =:when=, =:choices=, =:reader FUNCTION= for a value and =:stay t= for a command that leaves the panel up. A row with an empty label works and is not shown. Options: =(:value ARG...)=, =(:value-from-page t)= to begin with those of the page, =(:on-open FUNCTION)=. |
+| =(transient-append-suffix NAME WHERE ROW)=           | H | Add a row to a panel that ships, at the end of the group titled =WHERE= or after the row on that key. One already on its key is replaced.                                                                                                                                                                                                                                             |
+| =(transient-remove-suffix NAME KEY)=                 | H | Take a row out.                                                                                                                                                                                                                                                                                                                                                                       |
+| =(transient-args NAME)=                              | H | The arguments that were on when the command's key was pressed, or the ones kept for the panel when it was run any other way. Ask *before* a prompt, not in its callback.                                                                                                                                                                                                              |
+| =(transient-value ARGS "--author=")=                 | H | The value of one of them, or =NIL=.                                                                                                                                                                                                                                                                                                                                                   |
+| =(transient-label KEY LABEL)=                        | H | Say something else on a row of the open panel; from =:on-open=.                                                                                                                                                                                                                                                                                                                       |
+
+=:when= names something that is going on: ="merge"= ="rebase"= ="cherry-pick"= ="revert"=
+="am"= ="bisect"=, or ="remote"= in a repository over =/ssh:=. ="!rebase"= is for when it is not.
+=C-x s= keeps the arguments for the session and =C-x C-s= in =*transient-file*=.
+The keys are answered in Rust, so =P - f p= typed at speed is never read by the page
+underneath; a key the panel does not have is looked up after the one that opened it, which
+is how a binding on =c x= is a row of =c=.
 
 ** Terminal sessions come in more than one
 
@@ -2947,6 +3012,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | Verb                                       | =arg=   | =a=          | =b=   |
 |--------------------------------------------+-------+------------+-----|
 | ="undo"= ="redo"=                              | —     | —          | —   |
+| ="transient-define"= ="transient-set"= ="transient-label"= ="transient-keep"= ="transient-context"= ="transient-close"= | a panel, or a change to the open one; use =define-transient= and the functions beside it | — | — |
 | ="switch-buffer"=                            | —     | index      | —   |
 | ="switch-buffer-id"=                         | —     | buffer id  | —   |
 | ="restart"=                                  | —     | —          | —   |

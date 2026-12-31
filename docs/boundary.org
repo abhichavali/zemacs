@@ -168,7 +168,7 @@ built that way).
 
 ** A destructive verb's guard cannot move to Lisp
 
-The finding of wave 2, and the reason =crates/app/src/magit.rs= and
+The finding of wave 2, and the reason =crates/app/src/magit/= and
 =crates/app/src/dired.rs= still hold their confirmation guards.
 
 The guard's whole value is that it is a *funnel*: =r a=, =M-x magit-rebase-abort=
@@ -183,6 +183,20 @@ guard exists instead of.
 The only shape that keeps the property is core *asking the image* on the way
 through =EditorCommand::Git=, which means every git verb blocking on a Lisp
 round trip. That is the one thing [[file:threading.org][threading.org]] promises never happens.
+
+Magit's commands have since moved to Lisp whole, and the guard has stayed. A command
+there is a list of git's own arguments given to =magit-run=, so what the funnel
+reads is no longer a verb of ours but =git= itself: =question= in
+=crates/git/src/danger.rs= knows that =reset --hard=, =push -f=, =branch -D=,
+=stash drop=, =clean=, a =checkout= of paths and the rest lose something, with a
+long option cut short as git allows, and an alias asked about for what it stands
+for. A git command somebody writes in a config, or types at =! !=, is asked about
+like a shipped one. The one way past it would be the primitive that asks git a
+question and waits, =%git=, so that refuses to run what the funnel would stop.
+
+The other half of the same rule is about names. A branch called =--force= must not
+become a switch, and only the caller knows which arguments a person typed, so Lisp
+marks them (=typed=) and Rust refuses one that begins with a dash.
 
 So: **a question that decides whether a command runs is Rust's**, and stays
 beside the funnel it guards. A question whose answer is data — a filename, a
@@ -973,9 +987,10 @@ and =SPC p f=, =SPC p D=, =SPC p d=, =SPC p r=, =SPC p c=/=t=, =SPC p s=
   root" without a directory being spliced into a shell line.
 
 What is still local only: =project-grep='s listing (its =r= edits with local
-file IO, so a remote root says to use =SPC s p=), magit's rebase and
-in-progress markers (=git_dir= refuses a remote repository rather than hand a
-host's path to this filesystem), and language servers.
+file IO, so a remote root says to use =SPC s p=), magit's
+in-progress markers and the list of an interactive rebase (=git_dir= refuses a
+remote repository rather than hand a host's path to this filesystem), and language
+servers.
 
 * Every =ponytail:= in the tree
 
@@ -1019,12 +1034,12 @@ that show up as behaviour rather than as API.
 |   | =syntax/org.rs=                | Single-line emphasis; only the two built-in todo keywords; rescan per keystroke for LaTeX. |
 |   | =render/lib.rs=                | A closed frame leaves its =TextureCreator= behind — leaked for ='static= textures, and *because* nothing drops it, =Drop= takes the SDL renderer and window down by hand; no horizontal scrolling; a wrapped line at the foot of a pane is cut; prompt lands on the focused modeline; input and path text truncate at the tail; a which-key column past the right edge is dropped rather than wrapped; highlight, shadow and divider colours hardcoded; an overlay image grows its line's row count but reflows nothing sideways; the *cells* it reserves are still the renderer's alone, so core's =line_cells= counts its source text; a fold at the very bottom of the row budget is not counted, and =scroll= is still a buffer line; a wide character straddling the wrap point is cut in half rather than moved down; a control character draws as nothing rather than as =^G=. |
 | ● | =dired/lib.rs=, =app/dired.rs=, =modes/dired.lisp= | A listing is read whole and drawn whole, by Lisp: 5,000 files take a fifth of a second a page. No cross-device rename; no ACLs; a number is kept for every path ever listed; a remote directory is read again only on =g r=, and has no git. |
-|   | =git/lib.rs=, =git/rebase.rs=, =app/magit.rs= | A cherry-pick conflict is reported as git's own words; rebase shells out to =sh= and =cp= (unix only) and skips =--rebase-merges= steps; =push-upstream= assumes the remote is =origin=; discarding a *staged* change asks you to unstage it first; the log opens in the status buffer rather than a buffer of its own. |
+| ● | =git/diff.rs=, =app/magit/=, =render/transient.rs= | Changed words are one stretch a line; over =/ssh:= a commit is written here but a rebase's list is taken as git made it and a tag needs its message given; a linked worktree's page does not follow what git does outside the editor; a panel taller than the window is cut, though its keys answer. |
 | ● | =app/git_gutter.rs=, =git/gutter.rs= | No marks on =/ssh:= files or over 4 MB; a file behind a git filter that is not about line endings is marked and refused by =git-stage-hunk=; a slow blame is waited out rather than killed when the cursor moves on. |
 |   | =latex/lib.rs=                 | =\begin{equation}= typesets at the article =\textwidth=; =DefaultHasher= for the preview cache key. |
 |   | =project/*=                    | =--cached= lists deleted-but-staged files; a fixed ignore list rather than =.gitignore=; lossy path display; a hardcoded constant that is wrong off Apple Silicon. |
 |   | =tramp/lib.rs=                 | One worker thread, so operations are strictly ordered; =cp -p= before truncating; a remote =copy= takes no =-p=, so times and owner are not preserved; filenames containing newlines are lost; one timeout constant; remote-shell unquoting. |
-| ● | =plugins/project.lisp=, =git/lib.rs=, =tramp/lib.rs= | A remote project's root is remembered per file for the session; magit over ssh runs each =git= on the frame, a round trip apiece; =pwd= spells a remote root logically, so =~/x= and =/home/me/x= can be two buffers. |
+| ● | =plugins/project.lisp=, =git/lib.rs=, =tramp/lib.rs= | A remote project's root is remembered per file for the session; =pwd= spells a remote root logically, so =~/x= and =/home/me/x= can be two buffers. |
 | ● | =app/remote.rs= (=Remote=), =app/dired.rs= | A =/ssh:= buffer gets no auto-revert, no numbered backups and no changed-on-disk guard; auto-save is local and is the only crash protection. Remote dired's write verbs are one round trip per marked file, leave the listing stale until the re-read behind them lands, and show no symlink targets; the file prompt does not complete remote paths. |
 |   | =rpc/frame.rs=, =rpc/lib.rs=     | Unrecognised header lines are skipped rather than resynchronised past; a stopped child is killed rather than given a grace period. |
 

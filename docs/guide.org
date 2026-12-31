@@ -323,31 +323,131 @@ a zoom or a font change they are typeset again by themselves, and
 
 * Git with magit
 
-=SPC g g= opens the status of the repository you are in. Keys act on the file,
-hunk or commit under the cursor. =?= lists them all.
+=SPC g g= opens the status of the repository you are in: what is changed, staged,
+stashed, not pushed and not pulled. The keys are Emacs Magit's, except where a vim
+motion has the letter. =?= shows them, and =SPC m ?= opens this page.
 
-| Keys (status)        | Does                                                   |
-|----------------------+--------------------------------------------------------|
-| =s=, =u=, =S=, =U=         | Stage, unstage this; stage, unstage everything         |
-| =<tab>=, =RET=           | Show the diff; visit the file                          |
-| =x=                    | Discard the change (asks first)                        |
-| =c c=, =c a=, =c w=      | Commit (=C-c C-c= finishes it); amend; reword            |
-| =c f=, =c F=            | A fixup commit; an instant fixup into the commit under point |
-| =P p=, =P u=, =P f=      | Push; push and set upstream; force-push                |
-| =F p=, =f f=, =f a=      | Pull; fetch; fetch every remote                        |
-| =b b=, =b c=, =b n=   | Checkout; a new branch and switch to it; a new branch, staying |
-| =b m=, =b k=, =b K=    | Rename, delete, force-delete a branch                  |
-| =z z=, =z p=, =z a=, =z k= | Stash; pop, apply, drop the one under point           |
-| =l l=                  | Log                                                    |
-| =r i=, =r u=, =r c=, =r a= | Rebase interactively, onto upstream; continue; abort   |
-| =m m=, =A A=, =V V=      | Merge; cherry-pick; revert                             |
-| =X s=, =X m=, =X h=      | Reset soft, mixed, hard                                |
-| =t t=, =e o=, =e t=      | Tag; resolve a conflict as ours, theirs                |
-| =g r=, =q=              | Refresh; leave                                         |
+| Moving and folding         | Does                                                       |
+|----------------------------+------------------------------------------------------------|
+| =n=, =p=                   | The next and previous heading                              |
+| =M-n=, =M-p=, =]=, =[=     | The next and previous one of the same kind                 |
+| =^=                        | The heading this is under                                  |
+| =<tab>=, =<backtab>=       | Open or close this; everything                             |
+| =1= to =4=                 | Around the cursor show headings, files, hunks, everything  |
+| =M-1= to =M-4=             | The same for the whole page                                |
+| =g u=, =g s=, =g n=, =g z= | To the unstaged, staged, untracked, stashes                |
+| =g p=, =g f=, =g c=        | To the commits not pushed, not pulled, the recent ones     |
+| =RET=                      | Visit: the file at that line, the commit, the branch's log |
+| =C-RET=                    | The file as it is now, from any diff                       |
+| =q=                        | Back to where you were                                     |
 
-An interactive rebase opens its todo list: =p r e s f d= set the step,
-=M-k= =M-j= move it, =x= =b= add an exec or a break, =C-c C-c= runs it, =C-c C-k=
-cancels.
+| Changes       | Does                                                                  |
+|---------------+-----------------------------------------------------------------------|
+| =s=, =u=      | Stage, unstage what the cursor is on: a hunk, a file, a whole heading |
+| =S=, =U=      | Stage every change to a known file; unstage everything                |
+| =x=           | Discard it (asks first). A file git does not know goes to the trash   |
+| =-=           | Reverse it in the files, from any diff: a commit's, a stash's         |
+| =a=           | Apply it to the files                                                 |
+| =+=, ~=~, =0= | More, fewer, the usual lines around a change; in a log, more commits  |
+| =K=, =R=      | Untrack a file; rename it                                             |
+| =y s=, =y b=  | Copy the thing at the cursor; the commit's whole hash                 |
+| =g r=         | Refresh. The page also follows what git does elsewhere                |
+
+Select lines with =v= first and =s= =u= =x= =-= act on those lines alone, or on
+every file or hunk selected.
+
+** Panels
+
+A capital or a verb's letter opens a panel at the foot of the window: what git can be
+told, and the commands. Keys that begin with =-= switch something on and the panel
+stays; a command's key runs it with what is on. =P - f p= pushes with
+=--force-with-lease=. =C-x s= keeps what is on for this session, =C-x C-s= for good,
+and =<esc>= puts the panel away.
+
+- =c= *Commit.* =c c= commit · =c a= amend · =c e= add to the last one · =c w= reword ·
+  =c f= fixup · =c F= fixup into the commit at the cursor, now
+- =b= *Branch.* =b b= switch · =b c= new, and switch to it · =b n= new · =b m= rename ·
+  =b k= delete · =b s= take unpushed commits to a new branch · =b x= move it
+- =P= *Push.* =P p= to the branch's own push remote, which is asked for once · =P u= to
+  its upstream · =P T= a tag
+- =F= =f= *Pull, fetch.* =F u= pull from upstream · =f a= fetch every remote
+- =l= *Log.* =l l= this branch · =l a= everything · =l o= another · =l r= the reflog.
+  Limits by author, message, file and date are switches
+- =d= *Diff.* =d r= a range · =d s= staged · =d w= everything since the last commit ·
+  =d c= a commit
+- =r= *Rebase.* =r i= interactively · =r u= onto upstream · =r e= onto another · =r w=
+  reword · =r k= remove · =r m= stop at a commit · =r f= fold in fixups
+- =m= *Merge.* =m m= merge · =m p= preview it · =m s= squash · =m a= merge and delete
+  the branch
+- =A= =V= *Cherry-pick, revert.* =A A= =V V= make commits, =A a= =V v= only change the
+  files; the commits selected, or the one at the cursor
+- =X= *Reset.* =X m= mixed · =X s= soft · =X h= hard · =X f= one file from a commit
+- =z= *Stash.* =z z= everything · =z i= what is staged · =z w= what is not · =z p= pop ·
+  =z b= make a branch of it
+- =t= =T= *Tags, notes.* =t t= tag · =t r= a release · =T T= edit a commit's note
+- =M= =o= =O= *Remotes, submodules, subtrees.* =M a= add a remote · =o a= add a
+  submodule
+- =B= *Bisect.* =B B= start, then =B g= good, =B b= bad, =B r= stop
+- =Z= *Worktrees.* =Z c= a new branch in a directory of its own
+- =e= *Conflicts.* =e o= our side, =e t= theirs, =e m= put the marks back
+- =i= =I= =C= *Ignore, init, clone.* =i t= ignore the file at the cursor
+- =W= =w= *Patches.* =W c= write them · =w w= apply them
+- =!= *Anything.* =! != a git command as you would type it
+- =y r= =Y= =$= *Pages.* Branches and tags; commits one branch has and another has not;
+  every command run, with what git said
+
+While a merge, a rebase, a cherry-pick, a revert, a bisect or an =am= is stopped
+halfway the status page says so and what to do, and that panel holds the ways on:
+=r r= continues a rebase, =r s= skips, =r a= gives up.
+
+Nothing waits for the network: a push goes on while you edit, and =x= on it in =$=
+stops it. Whatever can lose work asks first, however it is run.
+
+** The commit message
+
+It opens with what you are committing beside it. =C-c C-c= commits and =C-c C-k= gives
+up, and a message given up on is not lost: =M-p= and =M-n= go through earlier ones.
+What runs past 50 columns in the first line and 72 below is marked. =C-c C-s= signs it
+off, =C-c C-o= adds a co-author. =(set-commit-diff nil)= leaves the diff out.
+
+** An interactive rebase
+
+Opens git's list, oldest first: =p r e s f d= set what happens to a commit, =M-k= =M-j=
+move it, =x= =b= add a command or a stop, =C-c C-c= runs it and =C-c C-k= changes
+nothing.
+
+** From a file
+
+| Keys                     | Does                                                                              |
+|--------------------------+-----------------------------------------------------------------------------------|
+| =SPC g c=                | Commit, from anywhere                                                             |
+| =SPC g B=                | Blame. =RET= on a heading is that commit, =b= blames the file as it was before it |
+| =SPC g l=, =SPC g d=     | The commits, the changes of this file                                             |
+| =SPC g v=                | This file as of another commit; =p= =n= step through its versions                 |
+| =SPC g S=, =SPC g U=     | Stage, unstage this file                                                          |
+| =SPC g f=                | All of these in a panel                                                           |
+| =SPC g L=, =P=, =F=, =?= | The log, push, pull and main panels                                               |
+
+=SPC g a= =r= =p= =b= are about one hunk: see Changed lines in a file.
+
+** Where it differs from Magit
+
+| Magit                         | Here                                             | Because                               |
+|-------------------------------+--------------------------------------------------+---------------------------------------|
+| =k= discard                   | =x=                                              | =k= is up                             |
+| =v= reverse, =-= less context | =-=, and ~=~ for less                            | =v= selects                           |
+| =g=, =G= refresh              | =g r= =g R=                                      | =g g= and =G= are the top and the end |
+| =y= branches                  | =y r=                                            | =y y= copies a line                   |
+| =C-w=, =M-w= copy             | =y s= =y b=                                      |                                       |
+| =j= jump                      | =g= and a letter                                 | =j= is down                           |
+| =k= stop a command in =$=     | =x=                                              | =k= is up                             |
+| =SPC= scroll the commit       | =RET=, then =C-d=                                | =SPC= is the leader                   |
+| =e=, =E= Ediff                | Whole sides, or edit the file                    | There is no Ediff                     |
+| =b b= on =origin/x= detaches  | A local =x= that follows it                      |                                       |
+| =1= to =4=                    | The same, so a count here begins with =5= to =9= |                                       |
+
+Not here: moving commits between branches in one step (=A h=, =A d=), work-in-progress
+refs, =git absorb=, =gitk=.
 
 * Changed lines in a file
 
@@ -864,7 +964,7 @@ you where you were. Terminals, coding agents and notebook kernels do not come
 across; a notebook with unsaved cells has to be saved first.
 
 #+begin_src lisp
-(define-leader "SPC g l" "magit-log")                 ; a leader key
+(define-leader "SPC g h" "magit-log-head")            ; a leader key
 (define-key-everywhere "C-c d" "dired")               ; a chord in every state
 (define-mode-key 'org-mode "SPC m b" "org-bold")      ; a key in one mode
 (set-mode-local 'org-mode 'text-width 80)             ; a setting in one mode

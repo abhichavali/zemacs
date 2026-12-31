@@ -492,7 +492,10 @@ def files(z):
     check(_line(z) == "line three" and "line nine" not in r.text(), "RET on a line of a commit shows the file of that commit there")
     r.keys("p").until(lambda: "line three" not in r.text(), "the version before")
     r.keys("n").shows("line three")
-    r.keys("q")
+    r.keys("q").until(lambda: z.state()["buffer"] == "magit-revision: files", "the commit again")
+    check("~" not in z.eval_value("(buffer-list)"), "p and n step through versions, and q goes back to the commit and leaves none behind")
+    r.on("+line three").keys("C-<ret>").until(lambda: z.state()["buffer"] == "f1.txt", "the file itself")
+    check(_line(z) == "line three", "C-RET shows the file as it is now")
     r.status().on("f1.txt").keys("<tab>").on("+line nine").keys("<ret>")
     r.until(lambda: z.state()["buffer"] == "f1.txt" and _line(z) == "line nine", "the line in the file")
     check(True, "RET on a line of an unstaged diff goes to that line of the file")
@@ -575,6 +578,12 @@ def slowness(z):
     check(time.time() - begun < 1.2 and worst < 0.1, "the cursor moves while a push is waiting (%.0f ms at worst)" % (worst * 1000))
     r.until(lambda: "Unpushed" not in r.text(), "the page read again when it is done")
     check(True, "and the page is read again when it is done")
+    r.git("commit", "-q", "--allow-empty", "-m", "never")
+    r.status().keys("P u").keys("$").shows("x stops it")
+    shot(z, "running.png")
+    r.on("x stops it").keys("x")
+    r.until(lambda: "x stops it" not in r.text(), "it stopped", timeout=1)
+    check("never" not in r.git("log", "--format=%s", "origin/main"), "x in $ stops a command that is running")
 
 @part
 def seldom(z):

@@ -1080,3 +1080,21 @@ fn a_command_that_fails_says_why_in_one_line() {
     assert_eq!(ran.shown, "git checkout 'no such thing'");
     assert!(ran.say().starts_with("error: pathspec"), "{ran:?}");
 }
+
+/// What a command started may keep its output open long after it: a hook that
+/// goes on, or the ssh that `ControlPersist` leaves behind. git is done when git
+/// is, and what it had said by then is kept.
+#[test]
+fn a_command_is_over_when_git_is_whatever_it_left_running() {
+    if no_git() {
+        return;
+    }
+    let repo = two_hunks("lingering");
+    let hook = repo.path().join(".git/hooks/post-commit");
+    fs::write(&hook, "#!/bin/sh\necho from the hook\nsleep 3 &\n").unwrap();
+    std::process::Command::new("chmod").arg("+x").arg(&hook).status().unwrap();
+    let begun = std::time::Instant::now();
+    let ran = run(repo.path(), Step::git(["commit", "-qam", "over"]));
+    assert!(ran.ok() && ran.out.contains("from the hook"), "{ran:?}");
+    assert!(begun.elapsed().as_secs_f32() < 2.0, "{:?}", begun.elapsed());
+}

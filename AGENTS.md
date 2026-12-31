@@ -24,7 +24,7 @@ below. It is kept true by the rule in
 | `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree and pixel layout (`src/layout.rs`); no dependencies |
 | `crates/term` | `zemacs-term` | `src/lib.rs` | Terminal emulator in a buffer (`alacritty_terminal`) |
 | `crates/rpc` | `zemacs-rpc` | `src/lib.rs` | JSON-RPC over a child's stdio; knows no protocol |
-| `crates/git` | `zemacs-git` | `src/lib.rs` | git via the `git` binary: status, hunks, rebase |
+| `crates/git` | `zemacs-git` | `src/lib.rs` | git via the `git` binary: magit's pages, diffs and hunks, running a command (map of its files in `lib.rs`); the app's half is `crates/app/src/magit/` |
 | `crates/dired` | `zemacs-dired` | `src/lib.rs` | Directory listings and file operations; what a listing looks like is `runtime/modes/dired.lisp` |
 | `crates/project` | `zemacs-project` | `src/lib.rs` | Project roots, file lists, recent projects, ripgrep search |
 | `crates/tramp` | `zemacs-tramp` | `src/lib.rs` | `/ssh:host:/path` names and remote IO |
@@ -56,7 +56,8 @@ below. It is kept true by the rule in
   CLI `zemacs-ctl` (control-mode client; `--attach` for a running editor),
   `zemacs_mcp.py` (MCP server over the running editor's socket), `test_claude_agent.py` (that child
   by itself) and `test_claude.py` (`SPC a c` end to end), both against
-  `fake_claude.py`, a stand-in API, `test_leetcode.py` (the LeetCode child against
+  `fake_claude.py`, a stand-in API, `test_magit.py` (magit's keys
+  in the real editor, on repositories it makes), `test_leetcode.py` (the LeetCode child against
   `fake_leetcode.py`, a stand-in server), `test_debugger.py` (the debugger's child
   against the real `debugpy` and `lldb-dap`), `make_test_clip.m` (draws the films
   `crates/video/tests/` plays; how to run it is at its top).
@@ -182,6 +183,8 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
 - `SPC a c`: `python3 scripts/test_claude_agent.py` (the agent, `ant` and a fake
   API; seconds, no build) and `python3 scripts/test_claude.py` (the same in the real
   editor). Both skip without `ant`
+- Magit by its keys, on scratch repositories (half a minute): `python3 scripts/test_magit.py`,
+  or `test_magit.py rebase` for the parts with that in their name
 - The LeetCode child against a stand-in server: `python3 scripts/test_leetcode.py`
 - The debugger's child against the real adapters and `ps`: `python3
   scripts/test_debugger.py` (half a minute; skips Python without `debugpy`, and C++

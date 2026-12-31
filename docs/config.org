@@ -104,6 +104,7 @@ Editor faces, optional, derived from the ground and text colour when unset:
 : region cursor current-line line-number line-number-current divider
 : error warning match popup popup-border accent
 : git-added git-changed git-removed
+: diff-added diff-removed diff-added-word diff-removed-word diff-hunk
 
 =modeline= and =modeline-inactive= are the bar's fill in the focused and unfocused
 window; =accent= is the colour of the editor's own chrome. Face tweaks go *after*

@@ -70,6 +70,7 @@ const SENT: &[(&str, &str)] = &[
 
 /// Primitives that only look at the editor, or never see it.
 const LOOKS: &[(&str, &str)] = &[
+    ("%GIT", "(%git \"--version\")"),
     ("%QUERY", "(list (point) (line-number) (buffer-name) (minor-modes) (overlays-in 0 5) (fold-ranges))"),
     ("%QUERY-STRING", "(list (buffer-string) (line-string) (buffer-substring 0 2))"),
     ("%UNDO-GROUP-END", "(%undo-group-end)"),

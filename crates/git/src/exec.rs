@@ -16,10 +16,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+
+/// How long after git has ended to go on reading what it said.
+const LINGER: Duration = Duration::from_millis(300);
 
 /// One thing to do. A command is often two or three of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,10 +209,15 @@ fn run(
     pid.store(child.id(), Ordering::Relaxed);
     let input = child.stdin.take().zip(stdin.map(str::to_string));
     let writer = input.map(|(mut pipe, text)| std::thread::spawn(move || drop(pipe.write_all(text.as_bytes()))));
-    let reader = std::thread::spawn(move || {
-        let mut all = Vec::new();
-        let _ = from.read_to_end(&mut all);
-        all
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let (ended, end) = std::sync::mpsc::channel::<()>();
+    let all = said.clone();
+    std::thread::spawn(move || {
+        let mut some = [0; 8192];
+        while let Ok(n @ 1..) = from.read(&mut some) {
+            all.lock().unwrap().extend_from_slice(&some[..n]);
+        }
+        drop(ended);
     });
     let status = match desk {
         None => child.wait(),
@@ -233,7 +241,11 @@ fn run(
     if let Some(w) = writer {
         let _ = w.join();
     }
-    *out = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
+    // Its output ends when everything it started has let go of it, and that may
+    // be never: ssh stays behind when `ControlPersist` says so, and a hook
+    // outlives a push that was stopped. git is done when git is.
+    let _ = end.recv_timeout(LINGER);
+    *out = String::from_utf8_lossy(&said.lock().unwrap()).into_owned();
     Ok(status?.code())
 }
 

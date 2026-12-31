@@ -247,7 +247,7 @@ impl Dired {
     /// this is the funnel: a keybinding, `M-x` and `(dired "…")` from Lisp all
     /// arrive as one `EditorCommand::Dired`, so one check in front of them
     /// covers all three and cannot be forgotten by whoever adds the fourth.
-    /// `crates/app/src/magit.rs` guards the same way for the same reason.
+    /// `crates/app/src/magit/mod.rs` guards the same way for the same reason.
     pub fn run(&mut self, editor: &mut Editor, verb: &str) {
         self.follow(editor);
         // Parked even when there is nothing, and so nothing to ask: what an earlier

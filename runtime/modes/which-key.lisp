@@ -175,8 +175,7 @@ leave a panel up for a prefix that is gone, since the editor cleared it already.
 (defun which-key-show (prefix rows)
   "Draw ROWS — (TOKEN . LABEL), as `which-key-rows' answers them — as the panel
 for PREFIX, and the same on one line. The half of `which-key' that draws, on its
-own so a caller can choose the rows: `git-dispatch' shows the status buffer's
-table with the bindings every buffer has taken back out of it."
+own so a caller can choose the rows."
   (let* ((n (length rows))
          (shown (subseq rows 0 (min n *which-key-limit*)))
          (cells (mapcar (lambda (row) (format nil "~a ~a" (car row) (cdr row))) shown)))

@@ -41,7 +41,7 @@ A buffer has a *kind*, which the editor sets and Lisp only reads through
 | Text             | the file name    | An ordinary file.                            |
 | Scratch          | =*scratch*=        | Real buffer, present from boot.              |
 | Dashboard        | =*dashboard*=      | The startup screen. Generated.               |
-| Magit            | =*magit*=          | Git status. Generated.                       |
+| Magit            | =magit: NAME=, =magit-log: NAME=, … | A page about the repository =NAME=, one of each kind. Generated. |
 | CommitMessage    | =COMMIT_EDITMSG=   | A commit being written.                      |
 | Dired            | =*dired*=          | A directory listing. Generated.              |
 | Terminal         | =*terminal*=, =*claude*=, … | A program on a PTY. Generated. *One per session.* |

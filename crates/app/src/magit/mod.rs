@@ -133,6 +133,8 @@ pub struct Magit {
     writing: Option<Writing>,
     /// Messages given up on or refused by a hook, for `M-p` to bring back.
     drafts: Vec<String>,
+    /// An old version of a file on screen, and the buffer it was opened from.
+    blobs: Vec<(BufferId, BufferId)>,
     pub open: Vec<Visit>,
     /// Commands for the app to carry out, in order.
     pub wants: Vec<EditorCommand>,
@@ -156,6 +158,7 @@ impl Default for Magit {
             waiting: VecDeque::new(),
             writing: None,
             drafts: Vec::new(),
+            blobs: Vec::new(),
             open: Vec::new(),
             wants: Vec::new(),
             live: 0,
@@ -909,9 +912,13 @@ impl Magit {
     fn quit(&mut self, editor: &mut Editor) {
         let Some(i) = self.index(editor) else {
             // An old version of a file, which is no view of ours.
-            let at = editor.buffer_ids().iter().position(|&b| b == editor.buffer.id).unwrap_or(0);
             if editor.buffer.sections.is_some() {
-                editor.apply(EditorCommand::KillBuffer(at));
+                let blob = editor.buffer.id;
+                if let Some(from) = self.blob_from(blob).filter(|&b| editor.buffer_by_id(b).is_some()) {
+                    editor.switch_buffer_id(from);
+                }
+                close(editor, blob);
+                editor.apply(EditorCommand::Status(String::new()));
             }
             return;
         };
@@ -1022,6 +1029,11 @@ impl Magit {
         };
         let name = Path::new(file).file_name().map_or(file.into(), |n| n.to_string_lossy().into_owned());
         let language = zemacs_syntax::language_for_path(Path::new(file));
+        // Stepping from one version to another takes its place, and `q` goes
+        // back to what the first of them was opened from.
+        let old = editor.buffer.id;
+        let stepped = editor.buffer.sections.as_ref().is_some_and(|s| s.view == "blob");
+        let from = self.blob_from(old).unwrap_or(old);
         editor.show_text(&format!("{name}~{}~", short(rev)), &text, language.clone());
         editor.buffer.major_mode = zemacs_core::major_mode_for(language.as_deref());
         editor.buffer.sections = Some(Arc::new(zemacs_core::Sections {
@@ -1031,10 +1043,22 @@ impl Magit {
             ..Default::default()
         }));
         editor.apply(EditorCommand::SetMinorMode("magit-blob-mode".into(), true));
+        self.blobs.push((editor.buffer.id, from));
+        if stepped && old != editor.buffer.id {
+            close(editor, old);
+        }
         if let Some(line) = line {
             crate::files::goto_hit_line(editor, line);
         }
+        editor.apply(EditorCommand::Status(String::new()));
         Ok(())
+    }
+
+    /// Where the old version of a file in `blob` was opened from. Forgotten by
+    /// being asked: whoever asks is about to leave it.
+    fn blob_from(&mut self, blob: BufferId) -> Option<BufferId> {
+        let at = self.blobs.iter().position(|b| b.0 == blob)?;
+        Some(self.blobs.swap_remove(at).1)
     }
 
     // ------------------------------------------------- what has been run
@@ -1083,6 +1107,13 @@ impl Magit {
         v.shown = 1;
         v.asked = 1;
         v.draw(editor, PageCursor::Keep);
+    }
+}
+
+/// Kill a buffer by its id.
+fn close(editor: &mut Editor, id: BufferId) {
+    if let Some(at) = editor.buffer_ids().iter().position(|&b| b == id) {
+        editor.apply(EditorCommand::KillBuffer(at));
     }
 }
 

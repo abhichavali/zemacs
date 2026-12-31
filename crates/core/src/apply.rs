@@ -588,10 +588,15 @@ impl Editor {
         if self.buffer.overlays.take_dropped() {
             self.prune_images();
         }
-        self.step_out_of_markup(from);
+        let astray = self.by_program && self.cursor_in_markup();
+        match astray {
+            true => _ = self.unsettled.get_or_insert(from),
+            false => self.step_out_of_markup(from),
+        }
         self.clamp_cursor();
-        // The view follows the lead, who may not be the one whose turn it is.
-        if self.fan.is_none() {
+        // The view follows the lead, who may not be the one whose turn it is. Nor
+        // does it follow a program to a line that is not drawn.
+        if self.fan.is_none() && !astray {
             self.ensure_cursor_visible();
         }
     }

@@ -203,40 +203,25 @@ fn a_preview_gets_out_of_the_way_of_the_cursor_and_comes_back_after() {
     );
     says(&shared, &lisp, "not-org", "(length (org-latex-previews (point-min) (point-max)))", "1");
 
-    // --- an inline preview is not a fold ------------------------------------
+    // --- what is asked of the editor ----------------------------------------
     //
-    // `%org-latex-draw` sets `:fold` so the blank rows a multi-line
-    // `\begin{align}` leaves behind stop existing. It used to set it on every
-    // preview, on the argument that a one-line fragment has no line after its
-    // first and so nothing to fold — which is true and was not the whole story:
-    // a fold is what the renderer draws its `…` for, so every line holding an
-    // inline `$x^2$` grew an ellipsis on the end claiming there was more text
-    // behind it.
+    // No TeX on the machine, so `latex-overlay` is stood in for from here on: the
+    // image arrives whenever it arrives, and the rules under test are about what
+    // is asked for and what is done with a refusal.
     //
-    // No TeX on the machine, so `latex-preview` is stood in for: it is an
-    // ordinary Lisp function now that it takes a size, and the rule under test
-    // is about the *source*, not the pixels.
-    //
-    // The memo goes with it: on a machine with no TeX every step above has been
-    // a real `latex-preview` call that failed, and `*org-latex-failed*` now
-    // holds `$x^2$` so that it is never asked twice. Forgetting it here is what
-    // `org-latex-preview` does for the same reason — the answer has changed.
+    // The memo goes with it: on a machine with no TeX every step above has been a
+    // real request that was refused, and `*org-latex-failed*` now holds `$x^2$` so
+    // that it is never asked twice.
     lisp.eval(
         "(mapc #'delete-overlay (org-latex-previews (point-min) (point-max)))\
-         (setf *org-latex-failed* nil)\
-         (defun latex-preview (source &optional scale)\
-           (declare (ignore source scale)) 4242)"
+         (setf *org-latex-failed* nil *org-latex-auto* t)\
+         (defparameter *asked* nil)\
+         (defun latex-overlay (ov source &optional scale urgent)\
+           (declare (ignore ov urgent)) (push (list source scale) *asked*))"
             .into(),
     );
-    // `$x^2$` is chars 7..12, all on one line.
-    lisp.eval("(%org-latex-draw 7 12)".into());
-    says(&shared, &lisp, "fold-inline",
-         "(overlay-get (first (org-latex-previews 7 12)) :fold)", "NIL");
-    // ...and a range spanning a newline is the case the flag exists for.
-    lisp.eval("(mapc #'delete-overlay (org-latex-previews (point-min) (point-max)))\
-               (%org-latex-draw 0 18)".into());
-    says(&shared, &lisp, "fold-display",
-         "(and (overlay-get (first (org-latex-previews 0 18)) :fold) t)", "T");
+    lisp.eval("(%org-latex-draw 7 12 1.5)".into());
+    says(&shared, &lisp, "asked", "(prin1-to-string *asked*)", "((\"$x^2$\" 1.5))");
     lisp.eval("(mapc #'delete-overlay (org-latex-previews (point-min) (point-max)))".into());
 
     // --- how big to set it -------------------------------------------------
@@ -327,13 +312,14 @@ fn a_preview_gets_out_of_the_way_of_the_cursor_and_comes_back_after() {
     lisp.eval("(org-mode)".into());
     wait(&shared, "org-mode once more", |ed| (ed.buffer.major_mode == "org-mode").then_some(()));
     // A stand-in that refuses one source and counts every time it is asked —
-    // the count is the whole of "and never asked twice".
+    // the count is the whole of "and never asked twice". The editor says no a
+    // moment later through the same function.
     lisp.eval(
         "(defparameter *tries* 0)\
-         (defun latex-preview (source &optional scale)\
-           (declare (ignore scale))\
+         (defun latex-overlay (ov source &optional scale urgent)\
+           (declare (ignore scale urgent))\
            (incf *tries*)\
-           (unless (search \"bad\" source) 4242))\
+           (when (search \"bad\" source) (latex-overlay-failed ov \"Undefined control sequence\")))\
          (setf *org-latex-failed* nil *org-latex-auto* t)\
          (setf *org-latex-edited-line* nil *org-latex-revealed* nil)\
          (goto-char 6)\

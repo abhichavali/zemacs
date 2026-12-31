@@ -171,6 +171,10 @@ pub struct Settings {
     pub fill_column: usize,
     /// The typing in `evil/code.rs`, in the languages it knows.
     pub smart_keys: bool,
+    /// The typing in `evil/prose.rs`: lists that go on by themselves.
+    pub continue_lists: bool,
+    /// A stripe behind the line the cursor is on.
+    pub current_line: bool,
     /// How loud every film is, in percent: one volume for the editor, as a
     /// machine has one.
     pub video_volume: u32,
@@ -213,6 +217,8 @@ impl Default for Settings {
             inline_blame: false,
             fill_column: 79, // PEP 8's
             smart_keys: true,
+            continue_lists: false,
+            current_line: true,
             video_volume: 100,
             video_muted: false,
             video_controls: VideoControls::default(),
@@ -327,6 +333,22 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Boolean {
             get: |s| s.smart_keys,
             set: |s, v| s.smart_keys = v,
+        },
+    },
+    Setting {
+        name: "continue-lists",
+        doc: "While typing: Enter in a list item starts the next one, Tab and S-Tab nest it, and both move between a table's cells. Org turns it on for itself.",
+        kind: Kind::Boolean {
+            get: |s| s.continue_lists,
+            set: |s, v| s.continue_lists = v,
+        },
+    },
+    Setting {
+        name: "highlight-line",
+        doc: "Draw a stripe behind the line the cursor is on. Org turns it off for itself, where a line is a paragraph.",
+        kind: Kind::Boolean {
+            get: |s| s.current_line,
+            set: |s, v| s.current_line = v,
         },
     },
     Setting {

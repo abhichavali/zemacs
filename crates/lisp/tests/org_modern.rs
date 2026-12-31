@@ -91,8 +91,8 @@ fn display_at(ed: &Editor, at: usize) -> Option<String> {
     ed.buffer
         .overlays()
         .iter()
-        .find(|o| o.start == at)
-        .and_then(|o| o.display.clone())
+        .filter(|o| o.start == at)
+        .find_map(|o| o.display.clone())
 }
 
 fn runtime(file: &str) -> String {
@@ -343,7 +343,9 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     // what keeps the per-keystroke path costing what it cost before: another
     // change hook with the line count unmoved redraws the same four and no more.
     lisp.eval("(after-change-hook)".into());
-    says(&shared, &lisp, "(length (%org-modern-overlays))", "7");
+    // Two for each heading, its stars and its words, and two for the item, its
+    // bullet and where its second row starts.
+    says(&shared, &lisp, "(length (%org-modern-overlays))", "8");
 
     // --- a line that is already right is left alone ---------------------------
     //
@@ -370,7 +372,7 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     lisp.eval("(progn (goto-char (search-forward \"end\" 0)) (org-modern-appear) (after-change-hook))".into());
     settle();
     let drawn = ids();
-    assert_eq!(drawn.len(), 3, "a bullet, a word and a link");
+    assert_eq!(drawn.len(), 4, "a bullet and where its text is, a word and a link");
     assert_eq!(hook(&lisp), 0, "nothing changed, so nothing is written and no frame is asked for");
     // Edits, with point put back at the end of the line, out of every run: an
     // edit leaves point behind it, and a run point is in is open.
@@ -389,11 +391,11 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     edit(vec![EditorCommand::InsertAt(word + 3, "0".into())]);
     assert!(hook(&lisp) > 0, "the word on screen is not the word in the text");
     assert_eq!(display_at(&shared.lock().unwrap(), word).as_deref(), Some("bo0ld"));
-    assert_eq!(ids().len(), 3);
+    assert_eq!(ids().len(), 4);
     // Markup broken, then finished as another kind, over the same characters.
     edit(vec![EditorCommand::DeleteRange(word, word + 1)]);
     assert!(hook(&lisp) > 0);
-    assert_eq!(ids().len(), 2, "no opener, no emphasis");
+    assert_eq!(ids().len(), 3, "no opener, no emphasis");
     edit(vec![
         EditorCommand::InsertAt(word, "/".into()),
         EditorCommand::DeleteRange(word + 6, word + 7),
@@ -491,7 +493,7 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
                     (dolist (l (append (mapcar #'first (%org-lines)) '(:end)) (nreverse out)) \
                       (incf n) \
                       (cond ((eq l :end) (when (and open (< open n)) (push (cons open (1- n)) out))) \
-                            ((%org-directive-p l \"#+begin_\") (setf open (1+ n))) \
+                            ((%org-opaque-fence-p l) (setf open (1+ n))) \
                             ((%org-directive-p l \"#+end_\") \
                              (when (and open (< open n)) (push (cons open (1- n)) out)) \
                              (setf open nil)))))";
@@ -604,4 +606,27 @@ fn org_markup_is_drawn_as_glyphs_and_revealed_under_the_cursor() {
     lisp.eval("(org-modern)".into());
     settle();
     assert_eq!(shared.lock().unwrap().buffer.overlays().len(), 0);
+
+    // --- what else is written on a line ---------------------------------------
+    //
+    // Asked of the scanner, one line at a time: kinds and the text they are over.
+    let kinds = |line: &str| {
+        format!("(let ((l \"{line}\")) (format nil \"~{{~a~^ ~}}\" (loop for (a b k) in (%org-modern-line l) \
+                 unless (member k '(:heading :heading-line)) collect (format nil \"~(~a~)<~a>\" k (subseq l a b)))))")
+    };
+    says(&shared, &lisp, &kinds("* TODO [#A] Write it :draft:v_2:"),
+         "todo<TODO> priority<[#A]> tag-colon<:> tag<draft> tag-colon<:> tag<v_2> tag-colon<:>");
+    says(&shared, &lisp, &kinds("* What std::vector is: a list"), "");
+    says(&shared, &lisp, &kinds("DEADLINE: <2027-01-15 Fri> SCHEDULED: <2027-01-02>"),
+         "planning<DEADLINE:> planning<SCHEDULED:> stamp<<2027-01-15 Fri>> stamp<<2027-01-02>>");
+    says(&shared, &lisp, &kinds("the DEADLINE: is a < b and [2027] too"), "");
+    // A list item says where its text starts, so that its second row starts there.
+    says(&shared, &lisp, &kinds("  12. twelfth"), "item<  12. >");
+    says(&shared, &lisp, &kinds("- heat :: what moves"), "item<- > list<-> term<heat> marker< ::>");
+    says(&shared, &lisp, &kinds("-----"), "rule<----->");
+    says(&shared, &lisp, &kinds("#+caption: a *bold* one"), "emphasis<*bold*>");
+    says(&shared, &lisp, &kinds("#+name: a *bold* one"), "");
+    says(&shared, &lisp, &kinds("as in [[[ref-1][1]]]"), "link<[[ref-1][1]]>");
+    says(&shared, &lisp, "(%org-modern-render :item \"  12. \")", "(HANG 6)");
+    says(&shared, &lisp, "(%org-modern-render :todo \"DONE\")", "(BADGE string)");
 }

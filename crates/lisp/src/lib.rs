@@ -137,7 +137,10 @@ fn with_editor<T>(f: impl FnOnce(&mut Editor) -> T) -> Option<T> {
         // Whether or not `f` turns out to change something: a frame too many is
         // the cheap mistake. See [`Editor::generation`].
         guard.touch();
-        f(&mut guard)
+        guard.by_program = true;
+        let out = f(&mut guard);
+        guard.by_program = false;
+        out
     };
     // Outside the lock: waking while still holding the guard would only have
     // the main thread wake up and block on us. Quietly, since the `touch` above
@@ -1994,6 +1997,9 @@ pub fn spawn(tx: Sender<EditorCommand>, editor: Shared, init_path: PathBuf) -> L
             for src in req_rx.iter() {
                 if let Ok(src) = CString::new(src) {
                     zemacs_eval(src.as_ptr());
+                }
+                if read_editor(Editor::is_unsettled) == Some(true) {
+                    with_editor(Editor::settle_point);
                 }
                 UNFINISHED.fetch_sub(1, Ordering::AcqRel);
                 // Idle only once the queue is empty: a keystroke queues its

@@ -321,7 +321,7 @@ impl Renderer {
                         let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
                         self.fill(pane.x, y, pane.w, row_h, c);
                     }
-                    None if line == cur_line && selection.is_empty() => {
+                    None if line == cur_line && set.current_line && selection.is_empty() => {
                         self.fill(pane.x, y, pane.w, row_h, cur_bg);
                     }
                     None => {}

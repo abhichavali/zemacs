@@ -97,6 +97,29 @@ impl Editor {
         buf.line_start(line) + display::char_at_cell(&cells, want, buf.line_len(line))
     }
 
+    /// Whether the cursor is in text that is not drawn, where no user's can be.
+    pub(crate) fn cursor_in_markup(&self) -> bool {
+        let at = self.buffer.cursor;
+        self.buffer.intangible_at(at).is_some()
+            || self.buffer.atom_at(at).is_some_and(|(start, _)| start < at)
+            || self.buffer.line_hidden(self.buffer.cursor_line_col().0)
+    }
+
+    /// Whether [`Editor::settle_point`] has anything to do.
+    pub fn is_unsettled(&self) -> bool {
+        self.unsettled.is_some()
+    }
+
+    /// The program is done: put the cursor somewhere it can be seen, if it is not.
+    /// After every form, as Emacs does after every command and for the same reason.
+    pub fn settle_point(&mut self) {
+        let Some(from) = self.unsettled.take() else { return };
+        self.by_program = false;
+        self.step_out_of_markup(from);
+        self.clamp_cursor();
+        self.ensure_cursor_visible();
+    }
+
     /// Take the cursor, which was at `from`, out of markup that is drawn as something
     /// else, on the side it was going. Not off its line: the end of the prefix is the
     /// place to be on a caption with nothing in it yet.
@@ -130,7 +153,8 @@ impl Editor {
         // the end of every `apply`, so it is the backstop behind `step_line`
         // rather than a second copy of it.
         let line = self.buffer.cursor_line_col().0;
-        if let Some(head) = self.buffer.fold_over(line) {
+        let astray = self.by_program && self.buffer.line_hidden(line);
+        if let Some(head) = self.buffer.fold_over(line).filter(|_| !astray) {
             self.buffer.cursor = head;
             // A line that is hidden rather than folded has no drawn head to come
             // back to, so it is the next drawn line, or the last one there is.

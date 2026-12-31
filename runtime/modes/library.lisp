@@ -79,6 +79,10 @@
 ;;; of characters, so it stays right when the window is resized and when the
 ;;; font size changes, and it means the same thing on a laptop as on a 5K panel.
 (set-mode-local 'org-mode 'text-width 80)
+;; Prose: a list goes on as it is typed, and a line is a whole paragraph, behind
+;; which a stripe says nothing about where the cursor is.
+(set-mode-local 'org-mode 'continue-lists t)
+(set-mode-local 'org-mode 'highlight-line nil)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Languages

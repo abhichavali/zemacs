@@ -238,6 +238,12 @@ pub struct Editor {
     pub buffer: Buffer,
     /// The other open buffers, most recently visited first.
     pub others: Vec<Buffer>,
+    /// Whether the command being applied is a program's rather than the user's. A
+    /// program that goes to a place and writes there means that place, drawn or
+    /// not, so its cursor is left where it put it until [`Editor::settle_point`].
+    pub by_program: bool,
+    /// Where the cursor was before a program left it somewhere it cannot stay.
+    unsettled: Option<usize>,
     /// One per OS window. Always at least one.
     pub frames: Vec<frame::Frame>,
     pub focus_frame: usize,
@@ -559,6 +565,8 @@ impl Editor {
             search_backward: false,
             vim: evil::Vim::default(), // vim-agent
             fan: None,
+            by_program: false,
+            unsettled: None,
         }
     }
 

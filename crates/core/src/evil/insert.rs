@@ -79,6 +79,9 @@ impl Editor {
         if let Some(cmds) = self.code_key(key) {
             return cmds;
         }
+        if let Some(cmds) = self.prose_key(key) {
+            return cmds;
+        }
         match key {
             Key::Esc | Key::Ctrl('c') => self.leave_insert(),
             // `R`: the character under point goes, this one takes its place.

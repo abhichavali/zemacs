@@ -460,6 +460,9 @@ impl Editor {
                 let at = self.buffer.line_end(self.open_below_line(line));
                 let indent = match self.code() {
                     Some(code) => code.below(self.buffer.line_end(line)),
+                    None if self.settings.continue_lists && self.item_below(line).is_some() => {
+                        self.item_below(line).unwrap_or_default()
+                    }
                     None => self.buffer.indent_after(
                         line,
                         &self.settings.indent_openers,

@@ -955,9 +955,12 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         );
         assert_eq!(ed.buffer.read_only(), ReadOnly::No);
         // ...and the buffer takes an edit again.
+        // At the first place there is to type, which is after a `#+title: ` that is
+        // not drawn.
         ed.apply(EditorCommand::MoveTo(0));
+        let at = ed.buffer.cursor;
         ed.apply(EditorCommand::InsertText("x".into()));
-        assert!(ed.buffer.text.to_string().starts_with('x'), "still frozen");
+        assert_eq!(ed.buffer.char_at(at), Some('x'), "still frozen");
         assert!(
             ed.buffer.text.to_string().contains("A basis is a"),
             "and the rest of the document is still there"

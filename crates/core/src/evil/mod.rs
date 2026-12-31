@@ -23,6 +23,8 @@
 //!   per-mode switch, keymap lookup, and the terminal and dashboard layers.
 //! - `code.rs` — what Enter, brackets, quotes, `:` and Backspace do in Python
 //!   and C++, and commenting lines out.
+//! - `prose.rs` — what Enter, Tab and Backspace do in a list, a table and a
+//!   caption.
 //! - `insert.rs` — Insert mode (and `R`), block insert, the next line's indent.
 //! - `normal.rs` — Normal and Visual: `normal_key` and `builtin`, the table of
 //!   every built-in key sequence.
@@ -61,6 +63,7 @@ mod insert;
 mod motion;
 mod normal;
 mod operator;
+mod prose;
 mod prompt;
 mod registers;
 mod search;

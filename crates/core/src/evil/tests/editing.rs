@@ -984,3 +984,90 @@ fn a_drawn_reference_is_one_letter_to_the_cursor() {
     assert_eq!(table("lll").1, 9);
     assert_eq!(table("$hh").1, 2);
 }
+
+/// A program that goes to a place and writes there means that place, drawn or not:
+/// `org-schedule` puts a line in a drawer nobody can see. Only when it is done is
+/// the cursor taken somewhere it can be seen.
+#[test]
+fn a_program_may_write_where_the_cursor_cannot_go() {
+    use crate::{Hide, Intangible, OverlayEdit};
+    let mut ed = fresh("#+title: T\n:DRAWER:\n:END:\ntext");
+    let prefix = ed.make_overlay(0, 9);
+    ed.apply(EditorCommand::Overlay(OverlayEdit::Intangible(prefix, Intangible::Yes)));
+    let drawer = ed.make_overlay(11, 25);
+    ed.apply(EditorCommand::Overlay(OverlayEdit::Hide(drawer, Hide::Yes)));
+    ed.apply(EditorCommand::MoveTo(2));
+    assert_eq!(ed.buffer.cursor, 9);
+
+    ed.by_program = true;
+    ed.apply(EditorCommand::MoveTo(20));
+    ed.apply(EditorCommand::InsertText(":ID: 1\n".into()));
+    ed.apply(EditorCommand::MoveTo(0));
+    ed.apply(EditorCommand::InsertText("# x\n".into()));
+    ed.apply(EditorCommand::MoveTo(5));
+    ed.by_program = false;
+    assert_eq!(ed.buffer.text.to_string(), "# x\n#+title: T\n:DRAWER:\n:ID: 1\n:END:\ntext");
+    assert!(ed.is_unsettled());
+    ed.settle_point();
+    assert_eq!(ed.buffer.cursor, 13);
+    assert!(!ed.is_unsettled());
+}
+
+/// Lists go on as they are typed, where the mode asks for it.
+#[test]
+fn a_list_continues_itself_while_typing() {
+    let typed = |text: &str, line: &str, keys_: &[Key]| {
+        let mut ed = fresh(text);
+        ed.settings.continue_lists = true;
+        feed(&mut ed, &keys(line));
+        feed(&mut ed, keys_);
+        feed(&mut ed, &[Key::Char('|')]);
+        ed.buffer.text.to_string()
+    };
+    let enter = [Key::Enter];
+    assert_eq!(typed("- one", "A", &enter), "- one\n- |");
+    assert_eq!(typed("  + [X] one", "A", &enter), "  + [X] one\n  + [ ] |");
+    // The ones after it are numbered on, and what is inside them is left alone.
+    assert_eq!(
+        typed("1. one\n2. two\n   - in\n3. three\n\ntext\n4. x", "A", &enter),
+        "1. one\n2. |\n3. two\n   - in\n4. three\n\ntext\n4. x"
+    );
+    assert_eq!(typed("9) nine\n10) ten", "A", &enter), "9) nine\n10) |\n11) ten");
+    // Broken in the middle, and at its front.
+    assert_eq!(typed("- one two", "$bi", &enter), "- one \n- |two");
+    assert_eq!(typed("- one", "0i", &enter), "\n|- one");
+    // Enter in one with nothing in it is the end of the list, a level at a time.
+    assert_eq!(typed("- one\n- ", "jA", &enter), "- one\n|");
+    assert_eq!(typed("1. one\n   - ", "jA", &enter), "1. one\n2. |");
+    assert_eq!(typed("- one", "A", &[Key::ShiftEnter]), "- one\n  |");
+    // In and out.
+    assert_eq!(typed("1. one\n2. two", "jA", &[Key::Tab]), "1. one\n   1. two|");
+    assert_eq!(typed("- one\n- two", "jla", &[Key::Tab]), "- one\n  - |two");
+    assert_eq!(typed("- one", "A", &[Key::BackTab]), "- one|");
+    assert_eq!(typed("1. one\n   - two\n   - three", "GA", &[Key::BackTab]), "1. one\n   - two\n2. three|");
+    // Backspace against the bullet takes the bullet.
+    assert_eq!(typed("- one", "0lla", &[Key::Left, Key::Backspace]), "|one");
+    // `o` too, and none of it in a paragraph or a heading.
+    assert_eq!(typed("1. one", "o", &[]), "1. one\n2. |");
+    assert_eq!(typed("* one", "A", &enter), "* one\n|");
+    assert_eq!(typed("2026. That was the year", "A", &enter), "2026. That was the year\n|");
+    assert_eq!(typed("-one", "A", &enter), "-one\n|");
+
+    let mut ed = fresh("- one");
+    feed(&mut ed, &[Key::Char('A'), Key::Enter, Key::Char('x')]);
+    assert_eq!(ed.buffer.text.to_string(), "- one\nx", "and nowhere it was not asked for");
+}
+
+/// Under a caption is the file name of its figure, which is not drawn. A line opened
+/// from anywhere in the caption goes after both, and splits neither.
+#[test]
+fn enter_in_a_caption_opens_a_line_after_the_figure() {
+    use crate::{Hide, OverlayEdit};
+    let mut ed = fresh("#+caption: a b\n[[file:x.png]]\nafter");
+    ed.settings.continue_lists = true;
+    let link = ed.make_overlay(15, 29);
+    ed.apply(EditorCommand::Overlay(OverlayEdit::Hide(link, Hide::WithAbove)));
+    feed(&mut ed, &keys("$i"));
+    feed(&mut ed, &[Key::Enter, Key::Char('x')]);
+    assert_eq!(ed.buffer.text.to_string(), "#+caption: a b\n[[file:x.png]]\nx\nafter");
+}

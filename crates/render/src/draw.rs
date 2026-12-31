@@ -515,6 +515,8 @@ pub(crate) const TAG_SCENE: u64 = 1 << 30;
 pub(crate) const TAG_FILM: u64 = 1 << 31;
 
 pub(crate) const TAG_BLUR: u64 = 1 << 32;
+/// One of the shapes chrome is cut from: [`Stamp`].
+pub(crate) const TAG_STAMP: u64 = 1 << 33;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]

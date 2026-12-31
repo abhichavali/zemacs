@@ -240,14 +240,15 @@ class Zemacs:
         """
         return self._send("mouse", x=x, y=y)
 
-    def drag(self, *points, hold=False, meta=False, alt=False, clicks=1):
+    def drag(self, *points, hold=False, meta=False, alt=False, clicks=1, button="left"):
         """Press the left button at the first (x, y), move through the rest and
         let go at the last (not with `hold`, after which the next drag goes on
         with it). One point is a click, and `clicks=2` the second of a double one.
         Pixels of the focused frame, as for `mouse`; `meta` holds ⌘ down and
-        `alt` ⌥. `state()["panes"]` says where the windows are."""
+        `alt` ⌥; `button` may be "middle". `state()["panes"]` says where the windows
+        are, and `state()["tabs"]` the tabs."""
         return self._send(
-            "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks
+            "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks, button=button
         )
 
     def drop(self, x, y, *paths):
@@ -255,12 +256,13 @@ class Zemacs:
         if they had been dragged there from another application."""
         return self._send("drop", x=x, y=y, paths=[str(p) for p in paths])
 
-    def wheel(self, y):
-        """Turn the wheel `y` notches over the focused frame (positive: down).
+    def wheel(self, y, at=None):
+        """Turn the wheel `y` notches over the focused frame (positive: down), or at
+        the pixel (x, y) `at` of it.
 
         A document glides rather than jumps, so give it a few hundred ms.
         """
-        return self._send("wheel", y=y)
+        return self._send("wheel", y=y, **({"at": list(at)} if at else {}))
 
     def screen(self):
         return self._send("screen")

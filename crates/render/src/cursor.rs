@@ -293,7 +293,7 @@ impl Renderer {
             }
             CursorStyle::Block | CursorStyle::Soft | CursorStyle::Outline => {
                 let color = if solid { color } else { faint(color, 0.7) };
-                self.ring(at, r, line, color);
+                self.outline(at, r, line, color);
             }
             CursorStyle::Bar => {
                 let color = if solid { color } else { faint(color, 0.5) };
@@ -310,7 +310,7 @@ impl Renderer {
     /// would go if it were.
     pub(crate) fn draw_other_caret(&mut self, at: Area, color: Color) {
         let r = if self.look.cursor == CursorStyle::Block { 0 } else { self.pt(3).min(at.w / 4) };
-        self.ring(at, r, self.pt(1), faint(color, 0.35));
+        self.outline(at, r, self.pt(1), faint(color, 0.35));
     }
 
     /// Draw what was noted under `at` again, in `color`.

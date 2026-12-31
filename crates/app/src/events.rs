@@ -6,6 +6,7 @@
 use sdl3::keyboard::Scancode;
 
 use super::*;
+use zemacs_core::tabs::TabEdit;
 use zemacs_core::Cursors as EdCursors; // `Cursors` here is the pointer's shapes
 
 pub(crate) enum InputEvent {
@@ -140,6 +141,9 @@ enum Held {
     Files(Box<carry::Load>),
     /// The thumb of a window's scroll bar, and where along it.
     Bar(WindowId, i32),
+    /// A tab, which goes where it is dragged; or with `closes` the cross on it, which
+    /// counts if the pointer comes up on it too.
+    Tab { buffer: zemacs_core::BufferId, closes: bool },
 }
 
 /// Something being dragged, and the frame it belongs to.
@@ -204,6 +208,11 @@ impl Mouse {
         self.drag = Some(Drag { frame: index, held: Held::Bar(window, grip), at });
     }
 
+    /// Take hold of a tab of frame `index`, or of its cross.
+    fn grab_tab(&mut self, index: usize, buffer: zemacs_core::BufferId, closes: bool, at: (i32, i32)) {
+        self.drag = Some(Drag { frame: index, held: Held::Tab { buffer, closes }, at });
+    }
+
     /// The files in hand, and with `take_files` out of it.
     pub(crate) fn files(&self) -> Option<&carry::Load> {
         match self.drag.as_ref().map(|d| &d.held) {
@@ -247,7 +256,7 @@ impl Mouse {
                 frame.hover = on.then_some((*window, *button));
                 true
             }
-            Held::Row(..) | Held::Files(_) | Held::Bar(..) => true,
+            Held::Row(..) | Held::Files(_) | Held::Bar(..) | Held::Tab { .. } => true,
         };
         if !goes {
             self.drag = None;
@@ -263,7 +272,8 @@ impl Mouse {
                 Held::Divider(_, before) => frame.restore(before),
                 Held::Window(hold) => frame.call_off(hold),
                 Held::Button(..) => frame.hover = None,
-                Held::Row(..) | Held::Files(_) => {} // nothing has moved yet
+                // Nothing has moved yet, or a tab has, which is where it is now.
+                Held::Row(..) | Held::Files(_) | Held::Tab { .. } => {}
                 Held::Bar(..) => {} // the text stays where it was let go
             }
         }
@@ -455,6 +465,11 @@ impl App {
     pub(crate) fn hover(&mut self, editor: &mut Editor, i: usize, x: i32, y: i32) {
         self.renderers[i].point_at(Some((x, y)));
         let area = self.renderers[i].content_area();
+        editor.frames[i].hover_tab = self.renderers[i].tab_at(x, y);
+        // A float's edge lies over a divider, and is what a press there takes.
+        let bare = editor.frames[i].grip_at(area, x, y).is_none();
+        editor.frames[i].hover_divider =
+            if bare { editor.frames[i].divider_at(area, x, y).map(|d| d.path) } else { None };
         editor.frames[i].hover = match editor.frames[i].grip_at(area, x, y) {
             Some((window, Grip::Button(button))) => Some((window, button)),
             _ => None,
@@ -544,6 +559,15 @@ impl App {
             let (window, grip) = (*window, *grip);
             return self.drag_bar(editor, i, window, grip, to);
         }
+        if let Some(Drag { held: Held::Tab { buffer, closes }, .. }) = &self.mouse.drag {
+            let (buffer, closes) = (*buffer, *closes);
+            editor.frames[i].hover_tab = self.renderers[i].tab_at(to.0, to.1).filter(|t| t.0 == buffer);
+            if let (false, Some(at)) = (closes, self.renderers[i].tab_goes(buffer, to.0)) {
+                editor.apply(EditorCommand::Tabs(TabEdit::Place(buffer, at)));
+            }
+            self.mouse.motion(&mut editor.frames, area, to, false);
+            return;
+        }
         let panes = self.alt_held();
         if !self.mouse.motion(&mut editor.frames, area, to, panes) {
             let why = "the only pane stays: `C-w f` floats a copy of it, and a split gives it a neighbour";
@@ -553,11 +577,12 @@ impl App {
 
     /// The scroll bar at pixel `(x, y)` of frame `i`, unless that is a divider's:
     /// one is taken hold of a little either side of where it is drawn, and there is
-    /// more of a thumb than that to miss it by.
+    /// more of a thumb than that to miss it by. Nor is it one a float lies over.
     fn bar_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<(WindowId, i32)> {
-        let renderer = &self.renderers[i];
-        let divider = editor.frames[i].divider_at(renderer.content_area(), x, y);
-        renderer.bar_at(x, y).filter(|_| divider.is_none())
+        let (renderer, frame) = (&self.renderers[i], &editor.frames[i]);
+        let area = renderer.content_area();
+        let seen = |w: WindowId| frame.divider_at(area, x, y).is_none() && frame.window_at(area, x, y) == Some(w);
+        renderer.bar_at(x, y).filter(|(w, _)| seen(*w))
     }
 
     /// The thumb of `window`'s scroll bar has been dragged to `to`. Its window has
@@ -590,11 +615,16 @@ impl App {
             return;
         };
         match drag.held {
-            Held::Divider(..) | Held::Row(..) => {}
+            Held::Divider(..) | Held::Row(..) | Held::Tab { closes: false, .. } => {}
             Held::Bar(..) => {
                 if let Some(r) = self.renderers.get_mut(drag.frame) {
                     r.hold_bar(None);
                     r.point_at(Some(drag.at));
+                }
+            }
+            Held::Tab { buffer, closes: true } => {
+                if self.renderers[drag.frame].tab_at(drag.at.0, drag.at.1) == Some((buffer, true)) {
+                    self.dispatch(editor, EditorCommand::Tabs(TabEdit::Close { buffer, asked: false }));
                 }
             }
             // Let go before macOS had them, by a quick hand or where there is no
@@ -774,7 +804,7 @@ impl App {
                             self.renderers[i].point_at(None);
                         }
                         if let Some(frame) = frame.and_then(|i| editor.frames.get_mut(i)) {
-                            frame.hover = None;
+                            (frame.hover, frame.hover_divider, frame.hover_tab) = (None, None, None);
                         }
                     }
                     // Nobody is looking. Not "stop drawing" — anything that
@@ -850,6 +880,15 @@ impl App {
                     editor.open_context_menu(x, y);
                 }
             }
+            // The middle one closes a tab, as it does in everything that has them.
+            Event::MouseButtonDown { window_id, mouse_btn: MouseButton::Middle, x, y, .. } => {
+                let at = self.pointer(window_id, x as i32, y as i32);
+                let tab = at.and_then(|(i, x, y)| Some((i, self.renderers[i].tab_at(x, y)?.0)));
+                if let Some((i, buffer)) = tab {
+                    self.dispatch(editor, EditorCommand::FocusFrame(i));
+                    self.dispatch(editor, EditorCommand::Tabs(TabEdit::Close { buffer, asked: false }));
+                }
+            }
             Event::MouseButtonDown {
                 window_id,
                 mouse_btn: MouseButton::Left,
@@ -888,6 +927,18 @@ impl App {
                 // doing it here means the `FocusWindow` below addresses
                 // the frame that was actually clicked.
                 self.dispatch(editor, EditorCommand::FocusFrame(i));
+                // The strip along the top, where there is nothing but tabs. Beside
+                // them it is the window's title bar, and where that is ours a press
+                // on it never gets here: see `titlebar.m` in `crates/render`.
+                if self.renderers[i].on_strip(y) {
+                    if let Some((buffer, closes)) = self.renderers[i].tab_at(x, y) {
+                        if !closes {
+                            self.dispatch(editor, EditorCommand::Tabs(TabEdit::Select(buffer)));
+                        }
+                        self.mouse.grab_tab(i, buffer, closes, (x, y));
+                    }
+                    return ControlFlow::Continue(());
+                }
                 // A float's title bar and edges, before anything under them.
                 if let Some((window, grip)) = editor.frames[i].grip_at(area, x, y) {
                     self.dispatch(editor, EditorCommand::FocusWindow(window));
@@ -1209,6 +1260,7 @@ impl App {
                 window_id,
                 integer_y: y,
                 y: fine,
+                x: across,
                 direction,
                 mouse_x,
                 mouse_y,
@@ -1222,6 +1274,13 @@ impl App {
                 // not moved, so nothing else will notice the box has gone stale.
                 editor.tooltip = None;
                 let frame = self.pointer(window_id, mouse_x as i32, mouse_y as i32);
+                // Over the tabs it goes along them, whichever way it is turned.
+                if let Some((i, _, _)) = frame.filter(|&(i, _, y)| self.renderers[i].on_strip(y)) {
+                    let by = if across.abs() > fine.abs() { across } else { -fine };
+                    let step = 3.0 * self.renderers[i].cell_size().0 as f32;
+                    self.renderers[i].scroll_tabs((by * step) as i32);
+                    return ControlFlow::Continue(());
+                }
                 if let (true, Some((i, px, py))) = (y != 0 || fine != 0.0, frame) {
                     // Scroll the pane under the pointer — by focusing it
                     // first. `ScrollLines` moves the *live* window, and

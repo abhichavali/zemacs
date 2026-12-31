@@ -86,22 +86,10 @@ impl Renderer {
         if at.w <= 0 || at.h <= 0 {
             return;
         }
-        let kind = self.look.backdrop;
-        if kind == Backdrop::Plain || self.look.backdrop_strength <= 0 || sheet.w <= 0 || sheet.h <= 0 {
-            return self.fill(at.x, at.y, at.w, at.h, rgb(self.grounds.bg));
-        }
-        let recipe = Recipe {
-            kind,
-            strength: self.look.backdrop_strength,
-            bg: self.grounds.bg,
-            fg: self.grounds.fg,
-            accent: self.grounds.accent,
-            density: self.density,
-            sheet: if is_pattern(kind) { (0, 0) } else { (sheet.w, sheet.h) },
-        };
-        let Some(i) = self.plate(recipe) else {
+        let Some((recipe, i)) = self.recipe(sheet).and_then(|r| Some((r, self.plate(r)?))) else {
             return self.fill(at.x, at.y, at.w, at.h, rgb(self.grounds.bg));
         };
+        let kind = recipe.kind;
         let solid = (self.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         let Renderer { grounds, canvas, .. } = self;
         let Plate { tex, size, .. } = &mut grounds.plates[i];
@@ -137,6 +125,29 @@ impl Renderer {
             c(recipe.bg) ^ c(recipe.fg).rotate_left(16),
             c(recipe.accent) ^ pack(size.0, size.1),
         ]);
+    }
+
+    /// What the look puts on `sheet`, or `None` for a plain page.
+    fn recipe(&self, sheet: Area) -> Option<Recipe> {
+        let (kind, strength) = (self.look.backdrop, self.look.backdrop_strength);
+        (kind != Backdrop::Plain && strength > 0 && sheet.w > 0 && sheet.h > 0).then(|| Recipe {
+            kind,
+            strength,
+            bg: self.grounds.bg,
+            fg: self.grounds.fg,
+            accent: self.grounds.accent,
+            density: self.density,
+            sheet: if is_pattern(kind) { (0, 0) } else { (sheet.w, sheet.h) },
+        })
+    }
+
+    /// The one colour nearest to `sheet` at a place on it, for what can only be
+    /// painted in one: the light there, and between the marks of a pattern.
+    pub(crate) fn ground_at(&self, (x, y): (i32, i32), sheet: Area) -> [f32; 3] {
+        match self.recipe(sheet).filter(|r| !is_pattern(r.kind)) {
+            Some(r) => light_at(&r, (x - sheet.x, y - sheet.y)),
+            None => self.grounds.bg,
+        }
     }
 
     /// Which of the plates has `recipe`, made if there is none.
@@ -302,6 +313,16 @@ fn light(r: &Recipe) -> ((i32, i32), Paint) {
         }
     };
     (size, paint)
+}
+
+/// The light on one pixel of the sheet.
+fn light_at(r: &Recipe, (x, y): (i32, i32)) -> [f32; 3] {
+    let ((w, h), paint) = light(r);
+    let on = |v: i32, len: i32, n: i32| {
+        let len = len.max(1);
+        (i64::from(v.clamp(0, len - 1)) * i64::from(n) / i64::from(len)) as i32
+    };
+    paint(on(x, r.sheet.0, w), on(y, r.sheet.1, h))
 }
 
 /// A pattern, in a tile that meets itself on every side.
@@ -512,5 +533,25 @@ mod tests {
         let ((w, h), _) = light(&big);
         assert!(w * h <= MOST, "{w}x{h}");
         assert!((w as f32 / h as f32 - 5120.0 / 2880.0).abs() < 0.01);
+    }
+
+    /// What a float's corners are given back is what the picture has there, or they
+    /// are dark notches in a glow.
+    #[test]
+    fn the_light_at_a_place_is_the_pictures_there() {
+        for kind in [Backdrop::Gradient, Backdrop::Vignette, Backdrop::Glow] {
+            for big in [(300, 200), (2600, 1700)] {
+                let r = Recipe { sheet: big, ..recipe(kind, 100, false) };
+                let ((w, h), pixels) = picture(&r);
+                for (x, y) in [(0, 0), (big.0 - 1, 0), (big.0 / 2, big.1 - 1), (big.0 - 1, big.1 - 1)] {
+                    let (px, py) = (x * w / big.0, y * h / big.1);
+                    let there = &pixels[((py * w + px) * 4) as usize..][..3];
+                    for (one, all) in light_at(&r, (x, y)).iter().zip(there) {
+                        assert!((one * 255.0 - f32::from(*all)).abs() <= 1.0, "{kind:?} at {x}, {y}");
+                    }
+                }
+                assert_eq!(light_at(&r, (-40, 9999)), light_at(&r, (0, big.1 - 1)), "off the sheet is its edge");
+            }
+        }
     }
 }

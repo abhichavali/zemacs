@@ -7,7 +7,6 @@
 
 use super::*;
 use crate::hit::Walk;
-use crate::shapes::{Piece, Quarter};
 use zemacs_core::look::{Backdrop, LineStyle as Mark};
 
 /// One row of the text, and the stretches of it that are selected, in pixels
@@ -108,14 +107,14 @@ impl Renderer {
             for (t, which) in turns.into_iter().zip([
                 // The bend at our top left is filled by the top *right* of what is
                 // outside a disc, and so on round.
-                (Quarter::TopRight, true, true),
-                (Quarter::TopLeft, false, true),
-                (Quarter::BottomRight, true, false),
-                (Quarter::BottomLeft, false, false),
+                ((1, 0), true, true),
+                ((0, 0), false, true),
+                ((1, 1), true, false),
+                ((0, 1), false, false),
             ]) {
                 let (Turn::In(r), (quarter, left, top)) = (t, which) else { continue };
                 let x = if left { a - r } else { b };
-                self.quarter(Piece::Notch(r), quarter, x, if top { row.y } else { foot - r }, color);
+                self.stamp(Stamp::Outside(r), Some(quarter), x, if top { row.y } else { foot - r }, color);
             }
         }
     }
@@ -155,7 +154,7 @@ impl Renderer {
             }
             Mark::Outline => {
                 let line = rgb(mix(ground, fg, 0.20));
-                self.ring(a, r, self.pt(1), line);
+                self.outline(a, r, self.pt(1), line);
             }
             Mark::Underline => {
                 let line = rgb(mix(ground, fg, 0.26));

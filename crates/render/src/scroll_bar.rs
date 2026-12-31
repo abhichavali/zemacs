@@ -141,7 +141,10 @@ impl Renderer {
         let when = self.look.scroll_bar;
         let Some(extent) = extent.filter(|_| when != ScrollBar::Never) else { return };
         let inset = self.pt(2);
-        let track = Area { y: page.y + inset, h: page.h - 2 * inset, ..page };
+        // A card's corner bends in over the end of the track, by half its radius
+        // where the thumb is. The other end stops at the modeline.
+        let top = inset + if self.look.pane_gap > 0 { self.radius() / 2 } else { 0 };
+        let track = Area { y: page.y + top, h: page.h - top - inset, ..page };
         let Some((down, long)) = extent.thumb(track.h, self.pt(24)) else { return };
         let right = page.x + page.w;
         let reach = self.pt(12).min(page.w / 4);

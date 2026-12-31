@@ -242,7 +242,7 @@ impl Renderer {
     /// outside the box or in its padding.
     pub fn context_menu_row(&self, editor: &Editor, x: i32, y: i32) -> Option<usize> {
         let menu = editor.context_menu.as_ref()?;
-        let area = self.content_area();
+        let area = self.window_area();
         let b = context_menu_box(menu, area.w, area.h, self.cell_w, self.line_h);
         if x < b.x || x >= b.x + b.w || y < b.y + PADV || y >= b.y + b.h - PADV {
             return None;

@@ -157,7 +157,10 @@ a new primitive written with =with_editor= is on the safe side whatever it does.
    where a key put it (=Renderer::sliding=, =slide.rs=, =cursor.rs=), =App::draw= (=phases.rs=) calls
    =Renderer::render= for each frame (=crates/render/src/frame.rs=; invariant:
    =renderers[i]= draws
-   =editor.frames[i]=). The renderer also *parks measurements* on the =Editor=
+   =editor.frames[i]=). =Renderer::window_area= is the whole window, which popups are
+   given; =content_area= is what is left for panes under the strip of tabs, and is what
+   everything that aims the mouse at a pane has to use too. The renderer also *parks
+   measurements* on the =Editor=
    (=font_px=, =viewport_px=, pane sizes) that readers such as
    =window-pixel-size= answer from. The lock is dropped, then =App::present=.
 

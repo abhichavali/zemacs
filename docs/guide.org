@@ -47,7 +47,7 @@ panel lists what comes next (which-key), and every prefix below does the same.
 | To change a key or setting      | =M-x help=, Configuring                                 |
 
 Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
-saving · Buffers, windows and frames · Completing prompts · Projects · Org ·
+saving · Buffers, windows and frames · Tabs, panes and the title bar · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Videos · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
 zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
@@ -223,7 +223,7 @@ there; hold =⌥= and the pane under the pointer offers its halves and its middl
 the two trade places; anywhere else it floats where you leave it. The place it will take
 lights up before you let go. =Esc= during any drag puts everything back.
 
-The title bar names the buffer, with =●= before it while its file is not saved, and is
+The title bar names the buffer, with a dot while its file is not saved, and is
 bright in the window that has the keyboard. Its buttons put the window back among the
 panes, where it came from if that is still there; give it the whole frame, or its own
 size back; and close it. Double-clicking the title bar is the middle one.
@@ -250,6 +250,41 @@ that would is refused.
 
 Each frame's title names the project it shows. =:q= closes a window first and
 quits only from the last one.
+
+* Tabs, panes and the title bar
+
+The strip along the top of a frame has a tab for each file you have open there, and for
+each page that is a place to be: magit, LeetCode, help, a terminal, an agent. The
+dashboard has none. On macOS the strip is also the window's title bar, with the close,
+minimise and zoom buttons at its left end: drag it where there is no tab to move the
+window, and double-click it there for what System Settings says a title bar does.
+
+| Keys, or with the mouse              | Does                                          |
+|--------------------------------------+-----------------------------------------------|
+| =g t=, =SPC b n=                         | The next tab                                  |
+| =g T=, =SPC b p=                         | The previous tab                              |
+| =SPC b >=, =SPC b <=, or drag it         | Move this tab right, left                     |
+| =SPC b k=, its cross, or a middle click | Close it: kill the buffer. It asks first when there is something unsaved |
+| A click                              | Go to it, in the window that shows it already if there is one |
+| The wheel, over the strip            | Along the tabs, when there are too many to fit |
+
+A tab stays where it is put: going to one does not move it. A dot is a file that is not
+saved. Two files of one name each say which directory they are in. A page you are only
+passing through, such as a commit, a log or a directory, has a tab while a window shows it
+and none afterwards. The current tab is always in view.
+
+What it looks like is a theme's to say, and yours to say over it; these are the settings,
+and [[file:config.org][Configuring]] has the rest:
+
+| To have                                      | Say                                  |
+|----------------------------------------------+--------------------------------------|
+| No tabs, only the name in the title bar      | =(set-tab-bar "never")=, or ="auto"= for none until there are two |
+| Another kind of tab                          | =(set-tab-style "pill")=; also ="flat"=, ="underline"=, ="box"=, ="folder"= |
+| Every window a card, with space between them | =(set-pane-gap 8)=, and =(set-corner-radius 12)= for how round |
+| Panes edge to edge                           | =(set-pane-gap 0)=                     |
+
+The line or the gap between two panes lights up under the pointer, and dragging it
+sizes them. With a gap, the window that has the keyboard has the accent's line round it.
 
 * Completing prompts
 
@@ -965,9 +1000,12 @@ To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
 =(set-relative-line-numbers t)=. =(settings)= lists every such setting;
 [[file:config.org][config.org]] is the full list.
 
-The editor comes with JetBrains Mono and is set in it until you choose something
-else, so nothing has to be installed. =M-x choose-font= lists it with every monospace
-font you have. Bold and italic are the font's own where it has them.
+The editor comes with JetBrains Mono and is set in it until a theme or you choose
+something else, so nothing has to be installed. Nine more come with it, from a
+typewriter's to a video terminal's, and some themes are set in one of those.
+=M-x choose-font= lists them all with every monospace font you have, and what you
+choose there is kept in every theme. Bold and italic are the font's own where it has
+them.
 
 * The arcade
 

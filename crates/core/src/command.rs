@@ -155,6 +155,8 @@ pub enum EditorCommand {
     ToggleFloat,
     /// Do one of [`frame::Arrange`] to it.
     Arrange(frame::Arrange),
+    /// The tabs at the top of the frame, and what goes on one. See [`crate::tabs`].
+    Tabs(crate::tabs::TabEdit),
     CloseWindow,
     FocusNextWindow,
     FocusWindow(frame::WindowId),

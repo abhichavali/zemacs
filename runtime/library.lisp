@@ -514,16 +514,16 @@ or a list of either, of which the first there is wins. `:font-scale' goes with
         (loop for (key value) on look by #'cddr
               collect (cons (intern (symbol-name key) :zemacs) value))))
 
-(defun %look (name) (cdr (assoc name *theme-look*)))
+(defun %theme-wants (name) (cdr (assoc name *theme-look*)))
 
 (defun %apply-theme-fonts ()
   "Set the three faces to the theme's, where the config has not chosen one."
-  (let ((body (and (null *current-font*) (%theme-font-file (%look 'font)))))
+  (let ((body (and (null *current-font*) (%theme-font-file (%theme-wants 'font)))))
     ;; Without its font a font's own scale is a mistake.
     (unless body (setf *theme-look* (remove 'font-scale *theme-look* :key #'car)))
     (unless *current-font* (%do "font-path" (or body "") 0 0))
-    (%do "font-path" (or (%theme-font-file (%look 'prose-font)) "") 1 0)
-    (%do "font-path" (or (%theme-font-file (%look 'ui-font)) "") 2 0)))
+    (%do "font-path" (or (%theme-font-file (%theme-wants 'prose-font)) "") 1 0)
+    (%do "font-path" (or (%theme-font-file (%theme-wants 'ui-font)) "") 2 0)))
 
 (defun %apply-theme-look ()
   "Bring the editor to what `*theme-look*' says."
@@ -740,7 +740,7 @@ fresh scan instead of to a path that opens nothing."
 (defun %use-font (hit)
   (setf *current-font* (car hit))
   ;; The size a theme gives its own font is not for this one.
-  (when (%look 'font-scale)
+  (when (%theme-wants 'font-scale)
     (setf *theme-look* (remove 'font-scale *theme-look* :key #'car))
     (%apply-theme-look))
   (%do "font-path" (cdr hit) 0 0)

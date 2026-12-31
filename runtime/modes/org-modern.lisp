@@ -1871,7 +1871,9 @@ saying it twice per redraw would be the editor talking over you."
 becomes bold text with its asterisks hidden until the cursor is inside it.
 
 Turning it off removes exactly the overlays it made."
-  (:on (org-modern-refresh))
+  ;; The half that says nothing: a count of what was drawn is an answer to somebody
+  ;; who asked for a redraw, and noise to somebody who opened a file.
+  (:on (%org-modern-redraw))
   (:off (%org-modern-remove)))
 
 ;;; Hanging org-appear off both events the editor reports about a buffer.

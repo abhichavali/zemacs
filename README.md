@@ -56,7 +56,7 @@ Magit's keys, panels and pages from <code>SPC g g</code>: stage a line, fix up a
 </tr>
 <tr>
 <td valign="top">
-<img src="assets/readme/org.png" alt="An org file being edited, drawn as a paper: a centred title, an abstract in a box, numbered equations, a comment and a theorem">
+<img src="assets/readme/org.png" alt="An org file being edited, drawn as a paper: a centred title, an abstract in a box, a numbered equation, a comment, a theorem and a figure with its caption">
 <h3>Org, written the way it looks</h3>
 Titles, theorems, equations, figures with captions, comments and citations, drawn as you type them. <code>/</code> puts something in, <code>@</code> refers to it.
 </td>

@@ -41,7 +41,9 @@ below. It is kept true by the rule in
   played), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
   `~/.zemacs.d/icons/`), `fonts/` (JetBrains Mono, which the editor is set in unless a
-  config or `ZEMACS_FONT` says otherwise, with its licence), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
+  theme, a config or `ZEMACS_FONT` says otherwise; Inter, for its own words; and nine more a
+  theme may choose, each a row of `*theme-fonts*` in `library.lisp`; every one with its
+  licence, `FAMILY-OFL.txt`), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
   `mathsync_transcribe.py`, `claude_agent.py` (the child behind `SPC a c`: a
   tool loop over Anthropic's `ant` command, which holds the sign-in; standard

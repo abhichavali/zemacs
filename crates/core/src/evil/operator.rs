@@ -91,6 +91,18 @@ impl Editor {
     }
 
     pub(super) fn operate(&mut self, op: Op, start: usize, end: usize, linewise: bool) -> Vec<EditorCommand> {
+        // `cc` on a caption is for its text, and `d0` for what is in front of the
+        // cursor on the screen. A line taken whole goes with its markup.
+        let start = match self.buffer.intangible_at(start) {
+            Some((_, after)) if !linewise || op == Op::Change => after,
+            _ => start,
+        };
+        // And what is drawn as one thing goes as one.
+        let start = self.buffer.atom_at(start).map_or(start, |a| a.0);
+        let end = match end > start {
+            true => self.buffer.atom_at(end - 1).map_or(end, |a| end.max(a.1)),
+            false => end,
+        };
         if start >= end {
             return vec![];
         }

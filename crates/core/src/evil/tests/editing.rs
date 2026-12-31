@@ -930,3 +930,57 @@ fn a_mark_is_a_motion_an_operator_can_take() {
     feed(&mut ed, &[Key::Char('d'), Key::Char('\''), Key::Char('a')]);
     assert_eq!(ed.buffer.text.to_string(), "ddd", "`d'a` is linewise");
 }
+
+/// A caption's `#+caption: ` is drawn as `Figure 1.`, and is no part of what is
+/// being typed: the cursor does not go in it and no edit reaches into it.
+#[test]
+fn markup_that_is_drawn_as_something_else_is_left_alone_by_editing_its_line() {
+    let after = |line: &str| {
+        let mut ed = fresh("above\n#+caption: some words\nbelow");
+        let ov = ed.make_overlay(6, 17);
+        ed.apply(EditorCommand::Overlay(crate::OverlayEdit::Intangible(ov, crate::Intangible::Yes)));
+        feed(&mut ed, &keys(line));
+        (ed.buffer.text.to_string().lines().nth(1).unwrap().to_string(), ed.buffer.cursor)
+    };
+    assert_eq!(after("j").1, 17, "to the first letter there is to be on");
+    assert_eq!(after("j0").1, 17);
+    assert_eq!(after("jwhh").1, 20);
+    assert_eq!(after("jccnew").0, "#+caption: new");
+    assert_eq!(after("jwd0").0, "#+caption: words");
+    assert_eq!(after("jwdb").0, "#+caption: words");
+    assert_eq!(after("jIso ").0, "#+caption: so some words");
+    // The line is still a line.
+    assert_eq!(after("jdd").0, "below");
+
+    let mut ed = fresh("#+caption: x");
+    let ov = ed.make_overlay(0, 11);
+    ed.apply(EditorCommand::Overlay(crate::OverlayEdit::Intangible(ov, crate::Intangible::Yes)));
+    feed(&mut ed, &[Key::Char('i'), Key::Backspace, Key::MetaBackspace]);
+    assert_eq!(ed.buffer.text.to_string(), "#+caption: x");
+}
+
+/// A reference is drawn as `(7)` and is one step and one deletion, whatever it is
+/// spelled as. A table's padding is no step at all, from either side.
+#[test]
+fn a_drawn_reference_is_one_letter_to_the_cursor() {
+    use crate::Intangible;
+    let with = |text: &str, range: (usize, usize), kind: Intangible, line: &str| {
+        let mut ed = fresh(text);
+        let ov = ed.make_overlay(range.0, range.1);
+        ed.apply(EditorCommand::Overlay(crate::OverlayEdit::Intangible(ov, kind)));
+        feed(&mut ed, &keys(line));
+        (ed.buffer.text.to_string(), ed.buffer.cursor)
+    };
+    let atom = |line| with("in \\ref{a} we", (3, 10), Intangible::Atom, line);
+    assert_eq!(atom("lll").1, 3);
+    assert_eq!(atom("llll").1, 10);
+    assert_eq!(atom("$bbh").1, 2, "back over it, resting on its first letter");
+    assert_eq!(atom("lllx").0, "in  we");
+    assert_eq!(atom("wdw").0, "in  we");
+    // At the end of a line there is nothing after it to step to.
+    assert_eq!(with("a \\ref{a}", (2, 9), Intangible::Atom, "llllh").1, 1);
+
+    let table = |line| with("ab   |   cd", (3, 9), Intangible::Yes, line);
+    assert_eq!(table("lll").1, 9);
+    assert_eq!(table("$hh").1, 2);
+}

@@ -1346,6 +1346,11 @@ command is a toggle, so re-rendering would switch the motions off."
 
 (add-hook '*org-mode-functions* 'tutor-lesson-maybe)
 
+;;; The lessons are org, and some of them are *about* org: what is between
+;;; `#+begin_src' and `#+end_src' has to be there to be read.
+(when (boundp '*org-document-inhibit*)
+  (pushnew '%tutor-buffer-p *org-document-inhibit*))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Keys
 ;;;

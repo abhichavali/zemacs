@@ -110,7 +110,7 @@ pub use keys::{normalize_keys, Direction, Key, Mode};
 pub use marker::{Insertion, MarkerId};
 pub use minibuffer::{grep_spans, CompletionStyle, Preview, PreviewSource, Prompt, PromptKind};
 pub use overlay::{
-    fold_hiding, fold_starts_in, Align, Hide, Image, ImageId, ImagePlace, Overlay, OverlayEdit, OverlayId, Panel,
+    fold_hiding, fold_starts_in, Align, Hide, Image, ImageId, ImagePlace, Intangible, Overlay, OverlayEdit, OverlayId, Panel,
 };
 pub use page::{PageCell, PageCursor, PageLine, PageRow};
 pub use popup::{Completion, ContextMenu, Notice, Tooltip};

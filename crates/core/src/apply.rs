@@ -32,7 +32,7 @@ impl Editor {
             self.status = format!("{} is read-only", self.buffer.name());
             return;
         }
-        let before = self.revision;
+        let (before, from) = (self.revision, self.buffer.cursor);
         // Undo/redo move the revision too, but must not wipe the stack they feed.
         let history = matches!(cmd, EditorCommand::Undo | EditorCommand::Redo);
         match cmd {
@@ -588,6 +588,7 @@ impl Editor {
         if self.buffer.overlays.take_dropped() {
             self.prune_images();
         }
+        self.step_out_of_markup(from);
         self.clamp_cursor();
         // The view follows the lead, who may not be the one whose turn it is.
         if self.fan.is_none() {

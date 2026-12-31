@@ -89,6 +89,42 @@ fn opens_opaque(body: &[char]) -> bool {
     eq_ci(&body[2..], "begin_") && is_opaque_block(&body[8..].iter().take_while(name).collect::<String>())
 }
 
+/// The code in `#+begin_src LANG` blocks, as (where it starts, the code, the
+/// language), for the languages there is a grammar for.
+pub(crate) fn code(text: &str) -> Vec<(usize, String, &'static str)> {
+    let mut out = Vec::new();
+    let mut open: Option<(usize, String, &'static str)> = None;
+    for_each_line(text, |line, base, stride| {
+        let body: String = line.iter().skip_while(|c| c.is_whitespace()).collect();
+        let lower = body.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("#+begin_src").filter(|_| open.is_none()) {
+            let name = rest.split_whitespace().next().unwrap_or_default();
+            open = language(name).map(|lang| (base + stride, String::new(), lang));
+        } else if lower.starts_with("#+end_src") {
+            out.extend(open.take());
+        } else if let Some((_, code, _)) = &mut open {
+            code.extend(line);
+            code.push('\n');
+        }
+    });
+    out
+}
+
+/// What org calls a language, as what this crate does.
+fn language(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "python" | "jupyter-python" | "ipython" | "py" => "python",
+        "emacs-lisp" | "elisp" | "lisp" | "common-lisp" | "scheme" => "lisp",
+        "rust" | "rustic" => "rust",
+        "c++" | "cpp" => "cpp",
+        "c" => "c",
+        "js" | "javascript" | "typescript" | "ts" => "javascript",
+        "json" => "json",
+        "toml" | "conf-toml" => "toml",
+        _ => return None,
+    })
+}
+
 pub(crate) fn is_opaque_block(name: &str) -> bool {
     ["src", "example", "export", "verbatim", "html", "latex"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }

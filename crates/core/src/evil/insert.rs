@@ -132,6 +132,7 @@ impl Editor {
                 let above = self.step_line(self.buffer.line_of(self.buffer.cursor), false);
                 vec![EditorCommand::MoveTo(self.buffer.line_end(above))]
             }
+            Key::Backspace if self.against_intangible() => vec![],
             Key::Backspace => vec![EditorCommand::DeleteBackward],
             Key::MetaBackspace => self.delete_word_backward(),
             Key::Left | Key::ShiftLeft => vec![EditorCommand::MoveCursor(Direction::Left)],
@@ -277,6 +278,7 @@ impl Editor {
     pub(super) fn delete_word_backward(&mut self) -> Vec<EditorCommand> {
         let end = self.buffer.cursor;
         let start = word_backward(&self.buffer, end, false);
+        let start = self.buffer.intangible_at(start).map_or(start, |m| m.1);
         if start >= end {
             return vec![];
         }
@@ -298,6 +300,12 @@ impl Editor {
             }
             false => col == 0 && line > 0 && self.buffer.line_hidden(line - 1),
         }
+    }
+
+    /// Whether the character in front of point is markup that is drawn as something
+    /// else and is not to be typed into or taken apart.
+    fn against_intangible(&self) -> bool {
+        self.buffer.cursor > 0 && self.buffer.intangible_at(self.buffer.cursor - 1).is_some()
     }
 
     /// What a newline typed at point should put on the line it opens.

@@ -21,7 +21,7 @@
 //! than on the screen. Reading `\numberwithin` and `\newtheorem` out of the
 //! `#+latex_header:` lines is the way there.
 
-use crate::org::{is_opaque_block, latex_fragments};
+use crate::org::{is_opaque_block, latex_fragments, LatexFragment};
 
 /// A line of the document, as offsets of its first character and of its newline.
 type Lines = (usize, usize);
@@ -84,10 +84,23 @@ pub struct Label {
     pub text: String,
 }
 
+/// A place in the text that names something else, or is a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mention {
+    pub at: (usize, usize),
+    /// `eqref`, `ref`, `cref`, `cite`, `citet` (the authors as a part of the
+    /// sentence), `footnote`, `link` for an org link with no words of its own, and
+    /// `target` for the `<<name>>` that the others name.
+    pub kind: &'static str,
+    /// What it names; for a citation the keys, with commas between them.
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     pub items: Vec<Item>,
     pub labels: Vec<Label>,
+    pub mentions: Vec<Mention>,
 }
 
 /// Blocks a paper numbers. `example` is not one of them: org's own means text that
@@ -211,8 +224,9 @@ pub fn org_document(text: &str) -> Document {
             || (key == "startup" && value.split_whitespace().any(|o| o == "num"))
     });
     r.read();
-    r.equations(text);
-    r.targets();
+    let fragments = latex_fragments(text);
+    r.equations(&fragments);
+    r.mentions(&fragments);
     r.doc
 }
 
@@ -463,9 +477,9 @@ impl Reader {
     }
 
     /// Number the display equations, in the order they come.
-    fn equations(&mut self, text: &str) {
+    fn equations(&mut self, fragments: &[LatexFragment]) {
         let mut counter = 0;
-        for f in latex_fragments(text).iter().filter(|f| f.display) {
+        for f in fragments.iter().filter(|f| f.display) {
             let rows = numbered_rows(&f.source);
             let mut n = counter;
             let mut first = None;
@@ -497,54 +511,130 @@ impl Reader {
         self.doc.items.sort_by_key(|item| item.start());
     }
 
-    /// `<<name>>`, and footnotes where they are defined.
-    fn targets(&mut self) {
-        let opaque: Vec<Lines> = self
+    /// Everything that names something, and the things only a mention makes: a
+    /// `<<name>>`, and a footnote where it is defined.
+    fn mentions(&mut self, fragments: &[LatexFragment]) {
+        let mut skip: Vec<Lines> = self
             .doc
             .items
             .iter()
             .filter_map(|i| match i {
                 Item::Block(b) if b.opaque => Some((b.head.0, b.tail.map_or(b.head.1, |t| t.1))),
+                Item::Setting { at, .. } | Item::Comment { at } | Item::Drawer { at, .. } => Some(*at),
                 _ => None,
             })
+            .chain(fragments.iter().map(|f| (f.start, f.end)))
             .collect();
+        skip.sort_unstable();
+        let mut skip = skip.into_iter().peekable();
         let mut found = Vec::new();
         for line in &self.lines {
-            if opaque.iter().any(|o| o.0 <= line.start && line.start <= o.1) {
-                continue;
-            }
-            let text = &line.text;
             let mut i = 0;
-            while i + 4 < text.len() {
-                if text[i] == '<' && text[i + 1] == '<' && text[i + 2] != '<' && (i == 0 || text[i - 1] != '<') {
-                    let end = (i + 2..text.len()).take_while(|&j| text[j] != '<').find(|&j| text[j] == '>');
-                    if let Some(end) = end.filter(|&e| e > i + 2 && text.get(e + 1) == Some(&'>')) {
-                        let name: String = text[i + 2..end].iter().collect();
-                        let rest: String = text[end + 2..].iter().collect();
-                        found.push((name, "target", line.start + i, rest));
-                        i = end + 2;
-                        continue;
+            while i < line.text.len() {
+                let at = line.start + i;
+                while skip.peek().is_some_and(|s| s.1 <= at) {
+                    skip.next();
+                }
+                if let Some(s) = skip.peek().filter(|s| s.0 <= at) {
+                    i = (s.1 - line.start).max(i + 1);
+                    continue;
+                }
+                match mention(&line.text, i) {
+                    Some((end, kind, name)) => {
+                        let rest: String = line.text[end..].iter().collect();
+                        let defines = kind == "footnote" && i == 0;
+                        found.push((Mention { at: (at, line.start + end), kind, name }, defines, rest));
+                        i = end;
                     }
-                }
-                i += 1;
-            }
-            let whole = line.string();
-            if let Some((name, rest)) = whole.strip_prefix("[fn:").and_then(|r| r.split_once(']')) {
-                if !name.is_empty() && !name.contains(':') {
-                    found.push((format!("fn:{name}"), "footnote", line.start, rest.to_string()));
+                    None => i += 1,
                 }
             }
         }
-        let mut notes = 0;
-        for (name, kind, at, text) in found {
-            // A name that is a number is the number, and the others get the next.
-            let number = (kind == "footnote").then(|| {
-                notes += 1;
-                let own = &name[3..];
-                if own.chars().all(|c| c.is_ascii_digit()) { own.to_string() } else { notes.to_string() }
-            });
-            self.label(&name, kind, number, at, &text);
+        // A footnote's name is its number when it is one, and the others are
+        // numbered as they come up in the text.
+        let mut notes: Vec<String> = Vec::new();
+        for (m, defines, rest) in found {
+            if m.kind == "footnote" {
+                let known = notes.iter().position(|n| *n == m.name);
+                let place = known.unwrap_or(notes.len());
+                if known.is_none() {
+                    notes.push(m.name.clone());
+                }
+                let own = !m.name.is_empty() && m.name.chars().all(|c| c.is_ascii_digit());
+                let number = if own { m.name.clone() } else { (place + 1).to_string() };
+                if defines {
+                    self.label(&format!("fn:{}", m.name), "footnote", Some(number), m.at.0, &rest);
+                }
+            } else if m.kind == "target" {
+                self.label(&m.name, "target", None, m.at.0, &rest);
+            }
+            self.doc.mentions.push(m);
         }
+    }
+}
+
+/// The mention that starts at `i`, as `(one past its end, kind, name)`.
+fn mention(text: &[char], i: usize) -> Option<(usize, &'static str, String)> {
+    let until = |from: usize, close: &str| -> Option<(usize, String)> {
+        let close: Vec<char> = close.chars().collect();
+        let end = (from..=text.len().checked_sub(close.len())?).find(|&j| text[j..].starts_with(&close))?;
+        (end > from).then(|| (end + close.len(), text[from..end].iter().collect()))
+    };
+    let starts = |word: &str| word.chars().enumerate().all(|(k, c)| text.get(i + k) == Some(&c));
+    match text[i] {
+        '<' if starts("<<") && text.get(i + 2) != Some(&'<') && (i == 0 || text[i - 1] != '<') => {
+            let (end, name) = until(i + 2, ">>")?;
+            (!name.contains(['<', '>'])).then_some((end, "target", name))
+        }
+        '\\' => {
+            const COMMANDS: &[(&str, &str)] = &[
+                ("eqref", "eqref"),
+                ("ref", "ref"),
+                ("cref", "cref"),
+                ("Cref", "cref"),
+                ("autoref", "cref"),
+                ("cite", "cite"),
+                ("citep", "cite"),
+                ("citet", "citet"),
+                ("textcite", "citet"),
+                ("parencite", "cite"),
+            ];
+            let word: String = text[i + 1..].iter().take_while(|c| c.is_ascii_alphabetic()).collect();
+            let (_, kind) = COMMANDS.iter().find(|(name, _)| *name == word)?;
+            let open = i + 1 + word.len();
+            let (end, name) = (text.get(open) == Some(&'{')).then(|| until(open + 1, "}"))??;
+            Some((end, *kind, name.split(',').map(str::trim).collect::<Vec<_>>().join(",")))
+        }
+        '[' if starts("[fn:") => {
+            let (end, body) = until(i + 4, "]")?;
+            // One with its text in it, `[fn:name:text]`, is a note as well.
+            let name = body.split(':').next().unwrap_or_default().to_string();
+            Some((end, "footnote", name))
+        }
+        '[' if starts("[cite") => {
+            let (end, body) = until(i + 5, "]")?;
+            let (style, body) = body.split_once(':')?;
+            if !(style.is_empty() || style.starts_with('/')) {
+                return None;
+            }
+            let keys: Vec<String> = body
+                .split('@')
+                .skip(1)
+                .map(|k| k.chars().take_while(|c| !c.is_whitespace() && !";,]".contains(*c)).collect())
+                .collect();
+            let kind = if style.starts_with("/t") { "citet" } else { "cite" };
+            (!keys.is_empty()).then(|| (end, kind, keys.join(",")))
+        }
+        '[' if starts("[[") && text.get(i + 2) != Some(&'[') => {
+            let (end, target) = until(i + 2, "]]")?;
+            // With words of its own it is drawn as those, and one that leaves the
+            // file is a link and not a reference.
+            let elsewhere = target.contains(['[', ']'])
+                || target.starts_with(['/', '~', '.'])
+                || target.split_once(':').is_some_and(|(s, _)| s != "eq" && s.chars().all(|c| c.is_ascii_alphabetic()));
+            (!elsewhere).then_some((end, "link", target))
+        }
+        _ => None,
     }
 }
 
@@ -740,6 +830,30 @@ x = '<<not-a-target>>'
         assert!(numbered_rows("\\[ a \\]").is_empty());
         assert!(numbered_rows("\\begin{align*} a \\\\ b \\end{align*}").is_empty());
         assert_eq!(numbered_rows("\\begin{gather} a \\\\ b \\\\ \\end{gather}").len(), 2);
+    }
+
+    #[test]
+    fn what_names_something_is_found_wherever_it_is_prose() {
+        let text = "See [[fig-1]], [[fig-1][the figure]], \\eqref{eq:a}, \\cref{fig-1, tab-1} and [cite/t:@knuth84 p. 3; @lamport].\n\
+                    [[https://x.org]] [[file:a.org]] [[eq:a]] as in [[[ref-1][1]]][fn:n].\n\
+                    $\\ref{no}$\n#+begin_src c\n\\ref{no}\n#+end_src\n[fn:n] Said <<here>>.\n";
+        let doc = org_document(text);
+        let all: Vec<(&str, &str)> = doc.mentions.iter().map(|m| (m.kind, m.name.as_str())).collect();
+        assert_eq!(
+            all,
+            [
+                ("link", "fig-1"),
+                ("eqref", "eq:a"),
+                ("cref", "fig-1,tab-1"),
+                ("citet", "knuth84,lamport"),
+                ("link", "eq:a"),
+                ("footnote", "n"),
+                ("footnote", "n"),
+                ("target", "here"),
+            ]
+        );
+        assert_eq!(slice(text, doc.mentions[1].at), "\\eqref{eq:a}");
+        assert_eq!(label(&doc, "fn:n"), ("footnote".into(), Some("1".into())));
     }
 
     /// Only a document that asks for numbers has them on its headings.

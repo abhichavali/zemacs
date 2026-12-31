@@ -9,7 +9,7 @@
 //! renderer parks on the window each frame as a [`Pane`].
 
 use crate::display::{
-    char_at_cell, display_subs, expand_line, on_line, str_cells, substitute, visual_col, wrap_breaks, wrap_row_of,
+    char_at_cell, display_subs, expand_line, on_line, str_cells, substitute, visual_col, wrap_breaks_hanging, wrap_row_of,
     wrap_row_range, Cell,
 };
 use crate::overlay::{fold_hiding, Align, ImagePlace, Overlay, Panel};
@@ -79,6 +79,8 @@ pub struct LineStyle<'a> {
     /// [`crate::Overlay::gutter`].
     pub gutter: Option<(&'a str, Option<HlKind>)>,
     pub align: Option<Align>,
+    /// Columns every row but the first is moved in by. See [`Overlay::hang`].
+    pub hang: usize,
     /// The box behind the line, and the range of the overlay it is one of the
     /// lines of: the renderer rounds the corners at the two ends of that.
     pub panel: Option<(Panel, usize, usize)>,
@@ -189,6 +191,7 @@ pub fn line_style<'a>(
             style.gutter = Some((g.as_str(), o.gutter_face.or(o.face)));
         }
         style.align = o.align.or(style.align);
+        style.hang = o.hang.map_or(style.hang, usize::from);
         if let Some(p) = o.panel {
             style.panel = Some((p, o.start, o.end));
         }
@@ -271,9 +274,19 @@ pub struct Laid<'a> {
     pub body: usize,
     pub foot: usize,
     line_h: i32,
+    /// How far left of its column what follows each cell is drawn, in pixels, or
+    /// empty for a line where nothing is: see [`closed_up`].
+    close: Vec<i32>,
+    /// Columns every row but the first is moved in by, once it is known to fit.
+    hang: usize,
 }
 
 impl Laid<'_> {
+    /// How many columns there are on visual row `r`.
+    pub fn cols(&self, r: usize) -> usize {
+        if r > 0 { self.b.cols.saturating_sub(self.hang) } else { self.b.cols }
+    }
+
     pub fn rows(&self) -> usize {
         self.head + self.body + self.foot
     }
@@ -293,6 +306,29 @@ impl Laid<'_> {
         }
     }
 
+    /// Pixels from the start of a visual row, whose first cell is `from`, to the
+    /// left edge of the cell `col` columns into it.
+    ///
+    /// Not `col * cw`, which is what makes this a function: a picture is seldom a
+    /// whole number of cells wide, and what follows one is drawn against it.
+    pub fn x(&self, from: usize, col: usize) -> i32 {
+        let close = match col {
+            0 => 0,
+            _ => self.close.get((from + col).min(self.close.len()).wrapping_sub(1)).copied().unwrap_or(0),
+        };
+        col as i32 * self.b.cw - close
+    }
+
+    /// The column of the row starting at `from` that is `x` pixels into it: the
+    /// other direction of [`Laid::x`].
+    pub fn col_at(&self, from: usize, x: i32) -> usize {
+        let mut col = (x.max(0) / self.b.cw.max(1)) as usize;
+        while !self.close.is_empty() && from + col < self.close.len() && self.x(from, col + 1) <= x {
+            col += 1;
+        }
+        col
+    }
+
     /// Pixels visual row `r` starts to the right of the left edge of the text.
     ///
     /// By the width of what is on it, and a picture is not a whole number of
@@ -300,7 +336,7 @@ impl Laid<'_> {
     /// reach it, because the last thing in it is an equation's number.
     pub fn shift(&self, r: usize) -> i32 {
         if self.style.align.is_none() {
-            return 0;
+            return if r > 0 { self.hang as i32 * self.b.cw } else { 0 };
         }
         let (from, to) = wrap_row_range(&self.breaks, r, self.cells.len());
         let row = &self.cells[from.min(to)..to];
@@ -308,13 +344,43 @@ impl Laid<'_> {
         let Some(lead) = row.iter().position(|&(c, _)| c != ' ') else {
             return self.margin(0);
         };
-        let cells = row.iter().rposition(|&(c, _)| c != ' ').map_or(0, |last| last + 1) - lead;
-        let slack = match self.within.iter().find(|p| p.col == from + lead) {
-            Some(p) if picture_cells(p.w, self.b.cw) == cells => cells as i32 * self.b.cw - p.w as i32,
-            _ => 0,
-        };
-        self.margin(cells as i32 * self.b.cw - slack) - lead as i32 * self.b.cw
+        let end = row.iter().rposition(|&(c, _)| c != ' ').map_or(0, |last| last + 1);
+        let lead_x = self.x(from, lead);
+        self.margin(self.x(from, end) - lead_x) - lead_x
     }
+}
+
+/// For each cell, how many pixels left of its column the *next* one is drawn.
+///
+/// `$\Delta$ on` is a picture 11 pixels wide in two cells of 10, and drawn on the
+/// grid there is a hole of nine pixels before the space, and one between
+/// `$x$` and the comma after it: every inline equation in a paragraph looked like
+/// it had been typed with a blank too many. So the text closes up to the picture,
+/// and the columns are the grid's again at the start of a row and after two blanks
+/// together, which in prose there never are and in a table are what its columns
+/// are made of.
+fn closed_up(cells: &[Cell], breaks: &[usize], within: &[Picture], cw: i32) -> Vec<i32> {
+    if within.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![0; cells.len()];
+    for r in 0..breaks.len() {
+        let (from, to) = wrap_row_range(breaks, r, cells.len());
+        let mut close = 0;
+        for i in from..to {
+            let blank = |i: usize| (from..to).contains(&i) && cells[i].0 == ' ';
+            if blank(i) && blank(i + 1) {
+                close = 0;
+            }
+            close += within
+                .iter()
+                .filter(|p| p.col >= from && p.col + picture_cells(p.w, cw) == i + 1)
+                .map(|p| picture_cells(p.w, cw) as i32 * cw - p.w as i32)
+                .sum::<i32>();
+            out[i] = close;
+        }
+    }
+    out
 }
 
 /// Cells a bitmap `width` pixels across reserves. At least one, so an image
@@ -344,6 +410,9 @@ pub fn lay_out<'a>(
     }
     let style = line_style(on.iter().copied(), start, end);
     let b = line_box(&style, text_w, m.cell_w);
+    // Not where it would leave less than half of the row, nor on a line that is put
+    // somewhere as a whole.
+    let hang = if style.align.is_none() && style.hang * 2 <= b.cols { style.hang } else { 0 };
     let mut cells = expand_line(&buf.slice_string(start, end), tab_width);
 
     let (mut within, mut above, mut under) = (Vec::new(), Vec::new(), Vec::new());
@@ -406,8 +475,9 @@ pub fn lay_out<'a>(
         }
     }
 
-    let breaks = if wrap { wrap_breaks(&cells, b.cols) } else { vec![0] };
-    let mut laid = Laid { style, b, cells, breaks, within, above, under, head: 0, body: 0, foot: 0, line_h: m.line_h };
+    let breaks = if wrap { wrap_breaks_hanging(&cells, b.cols, hang) } else { vec![0] };
+    let close = closed_up(&cells, &breaks, &within, b.cw);
+    let mut laid = Laid { style, b, cells, breaks, within, above, under, head: 0, body: 0, foot: 0, line_h: m.line_h, close, hang };
     laid.head = laid.above.iter().map(|p| laid.picture_rows(p)).sum();
     laid.body = (laid.breaks.len() * b.tall).max(tallest(m, buf, l, &laid.within));
     laid.foot = laid.under.iter().map(|p| laid.picture_rows(p)).sum::<usize>() + film_rows(m, buf, l);

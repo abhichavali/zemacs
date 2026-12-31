@@ -71,7 +71,7 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::Sender;
 use zemacs_core::{
-    Align, BufferId, CompletionEdit, Editor, EditorCommand, Hide, HlKind, Image, ImageId, ImagePlace, OverlayEdit,
+    Align, BufferId, CompletionEdit, Editor, EditorCommand, Hide, HlKind, Image, ImageId, ImagePlace, Intangible, OverlayEdit,
     OverlayId, Panel, Shared, VideoEdit,
 };
 
@@ -205,7 +205,7 @@ fn ask(name: &str, a: i64, b: i64) -> String {
 ///
 /// `BEG END` of a block is its `#+begin_` line; `TAIL`, `LINK` and each of `REST`
 /// are `(BEG END)`, and `CAPTION` is `(BEG END TEXT-BEG)`. A label is
-/// `(NAME KIND NUMBER AT TEXT)`.
+/// `(NAME KIND NUMBER AT TEXT)`, and a mention `(BEG END KIND NAME)`.
 fn org_document(doc: &zemacs_syntax::Document) -> String {
     use zemacs_syntax::{About, Item};
     let string = zemacs_core::query::lisp_string;
@@ -245,7 +245,9 @@ fn org_document(doc: &zemacs_syntax::Document) -> String {
         .iter()
         .map(|l| format!("({} {} {} {} {})", string(&l.name), string(&l.kind), maybe(&l.number), l.at, string(&l.text)))
         .collect();
-    format!("(({}) ({}))", items.join("\n"), labels.join("\n"))
+    let mentions: Vec<String> =
+        doc.mentions.iter().map(|m| format!("({} {} {} {})", m.at.0, m.at.1, string(m.kind), string(&m.name))).collect();
+    format!("(({}) ({}) ({}))", items.join("\n"), labels.join("\n"), mentions.join("\n"))
 }
 
 /// The readers core cannot answer, because answering them needs a crate that
@@ -280,8 +282,8 @@ fn ask_here(name: &str) -> Option<String> {
             Some(format!("({})", rows.join(" ")))
         }
         // What the live org buffer is made of, and what in it can be referred to:
-        // `(ITEMS LABELS)`. See [`org_document`].
-        "org-document" => {
+        // `(ITEMS LABELS MENTIONS)`. See [`org_document`].
+        "org-parse" => {
             let text = read_editor(|ed| ed.buffer.text.to_string())?;
             Some(org_document(&zemacs_syntax::org_document(&text)))
         }
@@ -1038,7 +1040,7 @@ fn latex_overlay(source: String, ov: OverlayId, scale: i64, urgent: bool) {
 /// is no form here.
 fn latex_done(finished: zemacs_latex::Finished) {
     let Some(host) = HOST.get() else { return };
-    let mut refused = Vec::new();
+    let (mut refused, mut drawn) = (Vec::new(), false);
     {
         let mut ed = host.editor.lock().unwrap_or_else(|e| e.into_inner());
         ed.touch();
@@ -1052,12 +1054,16 @@ fn latex_done(finished: zemacs_latex::Finished) {
                     let id = latex_id(&job.source, &job.setting);
                     ed.add_image(id, bitmap(p));
                     hang_equation(&mut ed, job.id, id, &job.source);
+                    drawn = true;
                 }
                 Err(why) => refused.push((job.id, why)),
             }
         }
     }
     zemacs_core::wake_quietly();
+    if drawn {
+        emit(EditorCommand::CallLisp("(when (fboundp 'latex-overlays-drawn) (latex-overlays-drawn))".into()));
+    }
     for (ov, why) in refused {
         let why = zemacs_core::query::lisp_string(&why);
         emit(EditorCommand::CallLisp(format!(
@@ -1389,6 +1395,10 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "overlay-badge" => {
             EditorCommand::Overlay(OverlayEdit::Badge(a.max(0) as u64, HlKind::from_name(&arg)))
         }
+        "overlay-hang" => EditorCommand::Overlay(OverlayEdit::Hang(
+            a.max(0) as u64,
+            u16::try_from(b).ok().filter(|&n| n > 0),
+        )),
         "overlay-align" => EditorCommand::Overlay(OverlayEdit::Align(
             a.max(0) as u64,
             match arg.as_str() {
@@ -1402,6 +1412,15 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "overlay-panel" => EditorCommand::Overlay(OverlayEdit::Panel(
             a.max(0) as u64,
             HlKind::from_name(&arg).map(|face| Panel { face, bar: b != 0 }),
+        )),
+        "overlay-priority" => EditorCommand::Overlay(OverlayEdit::Priority(a.max(0) as u64, b as i32)),
+        "overlay-intangible" => EditorCommand::Overlay(OverlayEdit::Intangible(
+            a.max(0) as u64,
+            match b {
+                0 => Intangible::No,
+                2 => Intangible::Atom,
+                _ => Intangible::Yes,
+            },
         )),
         "overlay-image-place" => EditorCommand::Overlay(OverlayEdit::Place(
             a.max(0) as u64,

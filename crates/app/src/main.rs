@@ -942,7 +942,7 @@ struct App {
     /// "unmoved". `None` is "never told", so the first pass through the loop
     /// always reports — which is what makes a config see the cursor it started
     /// next to. See [`queue_point_moved`].
-    last_point: Option<(BufferId, usize)>,
+    last_point: Option<(BufferId, usize, bool)>,
     last_file_query: Option<String>,
     grep: Grep,
     last_autosave: Instant,

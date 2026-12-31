@@ -351,7 +351,7 @@ pub(crate) fn lines_in(
         let (top, bottom) = (y.max(text.y), (y + d.height as i32 * m.line_h).min(text.y + text.h));
         let home = buf.row_start(d.line) - buf.line_start(d.line);
         let Laid { b, cells, breaks, .. } = &d.laid;
-        let at = |cell: usize| text.x + b.indent + d.laid.shift(0) + cell.min(b.cols) as i32 * b.cw;
+        let at = |cell: usize| text.x + b.indent + d.laid.shift(0) + d.laid.x(0, cell.min(b.cols));
         // Of the longest of its rows, when it is on several.
         let ends = (0..breaks.len()).map(|r| {
             let (from, to) = wrap_row_range(breaks, r, cells.len());
@@ -422,13 +422,13 @@ pub(crate) fn offset_at(
     // `cols` and not `cols - 1` so that "one cell past the last
     // character", where the cursor may legitimately sit at end of line,
     // still lands there.
-    let want_col = (((want_x - b.indent - laid.shift(vr)).max(0) / b.cw.max(1)) as usize).min(b.cols);
     // The row's own range, as the draw loop has it, and not `vr * cols`:
     // word wrap moves a word down whole, so a row can end short of the
     // edge, and counting in whole rows put every click on a
     // continuation row late by the slack of the rows above — a word or
     // two into the paragraph.
     let (rs, re) = wrap_row_range(breaks, vr, cells.len());
+    let want_col = laid.col_at(rs, want_x - b.indent - laid.shift(vr)).min(laid.cols(vr));
     let cell = rs + want_col;
     let src = match cells.get(cell) {
         Some(&(_, i)) if cell < re => i,

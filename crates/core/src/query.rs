@@ -280,6 +280,28 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "server-socket" => ed.server_socket.as_deref().map_or("nil".into(), string),
 
         "window-scroll" => ed.view.scroll.to_string(),
+        // The characters on screen, `(BEG END)`: from the top line down for as many
+        // drawn lines as there are rows, so rather more than less.
+        "window-text" => {
+            let (mut last, mut left) = (ed.view.scroll.min(buf.last_line()), ed.view.viewport_lines.max(1));
+            while left > 1 && last < buf.last_line() {
+                last += 1;
+                left -= usize::from(buf.fold_over(last).is_none());
+            }
+            format!("({} {})", buf.line_start(ed.view.scroll.min(buf.last_line())), buf.line_end(last))
+        }
+        // How many cells the text from `a` to `b`, on one line, is drawn in, once
+        // the overlays on it have had their say: what a table needs to line up a
+        // column with an equation in it.
+        "drawn-width" => {
+            let (from, to) = clamp(a, b, buf.len_chars());
+            let line = buf.line_of(from);
+            let start = buf.line_start(line);
+            let cells = ed.laid(line).map_or(0, |l| {
+                l.cells.iter().filter(|c| from <= start + c.1 && start + c.1 < to).count()
+            });
+            cells.to_string()
+        }
         "window-height" => ed.view.viewport_lines.to_string(),
         // In characters, and 0 before anything has been drawn.
         "window-width" => ed.viewport_cols.to_string(),

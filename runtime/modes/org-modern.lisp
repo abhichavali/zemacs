@@ -135,7 +135,7 @@ changes the cycle *and* the parse with nothing to reload — every reader below
 consults the list on each call and none of them holds state.")
 
 (defparameter *org-modern-emphasis*
-  '((#\* . "bold") (#\/ . "italic") (#\_ . "italic")
+  '((#\* . "bold") (#\/ . "italic") (#\_ . "default")
     (#\= . "code") (#\~ . "code") (#\+ . "comment"))
   "Emphasis marker -> the face its body is drawn in.
 
@@ -159,6 +159,31 @@ markup face of the marker — unless the overlay claims a face of its own.")
          (i (or (position-if-not #'%org-blank-p line) n))
          (m (length word)))
     (and (<= (+ i m) n) (string-equal word line :start2 i :end2 (+ i m)))))
+
+(defparameter *org-prose-keywords* '("caption" "title" "subtitle" "author" "date")
+  "The `#+keyword:' lines that people read, and so are drawn like the rest of what
+they read. `prose_after_keyword' in `crates/syntax/src/org.rs' has the same ones.")
+
+(defun %org-prose-after-keyword (line)
+  "Where the text of a `#+caption: text' LINE starts, or NIL when it is not one of
+`*org-prose-keywords*'."
+  (when (%org-directive-p line "#+")
+    (let* ((start (+ 2 (position #\# line)))
+           (colon (position #\: line :start start))
+           (stop (and colon (or (position #\[ line :start start :end colon) colon))))
+      (when (and stop (member (subseq line start stop) *org-prose-keywords* :test #'string-equal))
+        (or (position-if-not #'%org-blank-p line :start (1+ colon)) (length line))))))
+
+(defparameter *org-opaque-blocks* '("src" "example" "export" "verbatim" "html" "latex")
+  "The blocks whose lines are to be read as they are. The others are prose with a
+frame around it. `is_opaque_block' in `crates/syntax/src/org.rs' has the same ones.")
+
+(defun %org-opaque-fence-p (line)
+  "Whether LINE is the `#+begin_' of one of `*org-opaque-blocks*'."
+  (and (%org-directive-p line "#+begin_")
+       (let ((start (+ 8 (position #\# line))))
+         (member (subseq line start (or (position-if #'%org-blank-p line :start start) (length line)))
+                 *org-opaque-blocks* :test #'string-equal))))
 
 (defun %org-border-p (c)
   "Org's BORDER: an emphasis body may not begin or end with whitespace, nor
@@ -200,7 +225,9 @@ the first, `http://x/a/b/' is italics; without the second, `2 * 3' is bold."
   (let ((n (length line)))
     (when (and (char= (char line i) #\[)
                (< (1+ i) n)
-               (char= (char line (1+ i)) #\[))
+               (char= (char line (1+ i)) #\[)
+               ;; Not at the first of three: `[[[ref-1][1]]]' is a link in brackets.
+               (not (and (< (+ i 2) n) (char= (char line (+ i 2)) #\[))))
       (let ((close (loop for j from (+ i 2) below (1- n)
                          when (and (char= (char line j) #\])
                                    (char= (char line (1+ j)) #\]))
@@ -331,6 +358,73 @@ characters — or letting `C-c C-c' tick them — would be wrong in a way that e
 the file."
   (%org-checkbox-at line (%org-heading-body line stars)))
 
+(defun %org-heading-marks (line stars)
+  "What else is on headline LINE: its keyword, its `[#A]' and its `:tags:', as (BEG
+END KIND)."
+  (let* ((n (length line))
+         (head (%org-heading-head line stars))
+         (kw (%org-heading-keyword line stars))
+         (body (%org-heading-body line stars))
+         (last (position-if-not #'%org-blank-p line :from-end t))
+         (blank (and last (position-if #'%org-blank-p line :end last :from-end t)))
+         (out nil))
+    (when kw (push (list head (+ head (length kw)) :todo) out))
+    (when (and (<= (+ body 4) n) (string= (subseq line body (+ body 2)) "[#")
+               (char= (char line (+ body 3)) #\]))
+      (push (list body (+ body 4) :priority) out))
+    ;; `:one:two:' and nothing else, at the end and after a blank.
+    (when (and blank (< (+ blank 2) last)
+               (char= (char line (1+ blank)) #\:) (char= (char line last) #\:)
+               (not (search "::" line :start2 (1+ blank)))
+               (every (lambda (c) (or (alphanumericp c) (find c ":_@#%"))) (subseq line (1+ blank) (1+ last))))
+      (loop for at = (1+ blank) then next
+            for next = (position #\: line :start (1+ at) :end (1+ last))
+            do (push (list at (1+ at) :tag-colon) out)
+            while next do (push (list (1+ at) next :tag) out)))
+    (nreverse out)))
+
+(defun %org-stamp-at (line i)
+  "Where the timestamp that starts at I in LINE ends, or NIL: `<2027-01-15 Fri>', or
+the same in square brackets, which org calls inactive."
+  (let* ((n (length line))
+         (close (case (char line i) (#\< #\>) (#\[ #\])))
+         (end (and close (< (+ i 11) n)
+                   (loop for k from 0 for c across "0000-00-00"
+                         always (if (char= c #\-) (char= (char line (+ i 1 k)) #\-) (digit-char-p (char line (+ i 1 k)))))
+                   (position close line :start (+ i 11)))))
+    (and end (1+ end))))
+
+(defparameter *org-planning-words*
+  '(("DEADLINE:" "Due" "warning") ("SCHEDULED:" "Scheduled" "accent") ("CLOSED:" "Closed" "comment"))
+  "The words org puts before a heading's dates, what each is drawn as, and the face.")
+
+(defun %org-planning-at (line from)
+  "The `DEADLINE:' and its like in LINE, as (BEG END :planning), when it starts with
+one at FROM."
+  (when (find-if (lambda (w) (starts-with-p (first w) line from)) *org-planning-words*)
+    (loop for (word) in *org-planning-words*
+          for at = (search word line :start2 from)
+          when at collect (list at (+ at (length word)) :planning))))
+
+(defun starts-with-p (prefix text &optional (from 0))
+  "Whether PREFIX is in TEXT at FROM."
+  (let ((end (+ from (length prefix))))
+    (and (<= end (length text)) (string= prefix text :start2 from :end2 end))))
+
+(defun %org-rule-p (line from)
+  "Whether LINE is five dashes or more, which is a line across the page."
+  (let ((end (position-if-not #'%org-blank-p line :from-end t)))
+    (and end (>= (- (1+ end) from) 5) (every (lambda (c) (char= c #\-)) (subseq line from (1+ end))))))
+
+(defun %org-item-text (line indent)
+  "Where the text of LINE starts: after `12. ' or `12) ' when it is numbered, and
+after its INDENT when it is not."
+  (let ((dot (position-if-not #'digit-char-p line :start indent)))
+    (if (and dot (< indent dot) (< (1+ dot) (length line))
+             (member (char line dot) '(#\. #\))) (char= (char line (1+ dot)) #\Space))
+        (or (position #\Space line :start (1+ dot) :test #'char/=) (length line))
+        indent)))
+
 (defun %org-modern-inline (line from)
   "The links and emphasis runs in LINE at or after FROM, as (BEG END KIND).
 
@@ -340,6 +434,10 @@ the closing marker of one run from opening the next."
     (loop while (< i n)
           do (let ((link (%org-link-at line i)))
                (cond (link (push (list i link :link) out) (setf i link))
+                     ((%org-stamp-at line i)
+                      (let ((end (%org-stamp-at line i)))
+                        (push (list i end :stamp) out)
+                        (setf i end)))
                      (t (let ((close (%org-emphasis-at line i)))
                           (cond (close (push (list i (1+ close) :emphasis) out)
                                        (setf i (1+ close)))
@@ -416,16 +514,24 @@ substitution and the highlighter's one-face-per-heading rule still holds."
       (stars (let ((box (%org-heading-box line stars)))
                (append (list (list 0 stars :heading))
                        (when box (list (list (car box) (cdr box) :checkbox)))
-                       (list (list stars n :heading-line)))))
-      ((member head '(#\# #\|)) nil)
+                       (list (list stars n :heading-line))
+                       (%org-heading-marks line stars))))
+      ((and (eql head #\-) (%org-rule-p line indent)) (list (list indent n :rule)))
+      ((eql head #\#)
+       (let ((from (%org-prose-after-keyword line)))
+         (when from (%org-modern-marked line (%org-modern-inline line from)))))
+      ((eql head #\|) (%org-modern-marked line (%org-modern-inline line indent)))
       ;; `- item' / `+ item', then its checkbox, then the prose after both.
       ((and (member head '(#\- #\+))
             (< (1+ indent) n)
             (%org-blank-p (char line (1+ indent))))
        (let* ((box (%org-checkbox-at line (+ indent 2)))
-              (from (if box (cdr box) (+ indent 2))))
-         (append (list (list indent (1+ indent) :list))
+              (from (if box (cdr box) (+ indent 2)))
+              (term (search " :: " line :start2 from)))
+         (append (list (list 0 (+ indent 2) :item) (list indent (1+ indent) :list))
                  (when box (list (list (car box) (cdr box) :checkbox)))
+                 ;; `- term :: what it means'.
+                 (when term (list (list from term :term) (list term (+ term 3) :marker)))
                  (%org-modern-marked line (%org-modern-inline line from)))))
       ;; ...and a box with no bullet in front of it, which is a checklist
       ;; written without reaching for `-' first. Anchored on the first non-blank
@@ -433,7 +539,10 @@ substitution and the highlighter's one-face-per-heading rule still holds."
       ;; `%org-checkbox-index' in `org-structure.lisp' reads it from the same
       ;; place, which is what makes this one tickable rather than only drawn.
       (t (let ((box (%org-checkbox-at line indent)))
-           (append (when box (list (list (car box) (cdr box) :checkbox)))
+           (append (let ((text (%org-item-text line indent)))
+                     (when (plusp text) (list (list 0 text :item))))
+                   (when box (list (list (car box) (cdr box) :checkbox)))
+                   (%org-planning-at line indent)
                    (%org-modern-marked
                     line (%org-modern-inline line (if box (cdr box) indent)))))))))
 
@@ -453,7 +562,7 @@ for as long as a buffer handed out UTF-8 bytes."
                ;; A `- ' inside `#+begin_src' is a diff line or a shell flag,
                ;; and a `*' in one is a glob. An unterminated block swallows the
                ;; rest of the file, which beats guessing.
-               (cond ((%org-directive-p line "#+begin_") (setf in-block t))
+               (cond ((%org-opaque-fence-p line) (setf in-block t))
                      ((%org-directive-p line "#+end_") (setf in-block nil))
                      (in-block)
                      (t (dolist (s (%org-modern-line line))
@@ -538,6 +647,9 @@ shim now and this arm list never sees the question."
       ;; body weight is just a sentence.
       (:heading-line
        (when (plusp n) (list 'weight 'bold)))
+      (:term (list 'weight 'bold))
+      ;; Everything in front of an item's text: where its second row starts.
+      (:item (list 'hang n))
       (:list
        (let ((glyph (and (= n 1) (cdr (assoc (char text 0) *org-modern-list-bullets*)))))
          (when glyph (list 'display glyph))))
@@ -563,7 +675,31 @@ shim now and this arm list never sees the question."
             ;; `comment', and a theme may well want bold text tinted as well as
             ;; heavy.
             (cond ((string= face "bold") (list 'weight 'bold))
-                  ((string= face "italic") (list 'slant 'italic)))))))
+                  ((string= face "italic") (list 'slant 'italic)))
+            (case (char text 0)
+              (#\_ (list 'underline t))
+              (#\+ (list 'strike t))
+              ((#\= #\~) (list 'badge "comment")))))))
+      ;; Words that are labels are drawn as labels. The last keyword is the one that
+      ;; means there is nothing left to do.
+      (:todo
+       (when (member text *org-todo-keywords* :test #'string=)
+         (list 'badge (if (string= text (car (last *org-todo-keywords*))) "string" "warning"))))
+      (:priority
+       (when (= n 4)
+         (list 'display (string (char text 2)) 'face "error" 'badge "error")))
+      (:tag (list 'face "comment" 'weight 'normal 'badge "comment"))
+      (:tag-colon (list 'display " "))
+      (:planning
+       (let ((word (rest (assoc text *org-planning-words* :test #'string=))))
+         (when word (list 'display (first word) 'face (second word)))))
+      (:stamp
+       (when (> n 2)
+         (append (list 'display (subseq text 1 (1- n)))
+                 (if (char= (char text 0) #\<) (list 'face "link") (list 'face "comment")))))
+      (:rule
+       (when (%org-rule-p text 0)
+         (list 'display (make-string 24 :initial-element #\─) 'face "divider" 'align 'center)))
       (:link
        (let ((parts (%org-link-parts text)))
          ;; ...and NIL for a link that names a figure, which is the one kind of
@@ -647,7 +783,7 @@ there is one of these for the whole image, and two org files of different
 lengths would otherwise report the difference between them as a twenty-line edit
 on the first keystroke after you switched.")
 
-(defparameter *org-modern-appear-kinds* '(:emphasis :link)
+(defparameter *org-modern-appear-kinds* '(:emphasis :link :stamp :priority :rule)
   "The kinds of substitution that give way to the cursor. *This is the policy.*
 
 Emphasis and links, and deliberately not the structural glyphs — a heading's
@@ -793,7 +929,9 @@ asking lines with no `#' in them what they start with."
              (setf counted end)))
       (loop for at = (position #\# text :start from)
             while at
-            do (cond ((starts-line-p at "#+begin_") (count-to at) (setf open (1+ n)))
+            do (cond ((and (starts-line-p at "#+begin_")
+                           (%org-opaque-fence-p (subseq text at (position #\Newline text :start at))))
+                      (count-to at) (setf open (1+ n)))
                      ((starts-line-p at "#+end_")
                       (count-to at)
                       (when (and open (<= open (1- n))) (push (cons open (1- n)) out))
@@ -1705,7 +1843,8 @@ no disk at all.
 Quiet on success and quiet on failure both: a missing figure has already put
 `image: cannot read ...' on the status line from inside the primitive, and
 saying it twice per redraw would be the editor talking over you."
-  (when (derived-mode-p 'org-mode)
+  ;; `org-document' draws them over their captions.
+  (when (and (derived-mode-p 'org-mode) (not (minor-mode-p 'org-document)))
     (let ((have (let ((out nil))
                   (dolist (o (overlays-in (point-min) (point-max)) out)
                     (when (overlay-get (first o) :org-image)
@@ -1825,6 +1964,8 @@ Turning it off removes exactly the overlays it made."
 
 (define-derived-mode org-mode text-mode
   (enable-minor-mode 'org-modern)
+  ;; Before anything is typeset: an equation in a box is as wide as the box.
+  (when (fboundp 'org-document-on) (org-document-on))
   (when (fboundp 'org-latex-preview-new) (org-latex-preview-new))
   (org-inline-images-new)
   (dolist (f *org-mode-functions*) (ignore-errors (funcall f))))

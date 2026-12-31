@@ -948,7 +948,7 @@ static const char *QUERIES_FORM =
     "              \"major-mode\""
     "              \"minor-modes\" \"evil-state\" \"evil-keymaps\""
     "              \"region\" \"region-ranges\" \"cursors\" \"window-floating-p\" \"window-full-p\""
-    "              \"window-scroll\" \"window-height\" \"window-width\" \"frame-count\""
+    "              \"window-scroll\" \"window-text\" \"window-height\" \"window-width\" \"frame-count\""
     "              \"window-list\" \"window-id\" \"frame-index\""
     "              \"key-bindings\" \"command-list\" \"status\" \"face-list\""
     "              \"text-width\" \"line-numbers-p\" \"line-overflow\""
@@ -1622,6 +1622,7 @@ static const char *OVERLAY_FORM =
     /* The text on a rounded tab tinted with a face. */
     "       (:badge (zemacs::%do \"overlay-badge\" (zemacs::%overlay-face value) ov 0))"
     /* `center' or `right': where the overlay's lines sit between the margins. */
+    "       (:hang (zemacs::%do \"overlay-hang\" nil ov (or value 0)))"
     "       (:align (zemacs::%do \"overlay-align\" (zemacs::%overlay-face value) ov 0))"
     /* A box behind the lines, the width of the text, tinted with a face. FACE
      * has a stripe of the colour down its left edge, `(FACE)' has none. */
@@ -1629,6 +1630,13 @@ static const char *OVERLAY_FORM =
     "        (zemacs::%do \"overlay-panel\""
     "                     (zemacs::%overlay-face (if (consp value) (car value) value))"
     "                     ov (if (consp value) 0 1)))"
+    /* Who wins on cells two overlays both claim. The newer, unless one says more. */
+    "       (:priority (zemacs::%do \"overlay-priority\" nil ov (or value 0)))"
+    /* Text the cursor does not go into and no edit reaches into from outside; or,
+     * for `atom', one thing it sits on, steps past and deletes as one letter. */
+    "       (:intangible"
+    "        (zemacs::%do \"overlay-intangible\" nil ov"
+    "                     (cond ((null value) 0) ((string-equal value \"atom\") 2) (t 1))))"
     /* `above' or `under': the image goes on rows of its own beside the text
      * rather than in place of it. */
     "       (:image-place"
@@ -1662,9 +1670,9 @@ static const char *OVERLAY_FORM =
     /* `(START END DISPLAY-P)' per fragment, in order. The one reader answered
      * outside `query.rs' — org's scanner is downstream of core. */
     " (defun zemacs::latex-fragments () (zemacs::%query \"latex-fragments\" 0 0))"
-    /* `(ITEMS LABELS)': what the live org buffer is made of, and what in it can be
+    /* `(ITEMS LABELS MENTIONS)': what the live org buffer is made of, and what in it can be
      * referred to. The shapes are above `org_document' in `lib.rs'. */
-    " (defun zemacs::org-document () (zemacs::%query \"org-document\" 0 0))"
+    " (defun zemacs::org-parse () (zemacs::%query \"org-parse\" 0 0))"
     /* The other one: `(FIRST-LINE LAST-LINE)' per structural range in the live
      * buffer, outermost first, from the same tree-sitter parse that colours it.
      * *Lines*, because a fold hides whole lines and the caller was going to
@@ -1691,7 +1699,7 @@ static const char *OVERLAY_FORM =
     /* A reader is a noun, not a command: keep it out of the M-x list the same
      * way every other reader is kept out. */
     " (pushnew \"latex-fragments\" zemacs::*readers* :test #'string=)"
-    " (pushnew \"org-document\" zemacs::*readers* :test #'string=)"
+    " (pushnew \"org-parse\" zemacs::*readers* :test #'string=)"
     " (pushnew \"fold-ranges\" zemacs::*readers* :test #'string=)"
     " (pushnew \"project-recent\" zemacs::*readers* :test #'string=)"
     " (pushnew \"git-refs\" zemacs::*readers* :test #'string=)"

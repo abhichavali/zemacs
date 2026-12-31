@@ -515,6 +515,10 @@ The same as `i' on the dashboard. Escape leaves it."
   (show-dashboard)
   (%do "theme-play" "" 1 0))
 
+(defvar *theme-changed-functions* nil
+  "Functions called with no arguments after a theme is loaded, for what has the
+old one's colours in it: an equation is a picture of ink that was one of them.")
+
 (defun load-theme (name)
   "Load theme NAME from the shipped themes/ directory.
 
@@ -536,6 +540,7 @@ declaration was generalised out of."
                              (load path :verbose nil :print nil)
                              (%apply-bold-constructs)
                              (setf *current-theme* name)
+                             (dolist (f *theme-changed-functions*) (ignore-errors (funcall f)))
                              (let ((tagline (theme-tagline name)))
                                (%show-theme-character tagline)
                                (message (format nil "theme: ~a~@[ — ~a~]" name tagline))))
@@ -2260,7 +2265,8 @@ buffer."
     "modes/magit.lisp" "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
     "modes/video.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
-    "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-fold.lisp"
+    "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-document.lisp"
+    "modes/org-fold.lisp"
     ;; ...and `org-table.lisp' after both of them, because its three keys are
     ;; dispatchers that hand TAB, S-TAB and RET on to `org-cycle',
     ;; `org-global-cycle' and `org-open-at-point' when point is not in a table.

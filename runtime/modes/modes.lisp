@@ -620,7 +620,8 @@ binds in its buffers only, and minor modes are consulted before the major one."
   "Functions called with no arguments after any change to the live buffer.")
 
 (defvar *point-moved-functions* nil
-  "Functions called with no arguments after point moves in the live buffer.")
+  "Functions called with no arguments after point moves in the live buffer, and
+after Insert state is entered or left there, which changes what point is for.")
 
 (defvar *buffer-switch-functions* nil
   "Functions called with no arguments after the buffer on screen changes.")
@@ -629,6 +630,11 @@ binds in its buffers only, and minor modes are consulted before the major one."
   "Functions called with no arguments after the body text's size in device
 pixels changes — the font size, a zoom, the window moving to a display of
 another scale, and once at startup when the first frame learns the display's.")
+
+(defvar *text-width-changed-functions* nil
+  "Functions called with no arguments after the text of the window you are in gets
+a different width: a split, a window resized, `set-text-width'. For what is laid
+out to that width, an equation with its number at the margin or a table.")
 
 ;;; IGNORE-ERRORS per function, in all three: one config's broken hook must cost
 ;;; you that hook rather than the next one in the list, and must not turn every
@@ -645,6 +651,10 @@ another scale, and once at startup when the first frame learns the display's.")
 (unless (fboundp 'em-changed-hook)
   (defun em-changed-hook ()
     (dolist (f *em-changed-functions*) (ignore-errors (funcall f)))))
+
+(unless (fboundp 'text-width-changed-hook)
+  (defun text-width-changed-hook ()
+    (dolist (f *text-width-changed-functions*) (ignore-errors (funcall f)))))
 
 (unless (fboundp 'buffer-switch-hook)
   (defun buffer-switch-hook ()

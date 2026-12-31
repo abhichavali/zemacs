@@ -248,11 +248,33 @@ pub struct Overlay {
     /// the line like [`Overlay::scale`], and pixels rather than spaces, so a
     /// centred title stays centred at every size.
     pub align: Option<Align>,
+    /// Columns that every row of the line but its first starts further in: what
+    /// keeps the second row of a list item out from under its bullet.
+    pub hang: Option<u16>,
     /// A box the width of the text, behind every line this overlay touches.
     pub panel: Option<Panel>,
+    /// Who wins where two overlays claim the same thing: the higher one, and among
+    /// equals the newer, which is what everything is that does not say.
+    pub priority: i32,
+    /// Whether the cursor goes in here. See [`Intangible`].
+    pub intangible: Intangible,
     /// Where [`Overlay::image`] goes. A picture beside its text rather than
     /// instead of it is how a figure sits on a caption that can still be typed in.
     pub place: ImagePlace,
+}
+
+/// Markup drawn as something else, which the cursor treats as what it is drawn as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Intangible {
+    #[default]
+    No,
+    /// Not there: the cursor steps over it, Backspace stops against it, and `cc` and
+    /// `d0` leave it alone. A caption's `#+caption:`, which is no part of what is
+    /// typed, or the padding of a table.
+    Yes,
+    /// One thing, as wide as one letter: the cursor sits on it and steps past it, and
+    /// an edit takes all of it or nothing. A reference drawn as its number.
+    Atom,
 }
 
 /// Whether an overlay's lines are drawn at all.
@@ -322,7 +344,10 @@ impl Overlay {
             strike: false,
             badge: None,
             align: None,
+            hang: None,
             panel: None,
+            priority: 0,
+            intangible: Intangible::No,
             place: ImagePlace::In,
         }
     }
@@ -352,7 +377,10 @@ impl Overlay {
             OverlayEdit::Strike(_, on) => self.strike = on,
             OverlayEdit::Badge(_, k) => self.badge = k,
             OverlayEdit::Align(_, a) => self.align = a,
+            OverlayEdit::Hang(_, n) => self.hang = n,
             OverlayEdit::Panel(_, p) => self.panel = p,
+            OverlayEdit::Priority(_, n) => self.priority = n,
+            OverlayEdit::Intangible(_, on) => self.intangible = on,
             OverlayEdit::Place(_, p) => self.place = p,
             OverlayEdit::Delete(_) | OverlayEdit::RemoveIn(..) => {}
         }
@@ -454,7 +482,10 @@ pub enum OverlayEdit {
     Strike(OverlayId, bool),
     Badge(OverlayId, Option<HlKind>),
     Align(OverlayId, Option<Align>),
+    Hang(OverlayId, Option<u16>),
     Panel(OverlayId, Option<Panel>),
+    Priority(OverlayId, i32),
+    Intangible(OverlayId, Intangible),
     /// Where the overlay's image goes.
     Place(OverlayId, ImagePlace),
     Delete(OverlayId),
@@ -486,7 +517,10 @@ impl OverlayEdit {
             | OverlayEdit::Strike(id, _)
             | OverlayEdit::Badge(id, _)
             | OverlayEdit::Align(id, _)
+            | OverlayEdit::Hang(id, _)
             | OverlayEdit::Panel(id, _)
+            | OverlayEdit::Priority(id, _)
+            | OverlayEdit::Intangible(id, _)
             | OverlayEdit::Place(id, _)
             | OverlayEdit::Delete(id) => Some(id),
             OverlayEdit::RemoveIn(..) => None,
@@ -723,7 +757,8 @@ impl Overlays {
         self.find(id).map(|i| (self.live[i].start, self.live[i].end))
     }
 
-    /// Everything touching `[start, end]`, in creation order.
+    /// Everything touching `[start, end]`, in creation order, but for the ones with
+    /// a [`priority`](Overlay::priority), which come after (or before) for it.
     ///
     /// `end` itself counts, which makes this the superset every question about a
     /// line can be answered from: given a line's text it includes what is anchored
@@ -742,6 +777,10 @@ impl Overlays {
         places.wasted += newer + ids.len() - found.len();
         let newer = self.live[self.live.len() - newer..].iter();
         found.extend(newer.filter(|o| o.end > start && o.start <= end));
+        // Stable, so equals stay in the order they were made in.
+        if found.iter().any(|o| o.priority != 0) {
+            found.sort_by_key(|o| o.priority);
+        }
         found
     }
 
@@ -954,6 +993,22 @@ impl crate::Buffer {
         self.overlays_on(start, start)
             .into_iter()
             .any(|o| o.hide == Hide::WithAbove && o.start <= start && start < o.end)
+    }
+
+    /// Where the text that is not there to the cursor starts and ends, if the
+    /// character at `pos` is in any.
+    pub(crate) fn intangible_at(&self, pos: usize) -> Option<(usize, usize)> {
+        self.markup_at(pos, Intangible::Yes)
+    }
+
+    /// The same of the [`Atom`](Intangible::Atom) at `pos`.
+    pub(crate) fn atom_at(&self, pos: usize) -> Option<(usize, usize)> {
+        self.markup_at(pos, Intangible::Atom)
+    }
+
+    fn markup_at(&self, pos: usize, kind: Intangible) -> Option<(usize, usize)> {
+        let over = self.overlays.touching(pos, pos).into_iter();
+        over.filter(|o| o.intangible == kind && o.start <= pos && pos < o.end).map(|o| (o.start, o.end)).max_by_key(|r| r.1)
     }
 
     /// Whether an overlay hides `line`, rather than a fold.

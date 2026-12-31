@@ -237,13 +237,17 @@ pub(crate) fn after_edit_form(editor: &Editor, told: &mut Option<(BufferId, u64)
 /// keeps the return trip honest — coming back to the same offset in the same
 /// file after a detour through one really is no move at all.
 ///
+/// **Starting to type and stopping count as moving.** `i` leaves point where it is
+/// and changes what the text under it is for: org shows a block's `#+begin_` line
+/// to somebody about to edit it, and not to somebody going past.
+///
 /// ponytail: the previous position is remembered here but never *carried* to the
 /// image, so a config that wants to act on the range you left — re-rendering the
 /// equation you just stepped out of, say — still has to remember it in the
 /// image. The upgrade is what [`after_edit_form`] already does for the document:
 /// build the call here, where the lock is held, rather than queueing a name.
-pub(crate) fn queue_point_moved(editor: &mut Editor, last: &mut Option<(BufferId, usize)>) {
-    let now = (editor.buffer.id, editor.buffer.cursor);
+pub(crate) fn queue_point_moved(editor: &mut Editor, last: &mut Option<(BufferId, usize, bool)>) {
+    let now = (editor.buffer.id, editor.buffer.cursor, editor.mode == zemacs_core::Mode::Insert);
     if *last != Some(now) && !editor.buffer.kind.is_generated() {
         *last = Some(now);
         editor.pending_hooks.push("point-moved-hook".into());

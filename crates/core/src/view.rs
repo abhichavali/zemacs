@@ -97,6 +97,31 @@ impl Editor {
         buf.line_start(line) + display::char_at_cell(&cells, want, buf.line_len(line))
     }
 
+    /// Take the cursor, which was at `from`, out of markup that is drawn as something
+    /// else, on the side it was going. Not off its line: the end of the prefix is the
+    /// place to be on a caption with nothing in it yet.
+    pub(crate) fn step_out_of_markup(&mut self, from: usize) {
+        let line = self.buffer.cursor_line_col().0;
+        let (first, last) = (self.buffer.line_start(line), self.buffer.line_end(line));
+        // Two in a row are the most there are: a separator and the padding after it.
+        for _ in 0..4 {
+            let at = self.buffer.cursor;
+            // Normal mode has nowhere to be after the last one of a line.
+            let back = |start: usize, end: usize| from >= end || (end >= last && self.mode != Mode::Insert && start > first);
+            let to = match (self.buffer.intangible_at(at), self.buffer.atom_at(at)) {
+                (Some((start, end)), _) if start > first && back(start, end) => start - 1,
+                (Some((_, end)), _) => end,
+                (_, Some((start, end))) if at > start && back(start, end) => start,
+                (_, Some((start, end))) if at > start => end,
+                _ => return,
+            };
+            self.buffer.cursor = to.min(last);
+            if self.buffer.cursor == last {
+                return;
+            }
+        }
+    }
+
     /// In Normal mode the cursor sits *on* a character, never past the last one.
     pub(crate) fn clamp_cursor(&mut self) {
         // ...and never on a line a fold is hiding, whatever put it there — a

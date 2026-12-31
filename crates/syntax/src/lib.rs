@@ -40,7 +40,7 @@ mod markdown;
 mod org;
 mod org_doc;
 
-pub use org_doc::{org_document, About, Block, Document, Item, Label};
+pub use org_doc::{org_document, About, Block, Document, Item, Label, Mention};
 pub use org::{bullets, latex_fragment_at, latex_fragments, Bullet, BulletKind, LatexFragment};
 
 use std::borrow::Cow;
@@ -591,7 +591,16 @@ impl Session {
             .and_then(|id| self.parsed.iter().position(|p| p.buffer == id))
             .map(|i| self.parsed.remove(i));
         if lang == "org" {
-            return org::highlight(text); // hand-rolled scanner, no tree to keep
+            // A hand-rolled scanner, no tree to keep, and then the code in it, each
+            // block in its own language.
+            let mut spans = org::highlight(text);
+            for (from, code, lang) in org::code(text) {
+                let inner = self.highlight(None, lang, code, None);
+                let at = spans.partition_point(|s| s.start < from);
+                let inner = inner.into_iter().map(|s| Span { start: s.start + from, end: s.end + from, ..s });
+                spans.splice(at..at, inner);
+            }
+            return spans;
         }
         if lang == "markdown" {
             return markdown::highlight(text); // likewise
@@ -1786,8 +1795,8 @@ mod tests {
         let spans = highlight("org", src);
         assert_eq!(
             all(src, &spans, HlKind::Keyword),
-            // The title itself is not: people read it.
-            ["#+TITLE: ", "#+BEGIN_SRC rust", "#+end_src"]
+            // The title itself is not: people read it. And `let` is Rust's own.
+            ["#+TITLE: ", "#+BEGIN_SRC rust", "let", "#+end_src"]
         );
         assert_eq!(all(src, &spans, HlKind::Comment), ["# a comment"]);
         // block contents are left plain rather than read as prose
@@ -2048,6 +2057,17 @@ mod tests {
         assert_eq!(at(9).as_deref(), Some("$$y$$"));
         assert_eq!(at(0), None);
         assert_eq!(at(14), None);
+    }
+
+    /// Code in a block is coloured as what it is, and stays in order with the rest.
+    #[test]
+    fn a_source_block_is_highlighted_in_its_own_language() {
+        let src = "*b*\n#+begin_src python :results output\ndef f(): return 1\n#+end_src\n/é/\n\
+                   #+begin_src nothing-we-know\ndef\n#+end_src\n#+begin_example\ndef\n#+end_example\n";
+        let spans = highlight("org", src);
+        assert!(all(src, &spans, HlKind::Keyword).contains(&"def".to_string()));
+        assert_eq!(all(src, &spans, HlKind::Keyword).iter().filter(|s| *s == "def").count(), 1);
+        assert!(spans.windows(2).all(|w| w[0].end <= w[1].start), "{spans:?}");
     }
 
     /// Same contract the spans have: in order, non-overlapping, in bounds, and

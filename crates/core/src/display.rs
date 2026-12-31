@@ -236,9 +236,17 @@ pub fn display_subs<'a>(
     start: usize,
     end: usize,
 ) -> Vec<(usize, usize, String)> {
-    let mut subs: Vec<(usize, usize, String)> = overlays
-        .into_iter()
-        .filter(|o| on_line(o, start, end) && o.display.is_some())
+    let on: Vec<&Overlay> =
+        overlays.into_iter().filter(|o| on_line(o, start, end) && o.display.is_some()).collect();
+    // One that says it matters more takes the cells from any it overlaps, wherever
+    // either of them starts. Nearly nothing says so, and then this asks nothing.
+    let beaten = |o: &Overlay| {
+        on.iter().any(|p| p.priority > o.priority && p.start < o.end && o.start < p.end)
+    };
+    let ranked = on.iter().any(|o| o.priority != 0);
+    let mut subs: Vec<(usize, usize, String)> = on
+        .iter()
+        .filter(|o| !ranked || !beaten(o))
         .map(|o| {
             let text = match o.start < start {
                 true => String::new(),
@@ -343,11 +351,19 @@ pub fn char_at_cell(cells: &[Cell], col: usize, line_len: usize) -> usize {
 /// numbers — is the infinite-loop case: it yields one row rather than dividing
 /// by zero, and every caller advances past the line either way.
 pub fn wrap_breaks(cells: &[Cell], cols: usize) -> Vec<usize> {
+    wrap_breaks_hanging(cells, cols, 0)
+}
+
+/// [`wrap_breaks`] where every row but the first starts `hang` columns in, and so
+/// holds that many fewer: a list item, whose second row is under its first word.
+pub fn wrap_breaks_hanging(cells: &[Cell], cols: usize, hang: usize) -> Vec<usize> {
     let mut rows = vec![0];
     if cols == 0 {
         return rows;
     }
     let mut start = 0;
+    let mut cols = cols;
+    let rest = cols.saturating_sub(hang).max(1);
     while start + cols < cells.len() {
         let limit = start + cols;
         // The last position in `(start, limit]` with a space in front of it —
@@ -362,6 +378,7 @@ pub fn wrap_breaks(cells: &[Cell], cols: usize) -> Vec<usize> {
             .unwrap_or(limit);
         rows.push(brk);
         start = brk;
+        cols = rest;
     }
     rows
 }

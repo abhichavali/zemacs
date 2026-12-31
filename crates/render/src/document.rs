@@ -293,6 +293,8 @@ impl Renderer {
             {
                 let y = y_of(laid.head + (r + skip) * lb.tall);
                 let lx0 = x0 + lb.indent + laid.shift(r + skip);
+                // Where column `col` of this row is. Everything on it asks this.
+                let at = |col: usize| lx0 + laid.x(rs, col);
                 // Where this row's *type* goes. Body text sits at the top of its
                 // one row, as it always has, because `drop` is zero when nothing
                 // scaled the line.
@@ -329,9 +331,11 @@ impl Renderer {
                     let Some(k) = o.badge else { continue };
                     if let Some((a, b)) = row_span((visual_col(cells, s), visual_col(cells, e)), rs, re) {
                         let accent = crate::git_marks::face_color(&editor.theme, k, fg);
-                        let (x, h) = (lx0 + a as i32 * lb.cw, scaled(line_h, pct));
+                        let (x, h) = (at(a), scaled(line_h, pct));
                         let inset = (h / 12).max(1);
-                        let w = (b - a) as i32 * lb.cw;
+                        let w = at(b) - x;
+                        // A little past the letters, into the blanks on either side.
+                        let (x, w) = (x - lb.cw / 4, w + lb.cw / 4 * 2);
                         self.fill_rounded(x, ty + inset, w, h - 2 * inset, h / 4, rgb(mix(bg, accent, 0.18)));
                     }
                 }
@@ -340,8 +344,7 @@ impl Renderer {
                 // editor thinks you are.
                 for (col, &(_, src)) in cells[rs..rs + shown].iter().enumerate() {
                     if let (_, _, Some(c)) = overlay_face(&ov_runs, src, &editor.theme, fg) {
-                        let x = lx0 + col as i32 * lb.cw;
-                        self.fill(x, y, lb.cw, row_h, rgb(c));
+                        self.fill(at(col), y, at(col + 1) - at(col), row_h, rgb(c));
                     }
                 }
                 // Search hits, under the selection and over an overlay's
@@ -356,9 +359,8 @@ impl Renderer {
                 // undrawn — every shipped theme has named it since before
                 // anything painted it.
                 for &h in &hit_cells {
-                    if let Some((a, b)) = row_span(h, rs, rs + lb.cols) {
-                        let x = lx0 + a as i32 * lb.cw;
-                        self.fill(x, y, (b - a) as i32 * lb.cw, row_h, hit_bg);
+                    if let Some((a, b)) = row_span(h, rs, rs + laid.cols(r + skip)) {
+                        self.fill(at(a), y, at(b) - at(a), row_h, hit_bg);
                     }
                 }
                 // Clipped to the pane's edge rather than to `re`, deliberately:
@@ -368,9 +370,8 @@ impl Renderer {
                 // selected paragraph with ragged right edges reads as several
                 // selections.
                 for &s in &sel_cells {
-                    if let Some((a, b)) = row_span(s, rs, rs + lb.cols) {
-                        let x = lx0 + a as i32 * lb.cw;
-                        self.fill(x, y, (b - a) as i32 * lb.cw, row_h, sel_bg);
+                    if let Some((a, b)) = row_span(s, rs, rs + laid.cols(r + skip)) {
+                        self.fill(at(a), y, at(b) - at(a), row_h, sel_bg);
                     }
                 }
                 // The prefix, in the gap its own width opened. Every row of the
@@ -440,7 +441,7 @@ impl Renderer {
 
                 if block_cursor {
                     for &cc in &cursor_cols {
-                        let x = lx0 + cc as i32 * lb.cw;
+                        let x = at(cc);
                         // As wide as the character under it. A one-cell block on
                         // 漢 covers half a glyph and knocks out the whole of it,
                         // so the character under the cursor would vanish. A
@@ -457,7 +458,7 @@ impl Renderer {
                 // any cursor: `ligature.rs`.
                 let mut ops = Operators::default();
                 for (col, &(ch, src)) in cells[rs..rs + shown].iter().enumerate() {
-                    let x = lx0 + col as i32 * lb.cw;
+                    let x = at(col);
                     while ri < runs.len() && runs[ri].1 <= src {
                         ri += 1;
                     }
@@ -529,7 +530,7 @@ impl Renderer {
                     if p.col < rs || p.col >= re {
                         continue;
                     }
-                    let x = lx0 + (p.col - rs) as i32 * lb.cw;
+                    let x = at(p.col - rs);
                     match (&p.overlay.film, p.overlay.image) {
                         (Some(film), _) => self.draw_film(editor, film, win.id, (x, y), video::screen(pane, status_h)),
                         (None, Some(id)) => self.draw_image(editor, id, p, x, y),
@@ -542,7 +543,7 @@ impl Renderer {
                     } else {
                         marker_c
                     };
-                    let x = lx0 + mc as i32 * lb.cw;
+                    let x = at(mc);
                     self.draw_glyph(LineOverflow::MARKER, x, ty, c, Cut::plain(draw_pct));
                 }
                 // The fold indicator, one glyph past the head line's own text on
@@ -553,20 +554,20 @@ impl Renderer {
                 // which is the same trade the truncation marker already makes.
                 if folds_here && r + 1 == shown_rows && lb.cols > 0 {
                     let col = shown.min(lb.cols - 1);
-                    let x = lx0 + col as i32 * lb.cw;
+                    let x = at(col);
                     self.draw_glyph(FOLD_MARKER, x, ty, marker_c, Cut::plain(draw_pct));
                 }
                 // Who wrote this line, after the last of its rows.
                 if active && set.inline_blame && line == cur_line && r + skip + 1 == text_rows {
                     if let Some((_, text)) = buf.git.blame.as_ref().filter(|(at, _)| (start..=end).contains(at)) {
-                        let x = lx0 + (shown + usize::from(folds_here)) as i32 * lb.cw;
+                        let x = at(shown + usize::from(folds_here));
                         self.draw_blame(editor, text, x, y + row_h - line_h, pane.x + pane.w, zoom);
                     }
                 }
 
                 if !block_cursor {
                     for &cc in &cursor_cols {
-                        let x = lx0 + cc as i32 * lb.cw;
+                        let x = at(cc);
                         self.draw_cursor(x, y, 2, row_h, pane, cursor_c);
                         // The bar cursor, which is Insert mode, which is the
                         // only mode the completion popup is ever up in — so of

@@ -172,3 +172,16 @@ fn a_line_is_centred_by_the_pixel_and_a_click_on_it_agrees() {
     let laid = lay_out(pane_metrics(&ed, 10), &ed.buffer, 0, 400, true, 4).unwrap();
     assert_eq!(laid.shift(0) + 33, 400);
 }
+
+/// Two overlays want the same cells, and the one that matters says so rather than
+/// having to be made last.
+#[test]
+fn a_higher_priority_wins_over_a_newer_overlay() {
+    let mut ed = with("* Title\n", (0, 2), |ov| {
+        vec![OverlayEdit::Display(ov, Some("1.2 ".into())), OverlayEdit::Priority(ov, 10)]
+    });
+    let newer = ed.make_overlay(0, 1);
+    put(&mut ed, &[OverlayEdit::Display(newer, Some("@".into()))]);
+    let laid = lay_out(pane_metrics(&ed, 10), &ed.buffer, 0, 400, true, 4).unwrap();
+    assert_eq!(laid.cells.iter().map(|c| c.0).collect::<String>(), "1.2 Title");
+}

@@ -2416,21 +2416,10 @@ so nothing arrives with `$1' in it either way."
 ;;; ---------------------------------------------------------------------------
 ;;; The documentation panel
 ;;;
-;;; A docstring is prose and the box it goes in is a fixed number of columns, so
-;;; something has to wrap it. That something is here rather than in the renderer
-;;; for the reason every other layout decision went the other way: wrapping is
-;;; about *words*, not cells, and a greedy fill on spaces is right at any font.
-;;;
-;;; ponytail: wrapped on ASCII spaces and counted in characters, so a CJK
-;;; docstring wraps *early* — a character there is two cells wide, and only the
-;;; renderer knows that. The upgrade is a width reader beside `highlight', which
-;;; is the same answer the `line-overflow' code wants. A markdown
+;;; A line goes over as the server wrote it, and the box wraps it: only the renderer
+;;; knows how much room there is beside the list, and how wide a letter is. A markdown
 ;;; docstring is shown as its source: no renderer, and fences and backticks read
 ;;; well enough that stripping them would lose more than it hides.
-
-(defparameter *lsp-doc-columns* 56
-  "Where a documentation line is wrapped. Matches `DOC_COLS' in the
-renderer — wrapping wider only means that the box wraps it again.")
 
 (defparameter *lsp-doc-lines* 10
   "Most lines of documentation shown. Matches `POINT_ROWS': past this the panel
@@ -2446,23 +2435,6 @@ is a manual page hanging off your cursor.")
   "The first N elements of LIST, or all of them if it is shorter."
   (subseq list 0 (min n (length list))))
 
-(defun %lsp-wrap (text columns)
-  "TEXT as a list of lines no wider than COLUMNS, breaking on spaces.
-
-Existing newlines are kept — a docstring's paragraph breaks are the only
-structure it has — and a word longer than COLUMNS is left long rather than
-split, since the one thing in a docstring that is too wide to break is usually
-a type or a path."
-  (let ((out nil))
-    (dolist (para (split-string text #\Newline) (nreverse out))
-      (let ((line ""))
-        (dolist (word (remove "" (split-string para #\Space) :test #'string=))
-          (cond ((zerop (length line)) (setf line word))
-                ((<= (+ (length line) 1 (length word)) columns)
-                 (setf line (concatenate 'string line " " word)))
-                (t (push line out) (setf line word))))
-        (push line out)))))
-
 (defun %lsp-completion-doc-draw ()
   "Send the selected candidate's documentation to the panel.
 
@@ -2475,10 +2447,11 @@ documentation sends — an empty panel is not drawn at all."
          (doc (fourth row)))
     (completion-doc)
     (when (and doc (plusp (length doc)))
-      (dolist (line (%lsp-first-n (%lsp-wrap doc *lsp-doc-columns*) *lsp-doc-lines*))
+      (dolist (line (%lsp-first-n (split-string doc #\Newline) *lsp-doc-lines*))
         ;; An empty line is the clear, so the gap between a signature and what it
         ;; does goes over as a blank: as itself it would take the signature with it.
-        (completion-doc (if (string= line "") " " line)))))
+        (let ((line (string-right-trim '(#\Space #\Return) line)))
+          (completion-doc (if (string= line "") " " line))))))
   nil)
 
 (defun %lsp-completion-hide ()

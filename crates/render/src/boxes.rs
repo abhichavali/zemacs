@@ -223,6 +223,9 @@ impl Renderer {
         if w <= 0 || h <= 0 {
             return;
         }
+        if self.carets.noting {
+            self.carets.note(crate::cursor::Ink::Box(c, (w, h)), x, y);
+        }
         if self.boxes.len() >= MAX_BOXES && !self.boxes.contains_key(&(c, w, h)) {
             self.boxes.clear();
         }

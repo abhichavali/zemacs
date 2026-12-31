@@ -109,13 +109,22 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Cursor blink         | =(set-cursor-blink "fade")=            | =(cursor-blink)=            | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
 | Motion               | =(set-motion "none")=                  | =(motion)=                  | ="none"=, ="quick"=, ="smooth"=, ="springy"=; default ="smooth"=. How panels, tabs and hovers come and go. ="none"= is at once. |
 | Current line's mark  | =(set-current-line-style "edge")=      | =(current-line-style)=      | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
-| Indent guides        | =(set-indent-guides "none")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="line"=. Down the indentation of code. |
-| Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
+| Indent guides        | =(set-indent-guides "line")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
+| Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. A long list in a prompt has the same one, unless it is ="never"=. |
 | Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |
 | The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | Their size           | =(set-ui-size 90)=                     | =(ui-size)=                 | Percent of the text's, 60–120, default =84=. |
 | Font scale           | =(set-font-scale 110)=                 | =(font-scale)=              | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
+
+A backdrop lies still behind every window: files, pages, listings, terminals and the
+dashboard. Text stays readable on each of them at 100. ="gradient"=, ="vignette"= and
+="glow"= are light across the whole window, or across each one where there is a gap
+between them; ="glow"= is in the theme's accent. The others are patterns.
+
+A cursor left alone starts to blink after half a second and stops, lit, after ten: an
+editor nobody is typing in draws nothing. Indent guides are for code, and stay off
+prose, org, terminals and generated pages.
 
 A theme may also name fonts: =:font= for text, =:prose-font= for typeset pages and
 =:ui-font= for the editor's own words, each a name in =*theme-fonts*=, a file's whole

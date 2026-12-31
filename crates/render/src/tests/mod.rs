@@ -112,7 +112,11 @@ const CW: i32 = 11;
 
 const STATUS: i32 = LH + PAD;
 
-/// The strip a pane reserves with the stock settings: 34px.
-fn mh() -> i32 {
-    modeline_h(LH, &Settings::default())
+/// The margins the panes here keep: [`PAD`] beside the text and above it.
+const RIM: Rim = Rim { foot: STATUS, side: PAD, top: PAD };
+
+/// What a pane keeps with the settings of a config that says nothing.
+fn stock() -> Rim {
+    let set = Settings::default();
+    Rim::new(&set, 1.0, modeline_h(LH, &set))
 }

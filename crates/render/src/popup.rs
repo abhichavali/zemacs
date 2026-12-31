@@ -75,16 +75,6 @@ pub enum Spot {
     CloseNotice,
 }
 
-/// How far down from the corner of a panel rounded by `r` a vertical line `d` in from
-/// its side has to start to be inside it.
-pub(crate) fn corner_inset(r: i32, d: i32) -> i32 {
-    if d >= r {
-        return 0;
-    }
-    let (r, d) = (r as f32, d.max(0) as f32);
-    (r - (r * r - (r - d) * (r - d)).sqrt()).ceil() as i32
-}
-
 /// The caps a key sequence is drawn as, one to a key: `C-x`, `f`, and `esc` for
 /// what a keymap calls `<esc>`.
 pub(crate) fn caps(keys: &str) -> impl Iterator<Item = &str> {
@@ -178,32 +168,6 @@ impl Renderer {
         }
     }
 
-    /// How far in from a panel's right edge its rows must stop to leave room for a
-    /// [`thumb`](Renderer::thumb), whatever the border and the density.
-    pub(crate) fn lane(&self) -> i32 {
-        self.pt(self.look.border) + self.pt(5)
-    }
-
-    /// How much of a list is on screen and where, down the right edge of `panel`
-    /// beside the rows between `top` and `end`. Nothing when all of it is.
-    pub(crate) fn thumb(&mut self, panel: Area, (top, end): (i32, i32), first: usize, shown: usize, total: usize, tones: &Tones) {
-        let w = self.pt(3);
-        let from_edge = self.pt(self.look.border) + self.pt(1);
-        // Clear of a round corner, which a line this near the edge would stick out of.
-        let corner = corner_inset(self.radius().min(panel.w / 2).min(panel.h / 2), from_edge);
-        let (top, end) = (top.max(panel.y + corner), end.min(panel.y + panel.h - corner));
-        if shown == 0 || total <= shown || end <= top {
-            return;
-        }
-        let track = end - top;
-        let h = (i64::from(track) * shown as i64 / total as i64) as i32;
-        let h = h.max(self.pt(20)).min(track);
-        let y = top + (i64::from(track - h) * first as i64 / (total - shown) as i64) as i32;
-        let r = if self.look.radius == 0 { 0 } else { w / 2 };
-        let c = Color { a: 80, ..tones.text };
-        self.fill_rounded(panel.x + panel.w - from_edge - w, y, w, h, r, c);
-    }
-
     /// How tall a keycap is, and how wide one with `key` on it.
     pub(crate) fn cap_h(&self) -> i32 {
         self.ui_h(Ui::small()) + self.pt(2)
@@ -237,13 +201,6 @@ impl Renderer {
             at += w + self.pt(3);
         }
         (at - self.pt(3)).max(x)
-    }
-
-    /// The shadow under something that is drawn elsewhere and floats all the same:
-    /// a window lifted out of the tree.
-    pub(crate) fn drop_shadow(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        let r = self.radius().min(w / 2).min(h / 2);
-        self.cast(Area { x, y, w, h }, r, 10);
     }
 
     // --- completion at the cursor ---------------------------------------------
@@ -313,7 +270,7 @@ impl Renderer {
                 let dy = y + me.ascent - me.ui_ascent(small);
                 me.ui_right(&detail, nx + room, dy, tones.second, small);
             }
-            me.thumb(b, list, first, rows.len(), c.rows.len(), &tones);
+            me.draw_list_bar(b, list, first, rows.len(), c.rows.len(), tones.text);
         });
         let up = b.y < caret.y;
         let deep = if up { placed.y + placed.h } else { h - status_h - placed.y };
@@ -341,7 +298,7 @@ impl Renderer {
     /// the list's top, or `up` from its foot where the list stands over the line being
     /// typed.
     ///
-    /// In the coding font, whose columns it was wrapped in, and coloured through
+    /// In the coding font, since it starts with a signature, and coloured through
     /// `doc_spans`, which the app fills in: see [`Completion::doc_spans`]. Only down to
     /// the first gap, where there is one. That much is a signature, and in the prose
     /// after it a parser finds keywords that are only words.
@@ -578,7 +535,7 @@ impl Renderer {
                 }
                 y += height(*code, me);
             }
-            me.thumb(b, (top, y), from, lines.len() - from, lines.len(), &tones);
+            me.draw_list_bar(b, (top, y), from, lines.len() - from, lines.len(), tones.text);
         });
     }
 }
@@ -658,18 +615,18 @@ pub(crate) fn point_popup(
     (Area { x: x.min(w - box_w).max(0), y, w: box_w, h: box_h }, rows)
 }
 
-/// Where a box goes beside `list`, `gap` from it, in a window `w` wide, and how wide it
-/// is: `want` if either side has that, the right one first, and otherwise as much as
+/// Where a box goes beside `list`, `gap` from it and from the sides of a window `w`
+/// wide, and how wide it is: `want` if either side has that, the right one first, and otherwise as much as
 /// the roomier side has. None when that is under `least`, since a box over the list is
 /// over the thing it is about.
 pub(crate) fn beside(list: Area, want: i32, least: i32, w: i32, gap: i32) -> Option<(i32, i32)> {
     let right = list.x + list.w + gap;
-    let (on_right, on_left) = (w - right, list.x - gap);
+    let (on_right, on_left) = (w - gap - right, list.x - 2 * gap);
     let width = want.min(on_right.max(on_left));
     if width < least.min(want) {
         return None;
     }
-    Some(if width <= on_right { (right, width) } else { (on_left - width, width) })
+    Some(if width <= on_right { (right, width) } else { (list.x - gap - width, width) })
 }
 
 /// Where a box hung off the pointer sits, clamped into the window.

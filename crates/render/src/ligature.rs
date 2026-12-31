@@ -142,7 +142,7 @@ impl Renderer {
         let lead = self.lead * i32::from(cut.pct) / 100;
         let ink = self.tint(color);
         // Split borrows, as in `draw_glyph_in`.
-        let Renderer { body, bold, faces, font_path, prose_path, ui_path, textures, canvas, .. } = self;
+        let Renderer { body, bold, faces, font_path, prose_path, ui_path, textures, canvas, carets, .. } = self;
         let path = face_file(key, font_path, prose_path.as_deref(), ui_path.as_deref());
         let joined = match face_mut(held, body, bold, faces, path, key) {
             Some(face) if run.len() > 1 => {
@@ -162,6 +162,9 @@ impl Renderer {
         // One cell to the left: the texture opens with a blank, see `run_texture`.
         let w = *w as i32 * cw / advance;
         let _ = canvas.copy(&*tex, None, Rect::new(x - cw, y + lead, w as u32, *h));
+        if carets.noting {
+            carets.note(crate::cursor::Ink::Run(run.into(), cw, cut), x, y);
+        }
         // The characters whole, and the cell as well as what a glyph folds in:
         // it is the one thing here that decides pixels and is not in the others.
         let mut text = [0u8; MAX_RUN];

@@ -417,7 +417,7 @@ impl Renderer {
             let e = entry(p.kind, text, p.name_of(text).chars().count(), skip, p.prefix);
             self.draw_entry(editor, p, item, text, &e, at, tones);
         }
-        self.thumb(b, (top, end), first, shown.len(), p.matches.len(), tones);
+        self.draw_list_bar(b, (top, end), first, shown.len(), p.matches.len(), tones.text);
     }
 
     #[allow(clippy::too_many_arguments)]

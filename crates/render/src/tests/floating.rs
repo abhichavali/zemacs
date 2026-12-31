@@ -5,6 +5,7 @@
 use super::*;
 use crate::palette::*;
 use crate::popup::*;
+use crate::scroll_bar::corner_inset;
 use crate::transient::{key_text, layout, Grid};
 use crate::which_key::{key_row, pages};
 use zemacs_core::PromptKind;
@@ -342,14 +343,14 @@ fn the_documentation_stands_beside_the_list_and_never_over_it() {
     let list = |x| Area { x, y: 0, w: 400, h: 300 };
     assert_eq!(beside(list(20), 500, 200, 1200, 6), Some((426, 500)), "on the right");
     assert_eq!(beside(list(700), 500, 200, 1200, 6), Some((194, 500)), "or on the left, against it");
-    assert_eq!(beside(list(450), 500, 200, 1200, 6), Some((0, 444)), "narrower where neither has room");
+    assert_eq!(beside(list(450), 500, 200, 1200, 6), Some((6, 438)), "narrower where neither has room");
     assert_eq!(beside(list(100), 500, 200, 640, 6), None, "or not at all");
     // A short note needs no more than it needs.
-    assert_eq!(beside(list(20), 90, 200, 540, 6), Some((426, 90)));
+    assert_eq!(beside(list(20), 90, 200, 560, 6), Some((426, 90)));
     for x in (0..800).step_by(7) {
         for want in [50, 300, 900] {
             if let Some((at, w)) = beside(list(x), want, 200, 1200, 6) {
-                assert!(at >= 0 && at + w <= 1200, "{at} {w}");
+                assert!(at >= 6 && at + w <= 1194, "{at} {w}");
                 assert!(at + w <= x || at >= x + 400, "over the list at {x}: {at} {w}");
             }
         }

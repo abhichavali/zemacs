@@ -484,6 +484,9 @@ impl Renderer {
             Strip::Tabs => page.editor.settings.look.tab_style,
         };
         let line = rgb(page.inks.ink(ink::LINE));
+        // Tabs stand on the line under them. A mark that is round all the way does not.
+        let (up, down) = (self.pt(1), self.pt(6));
+        let clear = |to: Area| Area { y: to.y + up, h: (to.h - up - down).max(1), ..to };
         match style {
             TabStyle::Pill if kind == Strip::Segments => {
                 let ground = mix(page.inks.ink(ink::PAGE), [1.0; 3], if light(page.inks.ink(ink::PAGE)) > 0.4 { 1.0 } else { 0.1 });
@@ -497,10 +500,12 @@ impl Renderer {
                 self.fill_rounded(to.x, r.y + r.h - h, to.w, h, h / 2, rgb(page.inks.accent));
             }
             TabStyle::Pill => {
+                let to = clear(to);
                 let radius = self.corner(Corners::Pill, to);
                 self.fill_rounded(to.x, to.y, to.w, to.h, radius, rgba(page.inks.accent, 38));
             }
             TabStyle::Box => {
+                let to = clear(to);
                 let ground = rgb(page.inks.ink(ink::CONTROL));
                 self.framed(to, self.corner(Corners::Control, to), ground, rgb(page.inks.accent));
             }

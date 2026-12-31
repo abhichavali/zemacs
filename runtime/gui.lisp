@@ -968,15 +968,13 @@ does, a function, or NIL."
   "A page of an application: ARGS down a column that scrolls, under a header that does
 not. For `scene-set'.
 
-`:header' and `:footer' are what stays: a `ui-bar', a list of them, or a title. `:width' is how wide
-the column may be, 760 points unless it is said, and `:fill' for a list. `:pad' is the
-air round it. The rest, `:placeholder', `:select' and so on, is `page''s."
+`:header' and `:footer' are what stays: a `ui-bar', or a list of them. `:width' is how
+wide the column may be, 760 points unless it is said, and `:fill' for a list. `:pad' is
+the air round it. The rest, `:placeholder', `:select' and so on, is `page''s."
   (multiple-value-bind (keys body) (%ui-split args)
     (let ((header (getf keys :header)) (footer (getf keys :footer))
           (width (getf keys :width 760)) (pad (getf keys :pad '(20 24 40 24))) (gap (getf keys :gap 14)))
       (dolist (k '(:header :footer :width :pad :gap)) (remf keys k))
-      (when (stringp header) (setf header (ui-bar (text (run header :size 120 :bold t)))))
-      (when (stringp footer) (setf footer (ui-bar (ui-label footer :face "secondary"))))
       (apply #'page
              (append keys
                      (list (block :width :fill :height :fill

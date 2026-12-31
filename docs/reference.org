@@ -713,7 +713,7 @@ list. A node or a run is a printed form, so a builder's answer is only good insi
 | =(scene-search)=                | P | Put the keyboard in the filter.                       |
 | =(scene-select n)= =(scene-next)= =(scene-previous)= | P | Put the keyboard on an item. The last two scroll a page that has none. |
 | =(scene-activate)=              | H | Do what clicking the item the keyboard is on does.    |
-| =(scene-down)= =(scene-up)= =(scene-top)= =(scene-bottom)= | H | Half a window, and the ends. |
+| =(scene-down)= =(scene-up)= =(scene-top)= =(scene-bottom)= | P | Half a window, and the ends. Bound to a key, these and the ones above are run in Rust with no Lisp between, as every verb is. |
 | =(scene-tag function)=          | H | One tag for several nodes. =:tag= takes a function by itself. |
 | =(ui-keys mode)=                | H | Bind =j k C-d C-u g g G RET /= and the arrows in a mode's keymap to the commands above. |
 | =(ui-highlight code language)=  | H | Code as a list of lines, each a list of runs in its colours. |

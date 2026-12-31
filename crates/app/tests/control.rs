@@ -797,7 +797,7 @@ fn the_scroll_bar_takes_a_file_and_a_page_where_the_hand_does() {
         z.until("an answer", |f| (f["id"] == n).then(|| f["result"]["value"].clone())).as_str().unwrap_or("an error").into()
     };
     let form = "(progn (set-page-margin 60) (defvar *row* -1) (create-buffer \"list\")
-        (scene-set (ui-page :header \"Head\"
+        (scene-set (ui-page :header (ui-bar (ui-heading \"Head\"))
           (ui-list (scene-table (loop for i from 0 below 300 collect (list (format nil \"~d\" i))))
                    (list (list :fill (cell 0))) :tag (lambda (row) (setf *row* row))))) 1)";
     assert_eq!(ask(&mut z, form), "1");

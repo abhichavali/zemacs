@@ -368,7 +368,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 
 | Widget                                        | What it is                               |
 |-----------------------------------------------+------------------------------------------|
-| =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar=, a list of them or a title, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
+| =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar= or a list of them, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
 | =(ui-bar ...)=                                  | A strip for a header or a footer: its children in a row |
 | =(ui-row ...)= =(ui-column ...)= =(ui-space)=     | Side by side with their middles in line; down the page; all the room there is, to push what follows to the far end |
 | =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a small quiet one for a group |
@@ -386,7 +386,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-progress done total :tone)= =(ui-spinner words)= | A bar; a wheel, while something runs and only then |
 | =(ui-list table columns :tag :search :keep)= =(ui-headings columns)= | Any number of rows, and their titles |
 | =(ui-table columns rows)=                       | A few rows, each cell a node             |
-| =(ui-code code :language :title :numbers :mark :on-line :actions)= | Code in its colours, with a header |
+| =(ui-code code :language :title :numbers :mark :on-line :actions)= | Code in its colours, with a header. =:mark= is the number of a line to tint, and =:on-line= a function of a line's number that answers what clicking it does, or =NIL= |
 | =(ui-empty icon title words button ...)=        | A designed "nothing here"                |
 | =(ui-notice icon title words node ...)=         | The same with anything under the words   |
 
@@ -404,7 +404,10 @@ nothing is laid out. =:help= is what a tooltip says after a moment.
 
 A page with items has a keyboard. The items are the =ui-item=\s, a =ui-section='s title and
 every row of a =ui-list=; =(ui-keys "my-mode")= binds =j=, =k= and the rest, and =RET= does
-what a click does. The one the keyboard is on is kept in view and its block glides. A new
+what a click does. All of them but =RET= are answered in Rust, on the key itself
+(=Editor::scene_action= in =crates/core/src/scene.rs=): the letters typed straight after
+a =/= would otherwise be read as commands while Lisp was still opening the filter. The one
+the keyboard is on is kept in view and its block glides. A new
 page on the same buffer keeps the place, what was typed and how far it was scrolled.
 
 ** A list of thousands
@@ -426,7 +429,9 @@ the window. So a letter typed runs no Lisp, and a filter clicked prints a page o
 nodes. =*columns*= is a list of =(WIDTH CONTENT :title :align :above)=: a =cell=, or a list of
 cells and runs, in so many points or =:fill=; =:above 600= leaves the column out of a window
 narrower than that. Inside a =cell=, =(cell-when "Easy" (run ...))= says what one value looks
-like. The rows are strings all the way: nothing in one is ever read as Lisp.
+like. A cell with several values, =Array, Hash Table=, is kept by any of them; and a block
+with =:when-empty t= is only there while the filter leaves nothing, to say so.
+The rows are strings all the way: nothing in one is ever read as Lisp.
 
 ** Two languages, and the difference matters
 

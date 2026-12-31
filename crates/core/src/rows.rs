@@ -9,8 +9,8 @@
 //! renderer parks on the window each frame as a [`Pane`].
 
 use crate::display::{
-    char_at_cell, display_subs, expand_line, on_line, str_cells, substitute, visual_col, wrap_breaks_hanging, wrap_row_of,
-    wrap_row_range, Cell,
+    char_at_cell, char_cells, display_subs, expand_line, on_line, str_cells, substitute, visual_col, wrap_breaks_hanging,
+    wrap_row_of, wrap_row_range, Cell,
 };
 use crate::overlay::{fold_hiding, Align, ImagePlace, Overlay, Panel};
 use crate::video::{picture, Film};
@@ -613,13 +613,26 @@ pub fn line_rows(
 ) -> usize {
     // Every line of a code buffer nobody has decorated: no cells to count.
     let start = buf.line_start(l);
-    // Nor of a sheet, unless the line may go on under itself.
+    // Nor of a sheet, unless the line goes on under itself. Asked of a screenful of
+    // lines several times a frame, so whether it does is told by counting its
+    // characters, and only one that does is laid out.
     if let Some(look) = buf.row_look(l) {
-        let one = || visible_cols(sheet_text(&look, text_w, m.cell_w).1, m.cell_w) >= buf.line_len(l) * tab_width.max(2);
-        if (!look.wrap || one()) && fold_hiding(buf.overlays_on(start, start), start).is_none() {
+        let len = buf.line_len(l);
+        let on = buf.overlays_on(start, start + len);
+        if fold_hiding(on.iter().copied(), start).is_some() {
+            return 0;
+        }
+        let one = || {
+            let cols = visible_cols(sheet_text(&look, text_w, m.cell_w).1, m.cell_w);
+            let cells = |c| if c == '\t' { tab_width } else { char_cells(c) };
+            on.iter().all(|o| o.display.is_none())
+                && (len * tab_width.max(2) <= cols || len <= 2 * cols && buf.text.line(l).chars().map(cells).sum::<usize>() <= cols)
+        };
+        if !look.wrap || one() {
             let (above, tall, below) = look.px(m.line_h);
             return above + tall + below;
         }
+        return lay_out(m, buf, l, text_w, wrap, tab_width).map_or(0, |laid| laid.rows());
     }
     if !wrap && buf.overlays_on(start, start + buf.line_len(l)).is_empty() {
         return 1;

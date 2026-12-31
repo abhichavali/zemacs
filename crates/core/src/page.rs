@@ -779,6 +779,28 @@ mod tests {
         assert_eq!((ed.view.scroll, ed.view.scroll_row), (0, 0), "all the way, and not to the first row");
     }
 
+    /// How high a line of code is on a sheet is told without laying it out when it
+    /// can be, and the short way has to say what the long one does.
+    #[test]
+    fn a_line_that_goes_on_under_itself_is_as_high_counted_as_laid_out() {
+        let mut ed = Editor::new();
+        let long = |n: usize| "word ".repeat(n);
+        let mut cells: Vec<PageCell> = (0..40).map(|n| PageCell::new(long(n))).collect();
+        cells.extend((0..20).map(|n| PageCell::new(format!("\tif\t{}", "x".repeat(4 * n)))));
+        cells.extend((10..50).map(|n| PageCell::new("字".repeat(n))));
+        cells.push(PageCell::new("short").shown(long(40)));
+        let wraps = RowLook { wrap: true, ..Default::default() };
+        let rows: Vec<PageRow> = cells.into_iter().map(|c| PageRow { key: 1, look: wraps, cells: vec![c] }).collect();
+        let many = rows.len();
+        ed.draw_page(ed.buffer.id, rows, PageCursor::Keep);
+        let buf = &ed.buffer;
+        let m = crate::rows::Metrics { editor: &ed, cell_w: 10, line_h: 20, ascent: 15 };
+        let counted: Vec<usize> = (0..many).map(|l| crate::rows::line_rows(m, buf, l, 600, false, 4)).collect();
+        let laid = |l| crate::rows::lay_out(m, buf, l, 600, false, 4).unwrap().rows();
+        assert_eq!(counted, (0..many).map(laid).collect::<Vec<_>>());
+        assert!(counted.contains(&20) && counted.iter().any(|&h| h > 40), "{counted:?}");
+    }
+
     #[test]
     fn a_text_is_dressed_and_stays_somebodys_own() {
         let mut ed = Editor::new();

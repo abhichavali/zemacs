@@ -186,6 +186,29 @@ fn those<'a>(side: &[Part<'a>], kept: &[bool]) -> Vec<Part<'a>> {
     out
 }
 
+/// The parts of both sides there is room for, let in one at a time by how much each
+/// is missed.
+fn let_in<'a>(
+    left: Vec<Part<'a>>,
+    right: Vec<Part<'a>>,
+    room: i32,
+    least: impl Fn(&[Part], &[Part]) -> i32,
+) -> (Vec<Part<'a>>, Vec<Part<'a>>) {
+    let split = left.len();
+    let mut kept = vec![false; split + right.len()];
+    // Of two missed as much, the one nearer its end of the strip.
+    let mut turns: Vec<usize> = (0..split).chain((split..kept.len()).rev()).collect();
+    turns.sort_by_key(|&i| std::cmp::Reverse(worth(left.iter().chain(&right).nth(i).map_or("", |p| p.template))));
+    let sides = |kept: &[bool]| (those(&left, &kept[..split]), those(&right, &kept[split..]));
+    for (nth, i) in turns.into_iter().enumerate() {
+        kept[i] = true;
+        let (l, r) = sides(&kept);
+        // The first stays whatever it takes: a strip that says nothing is no strip.
+        kept[i] = nth == 0 || least(&l, &r) <= room;
+    }
+    sides(&kept)
+}
+
 /// Put both sides into `room` pixels, from 0: which of them stay, how wide each is
 /// and where it goes.
 ///
@@ -201,19 +224,12 @@ pub(crate) fn lay_strip<'a>(
 ) -> (Vec<Part<'a>>, Vec<Block>) {
     let middle = |l: &[Part], r: &[Part]| if l.is_empty() || r.is_empty() { 0 } else { g.block };
     let least = |l: &[Part], r: &[Part]| width(l, g, |p| p.least) + width(r, g, |p| p.least) + middle(l, r);
-    let split = left.len();
-    let mut kept = vec![false; split + right.len()];
-    // Of two missed as much, the one nearer its end of the strip.
-    let mut turns: Vec<usize> = (0..split).chain((split..kept.len()).rev()).collect();
-    turns.sort_by_key(|&i| std::cmp::Reverse(worth(left.iter().chain(&right).nth(i).map_or("", |p| p.template))));
-    let sides = |kept: &[bool]| (those(&left, &kept[..split]), those(&right, &kept[split..]));
-    for (nth, i) in turns.into_iter().enumerate() {
-        kept[i] = true;
-        let (l, r) = sides(&kept);
-        // The first stays whatever it takes: a strip that says nothing is no strip.
-        kept[i] = nth == 0 || least(&l, &r) <= room;
-    }
-    let (mut left, mut right) = sides(&kept);
+    // All of it, in nearly every window there is: asked first, since this is every
+    // frame.
+    let (mut left, mut right) = match least(&left, &right) <= room {
+        true => (left, right),
+        false => let_in(left, right, room, least),
+    };
     let mut spare = (room - least(&left, &right)).max(0);
     // The name first: a message is read once, and the rest of it is a click away.
     let mut by_worth: Vec<&mut Part> = left.iter_mut().chain(right.iter_mut()).collect();

@@ -160,7 +160,7 @@ fn the_image_builds_the_strip_and_the_editor_only_expands_it() {
         (ed.modeline.left.len() == 1 && ed.modeline.right.is_empty()).then_some(())
     });
     let ed = shared.lock().unwrap();
-    assert_eq!(strip(&ed, true), format!("[{}]", ed.buffer.name()));
+    assert_eq!(strip(&ed, true), format!("[{}]", ed.tab(&ed.buffer).label));
     drop(ed);
 
     let _ = std::fs::remove_file(&init);

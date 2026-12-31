@@ -73,7 +73,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Theme animation      | =(set-theme-animation t)=              | =(theme-animation-p)=       | On or off; default =t=. The theme's ASCII picture moving on the dashboard; off shows the logo there. |
 | Smooth scrolling     | =(set-scroll-animation 100)=           | =(scroll-animation)=        | Milliseconds the view slides for when a key moves it, 0–2000, default =100=. 0 jumps. The wheel and the trackpad are not affected. |
 | Held keys            | =(set-key-repeat 40)=                  | =(key-repeat)=              | Milliseconds between steps of an arrow, =h=, =j=, =k= or =l= held down, 0–1000, default =40=. Smaller is faster. How long before it starts is the Mac's setting. 0 leaves the rate to the Mac too; a Mac set to repeat faster than this keeps its own rate. |
-| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (floating panels after telescope.nvim, with a preview beside file, buffer, line and grep pickers), ="bottom"=, ="minibuffer"=; default ="bottom"=. |
+| Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (a panel near the top of the window, with a preview beside file, buffer, line and grep pickers), ="bottom"= (the same list docked above the status line), ="minibuffer"=; default ="bottom"=. |
 | Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =0=, which leaves it to the modeline style. Positive is raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
 | Git marks            | =(set-git-gutter t)=                   | =(git-gutter-p)=            | Bars beside lines git's index does not have, unsaved edits included; default =t=. |
@@ -109,13 +109,22 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Cursor blink         | =(set-cursor-blink "fade")=            | =(cursor-blink)=            | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
 | Motion               | =(set-motion "none")=                  | =(motion)=                  | ="none"=, ="quick"=, ="smooth"=, ="springy"=; default ="smooth"=. How panels, tabs and hovers come and go. ="none"= is at once. |
 | Current line's mark  | =(set-current-line-style "edge")=      | =(current-line-style)=      | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
-| Indent guides        | =(set-indent-guides "none")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="line"=. Down the indentation of code. |
-| Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
+| Indent guides        | =(set-indent-guides "line")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
+| Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. A long list in a prompt has the same one, unless it is ="never"=. |
 | Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |
 | The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | Their size           | =(set-ui-size 90)=                     | =(ui-size)=                 | Percent of the text's, 60–120, default =84=. |
 | Font scale           | =(set-font-scale 110)=                 | =(font-scale)=              | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
+
+A backdrop lies still behind every window: files, pages, listings, terminals and the
+dashboard. Text stays readable on each of them at 100. ="gradient"=, ="vignette"= and
+="glow"= are light across the whole window, or across each one where there is a gap
+between them; ="glow"= is in the theme's accent. The others are patterns.
+
+A cursor left alone starts to blink after half a second and stops, lit, after ten: an
+editor nobody is typing in draws nothing. Indent guides are for code, and stay off
+prose, org, terminals and generated pages.
 
 A theme may also name fonts: =:font= for text, =:prose-font= for typeset pages and
 =:ui-font= for the editor's own words, each a name in =*theme-fonts*=, a file's whole
@@ -381,13 +390,12 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-sorts*= =*dired-groups*= | What =s= and =SPC m g= offer: =(NAME . FUNCTION)= each.        |
 
 - =(add-dired-type '(".zig" "build.zig") :icon "code" :face "warning" :kind "Code")= says
-  what a kind of file is. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
+  what a kind of file is, in dired, in the file and buffer pickers and on its tab. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
   =archive audio binary book braces bug c chat check chevron-down chevron-right clock code
   config cpp database dot file file-link filter folder folder-link folder-open font gear
   git help image info key lambda license lock markdown notebook outline package pdf puzzle
   python style table terminal test tex text trash up video web=. Only the shape of an icon counts; its
   colour is the face's.
-  A file's tab has the same one.
 - =(add-tab-type "magit-log-mode" "Log" :icon "git" :passing t)= says what the tab of a
   page is, by its major mode or by a buffer's own name. With =:passing= it has a tab only
   while a window shows it, as has any page nobody has said this of.

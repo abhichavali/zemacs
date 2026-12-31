@@ -18,8 +18,9 @@ pub(crate) enum Stamp {
     Window(i32),
     Windows(i32),
     Docked(i32),
-    /// The four corners of a box of radius `.0`, a quarter each, and what is outside
-    /// the curve in them.
+    /// The four corners of a box of radius `.0`, a quarter each.
+    Inside(i32),
+    /// What is outside the curve in them.
     Outside(i32),
     /// The line of `.1` pixels just inside the same curve.
     Arc(i32, i32),
@@ -53,7 +54,7 @@ impl Stamp {
     fn side(self) -> i32 {
         match self {
             Stamp::Cross(s) | Stamp::Window(s) | Stamp::Windows(s) | Stamp::Docked(s) => s,
-            Stamp::Outside(r) | Stamp::Arc(r, _) | Stamp::Shade(r, ..) => 2 * r,
+            Stamp::Inside(r) | Stamp::Outside(r) | Stamp::Arc(r, _) | Stamp::Shade(r, ..) => 2 * r,
         }
     }
 
@@ -84,6 +85,7 @@ impl Stamp {
                 let inside = cover(boxed((0.0, 0.0), s));
                 outline((0.0, 0.0), s).max(inside * cover(s / 2.0 - p.0))
             }
+            Stamp::Inside(r) => curve(r as f32),
             Stamp::Outside(r) => 1.0 - curve(r as f32),
             Stamp::Arc(r, b) => curve(r as f32) - curve((r - b) as f32),
             Stamp::Shade(r, blur, dx, dy) => {
@@ -157,6 +159,7 @@ impl Renderer {
         let _ = canvas.copy(tex, Rect::new(from.0, from.1, n as u32, n as u32), Rect::new(x, y, n as u32, n as u32));
         self.draws += 1;
         let (kind, a, b) = match stamp {
+            Stamp::Inside(r) => (0, r, 0),
             Stamp::Cross(s) => (1, s, 0),
             Stamp::Window(s) => (2, s, 0),
             Stamp::Windows(s) => (3, s, 0),
@@ -343,15 +346,32 @@ impl Renderer {
         }
     }
 
-    /// What is under a float is not known, only what it is likely to be: the page.
+    /// What is under a float is not known, only what it is likely to be: the page of
+    /// the window there, or the ground between two.
     ///
     /// ponytail: so a float over a picture has a pixel or two of page in the tips of
     /// its lower corners. The way out is to draw it into a texture of its own.
-    pub(crate) fn finish_float(&mut self, editor: &Editor, a: Area, active: bool) {
+    pub(crate) fn finish_float(&mut self, editor: &Editor, frame: &Frame, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
-        self.round_off(a, r, FLOAT_LIFT, rgb(editor.settings.background), (false, true));
+        for (h, x) in [(0, a.x), (1, a.x + a.w - 1)] {
+            let ground = rgb(self.behind_float(editor, frame, x, a.y + a.h - 1));
+            self.stamp(Stamp::Outside(r), Some((h, 1)), a.x + h * (a.w - r), a.y + a.h - r, ground);
+        }
+        for s in self.shadows(FLOAT_LIFT) {
+            self.corners_of(a, r, Stamp::Shade(r, s.blur, s.dx, s.dy), s.color, (false, true));
+        }
         let line = self.card_line(editor, active);
         self.outline(a, r, self.pt(self.look.border), line);
+    }
+
+    fn behind_float(&self, editor: &Editor, frame: &Frame, x: i32, y: i32) -> [f32; 3] {
+        if self.look.pane_gap == 0 {
+            return self.ground_at((x, y), area_of(frame.area));
+        }
+        let on = |r: Area| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y);
+        let panes = frame.panes(frame.area);
+        let card = panes.iter().filter(|p| !frame.is_floating(p.window)).map(|p| area_of(p.rect)).find(|&r| on(r));
+        card.map_or(frame_ground(editor), |sheet| self.ground_at((x, y), sheet))
     }
 
     /// How big an icon beside the editor's own words is.
@@ -374,6 +394,7 @@ mod tests {
     fn what_is_outside_a_corner_is_what_a_rounded_box_leaves_of_it() {
         for r in [1, 6, 16] {
             let (inside, outside) = (corner_mask(r), Stamp::Outside(r).pixels());
+            assert_eq!(inside, Stamp::Inside(r).pixels());
             assert_eq!(inside.len(), outside.len());
             for (i, o) in inside.chunks(4).zip(outside.chunks(4)) {
                 assert!((i32::from(i[3]) + i32::from(o[3]) - 255).abs() <= 1);

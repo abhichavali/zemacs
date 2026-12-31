@@ -676,6 +676,21 @@ impl Editor {
         if self.rows_known() { self.view.pane.rows } else { self.view.viewport_lines }
     }
 
+    /// Take the live pane's measurements, from the frame that is about to draw it.
+    ///
+    /// A pane can hold fewer rows than it did a frame ago without anybody having
+    /// moved: a theme with wider margins, a taller row, a window dragged smaller.
+    /// Point then stays on screen if that is where it was. Where it was not, the
+    /// view had been wheeled away from it, and is left alone.
+    pub fn set_pane(&mut self, pane: Pane) {
+        let shrank = self.rows_known() && pane.rows > 0 && pane.rows < self.view.pane.rows;
+        let shown = shrank && self.point_shown(self.cursor_rows(), self.top());
+        self.view.pane = pane;
+        if shown {
+            self.ensure_cursor_rows_visible();
+        }
+    }
+
     fn metrics(&self) -> Metrics<'_> {
         let p = self.view.pane;
         Metrics { editor: self, cell_w: p.cell_w, line_h: p.line_h, ascent: p.ascent }
@@ -836,6 +851,21 @@ impl Editor {
         self.view.scroll_px = (self.view.scroll, self.view.scroll_row, px);
     }
 
+    /// Put the top of the view `part` thousandths into line `line`, and drag point
+    /// only as far as keeps it drawn. A line and not a distance, because a hand
+    /// that is halfway down the track of a scroll bar means halfway down the text,
+    /// however much of it there is to lay out in between.
+    pub(crate) fn scroll_to(&mut self, line: usize, part: u32) {
+        if !self.rows_known() {
+            return;
+        }
+        let line = line.min(self.buffer.last_line());
+        self.set_top((line, 0));
+        self.view.scroll_px = (self.view.scroll, self.view.scroll_row, 0);
+        let tall = if self.view.scroll == line { self.rows_of(line) as i64 * i64::from(self.view.pane.line_h) } else { 0 };
+        self.scroll_pixels((tall * i64::from(part.min(999)) / 1000) as i32);
+    }
+
     /// Put the cursor's row at the top (`0`), middle (`1`) or bottom (`2`).
     pub(crate) fn recenter(&mut self, place: u8) {
         let (line, r0, r1) = self.cursor_rows();
@@ -969,6 +999,48 @@ mod tests {
         assert_eq!(px(&ed), 0);
         ed.apply(EditorCommand::ScrollPixels(5));
         assert_eq!(px(&ed), 0);
+    }
+
+    #[test]
+    fn a_pane_that_gets_shorter_keeps_point_in_it_unless_it_was_already_out_of_sight() {
+        let mut ed = wrapped();
+        let pane = ed.view.pane;
+        ed.apply(EditorCommand::ScrollTo(0, 0));
+        let last = ed.rows_fwd(0, 0, pane.rows - 1).0;
+        ed.apply(EditorCommand::MoveTo(ed.buffer.line_start(last)));
+        assert_eq!(ed.top(), (0, 0));
+        ed.set_pane(Pane { rows: pane.rows / 2, ..pane });
+        assert!(ed.point_shown(ed.cursor_rows(), ed.top()), "point went off the bottom");
+        let top = ed.top();
+        ed.set_pane(pane);
+        assert_eq!(ed.top(), top, "nothing moves when there is more room");
+        // Out of sight by the wheel: not dragged back by a window's edge.
+        ed.set_top((0, 0));
+        ed.buffer.cursor = ed.buffer.line_start(ed.buffer.last_line());
+        ed.set_pane(Pane { rows: pane.rows / 2, ..pane });
+        assert_eq!(ed.top(), (0, 0));
+    }
+
+    #[test]
+    fn a_hand_on_the_scroll_bar_puts_a_line_at_the_top_and_point_comes_along() {
+        let mut ed = wrapped();
+        let px = |ed: &Editor| sub_row_px(ed.view.scroll, ed.view.scroll_row, ed.view.scroll_px);
+        ed.apply(EditorCommand::ScrollTo(12, 0));
+        assert_eq!((ed.top(), px(&ed)), ((12, 0), 0));
+        let line = ed.buffer.cursor_line_col().0;
+        assert!((12..12 + ed.view.pane.rows).contains(&line), "point is at {line}, off the screen");
+        // Part of the way into a line, and the same place again is the same view.
+        let tall = ed.rows_of(12) as i32 * 20;
+        for _ in 0..2 {
+            ed.apply(EditorCommand::ScrollTo(12, 500));
+            let down = ed.top().1 as i32 * 20 + px(&ed);
+            assert_eq!((ed.top().0, down), (12, tall / 2));
+        }
+        // Past the end is the end, and back up is the start.
+        ed.apply(EditorCommand::ScrollTo(100_000, 0));
+        assert!(ed.top().0 <= ed.buffer.last_line());
+        ed.apply(EditorCommand::ScrollTo(0, 0));
+        assert_eq!((ed.top(), px(&ed)), ((0, 0), 0));
     }
 
     /// A pane with cells ten pixels wide, on `text`.

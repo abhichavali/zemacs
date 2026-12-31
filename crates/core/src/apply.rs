@@ -87,6 +87,7 @@ impl Editor {
             EditorCommand::ReplaceBefore { len, text } => self.replace_before(len, text),
             EditorCommand::ScrollLines(d) => self.scroll_lines(d),
             EditorCommand::ScrollPixels(d) => self.scroll_pixels(d),
+            EditorCommand::ScrollTo(line, part) => self.scroll_to(line, part),
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
 
@@ -498,8 +499,14 @@ impl Editor {
             }
             EditorCommand::WhichKey(row) => match row {
                 Some(r) => self.which_key.push(r),
-                None => self.which_key.clear(),
+                None => {
+                    self.which_key.clear();
+                    self.which_key_page = 0;
+                }
             },
+            EditorCommand::FileKind { names, kind } => {
+                names.iter().for_each(|n| self.file_kinds.set(n, kind.clone()));
+            }
             EditorCommand::Transient(edit) => self.transients.edit(edit),
             EditorCommand::Notice(n) => self.notice = n,
             // Only reachable with no app under core, and so no socket to open.

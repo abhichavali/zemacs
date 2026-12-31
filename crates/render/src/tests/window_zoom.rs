@@ -7,7 +7,7 @@ use super::*;
 // to that module and this one is a sibling.
 const LH: i32 = 22;
 const CW: i32 = 11;
-const STATUS: i32 = LH + PAD;
+const RIM: Rim = Rim { foot: LH + PAD, side: PAD, top: PAD };
 
 /// A zoomed pane measures in its own cell and its own row.
 ///
@@ -74,7 +74,7 @@ fn a_click_in_a_zoomed_pane_lands_on_the_character_under_it() {
         view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 200,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let gutter = gutter_w(&buf, &set, cw);
     let ed = Editor::new();
     // The pane's own cell and row, the body's ascent — what `click_target`
@@ -83,7 +83,7 @@ fn a_click_in_a_zoomed_pane_lands_on_the_character_under_it() {
     let hit = |row: i32, col: i32| {
         let x = doc.x + gutter + col * cw + cw / 2;
         let y = doc.y + row * lh + lh / 2;
-        offset_at(m, &buf, &win, &set, pane, STATUS, x, y)
+        offset_at(m, &buf, &win, &set, pane, RIM, x, y)
     };
     assert_eq!(hit(0, 0), 0);
     assert_eq!(hit(0, 3), 3, "'h' of alpha");

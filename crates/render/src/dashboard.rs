@@ -170,7 +170,7 @@ impl Renderer {
                     (true, _) => 0,
                     // A long path is no reason for a wide menu. Its end is shown.
                     (false, true) => self.ui_w(hint, Ui::small()).min(self.pt(170)) + self.air(24),
-                    (false, false) => self.caps_w(hint) + self.air(24),
+                    (false, false) => self.keys_w(hint) + self.air(24),
                 };
                 Some(self.label_x() + self.ui_w(label, Ui::body()) + hint + self.air(8))
             }
@@ -236,14 +236,14 @@ impl Renderer {
                 Dash::Banner(text) => {
                     self.ui_text(text, mid(self.ui_w(text, Ui::body())), y, ink(0.72), Ui::body());
                 }
-                Dash::Tagline(text) if headed => self.draw_head(text, mark, (x + inset, y), ink(1.0), ink(0.62)),
+                Dash::Tagline(text) if headed => self.draw_head(text, mark, (x + inset, y), at.x + at.w - inset, ink(1.0), ink(0.62)),
                 Dash::Tagline(text) => {
                     let ui = Ui::small().italic();
                     self.ui_text(text, mid(self.ui_w(text, ui)), y, ink(0.62), ui);
                 }
                 Dash::Footer(text) => {
-                    let text = self.ui_fit(text, at.w, Ui::small());
-                    self.ui_text(&text, mid(self.ui_w(&text, Ui::small())), y + self.air(4), ink(0.42), Ui::small());
+                    let text = foot_that_fits(text, |s| self.ui_w(s, Ui::small()) <= at.w);
+                    self.ui_text(text, mid(self.ui_w(text, Ui::small())), y + self.air(4), ink(0.42), Ui::small());
                 }
                 // Small and faint, which is the whole job of a section's title: it
                 // has to be skippable, and one you have to read to know it for a
@@ -256,12 +256,12 @@ impl Renderer {
                 Dash::Item { key, label, hint, file, nth, selected } => {
                     self.dash_rows.push((window, Area { x, y, w: column, h: item_h }, *nth));
                     let under = if *selected { mix(ground, accent(editor), 0.17) } else { ground };
-                    let middle = y + item_h / 2;
+                    let (middle, tones) = (y + item_h / 2, Tones::on(editor, under));
                     let mut buf = [0u8; 4];
                     let key = key.encode_utf8(&mut buf);
                     // In the middle of the room every key has, wide or narrow.
-                    let kx = x + inset + (self.cap_h() - self.caps_w(key)) / 2;
-                    self.keycaps(key, kx, middle, under, mix(under, fg, 0.85));
+                    let kx = x + inset + (self.cap_h() - self.keys_w(key)) / 2;
+                    self.draw_keys(key, kx, y, item_h, rgb(mix(under, fg, 0.85)), &tones);
                     let end = x + column - inset;
                     let mut edge = end;
                     if !hint.is_empty() && *file {
@@ -272,8 +272,8 @@ impl Renderer {
                     } else if !hint.is_empty() {
                         // The way there from anywhere else, set as what it is: keys,
                         // but not the one to press here.
-                        edge = end - self.caps_w(hint);
-                        self.keycaps(hint, edge, middle, under, mix(under, fg, 0.56));
+                        edge = end - self.keys_w(hint);
+                        self.draw_keys(hint, edge, y, item_h, rgb(mix(under, fg, 0.56)), &tones);
                         edge -= self.air(12);
                     }
                     let lx = x + self.label_x();
@@ -285,8 +285,8 @@ impl Renderer {
         }
     }
 
-    /// The mark, the name, and what the theme says of itself.
-    fn draw_head(&mut self, tagline: &str, mark: Option<(ImageId, &Image)>, at: (i32, i32), strong: Color, quiet: Color) {
+    /// The mark, the name, and what the theme says of itself as far as `end`.
+    fn draw_head(&mut self, tagline: &str, mark: Option<(ImageId, &Image)>, at: (i32, i32), end: i32, strong: Color, quiet: Color) {
         let (mut x, y) = at;
         let side = self.mark_side();
         if let Some((id, im)) = mark {
@@ -295,7 +295,8 @@ impl Renderer {
         let (name, line) = (Ui::title().bold(), Ui::small().italic());
         let y = if tagline.is_empty() { y + (side - self.ui_h(name)) / 2 } else { y };
         self.ui_text(NAME, x, y, strong, name);
-        self.ui_text(tagline, x, y + self.ui_h(name), quiet, line);
+        let tagline = self.ui_fit(tagline, end - x, line);
+        self.ui_text(&tagline, x, y + self.ui_h(name), quiet, line);
     }
 
     /// The end of `s` that fits in `w` pixels, for a path: what tells two of them
@@ -515,4 +516,15 @@ impl Stage {
         let y = (spare * 2 / 3).max(Self::OVER - 1).min(spare - 1);
         Stage { cols, rows, menu: Cells { x: (cols - w) / 2, y, w, h } }
     }
+}
+
+/// As much of the last line as fits. It says a few things with a dot between them, and
+/// the last is the one to act on, so the first go, whole: half a hint is no hint.
+pub(crate) fn foot_that_fits(line: &str, fits: impl Fn(&str) -> bool) -> &str {
+    let mut rest = line;
+    while !fits(rest) {
+        let Some((_, after)) = rest.split_once(" · ") else { return "" };
+        rest = after;
+    }
+    rest
 }

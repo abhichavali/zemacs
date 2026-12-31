@@ -13,13 +13,13 @@ fn seg(template: &'static str, text: &str, filled: bool) -> (&'static str, model
 }
 
 /// Ten pixels to a character. A name may be cut to four of them, a message to six.
-fn measure(p: &Part) -> (i32, i32) {
+fn measure(p: &Piece) -> (i32, i32) {
     let w = p.text.chars().count() as i32 * 10;
     let least = if p.is('b') { 40 } else if p.is('s') { 60 } else { w };
     (w, w.min(least))
 }
 
-fn shipped() -> (Vec<Part<'static>>, Vec<Part<'static>>) {
+fn shipped() -> (Vec<Piece<'static>>, Vec<Piece<'static>>) {
     let left = [
         seg(" %m ", " NORMAL ", true),
         seg("  %b", "  main.rs", false),
@@ -35,7 +35,7 @@ fn shipped() -> (Vec<Part<'static>>, Vec<Part<'static>>) {
     (parts(&left, measure), parts(&right, measure))
 }
 
-fn texts<'p>(parts: &'p [Part]) -> Vec<&'p str> {
+fn texts<'p>(parts: &'p [Piece]) -> Vec<&'p str> {
     parts.iter().map(|p| p.template.trim()).collect()
 }
 
@@ -58,7 +58,7 @@ fn a_blank_joins_two_parts_and_two_blanks_part_them() {
     assert_eq!((parts[1].x, blocks.len()), (30, 1));
 }
 
-fn parts_of(side: &[(&'static str, modeline::Segment)]) -> Vec<Part<'static>> {
+fn parts_of(side: &[(&'static str, modeline::Segment)]) -> Vec<Piece<'static>> {
     parts(side, measure)
 }
 
@@ -203,4 +203,25 @@ fn a_small_logo_has_no_margin_and_no_black_in_its_rim() {
     assert!(pixels.iter().all(|&b| b == 255), "{pixels:?}");
     let clear = Image { width: 4, height: 4, depth: 0, rgba: vec![0; 64] };
     assert!(shrunk(&clear, 7).is_none());
+}
+
+/// The panel has the keys and what they do, so the strip under it has only what was
+/// typed, and has that once whether or not a config gave it a part of its own.
+#[test]
+fn under_the_which_key_panel_the_strip_says_only_what_was_typed() {
+    let said = |template: &'static str, text: &str| {
+        (template, modeline::Segment { text: text.into(), bold: false, face: None, filled: false })
+    };
+    let list = "  SPC f-  f find-file   s save-file";
+    let after = |mut left: Vec<_>, typed: &str| {
+        let mut right = vec![said("%l:%c", "1:1")];
+        only_what_was_typed(&mut left, &mut right, typed);
+        assert_eq!(right.len(), 1);
+        left.into_iter().map(|(_, s)| s.text).collect::<Vec<_>>()
+    };
+    let name = || said("  %b", "  main.rs");
+    assert_eq!(after(vec![name(), said("  %k", "     [SPC f]"), said("  %s", list)], "SPC f"), ["  main.rs", "     [SPC f]"]);
+    assert_eq!(after(vec![name(), said("  %s", list)], "SPC f"), ["  main.rs", "  SPC f"]);
+    // A table somebody asked to read, with nothing typed.
+    assert_eq!(after(vec![name(), said("  %s", list)], ""), ["  main.rs"]);
 }

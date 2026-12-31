@@ -11,8 +11,10 @@
 //! - `layout.rs` — what lines are laid out as: hidden ones, centred ones, boxes,
 //!   and pictures in, over and under the text.
 //! - `hit.rs` — clicks, the wheel, mouse coordinates and the modeline click.
-//! - `chrome.rs` — popups and panels, the dashboard menu, the modeline and its
-//!   bevel, truncation of chrome text.
+//! - `chrome.rs` — the dashboard menu, the modeline and its bevel, truncation of
+//!   chrome text.
+//! - `floating.rs` — the palette, which-key, transients, and the boxes at the caret
+//!   and the pointer: how a candidate is read, and where things go.
 //! - `window.rs` — what needs a font or a window: the headless screenshot,
 //!   finding and opening faces, DPI, corner masks, colour conversion.
 //! - `slide.rs` — a view a key moved, on its way there: how far off it is
@@ -24,6 +26,7 @@
 mod boxes;
 mod chrome;
 mod dashboard;
+mod floating;
 mod git_marks;
 mod hit;
 mod layout;
@@ -46,7 +49,7 @@ mod window_zoom;
 
 use super::*;
 use super::{dashboard::*, frame::*, hit::*};
-use zemacs_core::display::{expand_line, substitute};
+use zemacs_core::display::{expand_line, substitute, wrap_breaks};
 use zemacs_core::fold_hiding;
 use zemacs_core::rows::{line_box, line_style, picture_cells, LineBox, LineStyle};
 
@@ -111,7 +114,15 @@ const CW: i32 = 11;
 
 const STATUS: i32 = LH + PAD;
 
+/// The margins the panes here keep: [`PAD`] beside the text and above it.
+const RIM: Rim = Rim { foot: STATUS, side: PAD, top: PAD };
+
 /// The strip a pane reserves with the stock settings, its words a row of `LH`.
 fn mh() -> i32 {
     modeline_h(LH, 1.0, &Settings::default())
+}
+
+/// What a pane keeps with the settings of a config that says nothing.
+fn stock() -> Rim {
+    Rim::new(&Settings::default(), 1.0, mh())
 }

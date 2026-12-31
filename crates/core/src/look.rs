@@ -246,7 +246,8 @@ impl Default for Look {
             cursor_blink: CursorBlink::Steady,
             motion: Motion::Smooth,
             line: LineStyle::Fill,
-            guides: IndentGuides::Line,
+            // For the themes that want them: a page of code is quieter without.
+            guides: IndentGuides::None,
             scroll_bar: ScrollBar::Auto,
             backdrop: Backdrop::Plain,
             backdrop_strength: 50,

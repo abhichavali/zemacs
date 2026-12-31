@@ -1278,11 +1278,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "tab-go" => EditorCommand::Tabs(TabEdit::Step(a as isize)),
         "tab-move" => EditorCommand::Tabs(TabEdit::Move(a as isize)),
         "tab-close" => EditorCommand::Tabs(TabEdit::Close { buffer: n, asked: false }),
-        // `NAME ICON`, and `MODE LABEL ICON`: tabs between, as a label has spaces.
-        "file-icon" => {
-            let (name, icon) = arg.split_once('\t').unwrap_or((&arg, ""));
-            EditorCommand::Tabs(TabEdit::File { name: name.into(), icon: icon_file(icon) })
-        }
+        // `MODE LABEL ICON`: tabs between, as a label has spaces.
         "tab-type" => {
             let mut f = arg.split('\t');
             let mut next = || f.next().unwrap_or("").to_string();
@@ -1723,8 +1719,17 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // frame showing the new title over the old text. Empty takes it down.
         "notice" => EditorCommand::Notice((!arg.is_empty()).then(|| {
             let cut = arg.char_indices().nth(a.max(0) as usize).map_or(arg.len(), |(i, _)| i);
-            zemacs_core::Notice { title: arg[..cut].to_string(), text: arg[cut..].to_string() }
+            zemacs_core::Notice { title: arg[..cut].to_string(), text: arg[cut..].to_string(), code: b != 0 }
         })),
+        // `ICON\nFACE\nNAME\nNAME…`, a row of dired's table of types. An icon that
+        // is not there leaves the row out, and those files are drawn as any other.
+        "file-kind" => {
+            let mut words = arg.split('\n');
+            let icon = words.next().and_then(icon_file)?;
+            let face = words.next().and_then(HlKind::from_name).unwrap_or(HlKind::Default);
+            let names = words.map(str::to_string).collect();
+            EditorCommand::FileKind { names, kind: zemacs_core::FileKind { icon, face } }
+        }
         // `message` without the log. See `EditorCommand::Status`.
         "status-message" => EditorCommand::Status(arg),
 

@@ -13,7 +13,7 @@ use super::*;
 
 /// A segment of the strip, measured, and after [`lay_strip`] placed.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Part<'a> {
+pub(crate) struct Piece<'a> {
     pub template: &'a str,
     /// What it says, with no blanks at its ends.
     pub text: String,
@@ -55,12 +55,12 @@ pub(crate) struct Gaps {
     pub chip: i32,
 }
 
-impl<'a> Part<'a> {
+impl<'a> Piece<'a> {
     /// `None` for a segment that is nothing but blanks, which is a gap.
     pub(crate) fn new(template: &'a str, seg: &modeline::Segment) -> Option<Self> {
         let text = seg.text.trim();
         let blanks = |s: &str| s.chars().count();
-        (!text.is_empty()).then(|| Part {
+        (!text.is_empty()).then(|| Piece {
             template,
             before: blanks(&seg.text) - blanks(seg.text.trim_start()),
             after: blanks(&seg.text) - blanks(seg.text.trim_end()),
@@ -124,12 +124,12 @@ fn worth(template: &str) -> u8 {
 /// width and the least it may be cut to.
 pub(crate) fn parts<'a>(
     side: &[(&'a str, modeline::Segment)],
-    mut measure: impl FnMut(&Part) -> (i32, i32),
-) -> Vec<Part<'a>> {
-    let mut out: Vec<Part> = Vec::new();
+    mut measure: impl FnMut(&Piece) -> (i32, i32),
+) -> Vec<Piece<'a>> {
+    let mut out: Vec<Piece> = Vec::new();
     let mut blanks = 0;
     for (template, seg) in side {
-        match Part::new(template, seg) {
+        match Piece::new(template, seg) {
             Some(mut p) => {
                 p.before += std::mem::take(&mut blanks);
                 (p.w, p.least) = measure(&p);
@@ -147,12 +147,12 @@ pub(crate) fn parts<'a>(
 }
 
 /// Whether two parts that follow each other are in one block.
-fn joined(a: &Part, b: &Part) -> bool {
+fn joined(a: &Piece, b: &Piece) -> bool {
     a.after + b.before < 2 && !a.filled && !b.filled
 }
 
 /// The gap in front of `b`, and the room `parts` take with it.
-fn between(a: &Part, b: &Part, g: Gaps) -> i32 {
+fn between(a: &Piece, b: &Piece, g: Gaps) -> i32 {
     match (joined(a, b), a.after + b.before) {
         (true, 0) => 0,
         (true, _) => g.word,
@@ -160,12 +160,12 @@ fn between(a: &Part, b: &Part, g: Gaps) -> i32 {
     }
 }
 
-fn ends(p: &Part, g: Gaps) -> i32 {
+fn ends(p: &Piece, g: Gaps) -> i32 {
     if p.filled { g.chip } else { g.pad }
 }
 
 /// How wide a side is when each of its parts is as wide as `w` says.
-fn width(side: &[Part], g: Gaps, w: impl Fn(&Part) -> i32) -> i32 {
+fn width(side: &[Piece], g: Gaps, w: impl Fn(&Piece) -> i32) -> i32 {
     let (Some(first), Some(last)) = (side.first(), side.last()) else { return 0 };
     let gaps: i32 = side.windows(2).map(|p| between(&p[0], &p[1], g)).sum();
     ends(first, g) + side.iter().map(w).sum::<i32>() + gaps + ends(last, g)
@@ -173,12 +173,12 @@ fn width(side: &[Part], g: Gaps, w: impl Fn(&Part) -> i32) -> i32 {
 
 /// The parts of `side` whose turn has come, which are the ones `kept` says. The
 /// blanks of one that is out stay, or what it stood between would run together.
-fn those<'a>(side: &[Part<'a>], kept: &[bool]) -> Vec<Part<'a>> {
+fn those<'a>(side: &[Piece<'a>], kept: &[bool]) -> Vec<Piece<'a>> {
     let mut blanks = 0;
     let mut out = Vec::new();
     for (p, &kept) in side.iter().zip(kept) {
         if kept {
-            out.push(Part { before: p.before.max(std::mem::take(&mut blanks)), ..p.clone() });
+            out.push(Piece { before: p.before.max(std::mem::take(&mut blanks)), ..p.clone() });
         } else {
             blanks = blanks.max(p.before);
         }
@@ -189,11 +189,11 @@ fn those<'a>(side: &[Part<'a>], kept: &[bool]) -> Vec<Part<'a>> {
 /// The parts of both sides there is room for, let in one at a time by how much each
 /// is missed.
 fn let_in<'a>(
-    left: Vec<Part<'a>>,
-    right: Vec<Part<'a>>,
+    left: Vec<Piece<'a>>,
+    right: Vec<Piece<'a>>,
     room: i32,
-    least: impl Fn(&[Part], &[Part]) -> i32,
-) -> (Vec<Part<'a>>, Vec<Part<'a>>) {
+    least: impl Fn(&[Piece], &[Piece]) -> i32,
+) -> (Vec<Piece<'a>>, Vec<Piece<'a>>) {
     let split = left.len();
     let mut kept = vec![false; split + right.len()];
     // Of two missed as much, the one nearer its end of the strip.
@@ -217,13 +217,13 @@ fn let_in<'a>(
 /// least, and one that is out for its size leaves its room to the ones after it. Two
 /// sorts can be cut instead: a name, and a message, which has what the others leave.
 pub(crate) fn lay_strip<'a>(
-    left: Vec<Part<'a>>,
-    right: Vec<Part<'a>>,
+    left: Vec<Piece<'a>>,
+    right: Vec<Piece<'a>>,
     room: i32,
     g: Gaps,
-) -> (Vec<Part<'a>>, Vec<Block>) {
-    let middle = |l: &[Part], r: &[Part]| if l.is_empty() || r.is_empty() { 0 } else { g.block };
-    let least = |l: &[Part], r: &[Part]| width(l, g, |p| p.least) + width(r, g, |p| p.least) + middle(l, r);
+) -> (Vec<Piece<'a>>, Vec<Block>) {
+    let middle = |l: &[Piece], r: &[Piece]| if l.is_empty() || r.is_empty() { 0 } else { g.block };
+    let least = |l: &[Piece], r: &[Piece]| width(l, g, |p| p.least) + width(r, g, |p| p.least) + middle(l, r);
     // All of it, in nearly every window there is: asked first, since this is every
     // frame.
     let (mut left, mut right) = match least(&left, &right) <= room {
@@ -232,7 +232,7 @@ pub(crate) fn lay_strip<'a>(
     };
     let mut spare = (room - least(&left, &right)).max(0);
     // The name first: a message is read once, and the rest of it is a click away.
-    let mut by_worth: Vec<&mut Part> = left.iter_mut().chain(right.iter_mut()).collect();
+    let mut by_worth: Vec<&mut Piece> = left.iter_mut().chain(right.iter_mut()).collect();
     by_worth.sort_by_key(|p| std::cmp::Reverse(worth(p.template)));
     for p in by_worth {
         let more = (p.w - p.least).min(spare);
@@ -266,7 +266,7 @@ pub(crate) fn lay_strip<'a>(
 }
 
 /// The part at `x`, out to the ends of its block and halfway to its neighbours.
-pub(crate) fn part_at<'p, 'a>(parts: &'p [Part<'a>], blocks: &[Block], x: i32) -> Option<&'p Part<'a>> {
+pub(crate) fn part_at<'p, 'a>(parts: &'p [Piece<'a>], blocks: &[Block], x: i32) -> Option<&'p Piece<'a>> {
     let b = blocks.iter().find(|b| (b.x..b.x + b.w).contains(&x))?;
     let mine = &parts[b.parts.clone()];
     let last = mine.iter().rposition(|p| p.x <= x).unwrap_or(0);

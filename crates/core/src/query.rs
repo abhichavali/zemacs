@@ -129,7 +129,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         "link-at" => buf.link_at(a.max(0) as usize).map_or("nil".into(), |u| string(&u)),
         "buffer-name" => string(&buf.name()),
         // The half-typed key sequence, space-separated as which-key is handed it.
-        "pending-keys" => string(&ed.pending.keys.join(" ")),
+        "pending-keys" => string(&ed.typed_keys()),
         "buffer-text-info" => {
             let target = if a == 0 {
                 Some(buf)

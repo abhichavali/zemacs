@@ -130,3 +130,15 @@ fn a_banner_is_a_picture_or_it_is_words() {
         assert!(!is_picture(words), "{words}");
     }
 }
+
+/// The last line loses whole things from its front, and is not there at all sooner
+/// than cut: "j/k to m" helps nobody.
+#[test]
+fn the_last_line_keeps_what_it_says_last_or_says_nothing() {
+    let line = "~/.zemacs.d/init.lisp · software · j/k to move, RET to open";
+    let in_ = |w: usize| foot_that_fits(line, |s| s.chars().count() <= w);
+    assert_eq!(in_(80), line);
+    assert_eq!(in_(40), "software · j/k to move, RET to open");
+    assert_eq!(in_(30), "j/k to move, RET to open");
+    assert_eq!(in_(20), "");
+}

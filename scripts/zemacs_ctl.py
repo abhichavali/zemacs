@@ -233,19 +233,20 @@ class Zemacs:
     def mouse(self, x, y):
         """Move the pointer to (x, y) in *pixels* of the focused frame.
 
-        Answers {"x","y","line","tooltip"}: which buffer line it landed on (or
-        None outside a pane) and what hovering there put on screen (or None).
+        Answers {"x","y","line","tooltip","over"}: which buffer line it landed on
+        (or None outside a pane), what hovering there put on screen (or None), and
+        what of a palette, a menu or another floating surface a click would press.
         Pixels, because everything interesting about a mouse is the arithmetic
         between a pixel and a character.
         """
         return self._send("mouse", x=x, y=y)
 
     def drag(self, *points, hold=False, meta=False, alt=False, clicks=1, button="left"):
-        """Press the left button at the first (x, y), move through the rest and
+        """Press a button at the first (x, y), move through the rest and
         let go at the last (not with `hold`, after which the next drag goes on
         with it). One point is a click, and `clicks=2` the second of a double one.
         Pixels of the focused frame, as for `mouse`; `meta` holds ⌘ down and
-        `alt` ⌥; `button` may be "middle". `state()["panes"]` says where the windows
+        `alt` ⌥; `button` is "left", "middle" or "right". `state()["panes"]` says where the windows
         are, and `state()["tabs"]` the tabs."""
         return self._send(
             "drag", points=[list(p) for p in points], hold=hold, meta=meta, alt=alt, clicks=clicks, button=button
@@ -328,7 +329,7 @@ USAGE = """usage: zemacs-ctl [--attach] <command> [args]
   state                    editor state as JSON
   text [buffer]            buffer contents
   messages [since]         *Messages* log entries
-  mouse <x> <y>            move the pointer (pixels); answers line + tooltip
+  mouse <x> <y>            move the pointer (pixels); answers line + tooltip + what floats there
   screen                   text rendering of the visible panes
   screenshot <path>        save a PNG (may fail headless; screen still works)
   repl                     interactive: type {"op": ..., ...} lines, watch events

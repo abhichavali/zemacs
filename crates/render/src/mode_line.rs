@@ -75,8 +75,8 @@ impl Renderer {
         // the top of the window while the popup grows from the bottom. Ceiling:
         // a split with the prompt open. Upgrade path: an echo area of its own,
         // reserved out of `content_area`.
-        let prompt = editor.prompt.as_ref().filter(|_| is_active && !popup::popup_draws_input(editor));
-        self.draw_bar(&st);
+        let prompt = editor.prompt.as_ref().filter(|_| is_active && !popup_draws_input(editor));
+        self.draw_strip_bar(&st);
         if let Some(p) = prompt {
             return self.draw_strip_prompt(&st, p);
         }
@@ -120,12 +120,15 @@ impl Renderer {
 
     /// What of the strip there is room for, placed in pixels of the window. The
     /// pointer asks for the same thing, so neither can be wrong about the other.
-    fn strip_parts<'a>(&self, editor: &'a Editor, buf: &Buffer, st: &Strip) -> (Vec<Part<'a>>, Vec<Block>) {
-        let (left, right) = modeline::drawn(editor, buf, st.active);
+    fn strip_parts<'a>(&self, editor: &'a Editor, buf: &Buffer, st: &Strip) -> (Vec<Piece<'a>>, Vec<Block>) {
+        let (mut left, mut right) = modeline::drawn(editor, buf, st.active);
+        if st.active && self.panel_says_it(editor) {
+            only_what_was_typed(&mut left, &mut right, &editor.typed_keys());
+        }
         let gaps = self.strip_gaps(st.made);
         let (from, room) = self.strip_span(st);
         let few = self.air(100).min(room * 3 / 10);
-        let mut measure = |p: &Part| {
+        let mut measure = |p: &Piece| {
             let w = self.part_w(p);
             let least = if p.is('b') || p.is('f') {
                 w.min(self.air(80))
@@ -146,6 +149,20 @@ impl Renderer {
         }
         blocks.iter_mut().for_each(|b| b.x += from);
         (parts, blocks)
+    }
+
+    /// Whether the message is the one which-key sends with its rows, for a window with
+    /// no room for the panel, and the panel is there after all.
+    fn panel_says_it(&self, editor: &Editor) -> bool {
+        editor.which_key.first().is_some_and(|row| editor.status.contains(row.as_str()))
+            && self.which_key_rows(editor, area_of(self.window_area()).h, self.foot(&editor.settings)) > 0
+    }
+
+    /// What a surface that floats at the bottom of the frame keeps clear of: the
+    /// modeline and, where the panes are cards, the gap under it.
+    pub(crate) fn foot(&self, set: &Settings) -> i32 {
+        let (whole, area) = (area_of(self.window_area()), area_of(self.content_area()));
+        whole.h - area.y - area.h + self.status_h(set)
     }
 
     /// The gaps between the parts, by what the strip is made of.
@@ -183,7 +200,7 @@ impl Renderer {
     // --- the bar ----------------------------------------------------------
 
     /// What the parts stand on, and nothing where they stand on the page.
-    fn draw_bar(&mut self, st: &Strip) {
+    fn draw_strip_bar(&mut self, st: &Strip) {
         let (set, bar) = (&st.editor.settings, st.bar);
         let ground = rgb(st.ink.ground);
         let relief = set.modeline_relief;
@@ -254,7 +271,7 @@ impl Renderer {
     // --- its parts --------------------------------------------------------
 
     /// What block `i` stands on, drawn, and the ink for what is written on it.
-    fn draw_block(&mut self, st: &Strip, parts: &[Part], blocks: &[Block], i: usize) -> Ink {
+    fn draw_block(&mut self, st: &Strip, parts: &[Piece], blocks: &[Block], i: usize) -> Ink {
         let (b, set) = (&blocks[i], &st.editor.settings);
         let first = &parts[b.parts.start];
         // The colour a filled part was given: the mode's, nearly always.
@@ -378,7 +395,7 @@ impl Renderer {
     }
 
     /// How far a block that came with a message has come up. The rest are there.
-    fn freshness(&mut self, parts: &[Part]) -> f32 {
+    fn freshness(&mut self, parts: &[Piece]) -> f32 {
         let Some(p) = parts.iter().find(|p| p.is('s')) else { return 1.0 };
         // By its words and not its numbers, so that a count going up is one message
         // and not a hundred.
@@ -388,12 +405,12 @@ impl Renderer {
         0.3 + 0.7 * self.entrance(Moving::Message(said)).clamp(0.0, 1.0)
     }
 
-    fn part_ui(&self, p: &Part) -> Ui {
+    fn part_ui(&self, p: &Piece) -> Ui {
         if p.bold { WORDS.bold() } else { WORDS }
     }
 
     /// The sign in front of a part's words, and the room it takes with its gap.
-    fn part_sign(&self, p: &Part) -> Option<(Shape, i32)> {
+    fn part_sign(&self, p: &Piece) -> Option<(Shape, i32)> {
         p.is('B').then(|| (Shape::Branch, self.sign() + self.air(3)))
     }
 
@@ -407,11 +424,11 @@ impl Renderer {
         (self.ui_h(WORDS) * 3 / 11).max(4)
     }
 
-    fn part_w(&self, p: &Part) -> i32 {
+    fn part_w(&self, p: &Piece) -> i32 {
         match p.text.as_str() {
             "●" => self.dot(),
             "◈" => self.sign(),
-            _ if p.is('k') => self.caps_w(pressed(&p.text)),
+            _ if p.is('k') => self.keys_w(pressed(&p.text)),
             // A place in the file is as wide as its widest digits, so that going
             // down a line does not move what stands beside it.
             _ if counts(p) => {
@@ -422,7 +439,7 @@ impl Renderer {
         }
     }
 
-    fn draw_part(&mut self, st: &Strip, p: &Part, ink: Ink) {
+    fn draw_part(&mut self, st: &Strip, p: &Piece, ink: Ink) {
         let color = part_color(st, p, ink);
         let mid = st.inner.y + st.inner.h / 2;
         let ui = self.part_ui(p);
@@ -437,7 +454,8 @@ impl Renderer {
                 self.draw_shape(Shape::Padlock, Area { x: p.x, y: mid - d / 2 - self.pt(1) / 2, w: d, h: d }, rgb(color));
             }
             _ if p.is('k') => {
-                self.keycaps(pressed(&p.text), p.x, mid, ink.ground, ink.strong);
+                let tones = Tones::on(st.editor, ink.ground);
+                self.draw_keys(pressed(&p.text), p.x, st.inner.y, st.inner.h, rgb(ink.strong), &tones);
             }
             text if counts(p) => {
                 // In the middle of the room its widest digits would have.
@@ -527,8 +545,27 @@ impl Renderer {
     }
 }
 
+/// Take the message off a strip whose message is which-key's list, and leave the keys
+/// `typed` so far, once: on the strip's own part for them, or where the message was if
+/// it has none.
+pub(crate) fn only_what_was_typed<'a>(left: &mut Said<'a>, right: &mut Said<'a>, typed: &str) {
+    let keyed = left.iter().chain(right.iter()).any(|(t, _)| t.contains("%k"));
+    for side in [left, right] {
+        side.retain_mut(|(template, segment)| {
+            if !template.contains("%s") {
+                return true;
+            }
+            segment.text = format!("  {typed}");
+            !keyed && !typed.is_empty()
+        });
+    }
+}
+
+/// One side of what `modeline::drawn` answers.
+pub(crate) type Said<'a> = Vec<(&'a str, modeline::Segment)>;
+
 /// Whether a part is a number that goes with the cursor.
-fn counts(p: &Part) -> bool {
+fn counts(p: &Piece) -> bool {
     p.is('l') || p.is('c') || p.is('p')
 }
 
@@ -538,13 +575,13 @@ fn pressed(text: &str) -> &str {
 }
 
 /// The face a part was given, as a colour.
-fn part_hue(editor: &Editor, p: &Part) -> Option<[f32; 3]> {
+fn part_hue(editor: &Editor, p: &Piece) -> Option<[f32; 3]> {
     p.face.map(|kind| editor.theme.color(kind, editor.settings.foreground))
 }
 
 /// What a part is written in. The theme says the hue and not the weight: a bold
 /// `type` is a claim about code, and here it made every word shout.
-fn part_color(st: &Strip, p: &Part, ink: Ink) -> [f32; 3] {
+fn part_color(st: &Strip, p: &Piece, ink: Ink) -> [f32; 3] {
     let Some(hue) = part_hue(st.editor, p).filter(|_| !p.filled) else {
         return if p.bold || p.filled { ink.strong } else { ink.quiet };
     };

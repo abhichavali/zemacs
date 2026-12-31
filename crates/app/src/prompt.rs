@@ -283,7 +283,13 @@ pub(crate) fn refresh_preview(editor: &mut Editor, grep_root: impl FnOnce(&Edito
         },
         zemacs_core::PreviewSource::Line(l) => (Some(from_buffer(&editor.buffer, Some(l))), editor.buffer.path.clone()),
         zemacs_core::PreviewSource::Path(path, focus) => {
-            let file = grep_root(editor).join(expand_tilde(&path));
+            // `find-file` completes and opens from the directory the process is in;
+            // everything else that names a file relatively names it in a project.
+            let root = match editor.prompt.as_ref().map(|p| &p.kind) {
+                Some(PromptKind::File) => PathBuf::new(),
+                _ => grep_root(editor),
+            };
+            let file = root.join(expand_tilde(&path));
             match editor.buffers().find(|b| b.path.as_deref() == Some(file.as_path())) {
                 Some(b) => (Some(from_buffer(b, focus)), Some(file)),
                 None => (from_disk(&file, focus), Some(file)),

@@ -14,7 +14,9 @@ the prompt. =Esc= always goes back to Normal. Meta is Command (⌘); Option type
 characters.
 
 Most commands sit under the leader key, =SPC=, in Normal. Press it and wait: a
-panel lists what comes next (which-key), and every prefix below does the same.
+panel lists what comes next (which-key), and every prefix below does the same. A
+name with a =›= after it leads to more keys. When there are more than fit, =C-h=
+turns the page. A click on a row presses its key.
 
 | Keys    | Is for                                      |
 |---------+---------------------------------------------|
@@ -57,7 +59,10 @@ reference, for writing commands of your own.
 
 Normal mode is vim's grammar, =[count] operator motion=: =d2w=, =3j=, =c$=, =dfx=,
 =ci(= all work, and =.= repeats the last change. The cursor is a block in Normal
-and a bar in Insert.
+and a bar in Insert, and hollow in a window that does not have the keyboard. It
+travels to where a key puts it, in a sixteenth of a second:
+=(set-cursor-animation 0)= has it jump, =(set-cursor-style "bar")= gives it another
+shape in Normal, and =(set-cursor-blink "fade")= has it breathe while you rest.
 
 | Keys (Normal)                          | Does                                              |
 |----------------------------------------+---------------------------------------------------|
@@ -113,6 +118,12 @@ it there in about a tenth of a second instead of jumping, and holding the key
 down makes one steady motion. A jump of more than a screenful is still a jump.
 =(set-scroll-animation 0)= in your init turns the slide off, and a larger number
 of milliseconds slows it down.
+
+While a view moves there is a slim scroll bar at the right edge of its window, in
+files, listings and pages alike. It goes when the view has stopped, and comes back
+when the pointer is beside it. Drag it to go anywhere; a press above or below the
+thumb brings it there. =(set-scroll-bar "always")= keeps it and
+=(set-scroll-bar "never")= is without.
 
 * Several cursors
 
@@ -299,13 +310,18 @@ prompt, matched fuzzily: =sb= finds =switch-buffer=, word starts rank first.
 | =C-a=, =C-e=                | Start, end of what you typed             |
 | =M-p= =M-n= (=↑= =↓= with no list) | Earlier, later answers               |
 
-A long answer wraps, and the box grows a line at a time to hold it.
+The mouse works too: a click takes the row it is on, and the wheel moves the
+highlight. A long answer wraps, and the box grows a line at a time to hold it.
 
-=M-x= lists every command with its key and the first line of its docstring.
-=(set-completion-style "center")= floats the prompt in panels, telescope-style:
-a picker over files, buffers, lines or grep hits shows the highlighted one in a
-preview beside the list, coloured, with the hit's line marked. ="bottom"= and
-="minibuffer"= are the others.
+A row is the name first and then what there is to say about it: a file's directory,
+a command's first line of help, a buffer's path. The letters that matched are in the
+theme's accent, and the keys that do the same as a command are at the end of its row.
+
+=(set-completion-style "center")= floats the prompt near the top of the window: a
+picker over files, buffers, lines or grep hits shows the highlighted one in a
+preview beside the list, coloured, with the hit's line marked. ="bottom"= is the same
+list docked above the status line, with no preview, and ="minibuffer"= stays on the
+status line.
 
 * Projects
 
@@ -986,6 +1002,12 @@ of its own on the dashboard (=SPC b d=), whose rows can be clicked as well as ch
 with their keys. Some take the whole dashboard: =arcade= is
 two fighters and a menu to fight on, and you can be one of them (The arcade, below). Typing part of a tagline finds the theme
 too. =(set-theme-animation nil)= holds the logo there instead, at its full size.
+
+A theme is more than its colours: it can set the room round the text, the shape of
+the cursor and of the line it is on, how round a selection is, guides down the
+indentation, and a backdrop behind it all, from a faint grid to a sheet of paper.
+Each is a setting of yours as well, and yours wins: =(set-backdrop "glow")=,
+=(set-page-margin 24)=, =(set-density "roomy")=, =(set-indent-guides "line")=.
 
 To keep a choice, put it in your init: =(load-theme "tokyo-night")=,
 =(set-font "Menlo")=, =(set-line-spacing 120)=,

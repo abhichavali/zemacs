@@ -2,6 +2,7 @@
 //! one-slot layout cache, and the painter.
 
 use super::*;
+use crate::scroll_bar::Extent;
 
 // --- scenes ----------------------------------------------------------------
 //
@@ -232,8 +233,7 @@ impl Renderer {
             .panes(self.content_area())
             .into_iter()
             .find(|p| p.window == frame.current)?;
-        let status_h = self.status_h(&editor.settings);
-        Some(area_rect(doc_rect(area_of(pane.rect), status_h, 0)))
+        Some(area_rect(doc_rect(area_of(pane.rect), self.rim(&editor.settings), 0)))
     }
 
     /// The focused pane's scene, laid out where it will be painted, with that
@@ -296,7 +296,11 @@ impl Renderer {
     /// since there is no face that spells "default" — and it reaches here only
     /// from a run's style, because `draw_scene` never asks about a background
     /// or a fill the document left unset.
-    pub(crate) fn draw_pane_scene(&mut self, editor: &Editor, scene: &Scene, doc: Area) {
+    ///
+    /// `page` is the pane down to its modeline. A page that is scrolled goes under
+    /// the edge of the window, over the margin its first line starts below, and what
+    /// a box on it casts may fall into the margins at its sides.
+    pub(crate) fn draw_pane_scene(&mut self, editor: &Editor, win: &Window, scene: &Scene, doc: Area, page: Area) {
         let viewport = area_rect(doc);
         let laid = self.take_scene_layout(scene, viewport);
 
@@ -313,7 +317,9 @@ impl Renderer {
             None => rgb(fg),
         };
         let image = |id: ImageId| editor.image(id);
-        self.draw_scene(scene, &laid.1, viewport, &colour, &image);
+        self.draw_scene(scene, &laid.1, area_rect(page), &colour, &image);
+        let extent = Extent::of_page(laid.1.content_height(), scene.scroll, doc.h);
+        self.draw_bar(editor, win, page, extent);
 
         self.scenes = Some(laid);
     }

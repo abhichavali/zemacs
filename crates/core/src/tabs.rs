@@ -7,9 +7,10 @@
 //! is kept is [`Frame::tabs`], which only ever grows at its end, and this says what
 //! goes on it.
 //!
-//! What a mode's pages are called, and which icon a file has, is Lisp's to say: a
-//! row of [`Types`] each, sent once by `runtime/modes/tabs.lisp` and by dired's
-//! table of file types. Reading them is here, because it is done in every frame.
+//! What a mode's pages are called is Lisp's to say: a row of [`Types`] each, sent
+//! once by `runtime/modes/tabs.lisp`. So is which icon a file has, which is dired's
+//! table ([`crate::FileKinds`]). Reading them is here, because it is done in every
+//! frame.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,8 +34,6 @@ pub struct Tab {
 /// What Lisp has said about names.
 #[derive(Default)]
 pub struct Types {
-    /// A whole file name, or an ending from a dot on, in small letters.
-    files: HashMap<String, Arc<str>>,
     /// By major mode, or by the name of one buffer.
     modes: HashMap<String, Type>,
 }
@@ -49,8 +48,6 @@ struct Type {
 /// What can be done to the tabs of the focused frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabEdit {
-    /// The icon of files called `name`, or ending in it.
-    File { name: String, icon: Option<Arc<str>> },
     /// What a buffer in a major mode, or of a certain name, is called, and its icon.
     /// An empty label keeps the buffer's own name.
     Mode { mode: String, label: String, icon: Option<Arc<str>>, passing: bool },
@@ -70,14 +67,6 @@ impl Types {
     fn mode(&self, b: &Buffer) -> Option<&Type> {
         let named = b.given_name.as_ref().and_then(|name| self.modes.get(name));
         named.or_else(|| self.modes.get(&b.major_mode))
-    }
-
-    /// The whole name first and then the longest ending, as dired reads its table.
-    fn file(&self, name: &str) -> Option<&Arc<str>> {
-        let name = name.to_lowercase();
-        self.files.get(&name).or_else(|| {
-            name.match_indices('.').find_map(|(dot, _)| self.files.get(&name[dot..]))
-        }).or_else(|| self.files.get("file"))
     }
 }
 
@@ -167,7 +156,7 @@ impl Editor {
             (BufferKind::Text, Some(path)) => {
                 label = path.file_name().map_or_else(|| own.clone(), |n| n.to_string_lossy().into_owned());
                 detail = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                icon = self.tab_types.file(&label).cloned().or(icon);
+                icon = self.file_kinds.of(&label).map(|k| k.icon.clone()).or(icon);
             }
             (BufferKind::Dired, _) => {
                 let dir = own.trim_end_matches('/');
@@ -229,8 +218,6 @@ impl Editor {
 
     pub(crate) fn apply_tabs(&mut self, edit: TabEdit) {
         match edit {
-            TabEdit::File { name, icon: Some(icon) } => drop(self.tab_types.files.insert(name.to_lowercase(), icon)),
-            TabEdit::File { name, icon: None } => drop(self.tab_types.files.remove(&name.to_lowercase())),
             TabEdit::Mode { mode, label, icon, passing } => {
                 self.tab_types.modes.insert(mode, Type { label, icon, passing });
             }
@@ -421,18 +408,6 @@ mod tests {
         assert_eq!(details, ["core/src", "render/src", ""]);
         assert_eq!(apart("/a/x", &["/b/y"]), "x");
         assert_eq!(apart("/x", &["/a/x"]), "/x");
-    }
-
-    #[test]
-    fn a_file_has_the_icon_of_its_name_or_of_its_longest_ending() {
-        let mut ed = Editor::new();
-        for name in [".gz", ".tar.gz", "Makefile", "file"] {
-            let icon = Some(name.to_lowercase().into());
-            ed.apply(EditorCommand::Tabs(TabEdit::File { name: name.into(), icon }));
-        }
-        for (file, want) in [("a.tar.gz", ".tar.gz"), ("a.b.gz", ".gz"), ("MAKEFILE", "makefile"), ("what", "file")] {
-            assert_eq!(ed.tab_types.file(file).map(|i| &**i), Some(want), "{file}");
-        }
     }
 
     #[test]

@@ -703,6 +703,92 @@ fn a_view_a_key_moved_is_drawn_sliding_there_and_photographed_at_rest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The scroll bar under a hand, on a file and on a page. Where the thumb goes is
+/// `scroll_bar.rs`'s arithmetic; what only the real editor has is that a press at
+/// the edge of a window is the bar's and not the text's, and that both kinds of
+/// view end up where the hand took them.
+#[test]
+fn the_scroll_bar_takes_a_file_and_a_page_where_the_hand_does() {
+    let dir = std::env::temp_dir().join(format!("zemacs_bar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, (1..=500).map(|n| format!("line {n}\n")).collect::<String>()).expect("write");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command.env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let mut id = 0;
+    let mut req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id += 1;
+        (args["id"], args["op"]) = (id.into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    req(&mut z, "eval_value", serde_json::json!({"form": format!("(find-file {:?})", path.display().to_string())}));
+    let deadline = Instant::now() + PATIENCE;
+    while !req(&mut z, "state", none())["path"].as_str().unwrap_or_default().ends_with("long.txt") {
+        assert!(Instant::now() < deadline, "the file never opened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A picture is a frame drawn, and a frame is what knows where the bar is.
+    let shot = serde_json::json!({"path": dir.join("shot.png").display().to_string()});
+    req(&mut z, "screenshot", shot.clone());
+    let state = req(&mut z, "state", none());
+    let at = ["x", "y", "w", "h"].map(|k| state["panes"][0][k].as_i64().unwrap());
+    let (edge, top, foot) = (at[0] + at[2] - 4, at[1] + 6, at[1] + at[3]);
+    let first = |state: &serde_json::Value| state["top"][0].as_i64().unwrap();
+    let held = serde_json::json!({"hold": true});
+    let mut drag = |z: &mut Zemacs, points: &[(i64, i64)], more: &serde_json::Value| {
+        let mut args = serde_json::json!({"points": points});
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        req(z, "drag", args);
+        req(z, "screenshot", shot.clone());
+        req(z, "state", none())
+    };
+
+    // Half of the way down the window is about half of the way down the file, and
+    // point is somewhere it can be seen.
+    let state = drag(&mut z, &[(edge, top), (edge, foot / 4), (edge, foot / 2)], &held);
+    assert!((200..300).contains(&first(&state)), "{}", state["top"]);
+    assert!(state["line"].as_i64().unwrap() > first(&state), "{state}");
+    assert_eq!(state["mode"], "NORMAL", "it is not a selection");
+    // The hand may leave the bar, and even the window.
+    let state = drag(&mut z, &[(edge, foot / 2), (20, foot + 400)], &none());
+    assert!(first(&state) > 440, "{}", state["top"]);
+    let state = drag(&mut z, &[(edge, foot - 90), (edge, -50)], &none());
+    assert_eq!(first(&state), 0);
+    // A press beside the bar is the text's, as ever.
+    let line = state["line"].clone();
+    let state = drag(&mut z, &[(at[0] + at[2] / 2, foot / 2)], &none());
+    assert!(first(&state) == 0 && state["line"] != line, "{state}");
+
+    // The same hand on a page, whose scroll is pixels and its own.
+    let form = "(progn (create-buffer \"page\") (scene-set (apply #'block (loop for i from 1 to 200 collect (text (run (format nil \"~d\" i)))))) 1)";
+    z.send(&serde_json::json!({"id": 5000, "op": "eval_value", "form": form}).to_string());
+    let made = z.until("the page", |f| (f["id"] == 5000).then(|| f.clone()));
+    assert_eq!(made["result"]["value"], "1", "{made}");
+    let mut n = 5000;
+    let mut scroll = |z: &mut Zemacs| -> i64 {
+        n += 1;
+        z.send(&serde_json::json!({"id": n, "op": "eval_value", "form": "(scene-scroll)"}).to_string());
+        z.until("the scroll", |f| (f["id"] == n).then(|| f["result"]["value"].clone())).as_str().unwrap().parse().unwrap()
+    };
+    drag(&mut z, &[(at[0] + 40, 40)], &none());
+    assert_eq!(scroll(&mut z), 0);
+    drag(&mut z, &[(edge, top), (edge, foot / 2)], &held);
+    let half = scroll(&mut z);
+    assert!(half > 500, "{half}");
+    drag(&mut z, &[(edge, foot + 400)], &none());
+    let end = scroll(&mut z);
+    // More than half of it: the top of the thumb is halfway down, and the thumb is a
+    // good part of the track.
+    assert!((end / 2..end * 3 / 4).contains(&half), "{half} and then {end}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A window by its modeline, from the press to every way it can end. The arithmetic
 /// is `frame/moving.rs`'s; what only the real editor has is the events in their
 /// order, the renderer's idea of where a modeline is, and the key that is meant for
@@ -986,6 +1072,121 @@ fn a_file_is_dragged_off_its_row_and_let_go() {
     drag(&mut z, &[sub], none());
     drag(&mut z, &[sub], serde_json::json!({"clicks": 2}));
     settles(&mut z, "the listing of sub", &|t| t.contains("in.txt") && !t.contains("too.txt"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The floating surfaces under the pointer: what a click on each does, that it does it
+/// once, and that the page underneath hears nothing of it.
+#[test]
+fn what_floats_over_the_page_answers_the_mouse_and_the_page_does_not() {
+    let home = std::env::temp_dir().join(format!("zfloat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let file = home.join("page.txt");
+    std::fs::write(&file, "a line of the page\n".repeat(80)).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command
+        .arg(&file)
+        .env("HOME", &home)
+        .env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let id = std::cell::Cell::new(0);
+    let req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id.set(id.get() + 1);
+        (args["id"], args["op"]) = (id.get().into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id.get()).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    let settles = |z: &mut Zemacs, what: &str, wanted: &dyn Fn(&serde_json::Value) -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = req(z, "state", none());
+            if wanted(&state) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}: {state}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    settles(&mut z, "the file", &|s| s["lines"].as_i64().is_some_and(|n| n >= 80));
+    let (w, h) = {
+        let panes = req(&mut z, "state", none())["panes"].clone();
+        (panes[0]["w"].as_i64().unwrap(), panes[0]["h"].as_i64().unwrap())
+    };
+    // The first point that is over what is wanted.
+    let find = |z: &mut Zemacs, what: &str, wanted: &dyn Fn(&serde_json::Value) -> bool| -> (i64, i64) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            for x in (1..32).map(|i| w * i / 32) {
+                for y in (0..h).step_by(12) {
+                    if wanted(&req(z, "mouse", serde_json::json!({"x": x, "y": y}))["over"]) {
+                        return (x, y);
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "{what} is nowhere on screen");
+        }
+    };
+    let press = |z: &mut Zemacs, at: (i64, i64), more: serde_json::Value| {
+        // A hand that is not quite still: a click and not a selection.
+        let mut args = serde_json::json!({ "points": [at, (at.0 + 9, at.1 + 2)] });
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        req(z, "drag", args);
+    };
+    let eval = |z: &mut Zemacs, form: &str| {
+        req(z, "eval", serde_json::json!({ "form": form }));
+    };
+    let status = |s: &serde_json::Value| s["status"].as_str().unwrap_or_default().to_string();
+
+    // The palette: the wheel moves the highlight, and a press takes the row it is on,
+    // whichever is highlighted.
+    let ask = "(completing-read \"Pick: \" (loop for i below 40 collect (format nil \"row-~2,'0d\" i)) \
+               (lambda (s) (message (format nil \"PICKED ~a\" s))))";
+    eval(&mut z, ask);
+    let third = find(&mut z, "the third row", &|o| o["candidate"] == 2);
+    req(&mut z, "wheel", serde_json::json!({"y": 5, "at": third}));
+    req(&mut z, "keys", serde_json::json!({"keys": "<ret>"}));
+    settles(&mut z, "the wheel moved the highlight", &|s| status(s) == "PICKED row-05");
+    eval(&mut z, ask);
+    let third = find(&mut z, "the third row", &|o| o["candidate"] == 2);
+    press(&mut z, third, none());
+    settles(&mut z, "a press takes its row", &|s| status(s) == "PICKED row-02" && s["mode"] == "NORMAL");
+
+    // A key of which-key is that key: here `f` and `f` again, which is `find-file`.
+    req(&mut z, "keys", serde_json::json!({"keys": "SPC"}));
+    for _ in 0..2 {
+        let f = find(&mut z, "f", &|o| o["keys"] == "f");
+        press(&mut z, f, none());
+    }
+    find(&mut z, "the file finder", &|o| o["panel"] == "palette");
+    req(&mut z, "keys", serde_json::json!({"keys": "<esc>"}));
+
+    // The menu: a row that cannot be used is a miss, and one that can is its verb.
+    let middle = (w / 2, h / 2);
+    let right = || serde_json::json!({"button": "right"});
+    let windows = |n: i64| move |s: &serde_json::Value| s["windows"] == n;
+    press(&mut z, middle, right());
+    let close = find(&mut z, "Close Window", &|o| o["menu"] == "Close Window");
+    press(&mut z, close, none());
+    settles(&mut z, "the one window is still there", &windows(1));
+    let split = find(&mut z, "Split Right", &|o| o["menu"] == "Split Right");
+    press(&mut z, split, none());
+    settles(&mut z, "a press on Split Right splits", &windows(2));
+    req(&mut z, "keys", serde_json::json!({"keys": "C-w c"}));
+    settles(&mut z, "one window again", &windows(1));
+
+    // The notice goes when its cross is pressed.
+    eval(&mut z, "(notice-show \"Something was done.\" \"Done\")");
+    let cross = find(&mut z, "the notice's cross", &|o| o["notice"] == "close");
+    press(&mut z, cross, none());
+    assert_eq!(req(&mut z, "mouse", serde_json::json!({"x": cross.0, "y": cross.1}))["over"], serde_json::Value::Null);
+
+    // The page was under every one of those.
+    let state = req(&mut z, "state", none());
+    assert_eq!((&state["line"], &state["mode"], &state["modified"]), (&1.into(), &"NORMAL".into(), &false.into()));
     let _ = std::fs::remove_dir_all(&home);
 }
 

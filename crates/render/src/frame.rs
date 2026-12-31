@@ -93,6 +93,10 @@ impl Renderer {
             alpha: 1.0,
             motions: Motions::new(),
             blurs: HashMap::new(),
+            grounds: Default::default(),
+            sheet: Area { x: 0, y: 0, w: 0, h: 0 },
+            carets: Default::default(),
+            bars: Default::default(),
             stamps: HashMap::new(),
             strip: TabStrip::default(),
             symbol_paths,
@@ -112,6 +116,8 @@ impl Renderer {
             films: HashMap::new(),
             pictures: Vec::new(),
             placed: Vec::new(),
+            spots: Vec::new(),
+            pointer: None,
         })
     }
 
@@ -131,6 +137,8 @@ impl Renderer {
         self.density = dpi_scale(&self.canvas);
         self.shade = rgb(mix(set.background, [0.0; 3], 0.85));
         self.glow = rgb(accent(editor));
+        (self.grounds.bg, self.grounds.fg) = (set.background, set.foreground);
+        self.grounds.accent = accent(editor);
         let want = scale_point_size(set.font_size * set.look.font_scale as f32 / 100.0, self.density);
         let prose = match &set.prose_path {
             Some(p) => Some(PathBuf::from(p)),
@@ -311,6 +319,7 @@ impl Renderer {
         evict_images(&mut self.images, editor);
         self.pictures = films;
         self.placed.clear();
+        self.spots.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
         // the canvas they land on. A resize that happens to leave the same
@@ -319,6 +328,7 @@ impl Renderer {
         self.drawn = FNV_SEED;
         self.draws = 0;
         self.motions.begin(std::time::Instant::now());
+        self.bars.begin();
         self.open_ui_faces();
         self.dash_rows.clear();
         // Per frame, not per session: a caret from the frame before is a caret
@@ -351,6 +361,7 @@ impl Renderer {
 
         let area = area_of(self.content_area());
         let status_h = self.status_h(&editor.settings);
+        let rim = self.rim(&editor.settings);
         let focused = frame_index == editor.focus_frame;
 
         let bg = editor.settings.background;
@@ -361,12 +372,12 @@ impl Renderer {
 
         // Layout once, then two passes: the first needs `&mut editor` to park
         // the row counts, the second only `&`.
-        let (title_h, seam, rim) = (self.bar_h(), self.seam(), self.pt(self.look.border).max(1));
+        let (title_h, seam, edge) = (self.bar_h(), self.seam(), self.pt(self.look.border).max(1));
         editor.sync_tabs();
         let Some(frame) = editor.frames.get_mut(frame_index) else {
             return Ok(());
         };
-        (frame.title_h, frame.seam, frame.rim) = (title_h, seam, rim);
+        (frame.title_h, frame.seam, frame.rim) = (title_h, seam, edge);
         frame.area = area_rect(area);
         let current = frame.current;
         let panes = frame.panes(area_rect(area));
@@ -386,7 +397,7 @@ impl Renderer {
                 .window(p.window)
                 .map_or(100, |w| w.zoom.max(100));
             let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
-            let rows = doc_lines(pane, status_h, line_h);
+            let rows = doc_lines(pane, rim, line_h);
             // Wrapping breaks the one-row-per-line assumption this used to be a
             // division by, so the lines have to be laid out to be counted.
             let laid_out = editor.frames[frame_index]
@@ -395,7 +406,7 @@ impl Renderer {
                 .and_then(|(id, scroll)| {
                     let buf = editor.buffer_by_id(id)?;
                     let set = &editor.settings;
-                    let doc = doc_rect(pane, status_h, measure_px(buf, set, cell_w));
+                    let doc = doc_rect(pane, rim, measure_px(buf, set, cell_w));
                     let text_w = doc.w - gutter_w(buf, set, cell_w);
                     let cols = visible_cols(text_w, cell_w);
                     // The same `Metrics` the draw pass builds for this pane, so
@@ -432,11 +443,11 @@ impl Renderer {
                 if editor.view.pane.text_w != measured.text_w {
                     editor.pending_hooks.push("text-width-changed-hook".into());
                 }
-                editor.view.pane = measured;
+                editor.set_pane(measured);
                 editor.view.viewport_lines = lines;
                 editor.view.wrap_cols = cols;
                 // The box `scene_viewport` lays a scene out in, for the same pane.
-                let doc = doc_rect(pane, status_h, 0);
+                let doc = doc_rect(pane, rim, 0);
                 editor.viewport_px = (doc.w, doc.h);
                 editor.viewport_cols = visible_cols(doc.w, self.cell_w);
             }
@@ -477,7 +488,7 @@ impl Renderer {
             let r = frame.float_rect(f, area_rect(area));
             self.draw_float(editor, frame, r, p, focused);
             self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
-            self.finish_float(editor, area_of(r), focused && p.window == current);
+            self.finish_float(editor, frame, area_of(r), focused && p.window == current);
         }
         if let Some((_, r)) = frame.docking {
             self.draw_docking(editor, area_of(r));
@@ -509,19 +520,22 @@ impl Renderer {
         }
 
         // The prompt and its popup belong to the editor, not to a pane, so they
-        // are laid out in the whole window and drawn once over everything — and only on the frame that owns the
-        // keyboard, or every open frame would show the same M-x box.
+        // are laid out in the whole window and drawn once over everything — and only on
+        // the frame that owns the keyboard, or every open frame would show the same M-x
+        // box. What they keep clear of at its foot is the modeline and, where the panes
+        // are cards, the gap under it.
         let whole = area_of(self.window_area());
+        let foot = self.foot(&editor.settings);
         if focused {
             // Under everything else here: it is the one surface that stays up
             // while you work, so whatever you summon next lands on top of it.
-            self.draw_notice(editor, whole.w, whole.h, status_h);
-            self.draw_which_key(editor, whole.w, whole.h, status_h);
-            self.draw_transient(editor, whole.w, whole.h, status_h);
+            self.draw_notice(editor, whole.w, whole.h, foot);
+            self.draw_which_key(editor, whole.w, whole.h, foot);
+            self.draw_transient(editor, whole.w, whole.h, foot);
             // corfu, between the two: over the document (it floats), under the
             // minibuffer's box (which is modal and dims everything anyway).
-            self.draw_completion_at_point(editor, whole.w, whole.h, status_h);
-            self.draw_completion(editor, whole.w, whole.h, status_h);
+            self.draw_completion_at_point(editor, whole.w, whole.h, foot);
+            self.draw_completion(editor, whole.w, whole.h, foot);
             // Last, and therefore on top of all of them: a menu the pointer
             // opened is the most recent thing you asked for.
             self.draw_context_menu(editor, whole.w, whole.h);
@@ -533,6 +547,7 @@ impl Renderer {
         self.draw_tooltip(editor, frame_index, whole.w, whole.h);
 
         self.motions.end();
+        self.bars.end();
         let placed = &self.placed;
         self.films.retain(|id, _| placed.iter().any(|p| p.film == *id));
         Ok(())
@@ -565,6 +580,19 @@ impl Renderer {
         // selection or an overhanging glyph cannot paint into its
         // neighbour. Cheaper than teaching every primitive about the pane.
         self.set_clip(pane);
+        let rim = self.rim(&editor.settings);
+        // What the text is on. One page across a whole window whose panes touch,
+        // so that the light on it runs on from one to the next; a pane that
+        // stands clear of the others, or floats, is a page of its own.
+        let apart = frame.is_floating(p.window) || self.look.pane_gap > 0;
+        self.sheet = if apart { pane } else { area_of(frame.area) };
+        if self.look.backdrop != zemacs_core::look::Backdrop::Plain {
+            self.draw_ground(pane, self.sheet);
+        }
+        // The text's part of it. A tall last row must not reach the modeline,
+        // which some looks draw as words on this same ground.
+        let page = Area { h: (pane.h - modeline_rect(pane, status_h).h).max(0), ..pane };
+        self.set_clip(page);
         // A scene is asked for; a buffer's *kind* is merely what it is. So
         // the page wins over both special-cased renderers below, and the
         // dashboard in particular: it is the one buffer live at startup, so
@@ -576,7 +604,7 @@ impl Renderer {
             let area = video::screen(pane, status_h);
             self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
-            self.draw_pane_scene(editor, scene, doc_rect(pane, status_h, 0));
+            self.draw_pane_scene(editor, win, scene, doc_rect(pane, rim, 0), page);
         } else {
             // This pane's *own* grid, by buffer id — not "the" terminal.
             let grid = terminals
@@ -590,7 +618,7 @@ impl Renderer {
                 // narrowing either would be the setting reaching past the
                 // documents it is about.
                 (BufferKind::Dashboard, _) => {
-                    self.draw_dashboard(editor, p.window, doc_rect(pane, status_h, 0))
+                    self.draw_dashboard(editor, p.window, doc_rect(pane, rim, 0))
                 }
                 // A terminal is drawn from its live grid rather than from
                 // the rope, because per-cell colour and the block cursor are
@@ -598,14 +626,15 @@ impl Renderer {
                 // text. The rope is still what the buffer switcher reads.
                 (BufferKind::Terminal, Some(screen)) => {
                     let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-                    self.draw_terminal(screen, doc_rect(pane, status_h, 0), rgb(bg), rgb(fg));
+                    self.draw_terminal(screen, doc_rect(pane, rim, 0), rgb(bg), rgb(fg), active);
                 }
                 _ => {
                     let slide = slides.remove(&p.window);
-                    self.draw_sliding(editor, buf, win, slide, pane, status_h, active)
+                    self.draw_sliding(editor, buf, win, slide, pane, rim, active)
                 }
             }
         }
+        self.set_clip(pane);
         self.draw_modeline(editor, buf, modeline_rect(pane, status_h), active);
         self.clear_clip();
     }

@@ -48,7 +48,7 @@
 //! leans on, over the types declared here:
 //!
 //! - `lib.rs` — `Renderer` and the types more than one file reads (`Caret`,
-//!   `Cut`, `Face`, `FaceKey`, `Area`, `Metrics`, `Popup`, `Row`, `LineStyle`,
+//!   `Cut`, `Face`, `FaceKey`, `Area`, `Metrics`, `Row`, `LineStyle`,
 //!   `LineBox`), the margins every surface shares, and colour mixing.
 //! - `frame.rs` — the window: `new`, `sync`, the frame loop `render`,
 //!   `present`, `save_png`, and whether the frame changed.
@@ -69,24 +69,36 @@
 //! - `ligature.rs` — programming ligatures: which operators of a row are drawn
 //!   as one string, and the textures of the ones the font joins.
 //! - `git_marks.rs` — the bars beside changed lines and the inline blame.
+//! - `line_marks.rs` — what is behind a line because of where you are: the mark
+//!   on the cursor's, the selection as one shape, what a search found.
+//! - `guides.rs` — the lines down the indentation of code.
+//! - `cursor.rs` — the cursor's shapes, its way from place to place, its blink.
+//! - `backdrop.rs` — the ground of a page and the look's picture on it, behind
+//!   the one function that puts any part of it back.
+//! - `scroll_bar.rs` — the thumb over a window's right edge, and dragging it.
+//! - `shapes.rs` — boxes with a radius to each corner, and drawing inside a clip.
 //! - `lines.rs` — the arithmetic of a line with no window: the text
 //!   rectangle, wrapping and truncation, folds, the gutter, overlays and type
 //!   scale, and the rows an image claims.
 //! - `hit.rs` — what the mouse landed on: a buffer offset, a whole line, a wheel
-//!   step, a modeline segment, a gutter row, a context-menu row.
+//!   step, a modeline segment, a gutter row, a context-menu row, a place in a
+//!   floating surface.
 //! - `strip.rs` — the modeline's arithmetic: how tall it is, which parts fit and
 //!   where each goes, for the drawing and the pointer alike.
 //! - `mode_line.rs` — how the modeline looks in each of its seven styles, the
 //!   prompt typed in it, and the chrome colours derived from the theme. Not
 //!   `modeline.rs`: `modeline` is already `zemacs_core::modeline`, which the code
 //!   names by that path.
-//! - `shapes.rs` — the drawn shapes of the chrome that are no rectangle (a slope,
-//!   a padlock, a branch) and the logo made small.
+//! - `signs.rs` — the signs of the chrome that no font has (a slope, a padlock, a
+//!   branch) and the logo made small.
 //! - `dashboard.rs` — the dashboard: the theme's picture, the menu, and what to
 //!   drop when the window is short.
-//! - `popup.rs` — the floating surfaces (completion, which-key, corfu and its
-//!   doc box, the context menu, the hover box, the notice) and where each one
-//!   sits.
+//! - `popup.rs` — the floating surfaces: what they share (their colours, keycaps,
+//!   the chosen row, what of them can be pressed), and the small ones, which are
+//!   completion at the cursor and its documentation, the right-click menu, the
+//!   hover box and the notice.
+//! - `palette.rs` — the picker: the words typed, the candidates, the preview.
+//! - `which_key.rs` — the panel of what can follow the keys typed so far.
 //! - `transient.rs` — the panel of a transient: a command's arguments and keys.
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, the layout cache, and
@@ -106,7 +118,7 @@ use sdl3::surface::Surface;
 use sdl3::ttf::Sdl3TtfContext;
 use sdl3::video::WindowContext;
 use zemacs_core::display::{
-    char_cells, on_line, str_cells, visual_col, wrap_breaks, wrap_row_of, wrap_row_range,
+    char_cells, on_line, str_cells, visual_col, wrap_row_of, wrap_row_range,
 };
 use zemacs_core::modeline;
 use zemacs_core::rows::{
@@ -126,22 +138,29 @@ use zemacs_gui::{
 };
 use zemacs_term::Screen;
 
+mod backdrop;
 mod boxes;
 mod cards;
+mod cursor;
 mod dashboard;
 mod document;
 mod draw;
 mod font;
 mod frame;
 mod git_marks;
+mod guides;
 mod hit;
 mod kit;
 mod ligature;
+mod line_marks;
 mod lines;
 mod mode_line;
+mod palette;
 mod popup;
 mod scene;
+mod scroll_bar;
 mod shapes;
+mod signs;
 mod slide;
 mod strip;
 mod tabs;
@@ -149,6 +168,7 @@ mod titlebar;
 mod transient;
 mod typeface;
 mod video;
+mod which_key;
 #[cfg(test)]
 mod tests;
 
@@ -157,6 +177,7 @@ pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
+pub use popup::Spot;
 use boxes::*;
 use cards::*;
 use draw::*;
@@ -165,9 +186,10 @@ use kit::*;
 use ligature::*;
 use lines::*;
 use mode_line::*;
+use palette::*;
 use popup::*;
 use scene::*;
-use shapes::*;
+use signs::*;
 use strip::*;
 use tabs::*;
 use typeface::*;
@@ -175,24 +197,9 @@ use typeface::*;
 /// Outer margin, in pixels, around the text area and inside the modeline.
 const PAD: i32 = 8;
 
-/// Vertical breathing room inside a completion popup. Half of [`PAD`], because
-/// a full one between every rule and row makes the box look inflated.
+/// Vertical breathing room inside a panel of text. Half of [`PAD`], because a full
+/// one between every rule and row makes it look inflated.
 const PADV: i32 = 4;
-
-/// Alpha of the scrim painted over the frame before a popup. Enough to push the
-/// document back, not enough to hide it.
-const DIM_ALPHA: u8 = 130;
-
-/// Corner radius of a floating panel, in physical pixels.
-///
-/// One number for every panel, because they are one surface — a reader who has
-/// learnt what a floating box looks like in this editor should not have to learn
-/// it again for the next one. Six: enough to read as deliberate at any density,
-/// small enough that a panel eight text rows tall does not start to look like a
-/// lozenge. Not scaled by DPI, and that is on purpose — a radius is a *shape*
-/// rather than a measure of text, and the same six pixels reads as the same
-/// softness on a 1× display and a 2× one, where twelve would read as a bubble.
-const PANEL_RADIUS: i32 = 6;
 
 /// Drawn on the visible head of a fold. Emacs writes `...`; one ellipsis costs
 /// one column instead of three and reads the same, which matters because it is
@@ -244,6 +251,12 @@ pub struct Renderer {
     motions: Motions,
     /// The spread boxes shadows are made of, by corner and spread.
     blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
+    /// What is behind the text, and the page the pane being drawn is a part of.
+    grounds: backdrop::Grounds,
+    sheet: Area,
+    /// The cursors of the active pane, and the scroll bars of all of them.
+    carets: cursor::Carets,
+    bars: scroll_bar::Bars,
     /// The other shapes chrome is cut from.
     stamps: HashMap<Stamp, Option<Texture<'static>>>,
     /// The tabs, where they were last drawn.
@@ -447,6 +460,13 @@ pub struct Renderer {
     pictures: Vec<(u64, std::sync::Arc<zemacs_video::Frame>)>,
     /// Where the last frame drew each film, lowest first.
     placed: Vec<video::Placed>,
+    /// What of the floating surfaces can be pressed, as the last frame drew them,
+    /// lowest first.
+    spots: Vec<(Area, Spot)>,
+    /// Where the pointer is, while it is what is being used: a row lights under it.
+    /// Typing puts it away, or the row it was left on would stay lit under a list
+    /// that is changing.
+    pointer: Option<(i32, i32)>,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn
@@ -485,6 +505,7 @@ impl Drop for Renderer {
         self.images.clear();
         self.icons.clear();
         self.films.clear();
+        self.grounds = backdrop::Grounds::default();
         // Read before the renderer goes: `window()` walks through the context we
         // are about to free.
         titlebar::drop(self.native_window());
@@ -626,18 +647,6 @@ fn area_of(r: zemacs_core::Rect) -> Area {
 
 fn area_rect(a: Area) -> zemacs_core::Rect {
     zemacs_core::Rect::new(a.x, a.y, a.w, a.h)
-}
-
-/// Where a completion popup goes, in pixels, plus the number of candidate rows
-/// it was actually sized for — which is the requested count only when the
-/// window was tall enough for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Popup {
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    rows: usize,
 }
 
 /// One candidate, split into the three things drawn in three columns.

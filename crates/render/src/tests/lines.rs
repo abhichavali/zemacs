@@ -208,7 +208,7 @@ fn the_marker_replaces_the_last_column_only_when_text_is_hidden() {
     let mc = truncation_marker(500, cols).unwrap();
     assert!(mc < cols);
     let pane = Area { x: 0, y: 0, w: 2 * PAD + cols as i32 * CW, h: 600 };
-    let doc = doc_rect(pane, mh(), 0);
+    let doc = doc_rect(pane, RIM, 0);
     assert!(doc.x + (mc as i32 + 1) * CW <= pane.x + pane.w);
     // And it takes the place of a character rather than following one: the
     // glyphs drawn plus the marker are exactly one paneful.
@@ -251,7 +251,7 @@ fn the_cursor_past_the_last_column_is_parked_in_the_margin() {
     // arithmetic `draw_cursor` protects.
     let cols = 30i32;
     let pane = Area { x: 0, y: 0, w: 2 * PAD + cols * CW, h: 600 };
-    let doc = doc_rect(pane, mh(), 0);
+    let doc = doc_rect(pane, RIM, 0);
     let x = doc.x + cols * CW;
     assert!(x < pane.x + pane.w, "the margin is inside the pane");
     assert!(CW.min(pane.x + pane.w - x) > 0, "and wide enough to see");
@@ -457,8 +457,9 @@ fn the_gutter_is_sized_from_the_whole_file() {
     // Three digits minimum, so a short file's text does not sit flush left.
     assert_eq!(gutter_digits(&short), 3);
     assert_eq!(gutter_digits(&long), 4);
-    assert_eq!(gutter_w(&short, &set, CW), 4 * CW);
-    assert_eq!(gutter_w(&long, &set, CW), 5 * CW);
+    // Two cells after them, for the git marks and for air.
+    assert_eq!(gutter_w(&short, &set, CW), 5 * CW);
+    assert_eq!(gutter_w(&long, &set, CW), 6 * CW);
     // Off: the text starts at the document edge and gets those columns back.
     let off = Settings { line_numbers: false, ..set.clone() };
     assert_eq!(gutter_w(&long, &off, CW), 0);
@@ -476,7 +477,7 @@ fn each_buffer_answers_the_gutter_question_for_itself() {
     let mut prose = Buffer::from_str("Once upon a time\n");
     prose.line_numbers = Some(false);
 
-    assert_eq!(gutter_w(&code, &set, CW), 4 * CW, "code keeps its gutter");
+    assert_eq!(gutter_w(&code, &set, CW), 5 * CW, "code keeps its gutter");
     assert_eq!(gutter_w(&prose, &set, CW), 0, "prose beside it does not");
 
     // ...and the buffer can dissent the other way too, so turning numbers
@@ -485,7 +486,7 @@ fn each_buffer_answers_the_gutter_question_for_itself() {
     let mut wants = Buffer::from_str("1\n2\n");
     wants.line_numbers = Some(true);
     assert_eq!(gutter_w(&code, &off, CW), 0);
-    assert_eq!(gutter_w(&wants, &off, CW), 4 * CW);
+    assert_eq!(gutter_w(&wants, &off, CW), 5 * CW);
 
     // A dashboard and a terminal never have one, whatever anybody set:
     // there are no buffer lines to number. Not a policy Lisp has to
@@ -616,7 +617,7 @@ fn neither_mode_puts_a_cell_outside_its_pane() {
     // column that gets drawn ends inside the pane, cursor and marker
     // included. This is the bug the whole feature exists for.
     let pane = Area { x: 0, y: 0, w: 2 * PAD + 30 * CW, h: 600 };
-    let doc = doc_rect(pane, mh(), 0);
+    let doc = doc_rect(pane, RIM, 0);
     let right = pane.x + pane.w;
     let cells = expand_line(&"x".repeat(500), 4);
 
@@ -665,8 +666,8 @@ fn every_terminal_row_the_child_is_given_actually_fits() {
         Area { x: 550, y: 100, w: 553, h: 301 },
         Area { x: 0, y: 0, w: 40, h: 30 }, // smaller than one modeline
     ] {
-        let (cols, rows) = terminal_grid(CW, LH, mh(), pane);
-        let doc = doc_rect(pane, mh(), 0);
+        let (cols, rows) = terminal_grid(CW, LH, stock(), pane);
+        let doc = doc_rect(pane, stock(), 0);
 
         // The draw loop's own conditions, from `draw_terminal`.
         let last_row_bottom = doc.y + (rows as i32 - 1) * LH + LH;
@@ -689,8 +690,8 @@ fn every_terminal_row_the_child_is_given_actually_fits() {
 #[test]
 fn a_terminal_uses_every_row_the_pane_can_hold() {
     let pane = Area { x: 0, y: 0, w: 1100, h: 760 };
-    let (cols, rows) = terminal_grid(CW, LH, mh(), pane);
-    let doc = doc_rect(pane, mh(), 0);
+    let (cols, rows) = terminal_grid(CW, LH, stock(), pane);
+    let doc = doc_rect(pane, stock(), 0);
     assert!(
         doc.y + rows as i32 * LH + LH > doc.y + doc.h,
         "one more row would have fitted"
@@ -711,35 +712,35 @@ fn a_terminal_uses_every_row_the_pane_can_hold() {
 #[test]
 fn a_panes_document_stops_above_its_modeline() {
     let pane = Area { x: 550, y: 100, w: 450, h: 300 };
-    let doc = doc_rect(pane, mh(), 0);
-    let strip = modeline_rect(pane, mh());
+    let doc = doc_rect(pane, RIM, 0);
+    let strip = modeline_rect(pane, STATUS);
     assert!(doc.x >= pane.x && doc.y >= pane.y, "{doc:?} outside {pane:?}");
     assert!(doc.x + doc.w <= pane.x + pane.w, "{doc:?} outside {pane:?}");
     assert!(doc.y + doc.h <= strip.y, "{doc:?} runs into {strip:?}");
     // Every row it advertises fits in what is left.
-    let rows = doc_lines(pane, mh(), LH);
+    let rows = doc_lines(pane, RIM, LH);
     assert_eq!(rows, (doc.h / LH) as usize);
     assert!(doc.y + rows as i32 * LH <= strip.y);
 }
 
 #[test]
 fn a_pane_too_short_for_a_line_gets_no_lines() {
-    for h in [-5, 0, 1, mh(), mh() + PAD, mh() + PAD + LH - 1] {
+    for h in [-5, 0, 1, STATUS, STATUS + PAD, STATUS + PAD + LH - 1] {
         let pane = Area { x: 0, y: 0, w: 400, h };
-        assert_eq!(doc_lines(pane, mh(), LH), 0, "h={h}");
-        let doc = doc_rect(pane, mh(), 0);
+        assert_eq!(doc_lines(pane, RIM, LH), 0, "h={h}");
+        let doc = doc_rect(pane, RIM, 0);
         assert!(doc.w >= 0 && doc.h >= 0, "h={h} -> {doc:?}");
     }
     // One pixel more than the chrome plus a line, and one row appears.
-    let pane = Area { x: 0, y: 0, w: 400, h: mh() + PAD + LH };
-    assert_eq!(doc_lines(pane, mh(), LH), 1);
-    assert_eq!(doc_lines(pane, mh(), 0), doc_rect(pane, mh(), 0).h as usize); // no /0
+    let pane = Area { x: 0, y: 0, w: 400, h: STATUS + PAD + LH };
+    assert_eq!(doc_lines(pane, RIM, LH), 1);
+    assert_eq!(doc_lines(pane, RIM, 0), doc_rect(pane, RIM, 0).h as usize); // no /0
 }
 
 #[test]
 fn every_pane_pays_for_its_own_modeline() {
     let area = zemacs_core::Rect::new(0, 0, 1000, 600);
-    let lines = |p: &zemacs_core::frame::Pane| doc_lines(area_of(p.rect), mh(), LH);
+    let lines = |p: &zemacs_core::frame::Pane| doc_lines(area_of(p.rect), RIM, LH);
 
     let f = zemacs_core::Frame::new(0);
     let whole = lines(&f.panes(area)[0]);
@@ -773,7 +774,7 @@ fn a_long_line_is_cut_at_the_panes_last_whole_column() {
     // The real case: 500 characters in a 30-column left pane. The last cell
     // drawn ends inside the pane, so the right pane keeps its pixels.
     let pane = Area { x: 0, y: 0, w: 2 * PAD + 30 * CW, h: 600 };
-    let doc = doc_rect(pane, mh(), 0);
+    let doc = doc_rect(pane, RIM, 0);
     let cols = visible_cols(doc.w, CW);
     assert_eq!(cols, 30);
     let cells = expand_line(&"x".repeat(500), 4);

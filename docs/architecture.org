@@ -98,7 +98,8 @@ Only the main thread and Lisp (including threads a config starts) touch the
   picture uses =wake_quietly=: the parser, the git gutter, the Lisp thread and
   =zemacs_rpc=, whose messages are only ever handed to Lisp.
 
-The loop draws only when =Editor::generation= has moved (or a view is mid-slide,
+The loop draws only when =Editor::generation= has moved (or a view or the cursor is
+mid-slide, or a moment the renderer asked for has come, as for a cursor that blinks,
 or a periodic safety net fires). =Editor::touch= moves it; =with_editor= touches on
 every primitive that writes and =App::route_event= on every SDL event but a key
 coming up (=asks_for_a_frame=). Rust code that changes what is on screen from
@@ -152,8 +153,8 @@ a new primitive written with =with_editor= is on the safe side whatever it does.
    calls (mode hooks, =after-change-hook=, =point-moved-hook=,
    =buffer-switch-hook=) and turns JSON-RPC messages into Lisp forms;
    =App::housekeep= (=phases.rs=) does auto-save, revert and the other timers.
-5. *Draw.* If the generation moved, or a view is still sliding to where a key
-   put it (=Renderer::sliding=, =slide.rs=), =App::draw= (=phases.rs=) calls
+5. *Draw.* If the generation moved, or a view or the cursor is still sliding to
+   where a key put it (=Renderer::sliding=, =slide.rs=, =cursor.rs=), =App::draw= (=phases.rs=) calls
    =Renderer::render= for each frame (=crates/render/src/frame.rs=; invariant:
    =renderers[i]= draws
    =editor.frames[i]=). =Renderer::window_area= is the whole window, which popups are

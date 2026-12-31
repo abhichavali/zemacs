@@ -4,9 +4,44 @@
 
 use super::*;
 
-/// The text rectangle inside a pane: everything above its modeline, inset by
-/// [`PAD`] and, when `measure` is positive, narrowed to that many pixels and
-/// centred in what is left.
+/// What a pane keeps round its text, in pixels: the modeline under it, and the
+/// margins. One value, handed to everything that has to agree about where the
+/// text is, so that a margin a theme changes cannot reach the drawing and miss
+/// the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rim {
+    /// The modeline's height.
+    pub foot: i32,
+    /// Left and right of the text.
+    pub side: i32,
+    /// Above it. There is none below: the text runs down to the modeline, whose
+    /// own edge is margin enough, and the row that does not fit is left out.
+    pub top: i32,
+}
+
+impl Rim {
+    /// The look's margins, over a modeline `foot` high.
+    ///
+    /// Less of it above than beside, once it is more than a sliver: a page is set
+    /// in from its sides, and the same again over its first line only pushes the
+    /// text down.
+    pub(crate) fn new(set: &Settings, density: f32, foot: i32) -> Rim {
+        let px = |points: i32| (points as f32 * density).round() as i32;
+        let side = set.look.air(set.look.page_margin);
+        Rim { foot, side: px(side), top: px(side.min(8 + (side - 8).max(0) / 3)) }
+    }
+}
+
+impl Renderer {
+    /// The [`Rim`] of every pane under these settings.
+    pub(crate) fn rim(&self, set: &Settings) -> Rim {
+        Rim::new(set, self.density, self.status_h(set))
+    }
+}
+
+/// The text rectangle inside a pane: everything above its modeline, inside the
+/// margins of `rim` and, when `measure` is positive, narrowed to that many pixels
+/// and centred in what is left.
 ///
 /// Returned as the *text* rectangle rather than the whole remainder so the row
 /// count and the drawing loop cannot disagree about the inset.
@@ -22,9 +57,9 @@ use super::*;
 /// The modeline is deliberately *not* narrowed: it belongs to the window rather
 /// than to the page, and a status bar floating in the middle of a pane reads as
 /// a second document rather than as a frame around the first.
-pub(crate) fn doc_rect(pane: Area, status_h: i32, measure: i32) -> Area {
-    let modeline = modeline_rect(pane, status_h);
-    let avail = (pane.w - 2 * PAD).max(0);
+pub(crate) fn doc_rect(pane: Area, rim: Rim, measure: i32) -> Area {
+    let modeline = modeline_rect(pane, rim.foot);
+    let avail = (pane.w - 2 * rim.side).max(0);
     // A measure wider than the pane is not an error and must not become a
     // negative inset — it simply means the pane is the narrower constraint.
     let w = match measure {
@@ -32,10 +67,10 @@ pub(crate) fn doc_rect(pane: Area, status_h: i32, measure: i32) -> Area {
         _ => avail,
     };
     Area {
-        x: pane.x + PAD + (avail - w) / 2,
-        y: pane.y + PAD,
+        x: pane.x + rim.side + (avail - w) / 2,
+        y: pane.y + rim.top,
         w,
-        h: (pane.h.max(0) - modeline.h - PAD).max(0),
+        h: (pane.h.max(0) - modeline.h - rim.top).max(0),
     }
 }
 
@@ -46,8 +81,8 @@ pub(crate) fn doc_rect(pane: Area, status_h: i32, measure: i32) -> Area {
 /// `measure` is 0 because [`Renderer::draw_terminal`] is called with 0: a
 /// terminal is a grid the child owns, so `text-width` does not narrow it the
 /// way it narrows a document.
-pub(crate) fn terminal_grid(cell_w: i32, line_h: i32, status_h: i32, pane: Area) -> (usize, usize) {
-    let doc = doc_rect(pane, status_h, 0);
+pub(crate) fn terminal_grid(cell_w: i32, line_h: i32, rim: Rim, pane: Area) -> (usize, usize) {
+    let doc = doc_rect(pane, rim, 0);
     let cols = (doc.w / cell_w.max(1)).max(1) as usize;
     let rows = (doc.h / line_h.max(1)).max(1) as usize;
     (cols, rows)
@@ -75,10 +110,10 @@ pub(crate) fn measure_px(buf: &Buffer, set: &Settings, cell_w: i32) -> i32 {
 /// Zero for a pane too short to show one: the modeline is still drawn, the text
 /// just has nowhere to go. Core clamps this with `.max(1)` wherever it divides
 /// by it, so an honest zero is safe and a lie about one row is not.
-pub(crate) fn doc_lines(pane: Area, status_h: i32, line_h: i32) -> usize {
+pub(crate) fn doc_lines(pane: Area, rim: Rim, line_h: i32) -> usize {
     // No measure: it only ever insets horizontally, and this is a question
     // about height. Passing one would be an invitation to believe otherwise.
-    (doc_rect(pane, status_h, 0).h / line_h.max(1)).max(0) as usize
+    (doc_rect(pane, rim, 0).h / line_h.max(1)).max(0) as usize
 }
 
 /// (line, column) of an arbitrary char offset. `Buffer::cursor_line_col` reads
@@ -352,9 +387,15 @@ pub fn gutter_on(buf: &Buffer, set: &Settings) -> bool {
 /// many columns the text has left.
 pub(crate) fn gutter_w(buf: &Buffer, set: &Settings, cell_w: i32) -> i32 {
     match gutter_on(buf, set) {
-        true => (gutter_digits(buf) as i32 + 1) * cell_w,
+        true => gutter_digits(buf) as i32 * cell_w + gutter_gap(set, cell_w),
         false => 0,
     }
+}
+
+/// The air between the numbers and the text, which two things live in: a mark on
+/// the line, in the first cell of it, and git's bar, hard against the text.
+fn gutter_gap(set: &Settings, cell_w: i32) -> i32 {
+    set.look.air(2 * cell_w)
 }
 
 // --- overlays --------------------------------------------------------------

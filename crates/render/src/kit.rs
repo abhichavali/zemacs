@@ -25,11 +25,6 @@ pub(crate) fn points(n: i32, density: f32) -> i32 {
     if n != 0 && px == 0 { n.signum() } else { px }
 }
 
-/// What is printed on a key's cap: its token, without the brackets of `<ret>`.
-fn cap_name(key: &str) -> &str {
-    key.strip_prefix('<').and_then(|k| k.strip_suffix('>')).unwrap_or(key)
-}
-
 /// The sizes chrome comes in: a caption, a label, a heading. Closed, because the
 /// face cache's bound counts them.
 pub(crate) const UI_STEPS: [i32; 3] = [88, 100, 120];
@@ -109,6 +104,11 @@ impl Renderer {
     pub(crate) fn ui_h(&self, ui: Ui) -> i32 {
         let key = self.ui_key(ui);
         self.face_font(key).map_or_else(|| self.line_h * self.look.ui_size * ui.pct / 10_000, |f| f.line_spacing()).max(1)
+    }
+
+    /// How far below the top of a line of it its baseline is.
+    pub(crate) fn ui_ascent(&self, ui: Ui) -> i32 {
+        self.face_font(self.ui_key(ui)).map_or(self.ascent, Font::ascent)
     }
 
     /// How wide `s` is drawn by [`Renderer::ui_text`].
@@ -220,42 +220,6 @@ impl Renderer {
         x
     }
 
-    /// How tall a key's cap is, and how wide the caps of `keys`, which are a
-    /// sequence with blanks between them.
-    pub(crate) fn cap_h(&self) -> i32 {
-        self.ui_h(Ui::small()) + self.pt(2)
-    }
-
-    pub(crate) fn caps_w(&self, keys: &str) -> i32 {
-        let caps = keys.split_whitespace().map(|k| self.cap_w(cap_name(k)) + self.pt(3));
-        (caps.sum::<i32>() - self.pt(3)).max(0)
-    }
-
-    fn cap_w(&self, name: &str) -> i32 {
-        (self.ui_w(name, Ui::small()) + 2 * self.pt(5)).max(self.cap_h())
-    }
-
-    /// The keys of a sequence, each on a cap a shade off `ground`, from `x` and
-    /// round the middle of a row at `mid`. Answers the x after them.
-    pub(crate) fn keycaps(&mut self, keys: &str, x: i32, mid: i32, ground: [f32; 3], ink: [f32; 3]) -> i32 {
-        let (h, r) = (self.cap_h(), (self.radius() / 2).min(self.pt(5)));
-        let (y, gap) = (mid - h / 2, self.pt(3));
-        let mut x = x;
-        for key in keys.split_whitespace() {
-            let name = cap_name(key);
-            let w = self.cap_w(name);
-            // Two shades and not a line round it: a cap is a thing with a side, and
-            // thirty outlines down a menu are what would be looked at.
-            self.fill_rounded(x, y, w, h, r, rgb(mix(ground, ink, 0.24)));
-            self.fill_rounded(x, y, w, h - self.pt(1), r, rgb(mix(ground, ink, 0.11)));
-            let tx = x + (w - self.ui_w(name, Ui::small())) / 2;
-            let ty = y + (h - self.pt(1) - self.ui_h(Ui::small())) / 2;
-            self.ui_text(name, tx, ty, rgb(ink), Ui::small());
-            x += w + gap;
-        }
-        x - gap
-    }
-
     // --- surfaces ---------------------------------------------------------
 
     /// The shadow the look gives a panel at `a`, drawn before the panel is.
@@ -322,8 +286,11 @@ impl Renderer {
 
     /// A rounded box whose edge is spread over `blur` pixels each way.
     ///
-    /// Nine pieces of one small texture, which is white with the shape in its
-    /// alpha as a corner's is: so a shadow costs nine blits however big the panel.
+    /// Eight pieces of one small texture, which is white with the shape in its alpha
+    /// as a corner's is: so a shadow costs eight blits however big the panel. The
+    /// ninth, the middle, is under the panel that casts it. Drawn, it was half the
+    /// pixels of a frame with a palette up, which a machine drawing without a
+    /// graphics card (and every test) pays for.
     pub(crate) fn blurred(&mut self, a: Area, radius: i32, blur: i32, color: Color) {
         let color = self.tint(color);
         let (r, blur) = (radius.max(0), blur.max(1));
@@ -350,7 +317,7 @@ impl Renderer {
         let mut drawn = 0;
         for (sy, sh, dy, dh) in rows {
             for (sx, sw, dx, dw) in cols {
-                if dw > 0 && dh > 0 {
+                if dw > 0 && dh > 0 && (sw, sh) != (1, 1) {
                     let from = Rect::new(sx, sy, sw as u32, sh as u32);
                     let _ = canvas.copy(tex, from, Rect::new(dx, dy, dw as u32, dh as u32));
                     drawn += 1;

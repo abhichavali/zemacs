@@ -626,7 +626,7 @@ That is now a line of Lisp rather than a hole in the boundary.
   buffer. The upgrade path is a *second* overlay on the error's own range —
   =lsp.lisp='s to make, not core's — at which point the hit test is
   =click_target= plus the same =help_echo_at=, about four lines.
-- The hit strip is the gutter's columns plus one =PAD=, so a buffer with a
+- The hit strip is the gutter's columns plus the page margin, so a buffer with a
   =text-width= does not answer for a pointer out in its centring margin. And
   =Renderer::gutter_row= asks the same =gutter_w= the draw loop asks before
   painting a mark, so "a mark is drawn here" and "something is hoverable here" are
@@ -687,6 +687,13 @@ stepping. =C-e=, =C-d= and the rest still move by rows, at once; the renderer
 slides the picture there afterwards (=crates/render/src/slide.rs=,
 =set-scroll-animation=), so a reader never sees a position in between. The ceiling: on a *wrapped* line carrying an image, the
 bitmap goes once the visual row it sits on scrolls off (=hidden_rows=).
+
+The scroll bar (=crates/render/src/scroll_bar.rs=) is Rust's from end to end, and so
+is the cursor's travel (=cursor.rs=): both are drawings of where the view and point
+already are, and Lisp sees neither. What Lisp has of them is their settings. The
+ceiling on the bar of a *text* is that it counts lines of the buffer and not rows of
+the screen, so in a file that is folded or wrapped unevenly the thumb moves faster in
+some parts than in others; a page's counts pixels and is exact.
 
 =scroll-past-end= inherits exactly that and nothing more. Its limit is
 =Editor::max_scroll=, and it is =buffer.last_line()= — the last line on the *top*

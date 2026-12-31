@@ -2,6 +2,7 @@
 //! equation and past the end; mouse coordinates; the modeline; the wheel.
 
 use super::*;
+use crate::line_marks::chosen;
 
 /// The symptom, end to end: click the line under a display equation and
 /// point lands on *that* line.
@@ -27,9 +28,9 @@ fn a_click_below_a_display_equation_lands_on_the_line_below_it() {
         view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let hit = |row: i32, col: i32| {
-        offset_at(m, buf, &win, &set, pane, STATUS,
+        offset_at(m, buf, &win, &set, pane, RIM,
                   doc.x + col * CW + CW / 2, doc.y + row * LH + LH / 2)
     };
 
@@ -90,9 +91,9 @@ fn the_rows_past_the_end_begin_under_the_last_drawn_row() {
         view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let hit = |win: &Window, row: i32| {
-        offset_at(m, buf, win, &set, pane, STATUS,
+        offset_at(m, buf, win, &set, pane, RIM,
                   doc.x + CW / 2, doc.y + row * LH + LH / 2)
     };
     let line_of = |at: usize| buf.text.char_to_line(at);
@@ -145,11 +146,11 @@ fn a_click_on_a_scaled_line_reads_its_own_grid() {
         view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let m = click_metrics(&ed);
     // A pixel, rather than a column: which column it is, is the question.
     let hit = |row: i32, px: i32| {
-        offset_at(m, buf, &win, &set, pane, STATUS,
+        offset_at(m, buf, &win, &set, pane, RIM,
                   doc.x + px, doc.y + row * LH + LH / 2)
     };
 
@@ -181,7 +182,7 @@ fn a_click_lands_on_the_character_under_it() {
         view: Viewport { viewport_lines: 8, ..Default::default() },
         zoom: 100,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let gutter = gutter_w(&buf, &set, CW);
     let ed = Editor::new();
     let m = click_metrics(&ed);
@@ -189,7 +190,7 @@ fn a_click_lands_on_the_character_under_it() {
     let hit = |row: i32, col: i32| {
         let x = doc.x + gutter + col * CW + CW / 2;
         let y = doc.y + row * LH + LH / 2;
-        offset_at(m, &buf, &win, &set, pane, STATUS, x, y)
+        offset_at(m, &buf, &win, &set, pane, RIM, x, y)
     };
 
     assert_eq!(hit(0, 0), 0, "first character of the file");
@@ -199,7 +200,7 @@ fn a_click_lands_on_the_character_under_it() {
     assert_eq!(hit(0, 30), 5);
     // A click in the gutter is column zero of that row, not a negative one.
     assert_eq!(
-        offset_at(m, &buf, &win, &set, pane, STATUS, doc.x, doc.y + LH / 2),
+        offset_at(m, &buf, &win, &set, pane, RIM, doc.x, doc.y + LH / 2),
         0
     );
 
@@ -222,7 +223,7 @@ fn a_click_lands_on_the_character_under_it() {
     // Scrolling moves what the top row shows, and nothing else.
     let scrolled = Window { view: Viewport { scroll: 2, ..win.view }, ..win };
     assert_eq!(
-        offset_at(m, &buf, &scrolled, &set, pane, STATUS,
+        offset_at(m, &buf, &scrolled, &set, pane, RIM,
                   doc.x + gutter + CW / 2, doc.y + LH / 2),
         line2
     );
@@ -251,11 +252,11 @@ fn a_click_on_a_wrapped_line_counts_rows_not_lines() {
         view: Viewport { viewport_lines: 8, wrap_cols: 10, ..Default::default() },
         zoom: 100,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let ed = Editor::new();
     let m = click_metrics(&ed);
     let hit = |row: i32, col: i32| {
-        offset_at(m, &buf, &win, &set, pane, STATUS,
+        offset_at(m, &buf, &win, &set, pane, RIM,
                   doc.x + col * CW + CW / 2, doc.y + row * LH + LH / 2)
     };
 
@@ -289,11 +290,11 @@ fn a_click_on_a_word_wrapped_row_lands_on_the_word_under_it() {
         view: Viewport { viewport_lines: 8, wrap_cols: 10, ..Default::default() },
         zoom: 100,
     };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let ed = Editor::new();
     let m = click_metrics(&ed);
     let hit = |row: i32, col: i32| {
-        offset_at(m, &buf, &win, &set, pane, STATUS,
+        offset_at(m, &buf, &win, &set, pane, RIM,
                   doc.x + col * CW + CW / 2, doc.y + row * LH + LH / 2)
     };
 
@@ -340,14 +341,14 @@ fn a_click_lands_on_the_character_under_it_in_a_centred_measure() {
 
     // The buffer has no measure of its own, so it takes the editor's — the
     // fallback half of `measure_px`.
-    let doc = doc_rect(pane, STATUS, measure_px(&buf, &set, CW));
+    let doc = doc_rect(pane, RIM, measure_px(&buf, &set, CW));
     assert_eq!(doc.w, 20 * CW, "the measure is the text column's width");
     assert_eq!(doc.x, PAD + 20 * CW, "...and it is centred in the pane");
 
     let ed = Editor::new();
     let m = click_metrics(&ed);
     let hit = |col: i32| {
-        offset_at(m, &buf, &win, &set, pane, STATUS,
+        offset_at(m, &buf, &win, &set, pane, RIM,
                   doc.x + col * CW + CW / 2, doc.y + LH / 2)
     };
     assert_eq!(hit(0), 0, "the first character, twenty columns in");
@@ -355,7 +356,7 @@ fn a_click_lands_on_the_character_under_it_in_a_centred_measure() {
     // Left of the measure is column zero of that row, exactly as a click in
     // the gutter is: the margin is chrome, not text you can point into.
     assert_eq!(
-        offset_at(m, &buf, &win, &set, pane, STATUS, pane.x, doc.y + LH / 2),
+        offset_at(m, &buf, &win, &set, pane, RIM, pane.x, doc.y + LH / 2),
         0
     );
     // Right of it, the margin is not text: the pointer is clamped to one
@@ -364,7 +365,7 @@ fn a_click_lands_on_the_character_under_it_in_a_centred_measure() {
     // the truncation marker, so character 20 is exactly what that marker
     // stands for — the first of the tail it is hiding.
     assert_eq!(
-        offset_at(m, &buf, &win, &set, pane, STATUS,
+        offset_at(m, &buf, &win, &set, pane, RIM,
                   pane.x + pane.w - 1, doc.y + LH / 2),
         20
     );
@@ -374,7 +375,7 @@ fn a_click_lands_on_the_character_under_it_in_a_centred_measure() {
     // and that `doc_rect` is the only thing that made them.
     let full = Settings { text_width: 0, ..set.clone() };
     assert_eq!(
-        offset_at(m, &buf, &win, &full, pane, STATUS,
+        offset_at(m, &buf, &win, &full, pane, RIM,
                   doc.x + CW / 2, doc.y + LH / 2),
         20
     );
@@ -412,13 +413,13 @@ fn a_line_is_where_a_click_lands_on_it() {
             view: Viewport { viewport_lines: 8, scroll_px: (0, 0, scroll_px), ..Default::default() },
             zoom: 100,
         };
-        let doc = doc_rect(pane, STATUS, 0);
-        let lines = lines_in(m, buf, &win, &set, pane, STATUS);
+        let doc = doc_rect(pane, RIM, 0);
+        let lines = lines_in(m, buf, &win, &set, pane, RIM);
         assert_eq!(lines.iter().map(|l| l.line).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
         for l in &lines {
             assert_eq!((l.band.x, l.band.w), (doc.x, doc.w));
             for y in [l.band.y, l.band.y + l.band.h - 1] {
-                let at = offset_at(m, buf, &win, &set, pane, STATUS, l.band.x + 1, y);
+                let at = offset_at(m, buf, &win, &set, pane, RIM, l.band.x + 1, y);
                 assert_eq!(buf.text.char_to_line(at), l.line, "{l:?} at {y}, {scroll_px} px down");
             }
         }
@@ -429,4 +430,79 @@ fn a_line_is_where_a_click_lands_on_it() {
         assert_eq!(lines[1].band.h, 3 * LH);
         assert_eq!([lines[0].end, lines[2].end, lines[3].end], [doc.x + 5 * CW, doc.x + 5 * CW, doc.x]);
     }
+}
+
+/// A margin moves the text, the click and the terminal's grid together, because
+/// all three ask [`doc_rect`], and a margin nothing has asked for is the eight
+/// points there always were.
+#[test]
+fn a_page_margin_moves_the_text_and_the_click_and_the_terminals_grid_together() {
+    let mut set = Settings { line_numbers: false, ..Settings::default() };
+    let foot = modeline_h(LH, 1.0, &set);
+    assert_eq!(Rim::new(&set, 2.0, foot), Rim { foot, side: 16, top: 16 });
+    let pane = Area { x: 0, y: 0, w: 60 * CW, h: 20 * LH };
+    let mut ed = Editor::new();
+    ed.buffer = Buffer::from_str("one\ntwo\nthree\n");
+    ed.settings = set.clone();
+    let win = Window {
+        id: 0,
+        buffer: ed.buffer.id,
+        cursor: 0,
+        view: Viewport { viewport_lines: 8, ..Default::default() },
+        zoom: 100,
+    };
+    let (small, _) = terminal_grid(CW, LH, Rim::new(&set, 1.0, foot), pane);
+    set.look.page_margin = 60;
+    let rim = Rim::new(&set, 1.0, foot);
+    assert!(rim.side == 60 && rim.top > 8 && rim.top < 60, "{rim:?}");
+    let doc = doc_rect(pane, rim, 0);
+    assert_eq!((doc.x, doc.w), (60, pane.w - 120));
+    let m = click_metrics(&ed);
+    let hit = |x, y| offset_at(m, &ed.buffer, &win, &set, pane, rim, x, y);
+    assert_eq!(hit(doc.x + 2 * CW + 2, doc.y + LH + 2), ed.buffer.line_start(1) + 2, "the `o` of two");
+    assert_eq!(hit(4, doc.y + 2), 0, "out in the margin is the start of its line");
+    let (cols, _) = terminal_grid(CW, LH, rim, pane);
+    assert_eq!(cols as i32, doc.w / CW);
+    assert!(cols < small);
+}
+
+/// The selected rows are where the letters are: the pixel a span begins at is one
+/// a click answers with the character the selection begins at.
+#[test]
+fn the_selection_is_drawn_where_a_click_finds_its_letters_and_runs_on_past_the_edge() {
+    let set = Settings { line_numbers: false, ..Settings::default() };
+    let pane = Area { x: 0, y: 0, w: 40 * CW + 2 * PAD, h: 6 * LH + 2 * PAD };
+    let mut ed = Editor::new();
+    ed.buffer = Buffer::from_str("let one = 1;\n\n    two\nthree\nfour\nfive\nsix\nseven\n");
+    ed.settings = set.clone();
+    let (buf, m) = (&ed.buffer, click_metrics(&ed));
+    let win = Window {
+        id: 0,
+        buffer: buf.id,
+        cursor: 0,
+        view: Viewport { viewport_lines: 4, ..Default::default() },
+        zoom: 100,
+    };
+    let rows = |sel: &[(usize, usize)]| chosen(m, buf, &win, &set, pane, RIM, sel);
+    let doc = doc_rect(pane, RIM, 0);
+    // From the `o` of one to the `w` of two.
+    let (from, to) = (4, buf.line_start(2) + 6);
+    let got = rows(&[(from, to)]);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[0].spans, [(doc.x + 4 * CW, doc.x + 13 * CW)], "with the break as a cell");
+    assert_eq!(got[1].spans, [(doc.x, doc.x + CW)], "an empty line is not a gap");
+    assert_eq!(got[2].spans, [(doc.x, doc.x + 6 * CW)]);
+    for (row, at) in [(&got[0], from), (&got[2], buf.line_start(2))] {
+        assert_eq!(offset_at(m, buf, &win, &set, pane, RIM, row.spans[0].0 + 1, row.y + 1), at);
+    }
+    // Each row begins where the last one ended, or a corner is drawn in the middle.
+    assert!(got.windows(2).all(|w| w[0].y + w[0].h == w[1].y));
+    // Two that touch are one, and two that do not are two.
+    assert_eq!(rows(&[(0, 2), (2, 4)])[0].spans, [(doc.x, doc.x + 4 * CW)]);
+    assert_eq!(rows(&[(0, 2), (3, 4)])[0].spans.len(), 2);
+    // One that goes on below the window has a row more there, so that what is
+    // drawn of it has no corners at the edge.
+    let all = rows(&[(0, buf.len_chars())]);
+    assert!(all.last().unwrap().y >= doc.y + doc.h - LH, "{all:?}");
+    assert!(rows(&[]).is_empty());
 }

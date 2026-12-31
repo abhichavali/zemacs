@@ -344,10 +344,11 @@ impl Renderer {
         // puts its own a different way down its line, and set from the same top
         // a bullet floated a fifth of a line above the word after it.
         let ascent = face.font.ascent();
+        let size = if key.proportional() { key.point_size } else { symbol_size(key.point_size, face.space) };
         let (y, tex) = if mine {
             (y, face.glyph(textures, c))
         } else {
-            match symbol_face(symbols, symbol_paths, key.point_size, c) {
+            match symbol_face(symbols, symbol_paths, size, c) {
                 Some(face) => (y + ascent - face.font.ascent(), face.glyph(textures, c)),
                 None => (y, None),
             }
@@ -445,7 +446,7 @@ pub(crate) const TAG_CLEAR: u64 = 1 << 26;
 
 const TAG_FILL: u64 = 1 << 27;
 
-const TAG_CLIP: u64 = 1 << 28;
+pub(crate) const TAG_CLIP: u64 = 1 << 28;
 
 pub(crate) const TAG_RUN: u64 = 1 << 29;
 
@@ -454,6 +455,8 @@ pub(crate) const TAG_SCENE: u64 = 1 << 30;
 pub(crate) const TAG_FILM: u64 = 1 << 31;
 
 pub(crate) const TAG_BLUR: u64 = 1 << 32;
+/// Drawings, and the digest the engine keeps of its shapes: `art.rs`.
+pub(crate) const TAG_ART: u64 = 1 << 33;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]
@@ -528,7 +531,7 @@ pub(crate) fn text_texture(
 /// layout `zemacs_latex::Preview` documents. No `widen_strokes`: dvipng already
 /// antialiased against the colour it was given, and a gamma meant for a font
 /// rasteriser's linear coverage would only smear an equation.
-fn image_texture(
+pub(crate) fn image_texture(
     textures: &'static TextureCreator<WindowContext>,
     image: &zemacs_core::Image,
 ) -> Option<Texture<'static>> {

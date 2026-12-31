@@ -17,6 +17,7 @@ use super::{List, Op, Patch, Texture, WindowCanvas};
 use sdl3::rect::Rect;
 use zemacs_paint::{fit_radii, Affine, Blend, Paint, Rgba, Spread, Stop};
 
+#[derive(Clone, Copy)]
 pub(crate) enum Form<'a> {
     /// The part of a box from `band.0` to `band.1` out of its edge: from far
     /// within to 0 for all of it, from -2 to 0 for a border two wide inside it.
@@ -70,7 +71,8 @@ pub(crate) struct Back {
     pub turn: Affine,
     /// Not drawn at all: what is under it is as solid as this is.
     pub mask: bool,
-    pub(super) rec: u32,
+    /// Where its numbers are: [`WindowCanvas::pop`] fills it in.
+    pub rec: u32,
 }
 
 impl Default for Back {
@@ -166,6 +168,7 @@ impl WindowCanvas {
     /// Write one shape down.
     pub(crate) fn stamp(&mut self, s: &Stamp) {
         let (list, clip) = self.list();
+        list.note_clip(clip);
         if let Some((patch, tex)) = list.patch(s) {
             let tex = tex.unwrap_or_else(|| self.store.any_page());
             let (list, _) = self.list();
@@ -182,6 +185,7 @@ impl WindowCanvas {
     /// through `colours`, seen where `s` is. Its fill is not looked at.
     pub(crate) fn glass(&mut self, s: &Stamp, blur: f32, colours: Option<&[f32; 20]>) {
         let (list, clip) = self.list();
+        list.note_clip(clip);
         let Some((patch, _)) = list.patch(s) else { return };
         // All that a blurred pixel is made of, which is past the edge of the shape.
         let [x, y, w, h] = Affine(patch.out).bounds([0.0, 0.0, 1.0, 1.0]);
@@ -213,6 +217,7 @@ impl WindowCanvas {
         let whole = self.window().size_in_pixels();
         let (list, clip) = self.list();
         let Some((at, masks)) = list.open.pop() else { return };
+        list.note_clip(clip);
         let whole = Rect::new(0, 0, whole.0.max(1), whole.1.max(1));
         // A layer turned on its way back may have been drawn where nothing shows.
         let within = if back.turn == Affine::ID { clip.map_or(Some(whole), |c| c.intersection(whole)) } else { None };
@@ -265,6 +270,7 @@ impl WindowCanvas {
     pub(crate) fn program(&mut self, program: Program, at: [f32; 4], radii: [f32; 4], out: Affine, alpha: f32) {
         let s = Stamp { form: Form::full(at, radii), fill: Fill::Ink([1.0; 4]), out, alpha };
         let (list, clip) = self.list();
+        list.note_clip(clip);
         let Some((patch, _)) = list.patch(&s) else { return };
         list.note(program.id);
         program.uniforms.iter().for_each(|n| list.note(u64::from(n.to_bits())));
@@ -335,6 +341,12 @@ impl List {
     /// Fold something that decides a pixel into what [`WindowCanvas::digest`] says.
     pub(super) fn note(&mut self, word: u64) {
         self.digest = (self.digest ^ word).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    fn note_clip(&mut self, clip: super::Clip) {
+        let Some(c) = clip else { return self.note(2) };
+        self.note(crate::pack(c.x(), c.y()));
+        self.note(crate::pack(c.width() as i32, c.height() as i32));
     }
 
     fn write(&mut self, s: &Stamp) -> Option<(Patch, Option<super::Raw>)> {

@@ -186,6 +186,34 @@ impl WindowCanvas {
         self.raw
     }
 
+    /// Whether anybody could be looking at the window, and so whether anything that
+    /// only moves is worth drawing.
+    pub(crate) fn can_be_seen(&self) -> bool {
+        use sdl3::sys::video as v;
+        // SAFETY: the window is ours, and lives as long as this.
+        let flags = unsafe { v::SDL_GetWindowFlags(self.window.raw()) };
+        flags & (v::SDL_WINDOW_HIDDEN | v::SDL_WINDOW_MINIMIZED | v::SDL_WINDOW_OCCLUDED) == v::SDL_WindowFlags(0)
+    }
+
+    /// Get an author's shader ready to be drawn with as `id`. A machine without a
+    /// card has nothing to run one, and says so.
+    pub(crate) fn compile(&mut self, id: u64, source: &str) -> Result<(), String> {
+        match &mut self.card {
+            None => Err("no graphics card".into()),
+            Some(card) if card.has(id) => Ok(()),
+            Some(card) => card.compile(id, source),
+        }
+    }
+
+    /// Let go of the shaders that are not in `used`, once there are more than any
+    /// page or theme has a use for. Not at once: one that is out of sight for a
+    /// moment would be compiled again when it comes back.
+    pub(crate) fn keep_programs(&mut self, used: &[u64]) {
+        if let Some(card) = self.card.as_mut().filter(|c| c.programs() > 24) {
+            card.keep_programs(|id| used.contains(&id));
+        }
+    }
+
     pub(crate) fn window(&self) -> &Window {
         &self.window
     }

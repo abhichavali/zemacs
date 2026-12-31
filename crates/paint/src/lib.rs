@@ -122,6 +122,43 @@ pub enum Source {
     Text(Arc<str>),
 }
 
+/// Colours that a theme does not name and every theme has, made out of its page and
+/// its text. Their numbers are past those of its faces.
+pub mod ink {
+    /// Three strengths of text.
+    pub const TEXT: u8 = 200;
+    pub const SECONDARY: u8 = 201;
+    pub const TERTIARY: u8 = 202;
+    /// The page, and what is a shade off it: a card on it, a listing set into it, a
+    /// control.
+    pub const PAGE: u8 = 203;
+    pub const CARD: u8 = 204;
+    pub const SUNKEN: u8 = 205;
+    pub const CONTROL: u8 = 206;
+    /// A hairline.
+    pub const LINE: u8 = 207;
+    /// Words on the accent.
+    pub const ON_ACCENT: u8 = 208;
+    /// The one that stands out: what a theme's look says it is.
+    pub const ACCENT: u8 = 209;
+    /// What a shadow is drawn in: a dark of the page's own hue.
+    pub const SHADE: u8 = 210;
+
+    pub const NAMES: [(&str, u8); 11] = [
+        ("text", TEXT),
+        ("secondary", SECONDARY),
+        ("tertiary", TERTIARY),
+        ("page", PAGE),
+        ("card", CARD),
+        ("sunken", SUNKEN),
+        ("control", CONTROL),
+        ("line", LINE),
+        ("on-accent", ON_ACCENT),
+        ("accent", ACCENT),
+        ("shade", SHADE),
+    ];
+}
+
 /// The corners of a box from the top left, clockwise.
 pub type Radii = [Num; 4];
 

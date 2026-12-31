@@ -17,7 +17,7 @@
 //!
 //! # This crate cannot see a font, a window, or an editor
 //!
-//! It has no dependencies at all. Text is measured through [`Measure`], which
+//! It has no dependencies but the model of a drawing, which has none. Text is measured through [`Measure`], which
 //! the renderer implements over the `Face` cache it already owns and the tests
 //! implement as "every character is eight pixels wide" — so the whole engine
 //! runs, and fails loudly, with nothing open. Depending on `zemacs-core` would
@@ -26,10 +26,9 @@
 //!
 //! # The shape of the thing
 //!
-//! A [`Scene`] is an arena of [`Node`]s and a root. A node is one of four
-//! things — four, not fourteen: everything a document needs is these composed,
-//! and a widget that turns out to be worth a fifth is a fifth we will have a
-//! document asking for. [`layout`] turns a scene into a flat list of
+//! A [`Scene`] is an arena of [`Node`]s and a root. A node is one of five
+//! things — five, not fifteen: everything a document needs is these composed. The
+//! fifth, a drawing, is there for all that a box of boxes cannot say. [`layout`] turns a scene into a flat list of
 //! [`Frame`]s in paint order, and [`hit`] turns a click back into a node.
 
 mod layout;
@@ -291,6 +290,10 @@ pub struct Block {
     /// contents do not overlap it. The upgrade path is a width beside the
     /// colour, added to `pad` when the content box is computed.
     pub border: Option<FaceId>,
+    /// All that CSS can say of how a box looks: gradients, shadows, glass, a turn, a
+    /// change that takes its time. Over `background` and `border`, and none of it
+    /// layout's business. The renderer's `art.rs` draws it.
+    pub style: Option<std::sync::Arc<zemacs_paint::Style>>,
     /// Handed back when a click lands on this block or on anything inside it
     /// that does not carry a nearer one.
     ///
@@ -300,7 +303,7 @@ pub struct Block {
     pub tag: Option<Tag>,
 }
 
-/// One of the four things a scene is made of.
+/// One of the things a scene is made of.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
     /// Children stacked down or across, with padding, a gap, and optionally a
@@ -329,6 +332,9 @@ pub enum Node {
     /// paragraph, which would be a paragraph of no lines and therefore of no
     /// height at all.
     Rect { w: Length, h: Length, fill: Option<FaceId> },
+    /// A drawing, in a box of a stated size as a rule is. What is in it, and what the
+    /// pointer does there, is `zemacs_paint`'s and the renderer's.
+    Canvas { w: Length, h: Length, canvas: std::sync::Arc<zemacs_paint::Canvas> },
 }
 
 /// A whole document: an arena of nodes, the one they hang from, and how far

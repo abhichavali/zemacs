@@ -61,6 +61,7 @@
 // A scene arrives from the image as printed source, the way every other
 // structure does, so reading one is this crate's job rather than the GUI
 // crate's — `crates/gui` has no idea Lisp exists and is not about to learn.
+pub mod graphics;
 pub mod scene;
 
 use std::ffi::{c_char, c_double, c_int, c_long, CStr, CString};
@@ -1245,7 +1246,7 @@ pub extern "C" fn rs_image_file(path: *const c_char, ems: c_long) -> c_long {
 /// `None` for a verb this build has never heard of; the caller reports it.
 fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand> {
     use zemacs_core::frame::{Arrange, Split};
-    use zemacs_core::TransientEdit;
+    use zemacs_core::{tabs::TabEdit, TransientEdit};
     let n = a.max(0) as usize;
     // Right and down, or how much wider and taller.
     let way = (a.clamp(-1000, 1000) as i32, b.clamp(-1000, 1000) as i32);
@@ -1275,6 +1276,20 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "window-swap" => EditorCommand::Arrange(Arrange::Swap),
         "window-balance" => EditorCommand::Arrange(Arrange::Balance),
         "next-float" => EditorCommand::Arrange(Arrange::NextFloat),
+        "tab-go" => EditorCommand::Tabs(TabEdit::Step(a as isize)),
+        "tab-move" => EditorCommand::Tabs(TabEdit::Move(a as isize)),
+        "tab-close" => EditorCommand::Tabs(TabEdit::Close { buffer: n, asked: false }),
+        // `NAME ICON`, and `MODE LABEL ICON`: tabs between, as a label has spaces.
+        "file-icon" => {
+            let (name, icon) = arg.split_once('\t').unwrap_or((&arg, ""));
+            EditorCommand::Tabs(TabEdit::File { name: name.into(), icon: icon_file(icon) })
+        }
+        "tab-type" => {
+            let mut f = arg.split('\t');
+            let mut next = || f.next().unwrap_or("").to_string();
+            let (mode, label, icon) = (next(), next(), next());
+            EditorCommand::Tabs(TabEdit::Mode { mode, label, icon: icon_file(&icon), passing: a != 0 })
+        }
         "other-window" => EditorCommand::FocusNextWindow,
         "select-window" => EditorCommand::FocusWindow(n),
         "new-frame" => EditorCommand::NewFrame,

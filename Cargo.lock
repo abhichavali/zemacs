@@ -1249,6 +1249,7 @@ dependencies = [
  "ropey",
  "unicode-width",
  "zemacs-gui",
+ "zemacs-paint",
 ]
 
 [[package]]
@@ -1289,6 +1290,9 @@ dependencies = [
 [[package]]
 name = "zemacs-gui"
 version = "0.0.0"
+dependencies = [
+ "zemacs-paint",
+]
 
 [[package]]
 name = "zemacs-latex"
@@ -1310,6 +1314,7 @@ dependencies = [
  "zemacs-git",
  "zemacs-gui",
  "zemacs-latex",
+ "zemacs-paint",
  "zemacs-project",
  "zemacs-rpc",
  "zemacs-syntax",
@@ -1333,6 +1338,7 @@ name = "zemacs-render"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "cc",
  "png",
  "sdl3",
  "tiny-skia",

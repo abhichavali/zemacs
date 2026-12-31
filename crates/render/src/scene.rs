@@ -2,6 +2,7 @@
 //! one-slot layout cache, and the painter.
 
 use super::*;
+use art::Around;
 
 // --- scenes ----------------------------------------------------------------
 //
@@ -313,7 +314,7 @@ impl Renderer {
             None => rgb(fg),
         };
         let image = |id: ImageId| editor.image(id);
-        self.draw_scene(scene, &laid.1, viewport, &colour, &image);
+        self.draw_scene(scene, &laid.1, viewport, &colour, &image, &Around::new(editor));
 
         self.scenes = Some(laid);
     }
@@ -361,13 +362,15 @@ impl Renderer {
     /// Everything is clipped to `area`, and the clip in force on the way in is
     /// put back on the way out, so this can be called from inside a pane's own
     /// clip without stealing it.
-    pub fn draw_scene<'i>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_scene<'i>(
         &mut self,
         scene: &Scene,
         layout: &Layout,
         area: zemacs_core::Rect,
         colour: &dyn Fn(Option<FaceId>) -> Color,
         image: &dyn Fn(ImageId) -> Option<&'i Image>,
+        around: &Around,
     ) {
         let area = area_of(area);
         if area.w <= 0 || area.h <= 0 {
@@ -395,7 +398,12 @@ impl Renderer {
             pack(area.w, area.h),
         ]);
 
-        for f in &layout.frames {
+        // The styled blocks that what is being drawn is inside of: `art.rs`.
+        let mut styled: Vec<(usize, art::Styled)> = Vec::new();
+        for (n, f) in layout.frames.iter().enumerate() {
+            while let Some((_, done)) = styled.pop_if(|(end, _)| *end <= n) {
+                self.end_style(done, around);
+            }
             let r = f.rect;
             // Vertically outside the pane, which for a scrolled document is most
             // of it. Culled here rather than left to the clip because a
@@ -403,7 +411,9 @@ impl Renderer {
             // otherwise be a command SDL builds, queues and throws away. Two
             // scenes that are both entirely off-screen draw nothing and hash the
             // same, which is correct: they show the same picture.
-            if r.h <= 0 || r.y + r.h <= area.y || r.y >= area.y + area.h {
+            // A little more of it than shows, for a shadow or a glow that does.
+            let more = if matches!(scene.node(f.node), Some(Node::Block(b)) if b.style.is_some()) { self.pt(64) } else { 0 };
+            if r.h <= 0 || r.y + r.h + more <= area.y || r.y - more >= area.y + area.h {
                 continue;
             }
             let Some(node) = scene.node(f.node) else {
@@ -411,6 +421,9 @@ impl Renderer {
             };
             match node {
                 Node::Block(b) => {
+                    if let Some(style) = &b.style {
+                        styled.push((f.end, self.begin_style(style, f.node, Area { x: r.x, y: r.y, w: r.w, h: r.h }, 0, around)));
+                    }
                     if let Some(face) = b.background {
                         self.fill(r.x, r.y, r.w, r.h, colour(Some(face)));
                     }
@@ -433,7 +446,11 @@ impl Renderer {
                     }
                 }
                 Node::Text { runs, .. } => self.draw_text_frame(runs, f, colour, image),
+                Node::Canvas { canvas, .. } => self.draw_canvas(canvas, f.node, Area { x: r.x, y: r.y, w: r.w, h: r.h }, around),
             }
+        }
+        while let Some((_, done)) = styled.pop() {
+            self.end_style(done, around);
         }
 
         match restore {

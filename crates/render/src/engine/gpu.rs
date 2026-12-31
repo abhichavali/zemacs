@@ -234,6 +234,10 @@ impl Card {
         self.programs.contains_key(&id)
     }
 
+    pub(super) fn programs(&self) -> usize {
+        self.programs.len()
+    }
+
     /// Let go of the shaders nobody has asked for.
     pub(super) fn keep_programs(&mut self, wanted: impl Fn(u64) -> bool) {
         let gone: Vec<u64> = self.programs.keys().copied().filter(|id| !wanted(*id)).collect();
@@ -279,10 +283,13 @@ impl Card {
             let (mut screen, mut w, mut h) = (std::ptr::null_mut(), 0, 0);
             // No screen is a window that is minimised, and not an error.
             if SDL_WaitAndAcquireGPUSwapchainTexture(work, window.raw(), &mut screen, &mut w, &mut h) && !screen.is_null() {
+                // Pixel for pixel, also in the frame or two of a resize in which the
+                // screen's picture is not yet the size the window says it is.
+                let (w, h) = (w.min(self.size.0), h.min(self.size.1));
                 let info = SDL_GPUBlitInfo {
-                    source: SDL_GPUBlitRegion { texture: texture_of(self.frame), w: self.size.0, h: self.size.1, ..Default::default() },
+                    source: SDL_GPUBlitRegion { texture: texture_of(self.frame), w, h, ..Default::default() },
                     destination: SDL_GPUBlitRegion { texture: screen, w, h, ..Default::default() },
-                    load_op: SDL_GPU_LOADOP_DONT_CARE,
+                    load_op: SDL_GPU_LOADOP_CLEAR,
                     filter: SDL_GPU_FILTER_NEAREST,
                     ..Default::default()
                 };

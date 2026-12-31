@@ -81,6 +81,9 @@ pub struct Frame {
     pub tag: Option<Tag>,
     /// The lines a [`Node::Text`] broke into. Empty for every other kind.
     pub lines: Vec<Line>,
+    /// The place in [`Layout::frames`] after the last one that is inside this one: a
+    /// block that is faint or turned is so with all of them.
+    pub end: usize,
 }
 
 /// One line of a wrapped paragraph.
@@ -211,7 +214,7 @@ fn declared(node: &Node, axis: Dir) -> Length {
             Dir::Row => b.width,
             Dir::Column => b.height,
         },
-        Node::Rect { w, h, .. } => match axis {
+        Node::Rect { w, h, .. } | Node::Canvas { w, h, .. } => match axis {
             Dir::Row => *w,
             Dir::Column => *h,
         },
@@ -250,7 +253,7 @@ fn measure(
         // from Lisp and `as i32` on four billion would come out negative, which
         // would then be quietly subtracted from a parent.
         Node::Image { width, height, .. } => (clamp_u32(*width), clamp_u32(*height)),
-        Node::Rect { w, h, .. } => {
+        Node::Rect { w, h, .. } | Node::Canvas { w, h, .. } => {
             (fixed(*w, avail_w).unwrap_or(0), fixed(*h, avail_h).unwrap_or(0))
         }
         Node::Block(b) => {
@@ -344,6 +347,7 @@ fn place(
     let (Some(node), true) = (scene.node(id), depth <= MAX_DEPTH) else {
         return;
     };
+    let me = out.frames.len();
     match node {
         // Wrapped a second time, at the width the parent settled on rather than
         // the one it offered, and only now aligned — alignment needs the final
@@ -351,10 +355,10 @@ fn place(
         Node::Text { runs, align } => {
             let mut lines = wrap(runs, rect.w, m);
             align_lines(&mut lines, rect.w, *align);
-            out.frames.push(Frame { node: id, rect, tag, lines });
+            out.frames.push(Frame { node: id, rect, tag, lines, end: 0 });
         }
-        Node::Image { .. } | Node::Rect { .. } => {
-            out.frames.push(Frame { node: id, rect, tag, lines: Vec::new() })
+        Node::Image { .. } | Node::Rect { .. } | Node::Canvas { .. } => {
+            out.frames.push(Frame { node: id, rect, tag, lines: Vec::new(), end: 0 })
         }
         Node::Block(b) => {
             // The block's own tag, if it has one, becomes what everything
@@ -362,10 +366,11 @@ fn place(
             // parent's tag through, which is what makes "the nearest enclosing
             // tag" nearest rather than merely enclosing.
             let tag = b.tag.or(tag);
-            out.frames.push(Frame { node: id, rect, tag, lines: Vec::new() });
+            out.frames.push(Frame { node: id, rect, tag, lines: Vec::new(), end: 0 });
             children(scene, b, m, rect, tag, depth, out);
         }
     }
+    out.frames[me].end = out.frames.len();
 }
 
 /// What one child asked for: its extent along the stacking axis and across it.

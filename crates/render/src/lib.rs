@@ -60,6 +60,11 @@
 //! - `engine/` — what all of it is drawn on: the frame as a list, drawn by a
 //!   graphics card or without one, with the shapes, layers and shaders neither
 //!   rectangles nor glyphs are. Its files are listed in its `mod.rs`.
+//! - `titlebar.rs`, `titlebar.m` — on macOS, the window's title bar made ours: the
+//!   strip runs under it, and its three lights stand in the middle of that.
+//! - `tabs.rs` — the strip along the top: the tabs, or the name of the buffer.
+//! - `cards.rs` — the ground a frame's windows stand on, a window as a rounded
+//!   card, the divider between two, and the bar and buttons of a float.
 //! - `draw.rs` — the primitives everything is drawn with: the frame digest,
 //!   the clip, fills and rounded panels, glyph and image blits, and the
 //!   textures behind them.
@@ -82,6 +87,8 @@
 //!   sits.
 //! - `transient.rs` — the panel of a transient: a command's arguments and keys.
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
+//! - `art.rs` — drawings: a canvas and the style of a box, as `zemacs_paint` has
+//!   them, with what moves in them, what the pointer is on, and shaders.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, the layout cache, and
 //!   the painter.
 //! - `video.rs` — a film in a pane: the picture, and the time over its foot.
@@ -118,7 +125,9 @@ use zemacs_gui::{
 };
 use zemacs_term::Screen;
 
+mod art;
 mod boxes;
+mod cards;
 mod dashboard;
 mod document;
 mod draw;
@@ -134,6 +143,8 @@ mod mode_line;
 mod popup;
 mod scene;
 mod slide;
+mod tabs;
+mod titlebar;
 mod transient;
 mod typeface;
 mod video;
@@ -146,6 +157,7 @@ pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
 use boxes::*;
+use cards::*;
 use draw::*;
 use engine::{BlendMode, Texture, TextureCreator, WindowCanvas};
 use font::*;
@@ -155,6 +167,7 @@ use lines::*;
 use mode_line::*;
 use popup::*;
 use scene::*;
+use tabs::*;
 use typeface::*;
 
 /// Outer margin, in pixels, around the text area and inside the modeline.
@@ -206,7 +219,12 @@ pub struct Renderer {
     /// How solid what is being drawn is: [`Renderer::faded`].
     alpha: f32,
     motions: Motions,
-    /// The [`SYMBOL_CANDIDATES`] this box actually has, in order — the chain a
+    /// What the drawings on screen remember from one frame to the next.
+    studio: art::Studio,
+    /// The tabs, where they were last drawn.
+    strip: TabStrip,
+    /// The shipped coding face and the [`SYMBOL_CANDIDATES`] this box actually
+    /// has, in order — the chain a
     /// character none of the chosen faces has a glyph for is looked up in. Empty
     /// on a box with none of them, which is exactly the behaviour this whole
     /// mechanism replaced: a tofu, drawn once and never explained.
@@ -280,7 +298,7 @@ pub struct Renderer {
     /// Bounded on [`Renderer::faces`]'s terms, one map over: the size component
     /// is a [`SCALE_STEPS`] multiple of the body size and the index component is
     /// a const list, so between two [`Renderer::sync`] clears at most
-    /// `SYMBOL_CANDIDATES.len() * SCALE_STEPS.len()` faces are open, each capped
+    /// `(1 + SYMBOL_CANDIDATES.len()) * SCALE_STEPS.len()` faces are open, each capped
     /// at [`MAX_FACE_GLYPHS`] textures.
     symbols: HashMap<(usize, u16), Option<Face>>,
     /// One texture per overlay image, keyed the way core keys the pixels — by
@@ -395,6 +413,14 @@ struct Caret {
     /// beside its caret has to measure in the same ones.
     cw: i32,
     row_h: i32,
+}
+
+/// What AppKit was asked to keep of the window goes before the window, which is the
+/// canvas's to take down.
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        titlebar::drop(self.native_window());
+    }
 }
 
 /// A *cut* of the typeface: one family, one size, one weight, one slant — the

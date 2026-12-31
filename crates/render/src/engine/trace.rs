@@ -65,10 +65,6 @@ impl Traces {
         self.all.retain(|_, t| frame - t.1 < if many { 1 } else { 60 });
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.all.clear();
-    }
-
     /// `path` filled in, or a line along it, as large as `out` makes it, and no
     /// more of it than is within `most` pixels each way of the frame.
     pub(crate) fn of(&mut self, textures: &TextureCreator<WindowContext>, path: &Path, pen: Option<&Pen>, out: &Affine, most: (u32, u32)) -> Option<&Trace> {

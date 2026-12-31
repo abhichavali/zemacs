@@ -66,10 +66,6 @@ impl Kept {
         // They go with their renderer.
         self.spare.clear();
     }
-
-    pub(super) fn spares(&self) -> usize {
-        self.spare.len()
-    }
 }
 
 #[repr(C)]
@@ -510,7 +506,7 @@ impl<'a> Run<'a> {
         self.cut(clip);
         // The record says it is a picture; which part of it is under each corner is
         // where that corner is on the screen.
-        let mut p = *patch;
+        let p = *patch;
         let (sw, sh) = (size.0 as f32, size.1 as f32);
         for (cx, cy) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
             let (px, py) = Affine(p.out).apply(cx, cy);

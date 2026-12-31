@@ -312,6 +312,7 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         "text" => text(rest, scene),
         "image" => image(form, rest, scene),
         "rect" => rect(rest, scene),
+        "canvas" => canvas(form, rest, scene),
         // Named separately from the unknown-head case because it is the mistake
         // that will actually be made: a run is not a node, it is a piece of a
         // paragraph's single flow, and a run promoted to a node would be a box
@@ -325,7 +326,7 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         )),
         other => Err(err(
             form.at,
-            &format!("unknown node `{other}`; expected block, text, image or rect"),
+            &format!("unknown node `{other}`; expected block, text, image, rect or canvas"),
         )),
     }
 }
@@ -346,6 +347,7 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 "align" => b.align = align(value)?,
                 "background" => b.background = face(value, ":background")?,
                 "border" => b.border = face(value, ":border")?,
+                "style" => b.style = style(value)?,
                 "tag" => b.tag = tag(value)?,
                 other => {
                     return Err(err(value.at, &format!("unknown keyword `:{other}` in (block ...)")))
@@ -567,6 +569,45 @@ fn rect(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
         },
     )?;
     Ok(scene.push(Node::Rect { w, h, fill }))
+}
+
+/// A drawing's size is a scene's business, and what is in it `graphics.rs`'s: it is
+/// one string here.
+fn canvas(form: &Form, rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
+    let (mut w, mut h) = (Length::Fill, Length::default());
+    let mut drawing = None;
+    args(
+        "canvas",
+        rest,
+        |key, value| {
+            match key {
+                "width" => w = length(value, ":width")?,
+                "height" => h = length(value, ":height")?,
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (canvas ...)")))
+                }
+            }
+            Ok(())
+        },
+        |piece| match &piece.kind {
+            Kind::Str(s) => {
+                drawing = Some(crate::graphics::canvas(s)?);
+                Ok(())
+            }
+            _ => Err(err(piece.at, "expected the drawing of a (canvas ...)")),
+        },
+    )?;
+    let canvas = drawing.ok_or_else(|| err(form.at, "(canvas ...) needs a drawing"))?;
+    Ok(scene.push(Node::Canvas { w, h, canvas: canvas.into() }))
+}
+
+/// The `:style` of a block, as one string: `graphics.rs` reads it.
+fn style(form: &Form) -> Result<Option<std::sync::Arc<zemacs_paint::Style>>, String> {
+    match &form.kind {
+        Kind::Sym(s) if s == "nil" => Ok(None),
+        Kind::Str(s) => Ok(Some(crate::graphics::style(s)?.into())),
+        _ => Err(err(form.at, "expected what `block' prints for :style")),
+    }
 }
 
 // ---------------------------------------------------------------------------

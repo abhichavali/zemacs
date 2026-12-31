@@ -28,3 +28,7 @@ tiny-skia = "0.12"
 # `use-pkgconfig` is what finds Homebrew's SDL3 on Apple Silicon — /opt/homebrew/lib
 # is not on the default linker search path, so without it the test binary fails to link.
 sdl3 = { version = "0.18.4", features = ["ttf", "use-pkg-config"] }
+
+[build-dependencies]
+# What `zemacs-drag` compiles its own Objective-C with.
+cc = "1"

@@ -788,7 +788,7 @@ fn main() -> anyhow::Result<()> {
                 let screens = app.term.screens(&editor);
                 let mut n = app.draw(&mut editor, &screens)?;
                 // A picture is of where the view is, not of a frame on the way.
-                if control.shooting_settled() && app.renderers.iter().any(Renderer::moving) {
+                if control.shooting_settled() && app.renderers.iter().any(Renderer::lively) {
                     app.renderers.iter_mut().for_each(Renderer::finish_slides);
                     n += app.draw(&mut editor, &screens)?;
                 }

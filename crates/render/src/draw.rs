@@ -3,6 +3,7 @@
 //! textures (glyphs, corner masks, images) they draw from.
 
 use super::*;
+use crate::cursor::Ink;
 
 impl Renderer {
     // --- primitives -------------------------------------------------------
@@ -39,18 +40,6 @@ impl Renderer {
     pub(crate) fn clear_clip(&mut self) {
         self.canvas.set_clip_rect(None);
         self.mark([TAG_CLIP, 0, 0, 1]);
-    }
-
-    /// A cursor rect, trimmed to `pane`. The cursor legitimately sits one cell
-    /// *past* the last column — end of line in insert mode, see [`cursor_pos`] —
-    /// and a whole cell there overhangs the neighbouring pane. The clip rect
-    /// would hide it; trimming means we never ask SDL to draw it at all.
-    ///
-    /// `h` rather than [`Renderer::line_h`] because a line an overlay has scaled
-    /// owns several rows, and a cursor one row tall on a heading looks like a
-    /// cursor on the line above it.
-    pub(crate) fn draw_cursor(&mut self, x: i32, y: i32, w: i32, h: i32, pane: Area, color: Color) {
-        self.fill(x, y, w.min(pane.x + pane.w - x), h, color);
     }
 
     /// Blit an overlay image into the row whose top-left is `(x, y)`.
@@ -113,14 +102,29 @@ impl Renderer {
         let _ = canvas.copy(tex, None, Rect::new(x, y, w, h));
         self.mark([id, pack(x, y), pack(w as i32, h as i32), u64::from(solid)]);
         self.draws += 1;
+        if self.carets.noting {
+            self.carets.note(Ink::Picture(id, (w as i32, h as i32)), x, y);
+        }
+    }
+
+    /// An image that has been drawn already, over whatever has covered it since.
+    pub(crate) fn blit_again(&mut self, id: ImageId, a: Area) {
+        let Renderer { images, canvas, .. } = self;
+        let Some(Some(tex)) = images.get(&id) else { return };
+        let _ = canvas.copy(tex, None, Rect::new(a.x, a.y, a.w as u32, a.h as u32));
+        self.mark([id, pack(a.x, a.y), pack(a.w, a.h), 256]);
+        self.draws += 1;
     }
 
     /// The icon at `path`, `px` square, in `color`. Nothing at all when there is
     /// no such file: the cells under it are blanks, and stay blank.
     pub(crate) fn draw_icon(&mut self, path: &std::sync::Arc<str>, x: i32, y: i32, px: i32, color: Color) {
         let color = self.tint(color);
-        let Renderer { icons, textures, canvas, .. } = self;
+        let Renderer { icons, textures, canvas, carets, .. } = self;
         let px = px.max(1) as u32;
+        if carets.noting {
+            carets.note(Ink::Icon(path.clone(), px as i32), x, y);
+        }
         let slot = icons.entry((path.clone(), px)).or_insert_with(|| {
             let mut mask = zemacs_figure::icon(std::path::Path::new(&**path), px).ok()?;
             let surface = Surface::from_data(&mut mask, px, px, px * 4, PixelFormat::ABGR8888).ok()?;
@@ -355,6 +359,9 @@ impl Renderer {
         if c == ' ' || c == '\t' {
             return;
         }
+        if self.carets.noting {
+            self.carets.note(Ink::Glyph(c, key), x, y);
+        }
         // Asked before the destructure below, because it reads the renderer whole
         // and that borrow has to be finished before the fields are split out.
         let body = self.body_face(key);
@@ -439,6 +446,9 @@ impl Renderer {
     /// One word of typeset text in the proportional face `key` names, its top left
     /// at `x`, `y`. Answers how far it moves the pen, [`Face::word_width`].
     pub(crate) fn draw_word(&mut self, word: &str, x: i32, y: i32, color: Color, key: FaceKey) -> f32 {
+        if self.carets.noting {
+            self.carets.note(Ink::Word(word.into(), key), x, y);
+        }
         let held = self.body_face(key);
         let color = self.tint(color);
         // Split borrows, as in [`Renderer::draw_glyph_in`].
@@ -517,6 +527,8 @@ pub(crate) const TAG_FILM: u64 = 1 << 31;
 pub(crate) const TAG_BLUR: u64 = 1 << 32;
 /// One of the shapes chrome is cut from: [`Stamp`].
 pub(crate) const TAG_STAMP: u64 = 1 << 33;
+
+pub(crate) const TAG_GROUND: u64 = 1 << 34;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]

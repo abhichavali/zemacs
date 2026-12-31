@@ -188,9 +188,11 @@ command about files should act on."
   "Say what files called NAMES are. Each is an ending, \".rs\" or \".tar.gz\", or a
 whole name, \"Makefile\"; case does not matter. ICON is a file in `icons/' beside
 your config, or a shipped one, without its `.svg'; or a path. FACE colours it, and
-KIND is its heading when files are grouped by kind."
+KIND is its heading when files are grouped by kind. A file's tab has the icon too."
   (dolist (name (if (listp names) names (list names)))
-    (setf (gethash (string-downcase name) *dired-types*) (list icon face kind)))
+    (setf (gethash (string-downcase name) *dired-types*) (list icon face kind))
+    ;; And for its tab, which is drawn without asking anything in here.
+    (%do "file-icon" (format nil "~a~c~a" name #\Tab icon) 0 0))
   names)
 
 (loop for (icon face kind . names) in

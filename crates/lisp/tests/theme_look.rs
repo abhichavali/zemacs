@@ -108,10 +108,30 @@ fn a_theme_changes_the_look_and_never_what_the_config_set() {
         assert!(ed.settings.font_path.as_deref().is_some_and(|p| p.ends_with("JetBrainsMono-Regular.ttf")));
     }
 
+    // A font that comes with the editor brings its own scale, which one drawn small
+    // for its points cannot be read without.
+    lisp.eval("(wear :font \"VT323\" :pane-gap 3)".into());
+    wait(&shared, "the font's own scale", |ed| (ed.settings.look.font_scale == 156).then_some(()));
+    assert!(shared.lock().unwrap().settings.font_path.as_deref().is_some_and(|p| p.ends_with("VT323-Regular.ttf")));
+    // Whoever chose it: the config's font has its own too, and not the theme's.
+    let shipped = |file: &str| format!("(%use-font '(\"Mine\" . {:?}))", format!("{}/{file}", runtime("fonts")));
+    lisp.eval(shipped("CourierPrime-Regular.ttf"));
+    wait(&shared, "the chosen font's scale", |ed| (ed.settings.look.font_scale == 114).then_some(()));
+    lisp.eval("(wear :font \"VT323\" :font-scale 150 :pane-gap 4)".into());
+    wait(&shared, "the theme after it", |ed| (ed.settings.look.pane_gap == 4).then_some(()));
+    {
+        let ed = shared.lock().unwrap();
+        assert_eq!(ed.settings.look.font_scale, 114, "the font is still the config's");
+        assert!(ed.settings.font_path.as_deref().is_some_and(|p| p.ends_with("CourierPrime-Regular.ttf")));
+    }
+    lisp.eval("(set-font nil)".into());
+    wait(&shared, "the theme's font again, as large as it said", |ed| (ed.settings.look.font_scale == 150).then_some(()));
+
     // Colours only, for whoever wants that.
     lisp.eval("(progn (setf *theme-looks* nil) (wear :pane-gap 12 :font \"JetBrains Mono\"))".into());
     wait(&shared, "no font of the theme's", |ed| ed.settings.font_path.is_none().then_some(()));
-    assert_eq!(shared.lock().unwrap().settings.look.pane_gap, 0);
+    wait(&shared, "nor its gap", |ed| (ed.settings.look.pane_gap == 0).then_some(()));
+    assert_eq!(shared.lock().unwrap().settings.look.font_scale, 100);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

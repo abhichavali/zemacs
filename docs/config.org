@@ -55,7 +55,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Setting              | Write                                | Read                      | Values                                  |
 |----------------------+--------------------------------------+---------------------------+-----------------------------------------|
 | Theme                | =(load-theme "tokyo-night")=           | =*current-theme*=           | Any of =(theme-names)=. Replaces every colour and weight. |
-| Font                 | =(set-font "Menlo")=                   | =*current-font*=            | A monospace family from =(list-fonts)=; =NIL=, the default, is the JetBrains Mono that comes with the editor. =M-x choose-font= previews them. |
+| Font                 | =(set-font "Menlo")=                   | =*current-font*=            | A monospace family from =(list-fonts)=; =NIL=, the default, is the theme's own, or the JetBrains Mono that comes with the editor. Nine more come with it: see Look. =M-x choose-font= previews them. |
 | Font size            | =(setf *font-size* 15) (set-font-size *font-size*)= | =(font-size)=   | Points, 4–400, default =18.0=. Set both: =*font-size*= is what zooming steps from. Interactively, =(set-scale 15)= does both. |
 | Line spacing         | =(set-line-spacing 120)=               | =(line-spacing)=            | Row height as a percentage of the font's own, 100–200, default =100=. |
 | Ligatures            | =(set-ligatures t)=                    | =(ligatures-p)=             | Operators like =!== and =->= drawn joined, where the font has ligatures; default =t=. |
@@ -115,12 +115,37 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |
 | The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | Their size           | =(set-ui-size 90)=                     | =(ui-size)=                 | Percent of the text's, 60–120, default =84=. |
-| Font scale           | =(set-font-scale 110)=                 | =(font-scale)=              | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points. A theme that names a font sets it. |
+| Font scale           | =(set-font-scale 110)=                 | =(font-scale)=              | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
 
 A theme may also name fonts: =:font= for text, =:prose-font= for typeset pages and
 =:ui-font= for the editor's own words, each a name in =*theme-fonts*=, a file's whole
 path, or a list of which the first there is wins. =(set-font ...)= in =init.lisp= beats
-=:font=.
+=:font=. =:ui-font= is what =ui-face "sans"= is set in; with ="serif"= they are in the
+=:prose-font=, and with ="mono"= in the font of the text.
+
+These come with the editor, in =runtime/fonts/=, and =M-x choose-font= lists them with
+what you have installed. Each sets its own =font-scale=, so that its letters look as
+large as the others'.
+
+| Name                       | What it is                                            | Scale |
+|----------------------------+-------------------------------------------------------+-------|
+| JetBrains Mono             | The default: tall letters, ligatures                  |   100 |
+| Geist Mono                 | Plain, modern, even                                   |   103 |
+| IBM Plex Mono              | An office machine's: slab serifs, a real italic       |   105 |
+| Maple Mono                 | Round ends, a handwritten italic, ligatures           |    98 |
+| Fantasque Sans Mono        | Small, soft and a little wobbly; ligatures            |   110 |
+| Atkinson Hyperlegible Mono | Every letter unlike every other, for hard-to-read screens and tired eyes | 105 |
+| Space Mono                 | Wide and geometric, with tall rows                    |   103 |
+| Courier Prime              | A typewriter's, drawn heavier than Courier            |   114 |
+| Departure Mono             | Pixels. One weight; its bold is struck twice          |   103 |
+| VT323                      | A video terminal's. One weight, as above              |   156 |
+
+The last two are made of dots, and are crispest where a dot is a whole number of
+pixels: 16 points on a Retina display is one such size. For pages and panels a theme can count on the faces
+of a Mac, by path: Charter (what a page is in already), Palatino, Iowan Old Style,
+Baskerville and Athelas to read; Avenir Next, Futura, Gill Sans, Optima, Seravek,
+American Typewriter and SF Rounded for the editor's words. New York and Didot are
+drawn for headlines, and too thin at these sizes.
 
 ** Faces
 
@@ -333,11 +358,15 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 
 - =(add-dired-type '(".zig" "build.zig") :icon "code" :face "warning" :kind "Code")= says
   what a kind of file is. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
-  =archive audio binary book braces c check chevron-down chevron-right clock code config
-  cpp database dot file file-link filter folder folder-link folder-open font gear git
-  image info key lambda license lock markdown notebook outline package pdf python style
-  table terminal test tex text trash up video web=. Only the shape of an icon counts; its
+  =archive audio binary book braces bug c chat check chevron-down chevron-right clock code
+  config cpp database dot file file-link filter folder folder-link folder-open font gear
+  git help image info key lambda license lock markdown notebook outline package pdf puzzle
+  python style table terminal test tex text trash up video web=. Only the shape of an icon counts; its
   colour is the face's.
+  A file's tab has the same one.
+- =(add-tab-type "magit-log-mode" "Log" :icon "git" :passing t)= says what the tab of a
+  page is, by its major mode or by a buffer's own name. With =:passing= it has a tab only
+  while a window shows it, as has any page nobody has said this of.
 - =(add-dired-opener ".mp4" (lambda (path) ...))= says what =RET= does on one.
 - Keys go in the ="dired"= map: =(define-key "dired" "z" "my-command")=. A letter you have
   bound there yourself is never taken by a new one of ours.

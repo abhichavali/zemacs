@@ -7,7 +7,9 @@
 //! its own, and a theme that changes one of those changes all of them.
 
 use super::*;
+use engine::{Fill, Form, Stamp, FAR};
 use std::time::{Duration, Instant};
+use zemacs_paint::Affine;
 
 /// How the editor's own words are set. [`Ui::body`] unless there is a reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,49 +216,38 @@ impl Renderer {
         if b == 0 {
             return self.fill_rounded(a.x, a.y, a.w, a.h, r, fill);
         }
-        self.fill_rounded(a.x, a.y, a.w, a.h, r, line);
-        self.fill_rounded(a.x + b, a.y + b, a.w - 2 * b, a.h - 2 * b, (r - b).max(0), fill);
+        // The ground stops half way under a solid line: at the outer edge both are
+        // only partly there, and the ground would show round the line as a hair.
+        let half = if line.a == 255 { b as f32 / 2.0 } else { 0.0 };
+        self.boxed(a, r, (-FAR, -half), fill);
+        self.boxed(a, r, (-b as f32, 0.0), line);
+    }
+
+    /// The part of a rounded box between two distances from its edge, which are
+    /// less than nothing within it.
+    pub(crate) fn boxed(&mut self, a: Area, radius: i32, band: (f32, f32), color: Color) {
+        let color = self.tint(color);
+        if a.w <= 0 || a.h <= 0 || color.a == 0 {
+            return;
+        }
+        let at = [a.x, a.y, a.w, a.h].map(|v| v as f32);
+        let form = Form::Box { at, radii: [radius.max(0) as f32; 4], band };
+        self.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+        self.draws += 1;
+        self.mark([pack(a.x, a.y), pack(a.w, a.h), radius as u64 ^ bits(color).rotate_left(20), pack(band.0.to_bits() as i32, band.1.to_bits() as i32)]);
     }
 
     /// A rounded box whose edge is spread over `blur` pixels each way.
-    ///
-    /// Nine pieces of one small texture, which is white with the shape in its
-    /// alpha as a corner's is: so a shadow costs nine blits however big the panel.
     pub(crate) fn blurred(&mut self, a: Area, radius: i32, blur: i32, color: Color) {
         let color = self.tint(color);
-        let (r, blur) = (radius.max(0), blur.max(1));
-        // The corner piece reaches `blur` out of the box and past the curve into it.
-        let c = r + 2 * blur;
-        let out = Area { x: a.x - blur, y: a.y - blur, w: a.w + 2 * blur, h: a.h + 2 * blur };
-        let (cw, ch) = (c.min(out.w / 2), c.min(out.h / 2));
-        if cw <= 0 || ch <= 0 || color.a == 0 {
+        if a.w <= 0 || a.h <= 0 || color.a == 0 {
             return;
         }
-        let Renderer { blurs, textures, canvas, .. } = self;
-        // Bounded by what a theme can ask for, which a preview of all of them is.
-        if blurs.len() >= 64 && !blurs.contains_key(&(r, blur)) {
-            blurs.clear();
-        }
-        let Some(tex) = blurs.entry((r, blur)).or_insert_with(|| blur_texture(textures, r, blur)) else {
-            return;
-        };
-        tex.set_color_mod(color.r, color.g, color.b);
-        tex.set_alpha_mod(color.a);
-        let side = 2 * c + 1;
-        let cols = [(0, c, out.x, cw), (c, 1, out.x + cw, out.w - 2 * cw), (side - c, c, out.x + out.w - cw, cw)];
-        let rows = [(0, c, out.y, ch), (c, 1, out.y + ch, out.h - 2 * ch), (side - c, c, out.y + out.h - ch, ch)];
-        let mut drawn = 0;
-        for (sy, sh, dy, dh) in rows {
-            for (sx, sw, dx, dw) in cols {
-                if dw > 0 && dh > 0 {
-                    let from = Rect::new(sx, sy, sw as u32, sh as u32);
-                    let _ = canvas.copy(tex, from, Rect::new(dx, dy, dw as u32, dh as u32));
-                    drawn += 1;
-                }
-            }
-        }
-        self.draws += drawn;
-        self.mark([TAG_BLUR, pack(a.x, a.y), pack(a.w, a.h), bits(color) ^ pack(r, blur).rotate_left(17)]);
+        let at = [a.x, a.y, a.w, a.h].map(|v| v as f32);
+        let form = Form::Shadow { over: None, at, radii: [radius.max(0) as f32; 4], blur: blur.max(1) as f32 / 2.0 };
+        self.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+        self.draws += 1;
+        self.mark([TAG_BLUR, pack(a.x, a.y), pack(a.w, a.h), bits(color) ^ pack(radius, blur).rotate_left(17)]);
     }
 
     /// `color` as faint as the thing being drawn is: see [`Renderer::faded`].
@@ -328,6 +319,11 @@ pub(crate) enum Moving {
     TabMark(u8),
     /// Something under the pointer.
     Hover(&'static str, u64),
+}
+
+/// A colour as the engine has them.
+pub(crate) fn ink(c: Color) -> zemacs_paint::Rgba {
+    [c.r, c.g, c.b, c.a].map(|b| f32::from(b) / 255.0)
 }
 
 type Curve = fn(f32) -> f32;
@@ -431,42 +427,6 @@ impl Tween {
     }
 }
 
-fn blur_texture(
-    textures: &'static TextureCreator<WindowContext>,
-    r: i32,
-    blur: i32,
-) -> Option<Texture<'static>> {
-    let side = (2 * (r + 2 * blur) + 1) as u32;
-    let mut pixels = blur_mask(r, blur);
-    let surface = Surface::from_data(&mut pixels, side, side, side * 4, PixelFormat::ABGR8888).ok()?;
-    let mut tex = textures.create_texture_from_surface(&surface).ok()?;
-    tex.set_blend_mode(BlendMode::Blend);
-    Some(tex)
-}
-
-/// The smallest box with corners of `r` and an edge spread `blur` each way, as
-/// RGBA rows: two corners and one pixel between them, `2 (r + 2 blur) + 1` across.
-///
-/// The coverage is a smooth step of the distance to the box's edge, and not a
-/// real Gaussian of it. The two differ only just inside a corner, where a panel
-/// is on top.
-pub(crate) fn blur_mask(r: i32, blur: i32) -> Vec<u8> {
-    let c = r + 2 * blur;
-    let side = 2 * c + 1;
-    let half = side as f32 / 2.0;
-    let mut pixels = vec![255u8; (side * side * 4) as usize];
-    for y in 0..side {
-        for x in 0..side {
-            let from = |v: i32| (v as f32 + 0.5 - half).abs() - (half - blur as f32 - r as f32);
-            let (dx, dy) = (from(x), from(y));
-            let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - r as f32;
-            let t = (0.5 - d / (2.0 * blur as f32)).clamp(0.0, 1.0);
-            pixels[((y * side + x) * 4 + 3) as usize] = (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8;
-        }
-    }
-    pixels
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,20 +462,5 @@ mod tests {
             assert!((curve(1.0) - 1.0).abs() < 0.001);
         }
         assert!((0..100).any(|i| spring(i as f32 / 100.0) > 1.01), "a spring goes past");
-    }
-
-    #[test]
-    fn a_shadow_is_solid_inside_faint_outside_and_the_same_on_every_side() {
-        let (r, blur) = (6, 4);
-        let side = (2 * (r + 2 * blur) + 1) as usize;
-        let mask = blur_mask(r, blur);
-        let a = |x: usize, y: usize| mask[(y * side + x) * 4 + 3];
-        assert_eq!(a(side / 2, side / 2), 255);
-        assert_eq!(a(0, 0), 0);
-        assert!(a(0, side / 2) < 12, "all but gone at its outermost pixel");
-        for i in 0..side {
-            assert_eq!(a(i, side / 2), a(side - 1 - i, side / 2));
-            assert_eq!(a(i, side / 2), a(side / 2, i));
-        }
     }
 }

@@ -40,7 +40,7 @@ mod trace;
 pub(crate) use atlas::{Texture, TextureCreator};
 pub(crate) use sdl3::render::BlendMode;
 pub(crate) use shape::{Back, Fill, Form, Program, Stamp, FAR};
-pub(crate) use trace::{Pen, Trace, Traces};
+pub(crate) use trace::{Pen, Traces};
 
 use atlas::Store;
 use sdl3::pixels::Color;

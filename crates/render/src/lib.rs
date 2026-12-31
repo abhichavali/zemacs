@@ -168,17 +168,6 @@ const PADV: i32 = 4;
 /// document back, not enough to hide it.
 const DIM_ALPHA: u8 = 130;
 
-/// Corner radius of a floating panel, in physical pixels.
-///
-/// One number for every panel, because they are one surface — a reader who has
-/// learnt what a floating box looks like in this editor should not have to learn
-/// it again for the next one. Six: enough to read as deliberate at any density,
-/// small enough that a panel eight text rows tall does not start to look like a
-/// lozenge. Not scaled by DPI, and that is on purpose — a radius is a *shape*
-/// rather than a measure of text, and the same six pixels reads as the same
-/// softness on a 1× display and a 2× one, where twelve would read as a bubble.
-const PANEL_RADIUS: i32 = 6;
-
 /// Drawn on the visible head of a fold. Emacs writes `...`; one ellipsis costs
 /// one column instead of three and reads the same, which matters because it is
 /// spent out of the line's own text.
@@ -217,8 +206,6 @@ pub struct Renderer {
     /// How solid what is being drawn is: [`Renderer::faded`].
     alpha: f32,
     motions: Motions,
-    /// The spread boxes shadows are made of, by corner and spread.
-    blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
     /// The [`SYMBOL_CANDIDATES`] this box actually has, in order — the chain a
     /// character none of the chosen faces has a glyph for is looked up in. Empty
     /// on a box with none of them, which is exactly the behaviour this whole
@@ -305,24 +292,10 @@ pub struct Renderer {
     /// Swept once a frame by [`evict_images`], which is where the lifetime of an
     /// entry is written down: core's bitmap is the only thing keeping one alive.
     images: HashMap<ImageId, Option<Texture<'static>>>,
-    /// One alpha mask per corner radius — see [`corner_texture`].
-    ///
-    /// Keyed by radius and not by anything else, which is the whole reason a
-    /// rounded box costs a lookup rather than a rasteriser: the mask is white,
-    /// and the colour arrives at blit time through `set_color_mod`, exactly as a
-    /// glyph's does. So every panel on screen at every colour shares one 2r×2r
-    /// texture, and in practice there is exactly one entry in here.
-    ///
-    /// Not dropped by [`Renderer::sync`], unlike the font caches: a radius is in
-    /// physical pixels and does not move when the point size or the DPI does.
-    /// `None` records a mask that would not upload, so it is not retried every
-    /// frame — and a box whose mask is missing draws square rather than not at
-    /// all, which is the same failure contract [`Renderer::blit_image`] has.
-    corners: HashMap<i32, Option<Texture<'static>>>,
     /// Box drawing characters by the size of cell each was made for. See
     /// [`Renderer::draw_box`].
     boxes: HashMap<(char, i32, i32), Option<Texture<'static>>>,
-    /// One alpha mask per icon and size, white like a corner's and inked at blit
+    /// One alpha mask per icon and size, white like a glyph's and inked at blit
     /// time, so a listing of a thousand folders is one texture. `None` records a
     /// file that is not there or is not an SVG, so it is not read every frame.
     ///

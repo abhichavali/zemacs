@@ -163,9 +163,10 @@ fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32
 impl WindowCanvas {
     /// Write one shape down.
     pub(crate) fn stamp(&mut self, s: &Stamp) {
-        if let Some((patch, tex)) = self.patch(s) {
+        let (list, clip) = self.list();
+        if let Some((patch, tex)) = list.patch(s) {
             let tex = tex.unwrap_or_else(|| self.store.any_page());
-            let (list, clip) = self.list();
+            let (list, _) = self.list();
             let at = list.patches.len();
             list.patches.push(patch);
             match list.ops.last_mut() {
@@ -178,7 +179,8 @@ impl WindowCanvas {
     /// The picture that is under `s` so far, blurred by `blur` pixels and put
     /// through `colours`, seen where `s` is. Its fill is not looked at.
     pub(crate) fn glass(&mut self, s: &Stamp, blur: f32, colours: Option<&[f32; 20]>) {
-        let Some((patch, _)) = self.patch(s) else { return };
+        let (list, clip) = self.list();
+        let Some((patch, _)) = list.patch(s) else { return };
         // All that a blurred pixel is made of, which is past the edge of the shape.
         let [x, y, w, h] = Affine(patch.out).bounds([0.0, 0.0, 1.0, 1.0]);
         let more = (blur * 3.0).ceil() + 1.0;
@@ -188,7 +190,6 @@ impl WindowCanvas {
             (w + 2.0 * more).ceil().max(1.0) as u32,
             (h + 2.0 * more).ceil().max(1.0) as u32,
         );
-        let (list, clip) = self.list();
         let matrix = colours.map(|m| list.matrix(1.0, Blend::Normal, m));
         list.ops.push(Op::Glass { patch, area, blur, matrix, clip });
     }
@@ -208,12 +209,15 @@ impl WindowCanvas {
     /// The box `at` of the drawing, filled by a shader of somebody's own.
     pub(crate) fn program(&mut self, program: Program, at: [f32; 4], radii: [f32; 4], out: Affine, alpha: f32) {
         let s = Stamp { form: Form::full(at, radii), fill: Fill::Ink([1.0; 4]), out, alpha };
-        let Some((patch, _)) = self.patch(&s) else { return };
         let (list, clip) = self.list();
+        let Some((patch, _)) = list.patch(&s) else { return };
         list.ops.push(Op::Program { program: Box::new(program), patch, clip });
     }
+}
 
-    fn patch(&mut self, s: &Stamp) -> Option<(Patch, Option<super::Raw>)> {
+impl List {
+    /// One shape in numbers, and the texture it wants.
+    pub(super) fn patch(&mut self, s: &Stamp) -> Option<(Patch, Option<super::Raw>)> {
         if s.alpha <= 0.0 {
             return None;
         }
@@ -279,8 +283,7 @@ impl WindowCanvas {
             }
         };
         let mut patch = Patch { rec: 0, out: out.0, inn: unit.0, uv };
-        let (list, _) = self.list();
-        patch.rec = list.numbers.len() as u32;
+        patch.rec = self.numbers.len() as u32;
         match &s.fill {
             Fill::Ink(c) => row[4] = multiplied(*c),
             Fill::Picture { tex: t, at, tile, alpha } => {
@@ -309,8 +312,8 @@ impl WindowCanvas {
                 row[0][2] = stops.len() as f32;
                 row[4] = geometry;
                 row[5] = [spread, 0.0, 0.0, 0.0];
-                list.numbers.extend_from_slice(&row[..6]);
-                list.numbers.extend(stops.iter().map(|s| multiplied(s.ink.v())));
+                self.numbers.extend_from_slice(&row[..6]);
+                self.numbers.extend(stops.iter().map(|s| multiplied(s.ink.v())));
                 let mut last = f32::MIN;
                 let places: Vec<f32> = stops
                     .iter()
@@ -319,16 +322,14 @@ impl WindowCanvas {
                         last
                     })
                     .collect();
-                list.numbers.extend(places.chunks(4).map(|c| std::array::from_fn(|i| c.get(i).copied().unwrap_or(FAR))));
+                self.numbers.extend(places.chunks(4).map(|c| std::array::from_fn(|i| c.get(i).copied().unwrap_or(FAR))));
                 return Some((patch, tex));
             }
         }
-        list.numbers.extend_from_slice(&row);
+        self.numbers.extend_from_slice(&row);
         Some((patch, tex))
     }
-}
 
-impl List {
     fn matrix(&mut self, opacity: f32, blend: Blend, m: &[f32; 20]) -> u32 {
         let rec = self.numbers.len() as u32;
         // By its place in the list of names, which the shader counts by too.

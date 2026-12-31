@@ -18,7 +18,7 @@ below. It is kept true by the rule in
 |---|---|---|---|
 | `crates/app` | `zemacs-app` (bin `zemacs`) | `src/main.rs` | SDL3 loop; owns the `Editor`; `App::dispatch` (in `main.rs`) performs app-only effects (files, git, dired, terminals, projects); `--control` (`src/control.rs`); one file per concern (map of its files in `main.rs`) |
 | `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand` (`src/command.rs`), `Editor::apply` (`src/apply.rs`); vim grammar in `src/evil/` (map of its files in `mod.rs`); Lisp readers in `src/query.rs`; one file per concern (map of its files in `lib.rs`) |
-| `crates/render` | `zemacs-render` | `src/lib.rs` | Draws a frame with SDL3 + SDL3_ttf: glyphs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`) |
+| `crates/render` | `zemacs-render` | `src/lib.rs`, `src/titlebar.m` | Draws a frame with SDL3 + SDL3_ttf: glyphs, tabs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`). The macOS title bar that the tabs are drawn in is `titlebar.m`, compiled by `build.rs` |
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
 | `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree, its layout (`src/layout.rs`, `src/wrap.rs`) and the tables its lists show (`src/rows.rs`); no dependencies |
@@ -41,7 +41,9 @@ below. It is kept true by the rule in
   played), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
   `~/.zemacs.d/icons/`), `fonts/` (JetBrains Mono, which the editor is set in unless a
-  config or `ZEMACS_FONT` says otherwise, with its licence), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
+  theme, a config or `ZEMACS_FONT` says otherwise; Inter, for its own words; and nine more a
+  theme may choose, each a row of `*theme-fonts*` in `library.lisp`; every one with its
+  licence, `FAMILY-OFL.txt`), `modes/` (`modes.lisp` is the mode machinery, `modes/library.lisp` the shipped
   mode definitions, the rest are features), `plugins/project.lisp`, `themes/`,
   `mathsync_transcribe.py`, `claude_agent.py` (the child behind `SPC a c`: a
   tool loop over Anthropic's `ant` command, which holds the sign-in; standard

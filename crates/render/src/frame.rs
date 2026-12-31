@@ -4,7 +4,6 @@
 
 use super::*;
 use std::sync::Arc;
-use zemacs_core::frame::{Button, BUTTONS};
 
 impl Renderer {
     /// The SDL render backend actually in use — `"metal"` on macOS, `"opengl"`
@@ -92,6 +91,8 @@ impl Renderer {
             alpha: 1.0,
             motions: Motions::new(),
             blurs: HashMap::new(),
+            stamps: HashMap::new(),
+            strip: TabStrip::default(),
             symbol_paths,
             point_size,
             drawn: FNV_SEED,
@@ -251,13 +252,15 @@ impl Renderer {
 
     /// The rectangle the window tree is laid out in — exactly what gets handed
     /// to [`zemacs_core::Frame::panes`], and what the app hit-tests dividers
-    /// against. The whole drawable: every pane carries its own modeline, so
-    /// nothing is reserved at frame level.
+    /// against. What is left of the window under the strip of tabs, and in from its
+    /// edges by the gap when the panes are cards. Every pane carries its own
+    /// modeline, so nothing is reserved below them.
     pub fn content_area(&self) -> zemacs_core::Rect {
-        // `output_size` only fails on a dead renderer, which is not something a
-        // hit test can do anything about — an empty area yields no panes.
-        let (w, h) = self.canvas.output_size().unwrap_or((0, 0));
-        zemacs_core::Rect::new(0, 0, w as i32, h as i32)
+        let zemacs_core::Rect { w, h, .. } = self.window_area();
+        let (top, gap) = (self.strip_h(), self.pt(self.look.pane_gap));
+        // The strip has air of its own under the tabs.
+        let above = gap / 3;
+        zemacs_core::Rect::new(gap, top + above, (w - 2 * gap).max(0), (h - top - above - gap).max(0))
     }
 
     /// An SDL mouse position (logical window coordinates) in the pixel space
@@ -358,11 +361,12 @@ impl Renderer {
 
         // Layout once, then two passes: the first needs `&mut editor` to park
         // the row counts, the second only `&`.
-        let title_h = self.line_h + 2 * PADV;
+        let (title_h, seam, rim) = (self.bar_h(), self.seam(), self.pt(self.look.border).max(1));
+        editor.sync_tabs();
         let Some(frame) = editor.frames.get_mut(frame_index) else {
             return Ok(());
         };
-        frame.title_h = title_h;
+        (frame.title_h, frame.seam, frame.rim) = (title_h, seam, rim);
         frame.area = area_rect(area);
         let current = frame.current;
         let panes = frame.panes(area_rect(area));
@@ -441,22 +445,28 @@ impl Renderer {
         let editor = &*editor;
         let mut slides = std::mem::take(&mut self.slides);
         let frame = &editor.frames[frame_index];
-        let (floating, tiled): (Vec<_>, Vec<_>) = panes.iter().partition(|p| frame.is_floating(p.window));
-        for p in &tiled {
-            self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
+        let (floating, tiled): (Vec<&zemacs_core::frame::Pane>, Vec<_>) = panes.iter().partition(|p| frame.is_floating(p.window));
+        let cards = self.look.pane_gap > 0;
+        if cards {
+            let whole = area_of(self.window_area());
+            self.fill(whole.x, whole.y, whole.w, whole.h, rgb(frame_ground(editor)));
+            self.cast_cards(&tiled.iter().map(|p| area_of(p.rect)).collect::<Vec<_>>());
         }
-
-        let div_c = rgb(divider_shade(editor));
-        for d in &dividers {
-            // A hairline down the middle of the strip rather than the strip
-            // itself: `d.rect` is sized to be *grabbed*, and a seam that wide
-            // reads as a second bar beside the modeline.
-            let r = area_of(d.rect);
-            if r.w < r.h {
-                self.fill(r.x + r.w / 2, r.y, 1, r.h, div_c);
-            } else {
-                self.fill(r.x, r.y + r.h / 2, r.w, 1, div_c);
+        // First of all, since what a pane casts must not fall on it.
+        self.draw_strip(editor, frame_index);
+        for p in &tiled {
+            let a = area_of(p.rect);
+            if cards {
+                self.card(editor, a);
             }
+            self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
+            if cards {
+                self.finish_card(editor, a, focused && tiled.len() > 1 && p.window == current);
+            }
+        }
+        for d in &dividers {
+            let hot = frame.hover_divider.as_ref() == Some(&d.path);
+            self.draw_divider(editor, area_of(d.rect), &d.path, hot);
         }
 
         // Over the seams and lowest first, each with the whole of its own ground:
@@ -467,15 +477,10 @@ impl Renderer {
             let r = frame.float_rect(f, area_rect(area));
             self.draw_float(editor, frame, r, p, focused);
             self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
-            self.stroke(r.x, r.y, r.w, r.h, self.float_edge(editor, focused && p.window == current));
+            self.finish_float(editor, area_of(r), focused && p.window == current);
         }
-        // Where the one in hand would go.
         if let Some((_, r)) = frame.docking {
-            let c = rgb(accent(editor));
-            self.fill(r.x, r.y, r.w, r.h, Color::RGBA(c.r, c.g, c.b, 56));
-            for i in 0..2 {
-                self.stroke(r.x + i, r.y + i, r.w - 2 * i, r.h - 2 * i, c);
-            }
+            self.draw_docking(editor, area_of(r));
         }
 
         // Ace labels: one big letter per pane, drawn over everything so it is
@@ -504,28 +509,29 @@ impl Renderer {
         }
 
         // The prompt and its popup belong to the editor, not to a pane, so they
-        // are drawn once over everything — and only on the frame that owns the
+        // are laid out in the whole window and drawn once over everything — and only on the frame that owns the
         // keyboard, or every open frame would show the same M-x box.
+        let whole = area_of(self.window_area());
         if focused {
             // Under everything else here: it is the one surface that stays up
             // while you work, so whatever you summon next lands on top of it.
-            self.draw_notice(editor, area.w, area.h, status_h);
-            self.draw_which_key(editor, area.w, area.h, status_h);
-            self.draw_transient(editor, area.w, area.h, status_h);
+            self.draw_notice(editor, whole.w, whole.h, status_h);
+            self.draw_which_key(editor, whole.w, whole.h, status_h);
+            self.draw_transient(editor, whole.w, whole.h, status_h);
             // corfu, between the two: over the document (it floats), under the
             // minibuffer's box (which is modal and dims everything anyway).
-            self.draw_completion_at_point(editor, area.w, area.h, status_h);
-            self.draw_completion(editor, area.w, area.h, status_h);
+            self.draw_completion_at_point(editor, whole.w, whole.h, status_h);
+            self.draw_completion(editor, whole.w, whole.h, status_h);
             // Last, and therefore on top of all of them: a menu the pointer
             // opened is the most recent thing you asked for.
-            self.draw_context_menu(editor, area.w, area.h);
+            self.draw_context_menu(editor, whole.w, whole.h);
         }
         // ...and the hover box is outside that block, because it is the one
         // surface here that belongs to a frame the keyboard is *not* in: pointing
         // at a window does not focus it, so a mark hovered in a second frame has
         // to draw in that second frame. `Tooltip::frame` is what says which.
-        self.draw_tooltip(editor, frame_index, area.w, area.h);
-        self.draw_scene_tip(editor, area.w, area.h);
+        self.draw_tooltip(editor, frame_index, whole.w, whole.h);
+        self.draw_scene_tip(editor, whole.w, whole.h);
 
         self.motions.end();
         let placed = &self.placed;
@@ -603,89 +609,6 @@ impl Renderer {
         }
         self.draw_modeline(editor, buf, modeline_rect(pane, status_h), active);
         self.clear_clip();
-    }
-
-    /// The outline of a float: the accent while it has the keyboard.
-    fn float_edge(&self, editor: &Editor, active: bool) -> Color {
-        match active {
-            true => rgb(mix(editor.settings.background, accent(editor), 0.75)),
-            false => rgb(popup_border(editor, 0.45)),
-        }
-    }
-
-    /// What a float is drawn on: its shadow, its ground, and the title bar it
-    /// is dragged by, with a dot when its file is not saved and the buttons.
-    fn draw_float(
-        &mut self,
-        editor: &Editor,
-        frame: &zemacs_core::frame::Frame,
-        r: zemacs_core::Rect,
-        p: &zemacs_core::frame::Pane,
-        focused: bool,
-    ) {
-        let active = focused && p.window == frame.current;
-        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        self.drop_shadow(r.x, r.y, r.w, r.h);
-        self.fill(r.x, r.y, r.w, r.h, rgb(bg));
-        self.fill(r.x, r.y, r.w, frame.title_h, rgb(popup_bg(editor, if active { 0.10 } else { 0.04 })));
-        let buf = frame.window(p.window).and_then(|w| editor.buffer_by_id(w.buffer));
-        let color = rgb(if active { accent(editor) } else { mix(bg, fg, 0.55) });
-        let mut x = r.x + PAD;
-        if buf.is_some_and(|b| b.modified && b.path.is_some()) {
-            x = self.draw_str("● ", x, r.y + PADV, color);
-        }
-        let end = r.x + r.w - BUTTONS.len() as i32 * frame.title_h;
-        let name = truncate(&buf.map(|b| b.name()).unwrap_or_default(), ((end - x) / self.cell_w.max(1)).max(0) as usize);
-        self.draw_weighted(&name, x, r.y + PADV, color, active);
-
-        for button in BUTTONS {
-            let b = frame.button_rect(r, button);
-            let over = frame.hover == Some((p.window, button));
-            let danger = editor.theme.color(HlKind::Error, [0.8, 0.25, 0.25]);
-            let (ground, ink) = match (over, button) {
-                (true, Button::Close) => (Some(danger), bg),
-                (true, _) => (Some(popup_bg(editor, 0.24)), fg),
-                (false, _) => (None, mix(bg, fg, 0.55)),
-            };
-            if let Some(ground) = ground {
-                self.fill(b.x, b.y, b.w, b.h, rgb(ground));
-            }
-            self.draw_button(button, frame.full == Some(p.window), b, rgb(ink));
-        }
-    }
-
-    /// The picture on a title bar's button: a cross, a window (two of them, when
-    /// the button gives a full one its own size back), and a window put into the
-    /// side of a frame. Drawn and not glyphs, which a font may lack or set off
-    /// centre.
-    fn draw_button(&mut self, button: Button, full: bool, b: zemacs_core::Rect, c: Color) {
-        let side = (b.h * 2 / 5).max(6);
-        let (x, y) = (b.x + (b.w - side) / 2, b.y + (b.h - side) / 2);
-        // A line's weight: a pixel, or two on a display with twice as many.
-        let line = (b.h / 24).max(1);
-        match button {
-            Button::Close => {
-                for i in 0..side {
-                    self.fill(x + i, y + i, line + 1, line, c);
-                    self.fill(x + side - 1 - i, y + i, line + 1, line, c);
-                }
-            }
-            Button::Full if full => {
-                let (d, s) = (side / 4, side - side / 4);
-                self.outline(x + d, y, s, line, c);
-                self.outline(x, y + d, s, line, c);
-            }
-            Button::Full => self.outline(x, y, side, line, c),
-            Button::Dock => {
-                self.outline(x, y, side, line, c);
-                self.fill(x + side / 2, y, side - side / 2, side, c);
-            }
-        }
-    }
-
-    /// A square of `side` pixels drawn `line` thick.
-    fn outline(&mut self, x: i32, y: i32, side: i32, line: i32, c: Color) {
-        (0..line).for_each(|i| self.stroke(x + i, y + i, side - 2 * i, side - 2 * i, c));
     }
 
     /// Put the drawn frame on screen. Blocks until the next vertical blank, so

@@ -441,7 +441,7 @@ impl Renderer {
             self.draw_chosen(page, r, radius);
         }
         if let Some((kind, n)) = skin.and_then(|s| s.strip) {
-            self.draw_mark(page, b, f, r, kind, n);
+            self.scene_strip(page, b, f, r, kind, n);
         }
     }
 
@@ -461,7 +461,7 @@ impl Renderer {
     }
 
     /// What tells the current tab or segment from the others, on its way there.
-    fn draw_mark(&mut self, page: &mut Page, b: &Block, f: &SceneFrame, r: Area, kind: Strip, n: u16) {
+    fn scene_strip(&mut self, page: &mut Page, b: &Block, f: &SceneFrame, r: Area, kind: Strip, n: u16) {
         let strip = page.strips;
         page.strips += 1;
         let Some(child) = b.children.get(usize::from(n)) else { return };

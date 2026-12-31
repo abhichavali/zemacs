@@ -29,6 +29,7 @@
 //!                    (shares of the frame, lowest first; then where in the tree
 //!                    it was lifted from, if it was: `frame::Home`)
 //! full ID            (the window over the whole frame, if one is)
+//! tabs OLD-BUFFER... (in the order they are drawn)
 //! layout leaf ID | split columns|rows RATIO <first> <second>
 //! focus FRAME
 //! history KIND LEN
@@ -185,6 +186,13 @@ pub fn snapshot(ed: &Editor) -> String {
         if let Some(id) = fr.full {
             let _ = writeln!(out, "full {id}");
         }
+        if !fr.tabs.is_empty() {
+            out.push_str("tabs");
+            for id in &fr.tabs {
+                let _ = write!(out, " {id}");
+            }
+            out.push('\n');
+        }
         out.push_str("layout");
         write_layout(&mut out, &fr.layout);
         out.push('\n');
@@ -220,6 +228,7 @@ struct SavedFrame {
     windows: Vec<(WindowId, BufferId, usize, usize, usize, u16)>,
     floats: Vec<frame::Float>,
     full: Option<WindowId>,
+    tabs: Vec<BufferId>,
     layout: Option<Layout>,
 }
 
@@ -336,6 +345,7 @@ fn parse(text: &str) -> Result<Saved, String> {
                 windows: Vec::new(),
                 floats: Vec::new(),
                 full: None,
+                tabs: Vec::new(),
                 layout: None,
             }),
             "window" => {
@@ -370,6 +380,10 @@ fn parse(text: &str) -> Result<Saved, String> {
             "full" => {
                 let id = num(f.next(), "full window")?;
                 saved.frames.last_mut().ok_or("session: a full window before any frame")?.full = Some(id);
+            }
+            "tabs" => {
+                let fr = saved.frames.last_mut().ok_or("session: tabs before any frame")?;
+                fr.tabs = f.map(|id| num(Some(id), "tab")).collect::<Result<_, _>>()?;
             }
             "layout" => {
                 let layout = read_layout(&mut f)?;
@@ -539,6 +553,8 @@ pub fn restore(
                 };
                 let mut frame = Frame::from_parts(windows, layout, f.floats, current);
                 frame.full = f.full.filter(|id| frame.window(*id).is_some());
+                // One whose buffer was left behind goes with it.
+                frame.tabs = f.tabs.iter().filter_map(|old| map.get(old).copied()).collect();
                 frame
             })
             .collect();
@@ -710,6 +726,27 @@ mod tests {
 
     /// The mode's hook runs after this and asks for the film again, which finds
     /// it up already: that is what leaves the place alone.
+    #[test]
+    fn the_tabs_come_back_in_the_order_they_had_been_put_in() {
+        use crate::tabs::TabEdit;
+        let dir = scratch_dir("tabs");
+        let mut ed = Editor::new();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(dir.join(name), name).unwrap();
+            opener(&mut ed, &dir.join(name));
+            ed.sync_tabs();
+        }
+        // An order that opening them again would not give.
+        ed.apply(EditorCommand::Tabs(TabEdit::Move(-2)));
+        let labels = |ed: &Editor| ed.tabs(ed.frame()).iter().map(|t| t.label.clone()).collect::<Vec<_>>();
+        assert_eq!(labels(&ed), ["c.txt", "a.txt", "b.txt"]);
+        let mut fresh = Editor::new();
+        restore(&mut fresh, &snapshot(&ed), &mut opener).unwrap();
+        fresh.sync_tabs();
+        assert_eq!(labels(&fresh), ["c.txt", "a.txt", "b.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_film_comes_back_where_it_was_and_doing_what_it_did() {
         let dir = scratch_dir("film");

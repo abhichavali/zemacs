@@ -252,6 +252,7 @@ impl Editor {
                     false => frame.float(id),
                 }
             }
+            EditorCommand::Tabs(edit) => self.apply_tabs(edit),
             EditorCommand::Arrange(op) => {
                 self.sync_window();
                 let was = self.frame().current;

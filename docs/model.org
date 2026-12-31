@@ -124,6 +124,11 @@ An OS window, holding a tree of windows. =(frame-count)= is how many there are,
 =(frame-index)= which one has focus, =select-frame= moves focus, =new-frame= opens
 one on the dashboard.
 
+A frame has its *tabs* too: the buffers it has shown, in the order they were opened or
+have been dragged into, and not the order they were visited (=crates/core/src/tabs.rs=).
+A buffer has a tab in the frame that showed it, or in the one in front when none has. The
+panes are laid out in what is left under the strip they are drawn in.
+
 The OS knows a frame by the project of the buffer it is showing — the dock, the
 Window menu, ⌘` — or by that buffer's file name outside any project. A buffer
 with no file (a terminal, magit, the dashboard) leaves the name as it was, so a

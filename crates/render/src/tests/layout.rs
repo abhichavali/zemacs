@@ -158,12 +158,12 @@ fn a_line_is_centred_by_the_pixel_and_a_click_on_it_agrees() {
     }
     let set = Settings { line_numbers: false, ..Settings::default() };
     let pane = Area { x: 0, y: 0, w: 41 * CW, h: 9 * LH + 2 * PAD };
-    let doc = doc_rect(pane, STATUS, 0);
+    let doc = doc_rect(pane, RIM, 0);
     let m = click_metrics(&ed);
     let shift = lay_out(m, &ed.buffer, 0, doc.w, true, 4).unwrap().shift(0);
     let win = Window { id: 0, buffer: ed.buffer.id, cursor: 0, view: Viewport::default(), zoom: 100 };
     let x = doc.x + shift + 4 * CW + CW / 2;
-    assert_eq!(offset_at(m, &ed.buffer, &win, &set, pane, STATUS, x, doc.y + 2), 4, "the `t` in the middle");
+    assert_eq!(offset_at(m, &ed.buffer, &win, &set, pane, RIM, x, doc.y + 2), 4, "the `t` in the middle");
 
     // To the right, a picture ends on the margin, not in the last cell of it.
     image(&mut ed, 1, 33, 12);

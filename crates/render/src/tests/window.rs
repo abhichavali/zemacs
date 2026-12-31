@@ -311,7 +311,7 @@ fn a_terminal_draws_bold_and_italic_cells_in_those_cuts() {
         let screen = Screen { rows: 1, cols: 4, cells: vec![cell; 4], cursor: None };
         let path = std::env::temp_dir().join(format!("zemacs-terminal-{bold}-{italic}-{}.png", std::process::id()));
         r.fill(0, 0, 320, 200, Color::RGB(0, 0, 0));
-        r.draw_terminal(&screen, Area { x: 0, y: 0, w: 320, h: 200 }, Color::RGB(0, 0, 0), Color::RGB(255, 255, 255));
+        r.draw_terminal(&screen, Area { x: 0, y: 0, w: 320, h: 200 }, Color::RGB(0, 0, 0), Color::RGB(255, 255, 255), true);
         r.save_png(&path).expect("a picture");
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);

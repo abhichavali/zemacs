@@ -9,6 +9,8 @@
 //! words. The keys, the search and the selection are the text's own all the same.
 
 use super::*;
+use crate::line_marks::{veil, Chosen};
+use zemacs_core::look::LineStyle as Mark;
 use zemacs_core::page::{Shape, Trim};
 use zemacs_core::rows::{line_rows, rows_between, SHEET_PAD};
 
@@ -53,7 +55,7 @@ impl Renderer {
     }
 
     /// [`Renderer::draw_document`] for a buffer that is a sheet.
-    pub(crate) fn draw_sheet(&mut self, editor: &Editor, buf: &Buffer, win: &Window, pane: Area, status_h: i32, active: bool) {
+    pub(crate) fn draw_sheet(&mut self, editor: &Editor, buf: &Buffer, win: &Window, pane: Area, rim: Rim, active: bool) {
         let set = &editor.settings;
         let zoom = win.zoom.max(100);
         let m = Metrics {
@@ -62,22 +64,39 @@ impl Renderer {
             line_h: scaled(self.line_h, zoom),
             ascent: self.ascent,
         };
-        let doc = doc_rect(pane, status_h, measure_px(buf, set, m.cell_w));
+        let doc = doc_rect(pane, rim, measure_px(buf, set, m.cell_w));
         let rows = self.sheet_rows(m, buf, win, doc);
         let Some(last) = rows.last().map(|r| r.1.line) else { return };
-        let tones = Tones::of(editor);
-        self.set_clip(Area { x: pane.x, y: doc.y, w: pane.w, h: doc.h });
+        if active {
+            self.begin_page();
+        }
+        self.within(Area { x: pane.x, y: doc.y, w: pane.w, h: doc.h }, |r| r.draw_rows(editor, buf, win, m, &rows, last, (pane, doc), active));
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn draw_rows(
+        &mut self,
+        editor: &Editor,
+        buf: &Buffer,
+        win: &Window,
+        m: Metrics,
+        rows: &[(i32, Placed)],
+        last: usize,
+        (pane, doc): (Area, Area),
+        active: bool,
+    ) {
+        let (set, zoom, tones) = (&editor.settings, win.zoom.max(100), Tones::of(editor));
         let (cur_line, _) = line_col(buf, win.cursor);
         let selection = if active { editor.selection_ranges() } else { Vec::new() };
+        let chosen = self.chosen_on(buf, rows, doc, m.cell_w, &selection);
         let hits = editor.search_hits(buf, win.view.scroll, last + 1);
         let pointer = self.pointer.filter(|&(x, y)| {
             editor.context_menu.is_none() && (doc.x..doc.x + doc.w).contains(&x) && (doc.y..doc.y + doc.h).contains(&y)
         });
 
-        self.draw_cards(editor, buf, &rows, doc, &tones);
-        for (y, d) in &rows {
-            self.draw_ground(editor, buf, *y, d, doc, &tones);
+        self.draw_cards(editor, buf, rows, doc, &tones);
+        for (y, d) in rows {
+            self.draw_line_ground(editor, buf, *y, d, doc, &tones);
         }
         // Everything of the part the cursor is in is marked down its edge.
         let part = rows.iter().find(|r| r.1.line == cur_line).map(|r| (r.1.look.card, r.1.look.part)).filter(|p| p.1 != 0);
@@ -89,7 +108,7 @@ impl Renderer {
                 self.fill(doc.x + edge, y0, self.pt(3), y1 - y0, rgb(mix(tones.card, accent(editor), 0.8)));
             }
         }
-        for (y, d) in &rows {
+        for (y, d) in rows {
             let over = pointer.is_some_and(|(_, py)| (y + d.above..y + d.above + d.body()).contains(&py));
             if over && !d.look.wrap && buf.row_key(d.line) != 0 && d.line != cur_line {
                 let alpha = self.entrance(Moving::Hover("page-row", d.line as u64));
@@ -98,16 +117,19 @@ impl Renderer {
             }
         }
         if selection.is_empty() {
-            self.draw_current(editor, buf, win, &rows, cur_line, doc, active);
+            self.draw_current(editor, buf, win, rows, cur_line, (pane, doc), active);
         }
         let mut si = 0;
-        for (y, d) in &rows {
-            si = self.draw_row(editor, buf, m, *y, d, doc, &tones, (&selection, &hits), si, pointer, zoom);
+        for (y, d) in rows {
+            if active {
+                self.note_row(d.line == cur_line);
+            }
+            si = self.draw_row(editor, buf, m, *y, d, doc, &tones, (&chosen, &hits), si, pointer, zoom);
         }
+        self.carets.noting = false;
         if active {
-            self.draw_point(editor, buf, m, &rows, win.cursor, doc);
+            self.place_carets(editor, buf, m, rows, win.cursor, doc);
         }
-        self.set_clip(pane);
     }
 
     /// The ground of the row the cursor is on, or of the one under the pointer: a
@@ -127,7 +149,7 @@ impl Renderer {
         win: &Window,
         rows: &[(i32, Placed)],
         line: usize,
-        doc: Area,
+        (pane, doc): (Area, Area),
         active: bool,
     ) {
         let key = buf.row_key(line);
@@ -165,12 +187,70 @@ impl Renderer {
             ),
         };
         // As much of it on a title as on a row, and not as much to a pixel.
-        let c = match active {
-            true if d.look.tall >= 150 && !d.look.head => Color { a: 24, ..rgb(accent(editor)) },
-            true => Color { a: 40, ..rgb(accent(editor)) },
-            false => Color { a: 14, ..rgb(editor.settings.foreground) },
+        let (accent, fg) = (rgb(accent(editor)), rgb(editor.settings.foreground));
+        let ground = match active {
+            true if d.look.tall >= 150 && !d.look.head => Color { a: 24, ..accent },
+            true => Color { a: 40, ..accent },
+            false => Color { a: 14, ..fg },
         };
-        self.row_ground(y + d.above + off.round() as i32, h.round() as i32, doc, c);
+        let (y, h) = (y + d.above + off.round() as i32, h.round() as i32);
+        // In the way that this look marks a line of a text, but in the accent: on a
+        // page of things it stands for the cursor, and has to be found at once.
+        let line = if active { Color { a: 190, ..accent } } else { Color { a: 60, ..fg } };
+        let inset = self.pt(4);
+        match self.look.line {
+            Mark::Fill => self.row_ground(y, h, doc, ground),
+            Mark::Outline => {
+                let r = self.radius_in(inset).min(h / 2);
+                self.outline(Area { x: doc.x + inset, y, w: doc.w - 2 * inset, h }, r, self.pt(1), line);
+            }
+            Mark::Underline => {
+                let w = self.pt(if active { 2 } else { 1 });
+                self.fill(doc.x + inset, y + h - w, doc.w - 2 * inset, w, line);
+            }
+            Mark::Edge => {
+                self.row_ground(y, h, doc, Color { a: ground.a / 3, ..ground });
+                let w = self.pt(3);
+                self.fill_rounded(pane.x + if self.radius() > 0 { self.pt(1) } else { 0 }, y, w, h, self.radius().min(w / 2), line);
+            }
+        }
+    }
+
+    /// The selection, a row at a time, as [`Renderer::draw_chosen`] wants it: the
+    /// width of the page where the newline is in it as well, since whole lines are a
+    /// block and not one as ragged as what is on them.
+    fn chosen_on(&self, buf: &Buffer, rows: &[(i32, Placed)], doc: Area, cw: i32, selection: &[(usize, usize)]) -> Vec<Chosen> {
+        let (inset, mut out) = (self.pt(4), Vec::new());
+        for (y, d) in rows.iter().filter(|_| !selection.is_empty()) {
+            let (start, end) = (buf.line_start(d.line), buf.line_end(d.line));
+            let cells = &d.laid.cells;
+            for r in 0..d.laid.breaks.len() {
+                let (rs, re) = wrap_row_range(&d.laid.breaks, r, cells.len());
+                let mut spans: Vec<(i32, i32)> = Vec::new();
+                for &(a, b) in selection.iter().filter(|&&(a, b)| b > start && a <= end) {
+                    if a <= start && b > end {
+                        spans = vec![(doc.x + inset, doc.x + doc.w - inset)];
+                        break;
+                    }
+                    let (from, to) = (visual_col(cells, a.max(start) - start).max(rs), visual_col(cells, b.min(end) - start).min(re));
+                    let x0 = doc.x + d.x;
+                    match from < to {
+                        true => spans.push((x0 + self.cell_x(d, from, cw).1, x0 + self.end_x(d, to, cw))),
+                        // Its newline, or all there is of an empty line.
+                        false if b > end && from >= re && r + 1 == d.laid.breaks.len() => {
+                            let x = x0 + self.cell_x(d, cells.len(), cw).1;
+                            spans.push((x, x + cw));
+                        }
+                        false => {}
+                    }
+                }
+                if !spans.is_empty() {
+                    spans.sort_unstable();
+                    out.push(Chosen { y: y + d.above + r as i32 * d.tall, h: d.tall, spans });
+                }
+            }
+        }
+        out
     }
 
     /// The grounds of the cards that any of `rows` is on. One that runs off the
@@ -206,7 +286,7 @@ impl Renderer {
     }
 
     /// The ground a line has of its own: added, removed, or the head of a card.
-    fn draw_ground(&mut self, editor: &Editor, buf: &Buffer, y: i32, d: &Placed, doc: Area, tones: &Tones) {
+    fn draw_line_ground(&mut self, editor: &Editor, buf: &Buffer, y: i32, d: &Placed, doc: Area, tones: &Tones) {
         let look = d.look;
         let (top, h) = (y + d.above, d.body());
         let b = if look.card != 0 { self.pt(self.look.border) } else { 0 };
@@ -246,7 +326,7 @@ impl Renderer {
         d: &Placed,
         doc: Area,
         tones: &Tones,
-        (selection, hits): (&[(usize, usize)], &[(usize, usize)]),
+        (chosen, hits): (&[Chosen], &[(usize, usize)]),
         si: usize,
         pointer: Option<(i32, i32)>,
         zoom: u16,
@@ -257,32 +337,22 @@ impl Renderer {
         let (x0, top) = (doc.x + d.x, y + d.above);
         let row_y = |r: usize| top + r as i32 * d.tall;
 
-        // Where the selection and the search are, under the words.
-        let stretch = |(a, b): (usize, usize)| {
+        // Where the selection and the search are, under the words. The selection lets
+        // through what is on the line's own ground, or it would be hard to say which
+        // of the lines about to be staged are the ones that go.
+        let region = veil(tones.bg, theme.color(HlKind::Region, mix(tones.bg, tones.fg, 0.28)));
+        for r in 0..d.laid.breaks.len() {
+            self.draw_chosen(chosen, row_y(r), cw, region);
+        }
+        for &(a, b) in hits.iter().filter(|h| h.1 > start && h.0 < end) {
+            let c = rgb(theme.color(HlKind::Match, mix(tones.bg, accent(editor), 0.38)));
             let (from, to) = (visual_col(cells, a.max(start) - start), visual_col(cells, b.min(end) - start));
-            (from, to)
-        };
-        let marks = hits
-            .iter()
-            .map(|&h| (h, HlKind::Match, mix(tones.bg, accent(editor), 0.38)))
-            .chain(selection.iter().map(|&s| (s, HlKind::Region, mix(tones.bg, tones.fg, 0.28))))
-            .filter(|&((a, b), kind, _)| b > start && (a < end || kind == HlKind::Region && a <= end));
-        for (range, kind, plain) in marks {
-            let c = rgb(theme.color(kind, plain));
-            // To the far edge of the page when the newline is in it as well: whole
-            // lines are a block, and not one as ragged as what is on them.
-            if kind == HlKind::Region && range.0 <= start && range.1 > end {
-                let inset = self.pt(4);
-                self.fill(doc.x + inset, top, doc.w - 2 * inset, d.body(), c);
-                continue;
-            }
-            let (from, to) = stretch(range);
             for r in 0..d.laid.breaks.len() {
                 let (rs, re) = wrap_row_range(&d.laid.breaks, r, cells.len());
                 let (a, b) = (from.max(rs), to.min(re));
                 if a < b {
                     let (left, right) = (self.cell_x(d, a, cw).1, self.end_x(d, b, cw));
-                    self.fill(x0 + left, row_y(r), right - left, d.tall, c);
+                    self.draw_hit(Area { x: x0 + left, y: row_y(r), w: right - left, h: d.tall }, cw, c);
                 }
             }
         }
@@ -487,29 +557,27 @@ impl Renderer {
         piece.map_or(0, |p| p.tx + self.shown_w(&d.laid.cells, p, cell, cw))
     }
 
-    /// The caret, for a page whose highlight is not all there is to say: along the
+    /// The cursors, for a page whose highlight is not all there is to say: along the
     /// line from where its page put it, on a line that is about nothing, or in a text
-    /// somebody writes, where it is a block between two keys as it is anywhere.
-    fn draw_point(&mut self, editor: &Editor, buf: &Buffer, m: Metrics, rows: &[(i32, Placed)], cursor: usize, doc: Area) {
-        let (line, col) = line_col(buf, cursor);
-        let Some((y, d)) = rows.iter().find(|r| r.1.line == line) else { return };
-        let cell = visual_col(&d.laid.cells, col);
-        let (row, x) = self.cell_x(d, cell, m.cell_w);
-        let h = m.line_h.min(d.tall);
-        let (x, y) = (doc.x + d.x + x, y + d.above + row as i32 * d.tall + (d.tall - h) / 2);
-        self.caret = Some(Caret { x, y, cw: m.cell_w, row_h: h });
-        let typing = editor.mode == Mode::Insert;
-        let home = cursor <= buf.row_start(line) && buf.row_key(line) != 0;
-        if home && !typing && editor.selection_ranges().is_empty() {
-            return;
-        }
-        let c = rgb(editor.theme.color(HlKind::Cursor, mix(editor.settings.background, editor.settings.foreground, 0.85)));
-        if typing || buf.kind.is_generated() {
-            self.fill(x - self.pt(1), y, self.pt(2), h, c);
-        } else {
+    /// somebody writes. Drawn after the text and in the look's own shape, as any are.
+    fn place_carets(&mut self, editor: &Editor, buf: &Buffer, m: Metrics, rows: &[(i32, Placed)], cursor: usize, doc: Area) {
+        let selecting = !editor.selection_ranges().is_empty();
+        for (at, point) in std::iter::once((cursor, true)).chain(editor.other_cursors().map(|at| (at, false))) {
+            let (line, col) = line_col(buf, at);
+            let Some((y, d)) = rows.iter().find(|r| r.1.line == line) else { continue };
+            let cell = visual_col(&d.laid.cells, col);
+            let (row, x) = self.cell_x(d, cell, m.cell_w);
+            let h = m.line_h.min(d.tall);
+            let (x, y) = (doc.x + d.x + x, y + d.above + row as i32 * d.tall + (d.tall - h) / 2);
+            if point {
+                self.caret = Some(Caret { x, y, cw: m.cell_w, row_h: h });
+            }
+            let home = at <= buf.row_start(line) && buf.row_key(line) != 0;
+            if home && editor.mode != Mode::Insert && !selecting {
+                continue;
+            }
             let to = doc.x + d.x + self.end_x(d, cell + 1, m.cell_w);
-            let r = self.radius().min(self.pt(2));
-            self.fill_rounded(x, y, (to - x).max(m.cell_w * 2 / 3), h, r, Color { a: 110, ..c });
+            self.note_cursor(Area { x, y, w: (to - x).max(m.cell_w * 2 / 3), h }, point);
         }
     }
 

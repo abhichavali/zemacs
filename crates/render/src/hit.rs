@@ -30,7 +30,7 @@ impl Renderer {
         y: i32,
     ) -> Option<(zemacs_core::frame::WindowId, usize)> {
         let area = area_rect(area_of(self.content_area()));
-        let status_h = modeline_h(self.line_h, &editor.settings);
+        let rim = self.rim(&editor.settings);
         let frame = editor.frames.get(frame_index)?;
         let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
@@ -54,7 +54,7 @@ impl Renderer {
         if buf.is_sheet() {
             return self.page_hit(editor, frame_index, x, y).map(|hit| (hit.window, hit.at));
         }
-        let at = offset_at(m, buf, win, &editor.settings, area_of(p.rect), status_h, x, y);
+        let at = offset_at(m, buf, win, &editor.settings, area_of(p.rect), rim, x, y);
         Some((p.window, at))
     }
 
@@ -82,12 +82,12 @@ impl Renderer {
                 line_h: scaled(self.line_h, zoom),
                 ascent: self.ascent,
             };
-            let status_h = modeline_h(self.line_h, &editor.settings);
+            let rim = self.rim(&editor.settings);
             if buf.is_sheet() {
-                let doc = doc_rect(area_of(p.rect), status_h, measure_px(buf, &editor.settings, m.cell_w));
+                let doc = doc_rect(area_of(p.rect), rim, measure_px(buf, &editor.settings, m.cell_w));
                 return Some(self.sheet_lines(m, buf, win, doc));
             }
-            Some(lines_in(m, buf, win, &editor.settings, area_of(p.rect), status_h))
+            Some(lines_in(m, buf, win, &editor.settings, area_of(p.rect), rim))
         };
         seen().unwrap_or_default()
     }
@@ -179,7 +179,7 @@ impl Renderer {
     /// than once per pixel. What is left per pixel is finding the pane, one
     /// compare against the gutter's right edge and one division.
     ///
-    /// The strip is the gutter's columns plus the [`PAD`] of air immediately left
+    /// The strip is the gutter's columns plus the margin of air immediately left
     /// of them, which in an ordinary pane is everything from its edge. It is
     /// deliberately *not* everything left of the text: a buffer with a
     /// `text-width` is centred, so its left margin can be a third of the window,
@@ -195,7 +195,7 @@ impl Renderer {
         y: i32,
     ) -> Option<(zemacs_core::frame::WindowId, usize)> {
         let area = area_rect(area_of(self.content_area()));
-        let status_h = modeline_h(self.line_h, &editor.settings);
+        let rim = self.rim(&editor.settings);
         let frame = editor.frames.get(frame_index)?;
         let p = frame.pane_at(area, x, y)?;
         let win = frame.window(p.window)?;
@@ -208,13 +208,13 @@ impl Renderer {
         let zoom = win.zoom.max(100);
         let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
         let pane = area_of(p.rect);
-        let doc = doc_rect(pane, status_h, measure_px(buf, &editor.settings, cell_w));
+        let doc = doc_rect(pane, rim, measure_px(buf, &editor.settings, cell_w));
         let gutter = gutter_w(buf, &editor.settings, cell_w);
-        if gutter == 0 || x < doc.x - PAD || x >= doc.x + gutter {
+        if gutter == 0 || x < doc.x - rim.side || x >= doc.x + gutter {
             return None;
         }
         let row = ((y - doc.y) / line_h.max(1)) as usize;
-        (y >= doc.y && row < doc_lines(pane, status_h, line_h)).then_some((p.window, row))
+        (y >= doc.y && row < doc_lines(pane, rim, line_h)).then_some((p.window, row))
     }
 
     /// The grid a terminal pane can actually show, in cells, for a child that
@@ -230,13 +230,19 @@ impl Renderer {
     /// What this replaces was `pane.h / line_h - 1`: one text row for the
     /// modeline, and nothing for anything else. It was short by two insets that
     /// have always been there — [`modeline_h`] is a row *plus* its padding and
-    /// two reliefs, and `doc_rect` insets by `PAD` besides — and both are
+    /// two reliefs, and `doc_rect` insets by the page's margin — and both are
     /// settings, so the error grew whenever the modeline did. The same was true
     /// across: columns were measured on the pane's full width while the glyphs
-    /// were drawn inside a `PAD` on either side, so the last column went the
+    /// were drawn inside a margin on either side, so the last column went the
     /// same way as the last row.
     pub fn terminal_grid(&self, set: &Settings, pane: zemacs_core::Rect) -> (usize, usize) {
-        terminal_grid(self.cell_w, self.line_h, set, area_of(pane))
+        terminal_grid(self.cell_w, self.line_h, self.rim(set), area_of(pane))
+    }
+
+    /// Where in `pane` a terminal's grid starts and how far it can go, for the
+    /// cell a click landed on.
+    pub fn terminal_area(&self, set: &Settings, pane: zemacs_core::Rect) -> zemacs_core::Rect {
+        area_rect(doc_rect(area_of(pane), self.rim(set), 0))
     }
 
     /// Which row of the menu is under `(x, y)`, in pixels. `None` for a point
@@ -268,12 +274,12 @@ pub struct LineOnScreen {
 }
 
 /// One buffer line of a pane, laid out.
-struct Drawn<'a> {
-    line: usize,
+pub(crate) struct Drawn<'a> {
+    pub line: usize,
     /// Its first row, counted from the top line's own first one, and how many.
-    row: usize,
+    pub row: usize,
     height: usize,
-    laid: Laid<'a>,
+    pub laid: Laid<'a>,
 }
 
 /// The text area of a pane, and the lines in it from the top.
@@ -282,17 +288,17 @@ struct Drawn<'a> {
 /// the same order, a folded line is skipped without spending a row, and what a
 /// line spends is [`lay_out`]'s to say, here as there. Anything else and a click
 /// lands on a character other than the one under the pointer.
-struct Walk<'a> {
+pub(crate) struct Walk<'a> {
     m: Metrics<'a>,
     buf: &'a Buffer,
     set: &'a Settings,
     /// Where the text goes, right of any gutter.
-    text: Area,
+    pub text: Area,
     wrap: bool,
     /// Rows of the top line that are above the edge, and the pixels of the next
     /// one that the glide has the pane drawn up by.
-    hidden: usize,
-    px: i32,
+    pub hidden: usize,
+    pub px: i32,
     /// The first row not to walk to.
     end: usize,
     row: usize,
@@ -300,14 +306,15 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(m: Metrics<'a>, buf: &'a Buffer, win: &Window, set: &'a Settings, pane: Area, status_h: i32) -> Self {
-        let doc = doc_rect(pane, status_h, measure_px(buf, set, m.cell_w));
+    pub fn new(m: Metrics<'a>, buf: &'a Buffer, win: &Window, set: &'a Settings, pane: Area, rim: Rim) -> Self {
+        let doc = doc_rect(pane, rim, measure_px(buf, set, m.cell_w));
         let gutter = gutter_w(buf, set, m.cell_w);
         let text = Area { x: doc.x + gutter, w: doc.w - gutter, ..doc };
         let wrap = zemacs_core::wraps(buf, set);
         // Counted from the top line's own first row, hidden or not, so everything
         // below is the arithmetic it was before a view could start mid-line.
         let hidden = hidden_rows(m, buf, win.view.scroll, text.w, wrap, set.tab_width, win.view.scroll_row);
+        let px = sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px);
         Self {
             m,
             buf,
@@ -315,8 +322,9 @@ impl<'a> Walk<'a> {
             text,
             wrap,
             hidden,
-            px: sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px),
-            end: doc_lines(pane, status_h, m.line_h) + hidden,
+            px,
+            // One more than fits while the glide has a part of one showing.
+            end: doc_lines(pane, rim, m.line_h) + usize::from(px > 0) + hidden,
             row: 0,
             line: win.view.scroll,
         }
@@ -349,9 +357,9 @@ pub(crate) fn lines_in(
     win: &Window,
     set: &Settings,
     pane: Area,
-    status_h: i32,
+    rim: Rim,
 ) -> Vec<LineOnScreen> {
-    let walk = Walk::new(m, buf, win, set, pane, status_h);
+    let walk = Walk::new(m, buf, win, set, pane, rim);
     let (text, hidden, px) = (walk.text, walk.hidden as i32, walk.px);
     walk.filter_map(|d| {
         let y = text.y + (d.row as i32 - hidden) * m.line_h - px;
@@ -388,11 +396,11 @@ pub(crate) fn offset_at(
     win: &Window,
     set: &Settings,
     pane: Area,
-    status_h: i32,
+    rim: Rim,
     x: i32,
     y: i32,
 ) -> usize {
-    let mut walk = Walk::new(m, buf, win, set, pane, status_h);
+    let mut walk = Walk::new(m, buf, win, set, pane, rim);
 
     // Clamped rather than rejected: a click in the gutter means column zero of
     // that row, and one past the right edge means end of line — both are what

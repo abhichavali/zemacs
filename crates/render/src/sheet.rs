@@ -8,8 +8,9 @@
 //! has a second opinion about where a letter went.
 
 use super::*;
+use crate::scroll_bar::Extent;
 use zemacs_core::page::{CellLook, Shape, Trim};
-use zemacs_core::rows::sheet_text;
+use zemacs_core::rows::{rows_back, sheet_text};
 use zemacs_core::{unit, RowLook};
 
 /// A run of a line's cells that is set in one way.
@@ -404,7 +405,7 @@ impl Renderer {
             line_h: scaled(self.line_h, zoom),
             ascent: self.ascent,
         };
-        let doc = doc_rect(area_of(p.rect), modeline_h(self.line_h, &editor.settings), measure_px(buf, &editor.settings, m.cell_w));
+        let doc = doc_rect(area_of(p.rect), self.rim(&editor.settings), measure_px(buf, &editor.settings, m.cell_w));
         if y >= doc.y + doc.h {
             return None;
         }
@@ -451,6 +452,16 @@ impl Renderer {
 }
 
 /// How many rows of the view a pane has room for: lines of the text, or pixels.
-pub(crate) fn doc_rows(pane: Area, status_h: i32, buf: &Buffer, line_h: i32) -> usize {
-    doc_lines(pane, status_h, unit(buf, line_h))
+pub(crate) fn doc_rows(pane: Area, rim: Rim, buf: &Buffer, line_h: i32) -> usize {
+    doc_lines(pane, rim, unit(buf, line_h))
+}
+
+/// How much of a sheet of which `at` lines are above the window is in it, for its
+/// scroll bar. In lines, as of a text, and the last of them that can be at the top
+/// is found from the end: a window full of titles has fewer in it than one of code.
+pub(crate) fn sheet_extent(buf: &Buffer, at: f32, shown: usize, rows_of: impl Fn(usize) -> usize) -> Option<Extent> {
+    let last = buf.last_line();
+    let (line, row) = rows_back(&rows_of, (last, rows_of(last).max(1) - 1), shown.max(1) - 1);
+    let most = (line as f32 + row as f32 / rows_of(line).max(1) as f32).max(at);
+    (most > 0.0).then_some(Extent { at, most, shown: (last + 1) as f32 - most })
 }

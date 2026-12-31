@@ -703,6 +703,114 @@ fn a_view_a_key_moved_is_drawn_sliding_there_and_photographed_at_rest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The scroll bar under a hand, on a file and on a page. Where the thumb goes is
+/// `scroll_bar.rs`'s arithmetic; what only the real editor has is that a press at
+/// the edge of a window is the bar's and not the text's, and that both kinds of
+/// view end up where the hand took them.
+#[test]
+fn the_scroll_bar_takes_a_file_and_a_page_where_the_hand_does() {
+    let dir = std::env::temp_dir().join(format!("zemacs_bar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, (1..=500).map(|n| format!("line {n}\n")).collect::<String>()).expect("write");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command.env("ZEMACS_INIT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/init.lisp"));
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+
+    let mut id = 0;
+    let mut req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id += 1;
+        (args["id"], args["op"]) = (id.into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    req(&mut z, "eval_value", serde_json::json!({"form": format!("(find-file {:?})", path.display().to_string())}));
+    let deadline = Instant::now() + PATIENCE;
+    while !req(&mut z, "state", none())["path"].as_str().unwrap_or_default().ends_with("long.txt") {
+        assert!(Instant::now() < deadline, "the file never opened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A picture is a frame drawn, and a frame is what knows where the bar is.
+    let shot = serde_json::json!({"path": dir.join("shot.png").display().to_string()});
+    req(&mut z, "screenshot", shot.clone());
+    let state = req(&mut z, "state", none());
+    let at = ["x", "y", "w", "h"].map(|k| state["panes"][0][k].as_i64().unwrap());
+    let (edge, top, foot) = (at[0] + at[2] - 4, at[1] + 6, at[1] + at[3]);
+    let first = |state: &serde_json::Value| state["top"][0].as_i64().unwrap();
+    let held = serde_json::json!({"hold": true});
+    let mut drag = |z: &mut Zemacs, points: &[(i64, i64)], more: &serde_json::Value| {
+        let mut args = serde_json::json!({"points": points});
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        req(z, "drag", args);
+        req(z, "screenshot", shot.clone());
+        req(z, "state", none())
+    };
+
+    // Half of the way down the window is about half of the way down the file, and
+    // point is somewhere it can be seen.
+    let state = drag(&mut z, &[(edge, top), (edge, foot / 4), (edge, foot / 2)], &held);
+    assert!((200..300).contains(&first(&state)), "{}", state["top"]);
+    assert!(state["line"].as_i64().unwrap() > first(&state), "{state}");
+    assert_eq!(state["mode"], "NORMAL", "it is not a selection");
+    // The hand may leave the bar, and even the window.
+    let state = drag(&mut z, &[(edge, foot / 2), (20, foot + 400)], &none());
+    assert!(first(&state) > 440, "{}", state["top"]);
+    let state = drag(&mut z, &[(edge, foot - 90), (edge, -50)], &none());
+    assert_eq!(first(&state), 0);
+    // A press beside the bar is the text's, as ever.
+    let line = state["line"].clone();
+    let state = drag(&mut z, &[(at[0] + at[2] / 2, foot / 2)], &none());
+    assert!(first(&state) == 0 && state["line"] != line, "{state}");
+
+    // The same hand on a page, whose scroll is pixels and its own.
+    let form = "(progn (create-buffer \"page\") (scene-set (apply #'block (loop for i from 1 to 200 collect (text (run (format nil \"~d\" i)))))) 1)";
+    z.send(&serde_json::json!({"id": 5000, "op": "eval_value", "form": form}).to_string());
+    let made = z.until("the page", |f| (f["id"] == 5000).then(|| f.clone()));
+    assert_eq!(made["result"]["value"], "1", "{made}");
+    let mut n = 5000;
+    let mut scroll = |z: &mut Zemacs| -> i64 {
+        n += 1;
+        z.send(&serde_json::json!({"id": n, "op": "eval_value", "form": "(scene-scroll)"}).to_string());
+        z.until("the scroll", |f| (f["id"] == n).then(|| f["result"]["value"].clone())).as_str().unwrap().parse().unwrap()
+    };
+    drag(&mut z, &[(at[0] + 40, 40)], &none());
+    assert_eq!(scroll(&mut z), 0);
+    drag(&mut z, &[(edge, top), (edge, foot / 2)], &held);
+    let half = scroll(&mut z);
+    assert!(half > 500, "{half}");
+    drag(&mut z, &[(edge, foot + 400)], &none());
+    let end = scroll(&mut z);
+    // More than half of it: the top of the thumb is halfway down, and the thumb is a
+    // good part of the track.
+    assert!((end / 2..end * 3 / 4).contains(&half), "{half} and then {end}");
+
+    // And on a page of things, the first of which are three times as high as the
+    // last: the ends of the track are the ends of the page all the same.
+    let form = "(progn (set-scroll-past-end nil) (create-buffer \"things\")
+        (%draw-page (first (%query \"buffer-text-info\" 0 0))
+          (loop for i from 1 to 200 collect
+            (list (list i :tall (if (< i 100) 300 100)) (list (format nil \"thing ~d\" i) :ui 100))) t))";
+    z.send(&serde_json::json!({"id": 6000, "op": "eval_value", "form": form}).to_string());
+    z.until("the things", |f| (f["id"] == 6000).then_some(()));
+    drag(&mut z, &[(at[0] + 40, 40)], &none());
+    let place = |state: &serde_json::Value| (first(state), state["top"][1].as_i64().unwrap());
+    let state = drag(&mut z, &[(edge, top), (edge, foot / 2)], &held);
+    assert!((60..140).contains(&first(&state)), "{}", state["top"]);
+    let end = place(&drag(&mut z, &[(edge, foot + 400)], &none()));
+    z.send(&serde_json::json!({"id": 6001, "op": "keys", "keys": "g g G"}).to_string());
+    z.until("the keys", |f| (f["id"] == 6001).then_some(()));
+    assert_eq!(place(&drag(&mut z, &[], &none())), end, "as far down as G goes");
+    // Taken hold of and let go it stays where it is, and goes back to the top.
+    let state = drag(&mut z, &[(edge, foot - 60)], &none());
+    assert_eq!(place(&state), end);
+    let state = drag(&mut z, &[(edge, foot - 60), (edge, -50)], &none());
+    assert_eq!(place(&state), (0, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A window by its modeline, from the press to every way it can end. The arithmetic
 /// is `frame/moving.rs`'s; what only the real editor has is the events in their
 /// order, the renderer's idea of where a modeline is, and the key that is meant for

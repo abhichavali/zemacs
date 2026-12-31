@@ -1,9 +1,9 @@
 //! What git says about a pane's lines, drawn: the bar beside a changed one, the
 //! notch where lines are gone, and who wrote the line the cursor is on.
 //!
-//! None of it is part of the layout. The bar goes in the [`PAD`] of air left of
-//! the text rectangle, which every pane has whether or not it has line numbers,
-//! so no column moves and a click still lands where it did. The blame is drawn
+//! None of it is part of the layout. The bar goes in the air just left of the
+//! text, which every pane has whether or not it has line numbers, so no column
+//! moves and a click still lands where it did. The blame is drawn
 //! past the end of a row that has already been laid out, in whatever is left of
 //! the pane.
 
@@ -54,10 +54,11 @@ pub(crate) fn face_color(theme: &zemacs_core::Theme, kind: HlKind, fallback: [f3
 }
 
 impl Renderer {
-    /// The marks beside one buffer line. `x` is the left edge of the pane's text
-    /// rectangle; `y`, `bottom` and `floor` are where the line starts, where it
-    /// ends, and where the pane's last row does, which can be sooner.
-    pub(crate) fn draw_git_marks(&mut self, editor: &Editor, buf: &Buffer, span: (usize, usize), x: i32, (y, bottom, floor): (i32, i32, i32)) {
+    /// The marks beside one buffer line. `x` is where the pane's text starts, past
+    /// any line numbers, and `edge` the pane's own; `y`, `bottom` and `floor` are
+    /// where the line starts, where it ends, and where the pane's last row does,
+    /// which can be sooner.
+    pub(crate) fn draw_git_marks(&mut self, editor: &Editor, buf: &Buffer, span: (usize, usize), (edge, x): (i32, i32), (y, bottom, floor): (i32, i32, i32)) {
         let (bar, above, below) = marks_on(&buf.git.hunks, span.0, span.1);
         let theme = &editor.theme;
         let color = |kind| match kind {
@@ -65,15 +66,27 @@ impl Renderer {
             HunkKind::Changed => face_color(theme, HlKind::GitChanged, [0.0; 3]),
             HunkKind::Deleted => face_color(theme, HlKind::GitRemoved, [0.0; 3]),
         };
-        let left = x - PAD + 1;
+        let w = self.pt(3);
+        // Clear of the text by less than itself: it belongs to these lines and
+        // not to the numbers. At the window's edge where there is no margin.
+        let left = (x - w - self.pt(4)).max(edge);
         if let Some(kind) = bar {
-            let w = (self.cell_w / 3).clamp(2, PAD / 2);
-            self.fill(left, y, w, bottom.min(floor) - y, rgb(color(kind)));
+            // One bar down a run of changed lines, with its ends off where the
+            // look has any corners off at all.
+            let same = |at: Option<usize>| {
+                let Some(line) = at.filter(|&l| l < buf.len_lines()) else { return false };
+                let from = buf.line_start(line);
+                marks_on(&buf.git.hunks, from, from + buf.line_len(line)).0 == Some(kind)
+            };
+            let line = buf.text.char_to_line(span.0);
+            let ends = (!same(line.checked_sub(1)), !same(Some(line + 1)) && bottom <= floor);
+            let r = if self.radius() == 0 { 0 } else { w / 2 };
+            self.fill_round_ends(left, y, w, bottom.min(floor) - y, r, rgb(color(kind)), ends);
         }
         // A wedge pointing at the gap, wholly inside this line: the next one's
         // stripe would be painted over the half that spilled.
         let gone = rgb(color(HunkKind::Deleted));
-        let size = PAD - 2;
+        let size = self.pt(5);
         for i in 0..size {
             if above {
                 self.fill(left + i, y, 1, size - i, gone);
@@ -90,7 +103,7 @@ impl Renderer {
     pub(crate) fn draw_blame(&mut self, editor: &Editor, text: &str, x: i32, y: i32, right: i32, zoom: u16) {
         let cell = scaled(self.cell_w, zoom).max(1);
         let x = x + BLAME_GAP as i32 * cell;
-        let room = ((right - PAD - x) / cell).max(0) as usize;
+        let room = ((right - self.pt(8) - x) / cell).max(0) as usize;
         if room < BLAME_LEAST {
             return;
         }

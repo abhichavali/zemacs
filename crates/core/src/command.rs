@@ -54,6 +54,9 @@ pub enum EditorCommand {
     /// Scroll the view by pixels, for a wheel that glides rather than jumps.
     /// Whole rows go to `scroll`/`scroll_row`; the rest is `scroll_px`.
     ScrollPixels(i32),
+    /// Put line `.0` at the top of the view, less the thousandths `.1` of it that
+    /// are above the edge: where a hand on the scroll bar has taken it.
+    ScrollTo(usize, u32),
     Undo,
     Redo,
 

@@ -21,11 +21,11 @@ impl Renderer {
         buf: &Buffer,
         win: &Window,
         pane: Area,
-        status_h: i32,
+        rim: Rim,
         active: bool,
     ) {
         if buf.is_sheet() {
-            return self.draw_sheet(editor, buf, win, pane, status_h, active);
+            return self.draw_sheet(editor, buf, win, pane, rim, active);
         }
         let set = &editor.settings;
         let (bg, fg) = (set.background, set.foreground);
@@ -38,7 +38,7 @@ impl Renderer {
         // counting functions take them — the same values they are handed by
         // `render` and `click_target`, so all four spend rows identically.
         let metrics = Metrics { editor, cell_w, line_h, ascent: self.ascent };
-        let doc = doc_rect(pane, status_h, measure_px(buf, set, cell_w));
+        let doc = doc_rect(pane, rim, measure_px(buf, set, cell_w));
         let (cur_line, cur_col) = line_col(buf, win.cursor);
         // The selection and the highlight spans both describe `editor.buffer`
         // as the focused window sees it, and there is exactly one of each in
@@ -69,7 +69,7 @@ impl Renderer {
         let hits: Vec<(usize, usize)> = editor.search_hits(
             buf,
             win.view.scroll,
-            win.view.scroll + doc_lines(pane, status_h, line_h) + 1,
+            win.view.scroll + doc_lines(pane, rim, line_h) + 1,
         );
         // Every pane draws its own buffer's spans. Handing an empty slice to
         // anything but the live buffer is what used to make a split lose its
@@ -84,6 +84,10 @@ impl Renderer {
         //   3. the selection and the cursor beat both, because they are claims
         //      about the editor rather than about the text and must never be
         //      paintable over.
+        //
+        // The cursor is not in this list: it is drawn over the text and not under
+        // it, by `cursor.rs`, once the page is done. All this says is whether it
+        // is *on* a character or in front of one.
         let block_cursor = editor.mode != Mode::Insert;
         let ligatures = set.ligatures && self.body.ligates();
 
@@ -115,7 +119,6 @@ impl Renderer {
         // answering a question you asked, and a theme that never named `match`
         // should still let you tell one from the selection at a glance.
         let hit_bg = rgb(editor.theme.color(HlKind::Match, mix(bg, accent(editor), 0.38)));
-        let cur_bg = rgb(editor.theme.color(HlKind::CurrentLine, mix(bg, fg, 0.05)));
         let cursor_c = rgb(editor.theme.color(HlKind::Cursor, mix(bg, fg, 0.85)));
         let num_c = rgb(editor.theme.color(HlKind::LineNumber, mix(bg, fg, 0.35)));
         let num_cur_c = rgb(editor.theme.color(HlKind::LineNumberCurrent, mix(bg, fg, 0.7)));
@@ -130,12 +133,19 @@ impl Renderer {
         // Pixels the whole pane is drawn up by: the wheel's glide, between
         // rows (`Viewport::scroll_px`). One more row then peeks in at the bottom.
         let px = sub_row_px(win.view.scroll, win.view.scroll_row, win.view.scroll_px).clamp(0, line_h - 1);
-        let rows = doc_lines(pane, status_h, line_h) + usize::from(px > 0);
+        let rows = doc_lines(pane, rim, line_h) + usize::from(px > 0);
         // A view that starts partway into a line, by rows or by pixels, draws
         // that line above the text area's top edge; keep it inside the band.
         let cut = px > 0 || win.view.scroll_row > 0;
         if cut {
             self.set_clip(Area { x: pane.x, y: doc.y, w: pane.w, h: doc.h });
+        }
+        // What is behind the lines because of where you are, worked out for all of
+        // them at once: a selection is one shape, and so is a block of code.
+        let chosen = self.chosen_rows(metrics, buf, win, set, pane, rim, &selection);
+        let guides = self.guides(buf, win.view.scroll, rows, cur_line, set.tab_width);
+        if active {
+            self.begin_page();
         }
         // The cursor's *line* is all a relative number needs — `cur_line` above
         // — because the count is of buffer lines. Working out which display row
@@ -207,23 +217,9 @@ impl Renderer {
                 .filter_map(|&(s, e, o)| Some((s, (e - s) as i32, o.icon.as_ref()?)))
                 .collect();
 
-            // Selection as display-cell ranges, resolved once per line so the
-            // row loop only has to clip. `end + 1` is the newline, kept as one
-            // trailing cell so a linewise selection visibly swallows the break.
-            let sel_cells: Vec<(usize, usize)> = selection
-                .iter()
-                .filter(|&&(s, e)| e > start && s <= end)
-                .map(|&(s, e)| {
-                    let b = e.min(end + 1) - start;
-                    (
-                        visual_col(cells, s.max(start) - start),
-                        if b > len { cells.len() + 1 } else { visual_col(cells, b) },
-                    )
-                })
-                .collect();
-            // The same conversion for the search hits, and deliberately not the
-            // same *clamp*: a hit ends where the text it matched ends, so there
-            // is no newline to swallow and nothing that should reach the margin.
+            // Search hits as display-cell ranges, resolved once per line so the
+            // row loop only has to clip. A hit ends where the text it matched
+            // ends: unlike a selection it has no newline to swallow.
             let hit_cells: Vec<(usize, usize)> = hits
                 .iter()
                 .filter(|&&(s, e)| e > start && s < end)
@@ -266,9 +262,18 @@ impl Renderer {
                 self.draw_panel(editor, buf, line, (from, to), panel, area, line_h);
             }
 
-            // Only the focused window of the focused frame gets a cursor: two
-            // blocks on screen at once is two claims about where typing goes.
-            let cursor_at = (active && line == cur_line).then(|| {
+            // The mark on the line the cursor is on, round all of its rows. A band a
+            // config asked for by name has the line instead, and so has a selection,
+            // which says better where you are.
+            if style.background.is_none() && style.panel.is_none() && line == cur_line && set.current_line && selection.is_empty() {
+                let from = y_of(laid.head + skip * lb.tall);
+                self.draw_line_mark(editor, pane, doc, from, (shown_rows * lb.tall) as i32 * line_h);
+            }
+
+            // Only the focused window of the focused frame gets a solid cursor: two
+            // blocks on screen at once is two claims about where typing goes. The
+            // others show the outline of theirs.
+            let cursor_at = (line == cur_line).then(|| {
                 cursor_pos(visual_col(cells, cur_col), breaks, cells.len(), lb.cols)
             });
             let others_at: Vec<(usize, usize)> = others
@@ -308,6 +313,9 @@ impl Renderer {
                 let on_row = others_at.iter().filter(|o| o.0 == r + skip).map(|o| o.1);
                 let cursor_cols: Vec<usize> = cursor_col.into_iter().chain(on_row).collect();
                 let on_cursor = |col: usize| cursor_cols.contains(&col);
+                if active {
+                    self.note_row(!cursor_cols.is_empty());
+                }
                 // The marker replaces the last cell rather than following it:
                 // drawn one column further right it would be the overflow it
                 // exists to warn about.
@@ -316,18 +324,14 @@ impl Renderer {
                 // A band across the whole pane, and the point of it being a band
                 // rather than a run of cell backgrounds: a source block drawn the
                 // other way is a stripe as ragged as its own text. It replaces
-                // the current-line stripe rather than sitting under it — both are
+                // the current-line mark rather than sitting under it — both are
                 // backgrounds, and the one a config asked for by name wins.
-                match style.background {
-                    _ if style.panel.is_some() => {}
-                    Some(k) => {
-                        let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
-                        self.fill(pane.x, y, pane.w, row_h, c);
-                    }
-                    None if line == cur_line && set.current_line && selection.is_empty() => {
-                        self.fill(pane.x, y, pane.w, row_h, cur_bg);
-                    }
-                    None => {}
+                if let (Some(k), None) = (style.background, style.panel) {
+                    let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
+                    self.fill(pane.x, y, pane.w, row_h, c);
+                }
+                if let (Some(g), true) = (&guides, r + skip == 0) {
+                    self.draw_guides(g, line, (y, row_h), at, bg, fg);
                 }
                 // Tabs behind their text, under everything that says where you are.
                 for &(s, e, o) in &ov_runs {
@@ -363,20 +367,10 @@ impl Renderer {
                 // anything painted it.
                 for &h in &hit_cells {
                     if let Some((a, b)) = row_span(h, rs, rs + laid.cols(r + skip)) {
-                        self.fill(at(a), y, at(b) - at(a), row_h, hit_bg);
+                        self.draw_hit(Area { x: at(a), y, w: at(b) - at(a), h: row_h }, lb.cw, hit_bg);
                     }
                 }
-                // Clipped to the pane's edge rather than to `re`, deliberately:
-                // a linewise selection runs one cell past the line's last
-                // character to swallow the newline, and on a row that word wrap
-                // ended early the highlight should still reach the margin — a
-                // selected paragraph with ragged right edges reads as several
-                // selections.
-                for &s in &sel_cells {
-                    if let Some((a, b)) = row_span(s, rs, rs + laid.cols(r + skip)) {
-                        self.fill(at(a), y, at(b) - at(a), row_h, sel_bg);
-                    }
-                }
+                self.draw_chosen(&chosen, y, lb.cw, sel_bg);
                 // The prefix, in the gap its own width opened. Every row of the
                 // line gets it, continuation rows included — a quote bar with a
                 // hole in it where a line wrapped is not a quote bar.
@@ -399,10 +393,9 @@ impl Renderer {
                 // reason this is not a `line_prefix`: it takes no columns off the
                 // line, so a marked line stays in column with its neighbours.
                 //
-                // The spare column `gutter_w` reserves between the numbers and
-                // the text, which is exactly the one cell of air a mark wants and
-                // is why nothing had to grow to fit this. First row only: the
-                // mark is about the buffer line, the way an absolute number is.
+                // The first cell of the air `gutter_w` keeps between the numbers
+                // and the text; git's bar has the other end of it. First row only:
+                // the mark is about the buffer line, the way an absolute number is.
                 //
                 // No gutter means no margin, so nothing is drawn rather than a
                 // column of text being taken — see `Overlay::gutter`.
@@ -422,7 +415,8 @@ impl Renderer {
                     // Pane-sized like the numbers beside it, not line-sized: the
                     // gutter is chrome, and a mark next to a 1.5× heading is
                     // still a mark in the same column as every other one.
-                    let x = doc.x + digits as i32 * cell_w;
+                    // A little off the number, which it would otherwise touch.
+                    let x = doc.x + digits as i32 * cell_w + cell_w / 4;
                     self.draw_run(&truncate(g, 1), x, y, c, Cut::plain(scale_step(zoom)));
                 }
 
@@ -440,21 +434,6 @@ impl Renderer {
                         c,
                         Cut::plain(scale_step(zoom)),
                     );
-                }
-
-                if block_cursor {
-                    for &cc in &cursor_cols {
-                        let x = at(cc);
-                        // As wide as the character under it. A one-cell block on
-                        // 漢 covers half a glyph and knocks out the whole of it,
-                        // so the character under the cursor would vanish. A
-                        // tab's cells are spaces, so this leaves tabs at one.
-                        let w = cells.get(rs + cc).map_or(1, |&(c, _)| char_cells(c).max(1));
-                        self.draw_cursor(x, y, w as i32 * lb.cw, row_h, pane, cursor_c);
-                        if cursor_col == Some(cc) {
-                            self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
-                        }
-                    }
                 }
 
                 // Operators the font may join, drawn a run at a time and apart under
@@ -478,11 +457,7 @@ impl Renderer {
                     // theme and its weight from that one.
                     let (of, ofg, _) = overlay_face(&ov_runs, src, &editor.theme, fg);
                     let face = of.unwrap_or(kind);
-                    let color = if block_cursor && on_cursor(col) {
-                        rgb(bg) // knocked out of the cursor block
-                    } else {
-                        rgb(ofg.unwrap_or_else(|| crate::git_marks::face_color(&editor.theme, face, fg)))
-                    };
+                    let color = rgb(ofg.unwrap_or_else(|| crate::git_marks::face_color(&editor.theme, face, fg)));
                     // Weight and slant are per *cell*, unlike the size: they pick
                     // which face rasterises the glyph and change no metric, so
                     // `*bold*` really can be three bold characters in the middle
@@ -535,19 +510,13 @@ impl Renderer {
                     }
                     let x = at(p.col - rs);
                     match (&p.overlay.film, p.overlay.image) {
-                        (Some(film), _) => self.draw_film(editor, film, win.id, (x, y), video::screen(pane, status_h)),
+                        (Some(film), _) => self.draw_film(editor, film, win.id, (x, y), video::screen(pane, rim.foot)),
                         (None, Some(id)) => self.draw_image(editor, id, p, x, y),
                         (None, None) => {}
                     }
                 }
                 if let Some(mc) = marker {
-                    let c = if block_cursor && on_cursor(mc) {
-                        rgb(bg)
-                    } else {
-                        marker_c
-                    };
-                    let x = at(mc);
-                    self.draw_glyph(LineOverflow::MARKER, x, ty, c, Cut::plain(draw_pct));
+                    self.draw_glyph(LineOverflow::MARKER, at(mc), ty, marker_c, Cut::plain(draw_pct));
                 }
                 // The fold indicator, one glyph past the head line's own text on
                 // the last row it occupies, in the same accent-tinted shade the
@@ -568,19 +537,20 @@ impl Renderer {
                     }
                 }
 
-                if !block_cursor {
-                    for &cc in &cursor_cols {
-                        let x = at(cc);
-                        self.draw_cursor(x, y, 2, row_h, pane, cursor_c);
-                        // The bar cursor, which is Insert mode, which is the
-                        // only mode the completion popup is ever up in — so of
-                        // the two this is the one that matters. Both record it
-                        // anyway: `caret` is "where point is", and answering
-                        // that only in one mode would be a trap for the next
-                        // surface that wants it.
-                        if cursor_col == Some(cc) {
-                            self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
-                        }
+                for &cc in &cursor_cols {
+                    let x = at(cc);
+                    // As wide as the character under it: a one-cell block on 漢
+                    // covers half of it. A tab's cells are spaces, so this leaves
+                    // tabs at one.
+                    let w = cells.get(rs + cc).map_or(1, |&(c, _)| char_cells(c).max(1));
+                    let here = self.caret_box(x, ty, w as i32 * lb.cw, draw_pct);
+                    let point = cursor_col == Some(cc);
+                    match active {
+                        true => self.note_cursor(here, point),
+                        false => self.draw_other_caret(here, cursor_c),
+                    }
+                    if point && active {
+                        self.caret = Some(Caret { x, y, cw: lb.cw, row_h });
                     }
                 }
             }
@@ -602,24 +572,30 @@ impl Renderer {
             let mut at = at.max(laid.head + laid.body);
             for (column, film) in films_under(buf, line) {
                 let place = (x0 + column as i32 * cell_w, y_of(at));
-                self.draw_film(editor, film, win.id, place, video::screen(pane, status_h));
+                self.draw_film(editor, film, win.id, place, video::screen(pane, rim.foot));
                 at += film.size.1.div_ceil(line_h.max(1) as u32) as usize;
             }
-            // Once for all of the line's rows, and after them: the current-line
-            // stripe of each is painted across the margin this is in. All of its
+            // Once for all of the line's rows, and after them: a band behind one is
+            // painted across the margin this is in. All of its
             // rows, the ones off either edge of the pane too: a notch belongs to
             // the last of them, not to the last on screen.
             if set.git_gutter && !buf.git.hunks.is_empty() {
                 let at = |row: i32| doc.y + row * line_h - px;
                 let top = row as i32 - hidden as i32;
                 let ys = (at(top), at(top + (hidden + need) as i32), at(rows as i32));
-                self.draw_git_marks(editor, buf, (start, end), doc.x, ys);
+                self.draw_git_marks(editor, buf, (start, end), (pane.x, x0), ys);
             }
             row += fits;
             line += 1;
         }
+        self.carets.noting = false;
         if cut {
-            self.set_clip(pane);
+            self.set_clip(Area { h: doc.y + doc.h - pane.y, ..pane });
+        }
+        if px > 0 {
+            // The part row at the top goes under the edge and is not cut off by it.
+            let soft = self.pt(7).min(px);
+            self.fade_top(pane.x, pane.w, doc.y, doc.y + soft, self.sheet);
         }
     }
 
@@ -676,7 +652,8 @@ impl Renderer {
     /// Rows past the bottom of the pane are dropped rather than scrolled: the
     /// grid is sized to the pane by `Term::sync`, so an overflowing row means a
     /// resize is one frame behind, not that there is anything more to show.
-    pub(crate) fn draw_terminal(&mut self, screen: &Screen, doc: Area, bg: Color, cursor: Color) {
+    /// `active` is whether it has the keyboard, and so a solid cursor.
+    pub(crate) fn draw_terminal(&mut self, screen: &Screen, doc: Area, bg: Color, cursor: Color, active: bool) {
         for row in 0..screen.rows {
             let y = doc.y + row as i32 * self.line_h;
             if y + self.line_h > doc.y + doc.h {
@@ -711,17 +688,26 @@ impl Renderer {
             }
         }
 
-        // The block cursor last, so it sits over the character it is on and
-        // that character is redrawn in the background colour to stay legible.
+        // The cursor last, so it sits over the character it is on and that
+        // character is redrawn in the background colour to stay legible. In the
+        // look's shape and at once: a program that moves its cursor about to draw
+        // would have it chase across the window, and one that wants a blink of it
+        // does its own.
         if let Some((row, col)) = screen.cursor {
             let (x, y) = (
                 doc.x + col as i32 * self.cell_w,
                 doc.y + row as i32 * self.line_h,
             );
             if x + self.cell_w <= doc.x + doc.w && y + self.line_h <= doc.y + doc.h {
-                self.fill(x, y, self.cell_w, self.line_h, cursor);
-                if let Some(cell) = screen.cell(row, col) {
-                    self.draw_char(cell.c, x, y, bg);
+                let here = self.caret_box(x, y, self.cell_w, 100);
+                match active {
+                    true => self.draw_caret(self.look.cursor, here, cursor, self.carets.attended, |r| {
+                        if let Some(cell) = screen.cell(row, col) {
+                            let cut = Cut { bold: cell.bold, italic: cell.italic, ..Cut::plain(100) };
+                            r.draw_glyph(cell.c, x, y, bg, cut);
+                        }
+                    }),
+                    false => self.draw_other_caret(here, cursor),
                 }
             }
         }

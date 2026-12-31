@@ -158,14 +158,15 @@ impl Editor {
             };
         }
         // A caption belongs to what is under it, and so do lines that are not drawn:
-        // a new line goes after all of it, wherever in the caption the cursor is.
+        // a new line goes after all of it, wherever in the caption the cursor is, and
+        // a blank one before it, without which a picture is a word of what follows.
         if matches!(key, Key::Enter | Key::ShiftEnter)
             && line < self.buffer.last_line()
             && self.buffer.line_hidden(line + 1)
             && self.buffer.hidden_with_above(line + 1)
         {
             let after = self.buffer.line_end(self.open_below_line(line));
-            return Some(vec![EditorCommand::InsertAt(after, "\n".into())]);
+            return Some(vec![EditorCommand::InsertAt(after, "\n\n".into()), EditorCommand::MoveTo(after + 2)]);
         }
         let item = Item::of(&text)?;
         match key {

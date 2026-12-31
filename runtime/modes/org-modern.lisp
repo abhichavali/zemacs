@@ -1473,6 +1473,10 @@ asking the plain reader first would follow whatever word point happened to be on
 A video drawn here is played, or stopped: see `video-inline.lisp'."
   (when (and (fboundp '%video-here-p) (%video-here-p))
     (return-from org-open-at-point (video-toggle-play)))
+  ;; An equation, a theorem or a source referred to: see `org-document.lisp'.
+  (when (fboundp '%org-mention-at)
+    (let ((mention (%org-mention-at (point))))
+      (when (and mention (%org-follow mention)) (return-from org-open-at-point nil))))
   (let ((link (or (%org-link-at-point) (%org-plain-link-at-point))))
     (if (null link)
         (message "no link at point")

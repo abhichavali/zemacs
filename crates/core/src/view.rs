@@ -153,7 +153,10 @@ impl Editor {
                     _ => start - 1,
                 },
                 (Some((_, end)), _) => end,
-                (_, Some((start, end))) if at > start && back(start, end) => start,
+                // Past one the cursor was on, and onto one it was not: a search
+                // that finds a word in how a reference is spelled finds the
+                // reference.
+                (_, Some((start, end))) if at > start && (from != start || back(start, end)) => start,
                 (_, Some((start, end))) if at > start => end,
                 _ => return,
             };

@@ -532,24 +532,27 @@ be put there together."
 
 (defun %look-row (text from stop cells widths rights)
   "The blanks and bars of one row, as one piece between each two cells. In front of an
-empty cell there are two, meeting where its text will go: that is the one place in
-all of this where point can be."
+empty cell there are two, meeting where its text will go, which in a column of
+figures is at its right: that is the one place in all of this where point can be."
   (let ((after from) (pad 0))
-    (loop for (open a b width) in cells
+    (loop for ((open a b width) next) on cells
+          for close = (if next (first next) (1- stop))
           for column in widths
           for right in rights
           for first = t then nil
           for gap = (+ pad (if first 0 *org-table-gap*))
-          for inner = (if (and (< (+ open 2) stop) (char= (char text (1+ open)) #\Space)) (+ open 2) (1+ open))
+          for inner = (cond ((and right (null a) (> (- close open) 3)) (1- close))
+                            ((and (< (+ open 2) stop) (char= (char text (1+ open)) #\Space)) (+ open 2))
+                            (t (1+ open)))
           do (%look after (or a inner)
-                    'display (%org-spaces (+ gap (if (and a right) (- column width) 0)) (and first 'left))
+                    'display (%org-spaces (+ gap (if right (- column width) 0)) (and first 'left))
                     'intangible t :priority +org-priority+)
              (cond
                (a ;; The first blank after the text stays a blank: what is typed
                   ;; there has to be outside of what is drawn as something else.
                   (let ((own (if (and (< b stop) (char= (char text b) #\Space)) 1 0)))
                     (setf after (+ b own) pad (- (if right 0 (- column width)) own))))
-               (t (setf after inner pad column))))
+               (t (setf after inner pad (if right 0 column)))))
     (%look after stop 'display (%org-spaces pad 'right) 'intangible t :priority +org-priority+)))
 
 (defun %org-superscript (number)
@@ -772,10 +775,14 @@ smallest thing drawn as something else that POINT is on, or in."
 
 (defun org-edit-source ()
   "Show the lines behind what point is in: the `#+begin_src' line of a block with its
-options, the name and size of a figure, the properties of a heading. They go back to
-being drawn when you leave them."
-  (let ((range (%org-thing-at (point))))
-    (cond ((null range) (message "nothing here is drawn as anything but itself"))
+options, the name and size of a figure, the properties of a heading, how a reference
+is spelled. They go back to being drawn when you leave them."
+  (let ((range (%org-thing-at (point)))
+        (reference (find-if (lambda (o)
+                              (and (overlay-get (first o) :shows) (<= (second o) (point)) (< (point) (third o))))
+                            (%org-doc-overlays (point) (1+ (point))))))
+    (cond (reference (%org-show-reference (first reference)))
+          ((null range) (message "nothing here is drawn as anything but itself"))
           (t (%org-open-source range)
              (when (or (< (point) (first range)) (> (point) (second range)))
                (goto-char (first range))))))
@@ -818,21 +825,23 @@ now, so is its last line: `#+begin_theorem' made a lemma is a whole edit."
 (defvar *org-shown* nil
   "The overlay of the reference whose spelling is shown because it is being typed in.")
 
+(defun %org-show-reference (ov)
+  "Spell out the reference OV draws as what it refers to, until point leaves it."
+  (overlay-put ov 'display nil)
+  (overlay-put ov 'intangible nil)
+  (setf *org-shown* ov))
+
 (defun %org-reveal (point)
-  "Show how the reference at POINT is spelled, and no other. Only while typing: going
-past one is no reason to have the line jump."
-  (let ((now (and (string= (evil-state) "insert")
-                  (first (find-if (lambda (o)
-                                    (and (overlay-get (first o) :shows) (<= (second o) point) (<= point (third o))))
-                                  (%org-doc-overlays (max 0 (1- point)) (1+ point)))))))
-    (unless (eql now *org-shown*)
-      (when (and *org-shown* (overlay-position *org-shown*))
+  "Draw the reference `org-edit-source' spelled out again, once POINT has left it.
+
+Being next to one does not spell it out. It is one letter to the cursor, so that is
+where you are after every one you put in, and the line would jump each time."
+  (let ((at (and *org-shown* (overlay-position *org-shown*))))
+    (unless (and at (<= (car at) point) (<= point (cdr at)))
+      (when at
         (overlay-put *org-shown* 'display (overlay-get *org-shown* :shows))
         (overlay-put *org-shown* 'intangible (getf (overlay-get *org-shown* :org-doc) 'intangible)))
-      (when now
-        (overlay-put now 'display nil)
-        (overlay-put now 'intangible nil))
-      (setf *org-shown* now))))
+      (setf *org-shown* nil))))
 
 (defvar *org-echoed* nil "The reference last said something about.")
 

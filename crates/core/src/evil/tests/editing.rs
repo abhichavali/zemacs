@@ -977,6 +977,9 @@ fn a_drawn_reference_is_one_letter_to_the_cursor() {
     assert_eq!(atom("$bbh").1, 2, "back over it, resting on its first letter");
     assert_eq!(atom("lllx").0, "in  we");
     assert_eq!(atom("wdw").0, "in  we");
+    // Going into the middle of it from elsewhere is going to it.
+    assert_eq!(atom("fe").1, 3);
+    assert_eq!(atom("$Fe").1, 3);
     // At the end of a line there is nothing after it to step to.
     assert_eq!(with("a \\ref{a}", (2, 9), Intangible::Atom, "llllh").1, 1);
 
@@ -1084,5 +1087,5 @@ fn enter_in_a_caption_opens_a_line_after_the_figure() {
     ed.apply(EditorCommand::Overlay(OverlayEdit::Hide(link, Hide::WithAbove)));
     feed(&mut ed, &keys("$i"));
     feed(&mut ed, &[Key::Enter, Key::Char('x')]);
-    assert_eq!(ed.buffer.text.to_string(), "#+caption: a b\n[[file:x.png]]\nx\nafter");
+    assert_eq!(ed.buffer.text.to_string(), "#+caption: a b\n[[file:x.png]]\n\nx\nafter");
 }

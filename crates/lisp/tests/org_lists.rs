@@ -362,6 +362,6 @@ fn meta_return_continues_a_list_and_leaves_prose_alone() {
          C-c R=org-latex-preview-clear C-c l=org-store-link C-c r=org-latex-preview \
          M-<left>=org-do-promote M-<right>=org-do-demote \
          M-S-<left>=org-promote-subtree M-S-<ret>=org-insert-todo-heading \
-         M-S-<right>=org-demote-subtree M-v=org-paste-image",
+         M-S-<right>=org-demote-subtree M-v=org-paste-image [ k=org-previous-comment ] k=org-next-comment",
     );
 }

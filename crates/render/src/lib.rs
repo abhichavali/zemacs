@@ -74,6 +74,7 @@
 //! - `popup.rs` — the floating surfaces (completion, which-key, corfu and its
 //!   doc box, the context menu, the hover box, the notice) and where each one
 //!   sits.
+//! - `transient.rs` — the panel of a transient: a command's arguments and keys.
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, the layout cache, and
 //!   the painter.
@@ -126,6 +127,7 @@ mod mode_line;
 mod popup;
 mod scene;
 mod slide;
+mod transient;
 mod video;
 #[cfg(test)]
 mod tests;

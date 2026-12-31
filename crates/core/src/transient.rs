@@ -45,6 +45,9 @@ pub struct Transient {
     pub on_open: String,
     /// What is switched on when nobody has saved anything else.
     pub value: Vec<String>,
+    /// Start from the arguments of the page it is opened on instead: a panel
+    /// that changes what is on screen begins with what is on screen.
+    pub from_page: bool,
     pub groups: Vec<Group>,
 }
 
@@ -152,6 +155,7 @@ pub fn parse(text: &str) -> Option<Transient> {
             "t" => {
                 (out.name, out.title, out.on_open) = (at(1), at(2), at(3));
                 out.value = list(at(4));
+                out.from_page = at(5) == "page";
                 continue;
             }
             "g" => {
@@ -295,8 +299,9 @@ impl Editor {
             "" => vec![],
             f => vec![EditorCommand::CallLisp(format!("({f})"))],
         };
+        let page = self.buffer.sections.as_ref().filter(|_| def.from_page).map(|s| s.args.clone());
         self.transients.open = Some(Open {
-            args: self.transients.args_of(name),
+            args: page.unwrap_or_else(|| self.transients.args_of(name)),
             from: std::mem::take(&mut self.transients.typed),
             def,
             ..Default::default()
@@ -404,7 +409,9 @@ impl Editor {
             }
             Does::Run { command, stay } => {
                 let args = open.args.clone();
-                self.transients.typed = open.from.clone();
+                // A panel opened from a panel is under its own key, wherever that
+                // was pressed: `? c x` finds what a config put on `c x`.
+                self.transients.typed = if self.transients.is(command) { item.key.clone() } else { open.from.clone() };
                 let hook = open.def.on_open.clone();
                 if *stay {
                     self.transients.open = Some(open);
@@ -429,8 +436,11 @@ impl Editor {
             .live()
             .into_iter()
             .map(|(g, items)| {
-                let rows = items
+                let rows: Vec<Row> = items
                     .into_iter()
+                    // A row with no words answers its key and says nothing: a
+                    // second spelling of a row that is there already.
+                    .filter(|i| !i.label.is_empty())
                     .map(|i| {
                         let (arg, on) = match &i.does {
                             Does::Switch(a) => (a.clone(), open.args.contains(a)),
@@ -451,6 +461,7 @@ impl Editor {
                     .collect();
                 (g.title.clone(), rows)
             })
+            .filter(|(_, rows): &(String, Vec<Row>)| !rows.is_empty())
             .collect();
         let mine = self.transient_bindings(open);
         if !mine.is_empty() {

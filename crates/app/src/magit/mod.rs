@@ -35,7 +35,7 @@ use zemacs_core::{BufferId, BufferKind, Editor, EditorCommand, Mode, PageCursor,
 use zemacs_git::tree::cell;
 use zemacs_git::{self as git, Body, Desk, Face, Loaded, Node, Page, Ran, Side, Step, Tree};
 
-use view::View;
+use view::{Goto, View};
 use write::Writing;
 
 /// Between the fields of a verb, the commands of a `run`, and the items of one
@@ -50,6 +50,9 @@ const PATIENCE: Duration = Duration::from_millis(150);
 
 /// How many commands `$` remembers.
 const REMEMBERED: usize = 60;
+
+/// How many commits a log has to begin with.
+const LOG: usize = 256;
 
 /// A command to run: git's own, one after another until one fails.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -244,6 +247,11 @@ impl Magit {
                     self.stale(None);
                 }
             }
+            "refresh-all" => {
+                self.stale(None);
+                self.freshen(editor);
+                self.settle(editor, |m, _| !m.views.iter().any(View::is_behind));
+            }
             // The arguments of the page there is, changed: `L` in a log, `D` in a
             // diff. With none given, what they are now.
             "args" => {
@@ -259,7 +267,20 @@ impl Magit {
             }
             "context" => {
                 let i = self.index(editor).context("this is not a page of magit's")?;
+                let log = self.views[i].kind() == "log";
                 let args = self.views[i].page.as_mut().and_then(Page::args_mut).context("there is no diff here")?;
+                // Around a commit, more context is more commits.
+                if log {
+                    let now = args.iter().find_map(|a| a.strip_prefix("-n")?.parse::<usize>().ok()).unwrap_or(LOG);
+                    args.retain(|a| !a.starts_with("-n") || a.starts_with("-no"));
+                    args.push(format!("-n{}", match at(0) {
+                        "+" => now * 2,
+                        "-" => (now / 2).max(1),
+                        _ => LOG,
+                    }));
+                    self.again(editor, i);
+                    return Ok(());
+                }
                 let now = args.iter().find_map(|a| a.strip_prefix("-U")?.parse::<usize>().ok()).unwrap_or(3);
                 args.retain(|a| !a.starts_with("-U"));
                 let next = match at(0) {
@@ -281,9 +302,10 @@ impl Magit {
                 let i = self.index(editor).context("this is not a page of magit's")?;
                 let v = &mut self.views[i];
                 let next = if name == "back" { v.past.pop() } else { v.future.pop() };
-                let next = next.with_context(|| format!("nothing to go {name} to"))?;
-                let old = v.page.replace(next).context("no page")?;
+                let (next, row) = next.with_context(|| format!("nothing to go {name} to"))?;
+                let old = (v.page.replace(next).context("no page")?, editor.buffer.cursor_line_col().0);
                 if name == "back" { v.future.push(old) } else { v.past.push(old) }
+                v.goto = Some(Goto::Row(row));
                 v.shown = 0;
                 self.again(editor, i);
             }
@@ -346,7 +368,10 @@ impl Magit {
                 self.show_at(editor, &repo, page, line)?;
             }
             "kill" => {
-                let job = self.jobs.iter().rev().find(|j| j.pid.load(Ordering::Relaxed) != 0).context("nothing is running")?;
+                let running = |j: &&Job| j.pid.load(Ordering::Relaxed) != 0;
+                let here = self.view(editor).filter(|v| v.kind() == "process").and_then(|v| Some(&v.tree.nodes[v.node_at(editor)?].value));
+                let job = self.jobs.iter().filter(running).find(|j| here.is_some_and(|h| *h == format!("job {}", j.id)));
+                let job = job.or(self.jobs.iter().rev().find(running)).context("nothing is running")?;
                 // Its own process, which this program started and has not reaped:
                 // the number is still that child's.
                 unsafe { libc::kill(job.pid.load(Ordering::Relaxed) as i32, libc::SIGTERM) };
@@ -582,7 +607,7 @@ impl Magit {
     /// Show `page` in the buffer for its kind, and wait a moment for it.
     fn show_at(&mut self, editor: &mut Editor, repo: &Path, page: Page, line: Option<usize>) -> Result<()> {
         let i = self.place(editor, repo, Some(page));
-        self.views[i].goto = line;
+        self.views[i].goto = line.map(Goto::Line);
         self.read(i);
         let buffer = self.views[i].buffer;
         self.settle(editor, |m, _| m.views.iter().find(|v| v.buffer == buffer).is_none_or(|v| !v.is_behind()));
@@ -600,7 +625,8 @@ impl Magit {
                 v.from = Some(from);
             }
             if v.page != page {
-                v.past.extend(std::mem::replace(&mut v.page, page));
+                let row = editor.buffer.cursor_line_col().0;
+                v.past.extend(std::mem::replace(&mut v.page, page).map(|old| (old, row)));
                 v.future.clear();
                 v.shown = 0;
                 v.asked = 0;
@@ -878,8 +904,9 @@ impl Magit {
             return;
         };
         let v = &mut self.views[i];
-        if let (Some(Page::Blame { .. }), Some(back)) = (&v.page, v.past.pop()) {
+        if let (Some(Page::Blame { .. }), Some((back, row))) = (&v.page, v.past.pop()) {
             v.page = Some(back);
+            v.goto = Some(Goto::Row(row));
             v.shown = 0;
             self.again(editor, i);
             return;
@@ -901,6 +928,8 @@ impl Magit {
             }
             None => editor.apply(EditorCommand::ShowDashboard),
         }
+        // Where it went is on the screen.
+        editor.apply(EditorCommand::Status(String::new()));
     }
 
     // ----------------------------------------------------------- visiting
@@ -961,12 +990,12 @@ impl Magit {
                 show(Page::Commit { rev: n.value.clone(), args: vec![], files: vec![] })
             }
             "stash" => show(Page::Stash { name: n.value.clone(), args: vec![] }),
-            "branch" | "tag" => show(Page::Log { args: log_args(), revs: vec![n.value.clone()], files: vec![] }),
+            "branch" | "tag" => show(Page::Log { args: log_args(editor), revs: vec![n.value.clone()], files: vec![] }),
             "unstaged" => show(Page::Diff { range: vec![], args: vec![], files: vec![] }),
             "staged" => show(Page::Diff { range: vec!["--cached".into()], args: vec![], files: vec![] }),
-            "recent" => show(Page::Log { args: log_args(), revs: vec!["HEAD".into()], files: vec![] }),
-            "unpushed" => show(Page::Log { args: log_args(), revs: vec![format!("{}..HEAD", n.value)], files: vec![] }),
-            "unpulled" => show(Page::Log { args: log_args(), revs: vec![format!("HEAD..{}", n.value)], files: vec![] }),
+            "recent" => show(Page::Log { args: log_args(editor), revs: vec!["HEAD".into()], files: vec![] }),
+            "unpushed" => show(Page::Log { args: log_args(editor), revs: vec![format!("{}..HEAD", n.value)], files: vec![] }),
+            "unpulled" => show(Page::Log { args: log_args(editor), revs: vec![format!("HEAD..{}", n.value)], files: vec![] }),
             _ => return self.fold(editor, "toggle", ""),
         };
         self.show(editor, &repo, page)
@@ -1032,8 +1061,8 @@ impl Magit {
             });
         }
         for job in self.jobs.iter().filter(|j| j.repo == v.repo) {
-            let head = vec![cell("run ", Face::Warn), cell(&job.shown, Face::Heading), cell("  k stops it", Face::Dim)];
-            tree.add(None, Node { kind: "process", value: "running".into(), head, ..Default::default() });
+            let head = vec![cell("run ", Face::Warn), cell(&job.shown, Face::Heading), cell("  x stops it", Face::Dim)];
+            tree.add(None, Node { kind: "process", value: format!("job {}", job.id), head, ..Default::default() });
         }
         if tree.nodes.is_empty() {
             tree.add(None, Node { kind: "note", head: vec![cell("magit has run nothing here yet", Face::Dim)], ..Default::default() });
@@ -1057,8 +1086,14 @@ fn next_level(v: &View, tops: &[usize]) -> usize {
     }
 }
 
-fn log_args() -> Vec<String> {
-    ["--graph", "-n256"].map(String::from).into()
+/// What a log opened with `RET` is shown with: what `l` would show it with.
+fn log_args(editor: &Editor) -> Vec<String> {
+    let mut args = editor.transients.args_of("magit-log");
+    args.retain(|a| !a.starts_with("file:"));
+    if args.is_empty() {
+        args = vec!["--graph".into(), format!("-n{LOG}")];
+    }
+    args
 }
 
 /// The number of line `at` of a hunk in the file, and whether it is a line that

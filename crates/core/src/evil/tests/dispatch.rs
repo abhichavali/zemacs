@@ -134,26 +134,26 @@ fn a_later_binding_displaces_a_prefix_or_a_family_in_the_same_map() {
     };
     let mut ed = fresh("x\n");
     ed.mode = Mode::Magit;
-    bind(&mut ed, "c", "magit-commit");
-    bind(&mut ed, "c a", "magit-amend");
-    bind(&mut ed, "c c", "magit-commit");
-    // `c` alone now waits for the rest, instead of committing on the spot.
+    bind(&mut ed, "c", "magit-refresh");
+    bind(&mut ed, "c a", "magit-stage");
+    bind(&mut ed, "c c", "magit-refresh");
+    // `c` alone now waits for the rest, instead of running on the spot.
     let out = ed.handle_key(Key::Char('c'));
     assert!(
         out.iter().all(|c| !matches!(c, EditorCommand::Git(_))),
         "`c` is a prefix now: {out:?}"
     );
     let out = ed.handle_key(Key::Char('a'));
-    assert_eq!(out, vec![EditorCommand::Git("amend".into())]);
+    assert_eq!(out, vec![EditorCommand::Git("stage".into())]);
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c".to_string())));
 
     // The family goes the moment `c` is asked for whole again.
-    bind(&mut ed, "c", "magit-commit");
+    bind(&mut ed, "c", "magit-refresh");
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c a".to_string())));
     assert!(!ed.keymap.contains_key(&(Mode::Magit, "c c".to_string())));
     assert_eq!(
         ed.handle_key(Key::Char('c')),
-        vec![EditorCommand::Git("commit".into())]
+        vec![EditorCommand::Git("refresh".into())]
     );
     // Another map's `c` family is nobody's business here.
     ed.apply(EditorCommand::BindKey {
@@ -161,7 +161,7 @@ fn a_later_binding_displaces_a_prefix_or_a_family_in_the_same_map() {
         keys: "c x".into(),
         command: "elsewhere".into(),
     });
-    bind(&mut ed, "c", "magit-commit");
+    bind(&mut ed, "c", "magit-refresh");
     assert!(ed.keymap.contains_key(&(Mode::Normal, "c x".to_string())));
 
     // Insert is the exception in one direction: `C-c` evaluates while you

@@ -493,42 +493,15 @@
 ;;; ---------------------------------------------------------------------------
 ;;; Magit
 ;;;
-;;; `magit-*' are built-in verbs, run by the editor rather than by this image.
-;;; The status buffer has its own mode, which is what lets `s', `u' and `c' mean
-;;; stage, unstage and commit there while still meaning substitute, undo and
-;;; change everywhere else — a binding is consulted before the built-in grammar,
-;;; so the motions (j k gg G /) keep working in the status buffer too.
-(define-leader "SPC g g" "magit-status")
-(define-leader "SPC g s" "magit-status")
-
-(define-key "magit" "s" "magit-stage")
-(define-key "magit" "u" "magit-unstage")
-(define-key "magit" "S" "magit-stage-all")
-(define-key "magit" "U" "magit-unstage-all")
-(define-key "magit" "g r" "magit-refresh")   ; `g' stays a prefix, so `gg' works
-(define-key "magit" "q" "show-dashboard")
-;;; `TAB' is the one that makes it a buffer rather than a list: on a section it
-;;; folds, on a file it opens the diff, on a commit it opens that commit. With a
-;;; diff open, `s' and `u' act on the *hunk* under the cursor — staging part of
-;;; a file is what magit is used for more than anything else.
-(define-key "magit" "<tab>" "magit-toggle")
-;;; A rebase in flight. Stopping on a conflict is ordinary progress, not an
-;;; error: fix the files, stage them, then `r c'.
-(define-key "magit" "r c" "magit-rebase-continue")
-(define-key "magit" "r s" "magit-rebase-skip")
-(define-key "magit" "r a" "magit-rebase-abort")   ; throws the rebase away
-
-;;; The rest of the keymap — commit, branch, stash, push, merge, reset, tag,
-;;; the conflict keys, the interactive rebase and every command that asks for a
-;;; name — is in `modes/magit.lisp', which ships with the editor rather than
-;;; with this file, along with `?' for the whole table.
-;;; It is one keymap either way: a binding is a name in a table, and both files
-;;; write to the same one.
+;;; The keys of its pages are Magit's own and are in `modes/magit.lisp' and
+;;; `modes/magit-commands.lisp', which ship with the editor rather than with this
+;;; file. `?' on a page shows them. To change one, bind it in the "magit" keymap
+;;; below `(load-runtime-modules)':
 ;;;
-;;; `c', `P' and `F' are *prefixes* there and are deliberately not bound whole
-;;; here. Core resolves an exact binding before it asks whether a sequence is a
-;;; prefix, so a bare `c' would make `c a' unreachable — which is exactly what
-;;; had quietly happened to `c a' before magit grew the rest of its `c' family.
+;;;     (define-key "magit" "c x" "my-commit-command")
+;;;
+;;; and the panel that `c' opens lists it with the rest.
+(define-leader "SPC g g" "magit-status")
 
 ;;; C-c stays one binding — `eval-dwim' — and finishes the commit when the
 ;;; buffer is a commit message. Binding C-c to `magit-commit-finish' outright

@@ -469,6 +469,7 @@ impl Renderer {
             // while you work, so whatever you summon next lands on top of it.
             self.draw_notice(editor, area.w, area.h, status_h);
             self.draw_which_key(editor, area.w, area.h, status_h);
+            self.draw_transient(editor, area.w, area.h, status_h);
             // corfu, between the two: over the document (it floats), under the
             // minibuffer's box (which is modal and dims everything anyway).
             self.draw_completion_at_point(editor, area.w, area.h, status_h);

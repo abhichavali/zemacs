@@ -30,6 +30,9 @@ pub struct Sections {
     /// What it is a page *of*, for the pages that are of something: the range a
     /// diff compares, the commit a revision buffer shows.
     pub of: String,
+    /// The arguments git was given for it, which the panel that changes them
+    /// starts from. A file it is limited to is `file:PATH`.
+    pub args: Vec<String>,
     pub nodes: Vec<Section>,
     /// The innermost section of each line.
     pub at: Vec<Option<usize>>,

@@ -176,14 +176,14 @@ fn run(
     // A command that names its own editor (`-c sequence.editor=true`, for a
     // rebase that is to take git's list as it is) means it; the variables would
     // outrank it.
-    let own = |key: &str| argv.iter().any(|a| a.starts_with(key));
+    let own = |key: &str| argv.iter().find_map(|a| a.strip_prefix(key)).map(OsStr::new);
     let editor = r#"sh "$ZEMACS_DESK/editor""#;
     let mut env: Vec<(&str, &OsStr)> = vec![("GIT_TERMINAL_PROMPT", "0".as_ref())];
     match desk {
         Some(d) => {
             env.extend([("ZEMACS_DESK", d.0.as_os_str()), ("ZEMACS_PID", mine.as_ref())]);
-            env.push(("GIT_EDITOR", if own("core.editor=") { "true".as_ref() } else { editor.as_ref() }));
-            env.push(("GIT_SEQUENCE_EDITOR", if own("sequence.editor=") { "true".as_ref() } else { editor.as_ref() }));
+            env.push(("GIT_EDITOR", own("core.editor=").unwrap_or(editor.as_ref())));
+            env.push(("GIT_SEQUENCE_EDITOR", own("sequence.editor=").unwrap_or(editor.as_ref())));
         }
         None => env.push(("GIT_EDITOR", "true".as_ref())),
     }

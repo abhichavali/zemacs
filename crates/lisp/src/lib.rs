@@ -266,9 +266,7 @@ fn ask_here(name: &str) -> Option<String> {
         // subprocess spawned after, so a slow filesystem costs the Lisp thread
         // and not the keystroke behind it.
         "git-refs" | "git-branches" => {
-            let from = read_editor(|ed| ed.nearest_path())?
-                .or_else(|| std::env::current_dir().ok())?;
-            let names: Vec<String> = zemacs_git::repo_root(&from)
+            let names: Vec<String> = repo_here()
                 .and_then(|repo| match name {
                     "git-refs" => zemacs_git::refs(&repo).ok(),
                     _ => zemacs_git::branches(&repo)
@@ -284,6 +282,34 @@ fn ask_here(name: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The repository a git question is about: the one this magit page shows, or
+/// the one the nearest file is in.
+fn repo_here() -> Option<PathBuf> {
+    let (page, near) = read_editor(|ed| {
+        (ed.buffer.sections.as_ref().map(|s| s.root.clone()), ed.nearest_path())
+    })?;
+    page.or_else(|| zemacs_git::repo_root(&near.or_else(|| std::env::current_dir().ok())?))
+}
+
+/// `(%git ARGS)`: what a git command prints, or `NIL` when it fails or there is
+/// no repository. ARGS is one string with a unit separator between arguments.
+///
+/// For *questions*: where a branch is pushed to, whether anything is staged. It
+/// blocks the Lisp thread for as long as git takes, which for these is a few
+/// milliseconds, and it goes past the funnel that asks before work is lost, so
+/// anything that changes a repository goes through `(magit "run")` instead. That
+/// is checked here: a command the funnel would stop is refused.
+#[no_mangle]
+pub extern "C" fn rs_git(args: *const c_char) -> *mut c_char {
+    let args = unsafe { str_or_empty(args) };
+    let argv: Vec<String> = args.split('\u{1f}').map(str::to_string).collect();
+    let answer = repo_here()
+        .filter(|repo| zemacs_git::danger::question(repo, &argv).is_none())
+        .and_then(|repo| zemacs_git::git(&repo, &argv).ok())
+        .and_then(|out| CString::new(String::from_utf8_lossy(&out).replace('\0', "\n")).ok());
+    answer.map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// Owned copy of a shim string. `NULL` means the Lisp argument was `NIL`.
@@ -1033,6 +1059,7 @@ pub extern "C" fn rs_image_file(path: *const c_char, ems: c_long) -> c_long {
 /// `None` for a verb this build has never heard of; the caller reports it.
 fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand> {
     use zemacs_core::frame::{Arrange, Split};
+    use zemacs_core::TransientEdit;
     let n = a.max(0) as usize;
     // Right and down, or how much wider and taller.
     let way = (a.clamp(-1000, 1000) as i32, b.clamp(-1000, 1000) as i32);
@@ -1096,6 +1123,14 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // Backends core has none of. These are the verbs the enum documents;
         // an unknown one is the backend's to complain about, not ours.
         "git" => EditorCommand::Git(arg),
+        // What a transient is made of and what is on in it. The format of each
+        // is `zemacs_core::transient`'s, written by `modes/transient.lisp`.
+        "transient-define" => EditorCommand::Transient(TransientEdit::Define(arg)),
+        "transient-set" => EditorCommand::Transient(TransientEdit::Set(arg)),
+        "transient-label" => EditorCommand::Transient(TransientEdit::Label(arg)),
+        "transient-keep" => EditorCommand::Transient(TransientEdit::Keep(arg)),
+        "transient-context" => EditorCommand::Transient(TransientEdit::Context(arg)),
+        "transient-close" => EditorCommand::Transient(TransientEdit::Close),
         "dired" => EditorCommand::Dired(arg),
         "term" => EditorCommand::Term(arg),
         // `path:line:text`, as ripgrep prints it. The only way to open a file

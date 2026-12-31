@@ -125,7 +125,8 @@ fn destructive(repo: &Path, verb: &str, args: &[String]) -> Option<String> {
             // file back too, when nothing else is called that.
             let bare = words.iter().filter(|w| **w == "." || repo.join(w).exists());
             let all: Vec<&str> = bare.copied().chain(named.iter().copied()).collect();
-            (!all.is_empty()).then(|| format!("Discard the uncommitted changes to{}?", listed(&all)))
+            let side = if long("ours", 2) { "Take our side of" } else if long("theirs", 2) { "Take their side of" } else { "Discard the uncommitted changes to" };
+            (!all.is_empty()).then(|| format!("{side}{}?", listed(&all)))
         }
         "restore" if !(long("staged", 3) || letter('S')) || long("worktree", 1) || letter('W') => {
             let all: Vec<&str> = words.iter().copied().chain(named.iter().copied()).collect();

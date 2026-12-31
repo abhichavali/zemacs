@@ -42,13 +42,22 @@ pub struct View {
     pub stale: bool,
     /// The buffer to go back to.
     pub from: Option<BufferId>,
-    /// Pages this buffer showed before, and the ones gone back over.
-    pub past: Vec<Page>,
-    pub future: Vec<Page>,
-    /// The line of a file to put the cursor on when a blame has been read.
-    pub goto: Option<usize>,
+    /// Pages this buffer showed before, with the row the cursor was on in each,
+    /// and the ones gone back over.
+    pub past: Vec<(Page, usize)>,
+    pub future: Vec<(Page, usize)>,
+    /// Where to put the cursor when the page has been read.
+    pub goto: Option<Goto>,
     width: usize,
     colours: HashMap<(usize, usize), Arc<Vec<Colours>>>,
+}
+
+/// A place on a page that has not been read yet.
+#[derive(Clone, Copy, Debug)]
+pub enum Goto {
+    /// This line of the file that a blame is of.
+    Line(usize),
+    Row(usize),
 }
 
 /// A line's runs of colour, in characters past its `+`, `-` or space.
@@ -169,13 +178,16 @@ impl View {
             self.width = editor.viewport_cols;
         }
         let width = self.width.max(40);
-        // A blame's line, found now that there are lines to look among.
+        // Found now that there are lines to look among.
         let cursor = match self.goto.take() {
-            Some(n) if self.kind() == "blame" => {
-                let code = self.lines.iter().filter(|l| l.at > 0).nth(n.saturating_sub(1));
-                code.and_then(|l| Some(PageCursor::On(self.key(l.node?, l.at)))).unwrap_or(cursor)
+            Some(to) => {
+                let line = match to {
+                    Goto::Line(n) => self.lines.iter().filter(|l| l.at > 0).nth(n.saturating_sub(1)),
+                    Goto::Row(n) => self.lines.get(n),
+                };
+                line.and_then(|l| Some(PageCursor::On(self.key(l.node?, l.at)))).unwrap_or(cursor)
             }
-            _ => cursor,
+            None => cursor,
         };
         let lines = std::mem::take(&mut self.lines);
         let rows = lines.iter().map(|l| self.row(l, width)).collect();
@@ -212,6 +224,7 @@ impl View {
             root: self.repo.clone(),
             view: self.kind().into(),
             of: self.of.clone(),
+            args: self.page.as_ref().map(page_args).unwrap_or_default(),
             nodes,
             at: self.lines.iter().map(|l| l.node).collect(),
         }
@@ -221,6 +234,9 @@ impl View {
         let Some(node) = line.node else { return PageRow::default() };
         let mut cells = vec![fold_mark(line)];
         let band = match line.band {
+            // A blame is a file with headings let into it, and they have to be
+            // told from the code around them.
+            Band::None if line.at == 0 && self.tree.nodes[node].kind == "chunk" => Some(HlKind::DiffHunk),
             Band::None => None,
             Band::Added => Some(HlKind::DiffAdded),
             Band::Removed => Some(HlKind::DiffRemoved),
@@ -298,6 +314,15 @@ impl View {
     }
 }
 
+/// A page's arguments as a transient has them, its file among them.
+fn page_args(page: &Page) -> Vec<String> {
+    let files: &[String] = match page {
+        Page::Log { files, .. } | Page::Diff { files, .. } | Page::Commit { files, .. } => files,
+        _ => &[],
+    };
+    page.args().iter().cloned().chain(files.iter().map(|f| format!("file:{f}"))).collect()
+}
+
 /// The colours of `text` in `language`, a line at a time.
 fn by_line(language: &str, text: &str) -> Vec<Colours> {
     let starts: Vec<usize> = std::iter::once(0)
@@ -371,7 +396,9 @@ fn face(f: Face) -> (Option<HlKind>, bool) {
     match f {
         Face::Plain => (None, false),
         Face::Heading => (Some(HlKind::Heading1), true),
-        Face::Dim | Face::Context | Face::Hash => (Some(HlKind::Comment), false),
+        // What did not change reads like the file it is from.
+        Face::Context => (None, false),
+        Face::Dim | Face::Hash => (Some(HlKind::Comment), false),
         Face::Path => (Some(HlKind::Variable), false),
         Face::Changed => (Some(HlKind::GitChanged), false),
         Face::Added => (Some(HlKind::GitAdded), false),
@@ -380,7 +407,7 @@ fn face(f: Face) -> (Option<HlKind>, bool) {
         Face::Current => (Some(HlKind::Function), true),
         Face::Remote => (Some(HlKind::String), false),
         Face::Tag => (Some(HlKind::Number), false),
-        Face::Author => (Some(HlKind::Type), false),
+        Face::Author => (Some(HlKind::Comment), false),
         Face::Warn => (Some(HlKind::Warning), true),
         Face::Error => (Some(HlKind::Error), true),
         Face::Hunk => (Some(HlKind::Accent), false),
@@ -390,7 +417,16 @@ fn face(f: Face) -> (Option<HlKind>, bool) {
 
 fn plain(c: &Cell) -> PageCell {
     let (kind, bold) = face(c.face);
-    let looks = if bold { vec![OverlayEdit::Bold(0, Some(true))] } else { Vec::new() };
+    let mut looks = if bold { vec![OverlayEdit::Bold(0, Some(true))] } else { Vec::new() };
+    // Quiet, and not an aside: a column of hashes in a theme's comment italics
+    // is hard to run an eye down.
+    // The same for the lines of a graph, which a slant breaks at every row.
+    if matches!(c.face, Face::Graph(_)) {
+        looks.push(OverlayEdit::Bold(0, Some(false)));
+    }
+    if matches!(c.face, Face::Dim | Face::Hash | Face::Author | Face::Graph(_)) {
+        looks.push(OverlayEdit::Italic(0, Some(false)));
+    }
     PageCell { text: c.text.clone(), face: kind, looks, home: false }
 }
 

@@ -657,8 +657,10 @@ fn small(diffs: &[FileDiff]) -> bool {
 
 fn commit(repo: &Path, name: &str, args: &[String], only: &[String]) -> Result<(Tree, String)> {
     let format = "--format=%H%x1f%D%x1f%an <%ae>%x1f%ad%x1f%cn <%ce>%x1f%cd%x1f%P%x1f%s%x1f%b%x1e";
-    let mut argv: Vec<String> = vec![format.into(), "-p".into(), "-M".into(), "--decorate=full".into(), "--date=format:%a %d %b %Y %H:%M".into(), "--no-show-signature".into()];
+    let mut argv: Vec<String> = vec![format.into(), "-p".into(), "-M".into(), "--diff-merges=first-parent".into(), "--decorate=full".into(), "--date=format:%a %d %b %Y %H:%M".into(), "--no-show-signature".into()];
     argv.extend(args.iter().cloned());
+    // Of a merge, what it brought to the branch it is on: a diff whose hunks can
+    // be applied and reversed, which those of a combined one cannot.
     // `^{commit}`, so that an annotated tag is the commit and not its own text.
     argv.push(format!("{}^{{commit}}", rev(name)?));
     argv.push("--".into());
@@ -908,8 +910,10 @@ fn blame(repo: &Path, at: &str, file: &str) -> Result<(Tree, String)> {
             if new {
                 let [author, time, subject, _] = known.get(&hash).cloned().unwrap_or_default();
                 let dirty = hash.bytes().all(|b| b == b'0');
-                let mut head = vec![cell(format!("{} ", &hash[..hash.len().min(8)]), Face::Hash)];
-                head.push(if dirty { cell("not committed yet", Face::Warn) } else { cell(subject, Face::Plain) });
+                let head = match dirty {
+                    true => vec![cell("not committed yet", Face::Warn)],
+                    false => vec![cell(format!("{} ", &hash[..hash.len().min(8)]), Face::Hash), cell(subject, Face::Plain)],
+                };
                 t.add(None, Node {
                     kind: "chunk",
                     value: hash.clone(),

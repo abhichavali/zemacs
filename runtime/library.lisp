@@ -2118,10 +2118,15 @@ buffer."
 ;;;   avy.lisp        `SPC j c': type a character, every one on screen grows a
 ;;;                   label, press the label. `display' overlays plus the
 ;;;                   `grab-key' verb, which hands it the next keystroke.
-;;;   magit.lisp      the half of magit that is a question — a branch, a
-;;;                   revision, a stash message — as `git-...' commands that
-;;;                   prompt and then call the Rust verb, plus the keymap. The
-;;;                   status buffer and every destructive guard stay in Rust.
+;;;   transient.lisp  commands that are menus of their own arguments, as data:
+;;;                   `define-transient', and what is kept of what you switch on.
+;;;                   Before magit, which is made of them.
+;;;   magit.lisp      what magit's commands are written with — `magit-run', the
+;;;                   thing at the cursor, the prompts — its keymap, and the modes
+;;;                   of a commit message and a rebase's list. Pages, staging and
+;;;                   the question before anything that loses work are Rust.
+;;;   magit-commands.lisp
+;;;                   the commands, all of them, in Magit's own panels.
 ;;;   git-gutter.lisp what to do with the bars beside changed lines: `]c'/`[c'
 ;;;                   between them, and stage, revert or preview the one under
 ;;;                   the cursor (`SPC g a', `r', `p'), and `SPC g b' for blame
@@ -2257,7 +2262,8 @@ buffer."
     ;; matters is that both are loaded before a key is pressed.
     "modes/xref.lisp"
     "modes/which-key.lisp" "modes/show-paren.lisp" "modes/avy.lisp"
-    "modes/magit.lisp" "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
+    "modes/transient.lisp" "modes/magit.lisp" "modes/magit-commands.lisp"
+    "modes/git-gutter.lisp" "modes/dired.lisp" "modes/pdf.lisp"
     "modes/video.lisp"
     "modes/lisp-mode.lisp" "modes/repl.lisp" "modes/parinfer.lisp"
     "modes/org-latex.lisp" "modes/org-modern.lisp" "modes/org-fold.lisp"

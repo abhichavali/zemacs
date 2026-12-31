@@ -275,7 +275,7 @@
 ;;;   (clear-modeline)
 ;;;   (modeline-segment :left  " %m " :face :mode :bold t :filled t)
 ;;;   (modeline-segment :left  "  %b" :bold t)
-;;;   (modeline-segment :right "%l:%c" :bold t)
+;;;   (modeline-segment :right "%l:%c")
 ;;;
 ;;; %m is the modal state, %b the buffer, %+ the unsaved dot, %M the major mode,
 ;;; %l and %c the position, %p Top/Bot/All/a percentage. `modeline-segment' in

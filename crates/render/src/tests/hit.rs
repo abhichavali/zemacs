@@ -394,50 +394,6 @@ fn mouse_coordinates_are_scaled_into_drawable_pixels() {
     assert_eq!(scale_point(1.5, 3, 5), (5, 8));
 }
 
-/// Clicking the strip names the segment under the pointer, not the text.
-///
-/// The three cases that are easy to get wrong and impossible to see: the
-/// boundary between two adjacent segments, the right-hand group being
-/// measured from the far edge, and a pane too narrow to hold all of that group,
-/// where the widest of it goes and the left one has the room.
-#[test]
-fn a_click_on_the_modeline_names_the_segment_it_landed_on() {
-    let mut ed = Editor::new();
-    ed.modeline.clear();
-    ed.modeline.push(false, zemacs_core::modeline::Spec::text(" %m "));
-    ed.modeline.push(false, zemacs_core::modeline::Spec::text("  %b"));
-    ed.modeline.push(true, zemacs_core::modeline::Spec::text("%l:%c"));
-    let ed = ed;
-
-    let (left, right) = modeline::drawn(&ed, &ed.buffer, true);
-    // ` DASHBOARD ` is eleven cells, then two spaces and the buffer name.
-    let at = |cols, col| modeline_segment_at(&left, &right, cols, col).map(|(t, _)| t);
-    assert_eq!(at(80, 0), Some(" %m "));
-    assert_eq!(at(80, 10), Some(" %m "));
-    // ...and the very next cell belongs to its neighbour, which is the one
-    // boundary a fencepost error hides in.
-    assert_eq!(at(80, 11), Some("  %b"));
-
-    // The right group is measured from the right edge: `1:1` is three cells,
-    // so on an 80-column strip it owns 77, 78 and 79 and nothing before.
-    assert_eq!(at(80, 79), Some("%l:%c"));
-    assert_eq!(at(80, 77), Some("%l:%c"));
-    assert_eq!(at(80, 76), None);
-
-    // A pane with no room for the right group leaves it out, and the left one
-    // has the strip. `saturating_sub` also has to survive a pane of nothing.
-    assert_eq!(at(3, 2), None);
-    assert_eq!(at(3, 1), Some(" %m "));
-    assert_eq!(at(0, 0), None);
-
-    // Of a right group with room for some, the widest goes first.
-    let mut right = right;
-    right.insert(0, ("%n", modeline::Segment { text: "+some-minor-mode ".into(), ..right[0].1.clone() }));
-    let at = |cols, col| modeline_segment_at(&left, &right, cols, col).map(|(t, _)| t);
-    assert_eq!((at(40, 20), at(40, 21), at(40, 39)), (Some("%n"), Some("%n"), Some("%l:%c")));
-    assert_eq!((at(24, 5), at(24, 20), at(24, 23)), (Some(" %m "), None, Some("%l:%c")));
-}
-
 /// A row of a listing is taken hold of whole, so where a line is has to be where a
 /// click on it lands, on every line and in a view that starts part of the way
 /// down one.

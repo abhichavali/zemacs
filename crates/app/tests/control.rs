@@ -798,6 +798,54 @@ fn a_pane_is_dragged_out_called_off_docked_and_closed() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The dashboard's rows are where they are drawn, and nowhere else: the pointer finds
+/// the one row there is somewhere down the middle of the window, a click on it does
+/// what it is for, and a click beside it does nothing.
+#[test]
+fn a_click_on_a_dashboard_row_does_what_the_row_is_for() {
+    // A home of its own, so that no other test's files are its recent ones.
+    let home = std::env::temp_dir().join(format!("zdash-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command.env("HOME", &home);
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+    z.send(
+        r#"{"id":1,"op":"eval","form":"(progn (defun say-it () (message \"picked\")) (clear-dashboard-items) (dashboard-item #\\x \"Say it\" \"say-it\") (message \"one row\"))"}"#,
+    );
+    z.until("the menu", |f| (f["event"] == "message" && f["text"] == "one row").then_some(()));
+    // A picture is a frame drawn, and rows are where the last frame drew them.
+    let shot = home.join("shot.png");
+    z.send(&format!(r#"{{"id":2,"op":"screenshot","path":{:?}}}"#, shot.display().to_string()));
+    let (w, h) = z.until("a frame", |f| {
+        (f["id"] == 2).then(|| {
+            let bytes = std::fs::read(&shot).expect("the picture it said it took");
+            let at = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap()) as i64;
+            (at(16), at(20))
+        })
+    });
+
+    // Down the middle, and every click answered before the next. The pointer first
+    // goes where there is no row at all.
+    let mut said = Vec::new();
+    for (i, y) in (0..h).step_by(8).enumerate() {
+        z.send(&format!(r#"{{"id":{},"op":"drag","points":[[{},{y}]]}}"#, 100 + 2 * i, w / 2));
+        z.until("the click", |f| (f["id"] == 100 + 2 * i as i64).then_some(()));
+        z.send(&format!(r#"{{"id":{},"op":"messages","since":0}}"#, 101 + 2 * i));
+        let picked = z.until("the log", |f| {
+            (f["id"] == 101 + 2 * i as i64)
+                .then(|| f["result"]["messages"].as_array().is_some_and(|m| m.iter().any(|m| m == "picked")))
+        });
+        said.push(picked);
+        if picked {
+            break;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(said.last(), Some(&true), "no click down the middle of the window found the row");
+    assert!(said.len() > 3, "the top of the window is not a row: {said:?}");
+}
+
 /// A file by its row, from the press to every place it can be let go in the editor.
 /// Nothing leaves the window here: with no `NSWindow` there is nothing for macOS to
 /// drag out of, and `crates/drag/tests/drag.rs` has what it would have been given.

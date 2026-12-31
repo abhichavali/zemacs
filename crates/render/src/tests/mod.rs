@@ -23,6 +23,7 @@
 
 mod boxes;
 mod chrome;
+mod dashboard;
 mod git_marks;
 mod hit;
 mod layout;
@@ -37,6 +38,7 @@ mod overlays;
 /// hangs off, and its failures are silent rather than loud.
 mod scenes;
 mod slide;
+mod strip;
 mod truncate_invariant;
 mod video;
 mod window;
@@ -109,7 +111,7 @@ const CW: i32 = 11;
 
 const STATUS: i32 = LH + PAD;
 
-/// The strip a pane reserves with the stock settings: 34px.
+/// The strip a pane reserves with the stock settings, its words a row of `LH`.
 fn mh() -> i32 {
-    modeline_h(LH, &Settings::default())
+    modeline_h(LH, 1.0, &Settings::default())
 }

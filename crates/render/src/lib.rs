@@ -69,11 +69,16 @@
 //!   scale, and the rows an image claims.
 //! - `hit.rs` — what the mouse landed on: a buffer offset, a whole line, a wheel
 //!   step, a modeline segment, a gutter row, a context-menu row.
-//! - `mode_line.rs` — the modeline, its bevel, and the chrome colours derived
-//!   from the theme. Not `modeline.rs`: `modeline` is already
-//!   `zemacs_core::modeline`, which the code names by that path.
-//! - `dashboard.rs` — the dashboard: banner, menu, and what to drop when the
-//!   window is short.
+//! - `strip.rs` — the modeline's arithmetic: how tall it is, which parts fit and
+//!   where each goes, for the drawing and the pointer alike.
+//! - `mode_line.rs` — how the modeline looks in each of its seven styles, the
+//!   prompt typed in it, and the chrome colours derived from the theme. Not
+//!   `modeline.rs`: `modeline` is already `zemacs_core::modeline`, which the code
+//!   names by that path.
+//! - `shapes.rs` — the drawn shapes of the chrome that are no rectangle (a slope,
+//!   a padlock, a branch) and the logo made small.
+//! - `dashboard.rs` — the dashboard: the theme's picture, the menu, and what to
+//!   drop when the window is short.
 //! - `popup.rs` — the floating surfaces (completion, which-key, corfu and its
 //!   doc box, the context menu, the hover box, the notice) and where each one
 //!   sits.
@@ -130,7 +135,9 @@ mod lines;
 mod mode_line;
 mod popup;
 mod scene;
+mod shapes;
 mod slide;
+mod strip;
 mod transient;
 mod typeface;
 mod video;
@@ -151,6 +158,8 @@ use lines::*;
 use mode_line::*;
 use popup::*;
 use scene::*;
+use shapes::*;
+use strip::*;
 use typeface::*;
 
 /// Outer margin, in pixels, around the text area and inside the modeline.
@@ -328,6 +337,9 @@ pub struct Renderer {
     /// Box drawing characters by the size of cell each was made for. See
     /// [`Renderer::draw_box`].
     boxes: HashMap<(char, i32, i32), Option<Texture<'static>>>,
+    /// The few shapes of the chrome that are no rectangle, by size. See
+    /// [`Renderer::draw_shape`].
+    shapes: HashMap<(Shape, i32, i32), Option<Texture<'static>>>,
     /// One alpha mask per icon and size, white like a corner's and inked at blit
     /// time, so a listing of a thousand folders is one texture. `None` records a
     /// file that is not there or is not an SVG, so it is not read every frame.
@@ -376,8 +388,12 @@ pub struct Renderer {
     draws: u32,
     cell_w: i32,
     line_h: i32,
+    /// The logo small, with whose it is and how tall. See [`Renderer::draw_mark`].
+    small_mark: Option<(ImageId, i32, Option<(i32, Texture<'static>)>)>,
     /// The dashboard drawn last, when it had a full-screen scene behind it.
     stage: Option<Stage>,
+    /// Where the last frame drew each row of a dashboard, for the pointer.
+    dash_rows: Vec<(Area, usize)>,
     /// `Settings::line_spacing` as last synced, and the pixels it puts *above*
     /// the glyphs of a body row — half the extra, so text sits centred in a row
     /// taller than its font. [`Renderer::draw_glyph`] is the one place it is

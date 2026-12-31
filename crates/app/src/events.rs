@@ -450,6 +450,7 @@ impl App {
             Some((window, Grip::Button(button))) => Some((window, button)),
             _ => None,
         };
+        editor.dashboard.hover = self.dashboard_row(editor, i, x, y);
         let hit = self.renderers[i].gutter_row(editor, i, x, y);
         let seen = (hit.map(|(w, row)| (i, w, row)), editor.tooltip.is_some());
         if seen == self.hovered {
@@ -468,6 +469,13 @@ impl App {
         // that is holding still to read it.
         editor.tooltip = text.map(|text| zemacs_core::Tooltip { frame: i, x, y, text });
         self.hovered = (hit.map(|(w, row)| (i, w, row)), editor.tooltip.is_some());
+    }
+
+    /// The row of a dashboard under the pointer. Nothing under an open prompt or
+    /// menu: what the pointer is over then is that.
+    fn dashboard_row(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<usize> {
+        let covered = editor.prompt.is_some() || editor.context_menu.is_some();
+        self.renderers[i].dashboard_row_at(x, y).filter(|_| !covered)
     }
 
     /// Tell the child what the left button did, at cell `(col, row)`. Answers
@@ -717,6 +725,7 @@ impl App {
                     // was up, so taking one down is itself the invalidation.
                     WindowEvent::MouseLeave => {
                         editor.tooltip = None;
+                        editor.dashboard.hover = None;
                         if let Some(frame) = frame.and_then(|i| editor.frames.get_mut(i)) {
                             frame.hover = None;
                         }
@@ -864,6 +873,12 @@ impl App {
                         return ControlFlow::Continue(());
                     }
                     if self.click_video(editor, i, x, y) {
+                        return ControlFlow::Continue(());
+                    }
+                    if let Some(row) = self.dashboard_row(editor, i, x, y) {
+                        for cmd in editor.dashboard_pick(row) {
+                            self.dispatch(editor, cmd);
+                        }
                         return ControlFlow::Continue(());
                     }
                     // A pane showing a scene has no character to land
@@ -1041,7 +1056,8 @@ impl App {
                 None => {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
-                        let on_a_link = self.link_under(editor, i, x, y).is_some();
+                        let on_a_link = self.link_under(editor, i, x, y).is_some()
+                            || self.dashboard_row(editor, i, x, y).is_some();
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
                                 true => SystemCursor::Hand,

@@ -658,7 +658,6 @@ fn neither_mode_puts_a_cell_outside_its_pane() {
 /// number is exactly what must not be written down twice.
 #[test]
 fn every_terminal_row_the_child_is_given_actually_fits() {
-    let set = Settings::default();
     // Sizes that are not multiples of the cell, which is where an off-by-one
     // hides: a pane that divides evenly forgives the missing insets.
     for pane in [
@@ -666,8 +665,8 @@ fn every_terminal_row_the_child_is_given_actually_fits() {
         Area { x: 550, y: 100, w: 553, h: 301 },
         Area { x: 0, y: 0, w: 40, h: 30 }, // smaller than one modeline
     ] {
-        let (cols, rows) = terminal_grid(CW, LH, &set, pane);
-        let doc = doc_rect(pane, modeline_h(LH, &set), 0);
+        let (cols, rows) = terminal_grid(CW, LH, mh(), pane);
+        let doc = doc_rect(pane, mh(), 0);
 
         // The draw loop's own conditions, from `draw_terminal`.
         let last_row_bottom = doc.y + (rows as i32 - 1) * LH + LH;
@@ -689,10 +688,9 @@ fn every_terminal_row_the_child_is_given_actually_fits() {
 /// could have drawn is a smaller shell than the pane paid for.
 #[test]
 fn a_terminal_uses_every_row_the_pane_can_hold() {
-    let set = Settings::default();
     let pane = Area { x: 0, y: 0, w: 1100, h: 760 };
-    let (cols, rows) = terminal_grid(CW, LH, &set, pane);
-    let doc = doc_rect(pane, modeline_h(LH, &set), 0);
+    let (cols, rows) = terminal_grid(CW, LH, mh(), pane);
+    let doc = doc_rect(pane, mh(), 0);
     assert!(
         doc.y + rows as i32 * LH + LH > doc.y + doc.h,
         "one more row would have fitted"

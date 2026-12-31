@@ -515,6 +515,8 @@ pub(crate) const TAG_FILM: u64 = 1 << 31;
 
 pub(crate) const TAG_BLUR: u64 = 1 << 32;
 
+pub(crate) const TAG_SHAPE: u64 = 1 << 33;
+
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]
 pub(crate) fn pack(a: i32, b: i32) -> u64 {

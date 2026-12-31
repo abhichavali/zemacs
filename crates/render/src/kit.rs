@@ -18,6 +18,18 @@ pub(crate) struct Ui {
     pub italic: bool,
 }
 
+/// `n` points in pixels, at `density` of them to a point: [`Renderer::pt`], for
+/// arithmetic that is tested without a window.
+pub(crate) fn points(n: i32, density: f32) -> i32 {
+    let px = (n as f32 * density).round() as i32;
+    if n != 0 && px == 0 { n.signum() } else { px }
+}
+
+/// What is printed on a key's cap: its token, without the brackets of `<ret>`.
+fn cap_name(key: &str) -> &str {
+    key.strip_prefix('<').and_then(|k| k.strip_suffix('>')).unwrap_or(key)
+}
+
 /// The sizes chrome comes in: a caption, a label, a heading. Closed, because the
 /// face cache's bound counts them.
 pub(crate) const UI_STEPS: [i32; 3] = [88, 100, 120];
@@ -47,8 +59,7 @@ impl Renderer {
     /// `n` points in the pixels of the display this window is on. Never nothing
     /// when `n` is something: a hairline is a pixel wherever it is.
     pub(crate) fn pt(&self, n: i32) -> i32 {
-        let px = (n as f32 * self.density).round() as i32;
-        if n != 0 && px == 0 { n.signum() } else { px }
+        points(n, self.density)
     }
 
     /// `n` points of padding, more or less of it as the density says.
@@ -162,6 +173,65 @@ impl Renderer {
             if fits(mid) { lo = mid } else { hi = mid }
         }
         if lo == 0 { String::new() } else { format!("{}…", s[..ends[lo]].trim_end()) }
+    }
+
+    // --- what somebody typed, and keys ------------------------------------
+
+    /// The coding font at a size of the editor's own words, for what somebody has
+    /// typed into a piece of chrome. Its cell, its row, and [`Renderer::code_text`],
+    /// which keeps to them.
+    pub(crate) fn code_cell(&self, ui: Ui) -> i32 {
+        advance_in(self.face(self.ui_key(ui).mono()), false, self.cell_w, "0", 100) as i32
+    }
+
+    pub(crate) fn code_h(&self, ui: Ui) -> i32 {
+        self.face_font(self.ui_key(ui).mono()).map_or_else(|| self.ui_h(ui), |f| f.line_spacing().max(1))
+    }
+
+    pub(crate) fn code_text(&mut self, s: &str, x: i32, y: i32, color: Color, ui: Ui) -> i32 {
+        let (key, cell) = (self.ui_key(ui).mono(), self.code_cell(ui));
+        let mut x = x;
+        for c in s.chars() {
+            self.draw_glyph_in(c, x, y, color, key);
+            x += char_cells(c) as i32 * cell;
+        }
+        x
+    }
+
+    /// How tall a key's cap is, and how wide the caps of `keys`, which are a
+    /// sequence with blanks between them.
+    pub(crate) fn cap_h(&self) -> i32 {
+        self.ui_h(Ui::small()) + self.pt(2)
+    }
+
+    pub(crate) fn caps_w(&self, keys: &str) -> i32 {
+        let caps = keys.split_whitespace().map(|k| self.cap_w(cap_name(k)) + self.pt(3));
+        (caps.sum::<i32>() - self.pt(3)).max(0)
+    }
+
+    fn cap_w(&self, name: &str) -> i32 {
+        (self.ui_w(name, Ui::small()) + 2 * self.pt(5)).max(self.cap_h())
+    }
+
+    /// The keys of a sequence, each on a cap a shade off `ground`, from `x` and
+    /// round the middle of a row at `mid`. Answers the x after them.
+    pub(crate) fn keycaps(&mut self, keys: &str, x: i32, mid: i32, ground: [f32; 3], ink: [f32; 3]) -> i32 {
+        let (h, r) = (self.cap_h(), (self.radius() / 2).min(self.pt(5)));
+        let (y, gap) = (mid - h / 2, self.pt(3));
+        let mut x = x;
+        for key in keys.split_whitespace() {
+            let name = cap_name(key);
+            let w = self.cap_w(name);
+            // Two shades and not a line round it: a cap is a thing with a side, and
+            // thirty outlines down a menu are what would be looked at.
+            self.fill_rounded(x, y, w, h, r, rgb(mix(ground, ink, 0.24)));
+            self.fill_rounded(x, y, w, h - self.pt(1), r, rgb(mix(ground, ink, 0.11)));
+            let tx = x + (w - self.ui_w(name, Ui::small())) / 2;
+            let ty = y + (h - self.pt(1) - self.ui_h(Ui::small())) / 2;
+            self.ui_text(name, tx, ty, rgb(ink), Ui::small());
+            x += w + gap;
+        }
+        x - gap
     }
 
     // --- surfaces ---------------------------------------------------------
@@ -319,6 +389,8 @@ pub(crate) enum Moving {
     Panel(&'static str),
     /// The highlight of a list, going from row to row.
     Row(&'static str),
+    /// The chosen row of a dashboard: in which window, and whether across or down.
+    Chosen(usize, bool),
     /// The cursor of a window: which, and which of its four numbers.
     Cursor(usize, u8),
     /// The scroll bar of a window.
@@ -328,6 +400,8 @@ pub(crate) enum Moving {
     TabMark(u8),
     /// Something under the pointer.
     Hover(&'static str, u64),
+    /// A message on the modeline, by what it says.
+    Message(u64),
 }
 
 type Curve = fn(f32) -> f32;

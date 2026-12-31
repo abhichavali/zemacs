@@ -1,174 +1,324 @@
-//! The dashboard: banner, menu and footer, and what is dropped first when the
-//! window is too short for all of it.
+//! The dashboard: the theme's picture, and over it or under it the menu, which is
+//! set like a panel of an application and not like a page of cells. What is dropped
+//! first when the window is too short for all of it is here too.
+//!
+//! The picture is characters and stays on the grid of the coding font. A scene that
+//! fills the pane is drawn *round* the menu, and its people stand on it, so the menu
+//! is measured first, in pixels, and the scene is told the cells that covers.
 
 use super::*;
 use zemacs_core::dashboard::{Art, ART_SIZE};
+use zemacs_core::frame::WindowId;
+
+/// The words over the menu, when it has a picture to share the pane with: the mark,
+/// the name and the theme's line, at the left like the title of a window.
+const NAME: &str = "zemacs";
+
+/// Where each row of the menu goes: the row, which column it is in, and how far down.
+pub(crate) type Set = Vec<(Dash, i32, i32)>;
+
+/// The menu, laid out: its rows, how wide a column of it is and how many there are,
+/// and the size of the whole.
+struct Menu {
+    set: Set,
+    column: i32,
+    columns: i32,
+    w: i32,
+    h: i32,
+}
 
 impl Renderer {
     // --- dashboard --------------------------------------------------------
 
-    /// The startup screen, centred in whichever pane holds the dashboard
-    /// buffer — `doc` is that pane's text rectangle, not the window's.
-    pub(crate) fn draw_dashboard(&mut self, editor: &Editor, doc: Area) {
-        let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        let accent = accent(editor);
-        let banner_c = rgb(mix(bg, fg, 0.72));
-        let head_c = rgb(editor.theme.color(HlKind::Keyword, fg));
-        // Full foreground for a label, not a shade of it. The rows *are* the
-        // interface, and a dimmed menu reads as a disabled one. Everything that
-        // is dimmed here is dimmed because it is genuinely secondary: the key
-        // hint you do not need yet, the footer you read once.
-        let row_c = rgb(fg);
-        let hint_c = rgb(mix(bg, fg, 0.40));
-        let foot_c = rgb(mix(bg, fg, 0.45));
-        let sel_bg = rgb(mix(bg, accent, 0.18));
-
+    /// The startup screen, in whichever pane holds the dashboard buffer: `doc` is
+    /// that pane's text rectangle, not the window's.
+    pub(crate) fn draw_dashboard(&mut self, editor: &Editor, window: WindowId, doc: Area) {
+        let dash = &editor.dashboard;
         // The theme's own picture stands where the logo would, or behind the
         // whole screen.
         let cols = visible_cols(doc.w, self.cell_w);
-        let fit = (doc.h / self.line_h.max(1)).max(0) as usize;
-        let art = editor.dashboard.art.as_ref().filter(|_| editor.settings.theme_animation);
-        let mark = editor.dashboard.logo.and_then(|id| Some((id, editor.image(id)?)));
-        let logo = mark.filter(|_| art.is_none());
-        let mark = mark.filter(|_| art.is_some());
-        let logo_rows = logo.map_or(0, |(_, im)| {
-            (im.height as usize).div_ceil(self.line_h.max(1) as usize)
-        });
-        let rows = editor.dashboard.rows();
-        let stage = art.filter(|a| a.full).and_then(|_| Stage::new(&rows, cols, fit));
-        let (rows, logo_rows) = match (art, &stage) {
-            (_, Some((rows, _, _))) => (rows.clone(), 0),
-            // A pane too small to be a stage has the menu and no scene.
-            (Some(art), None) if art.full => dashboard_fit(rows, 0, fit),
-            (Some(_), None) => dashboard_fit_art(rows, ART_SIZE.1, fit),
-            (None, None) => dashboard_fit(rows, logo_rows, fit),
-        };
-        self.stage = stage.as_ref().map(|&(_, stage, _)| stage);
-        if let (Some(art), Some((_, stage, _))) = (art, &stage) {
-            // Centred, which is nowhere but the corner unless the window has
-            // just changed size and the scene for the new one is still coming.
-            let x0 = doc.x + (cols as i32 - art.size.0 as i32) / 2 * self.cell_w;
-            self.draw_art(editor, art, x0, doc.y, |row, col| {
-                !stage.menu.contains(row, col + (cols.saturating_sub(art.size.0)) / 2)
-            });
+        let rows_of_pane = (doc.h / self.line_h.max(1)).max(0) as usize;
+        let art = dash.art.as_ref().filter(|_| editor.settings.theme_animation);
+        let mark = dash.logo.and_then(|id| Some((id, editor.image(id)?)));
+        let mut rows = dash.rows();
+        if art.is_some() && !matches!(rows.first(), Some(Dash::Tagline(_))) {
+            // The head of the menu is drawn in the tagline's place, with or
+            // without one.
+            rows.insert(0, Dash::Tagline(String::new()));
         }
-        let art = art.filter(|_| logo_rows > 0);
-        let logo = logo.filter(|_| logo_rows > 0);
-        let logo_rows = logo_rows as i32;
-
-        // The menu is laid out as a *block*: one left edge for every heading,
-        // key and label, with the hints flush against one right edge. Centring
-        // each row on its own width instead — which is what this used to do —
-        // is what made the old screen look like a poem rather than a menu.
-        let (key_w, body_w, hint_w) = menu_widths(&rows);
-        let block_cols = body_w + hint_w;
-        let x0 = doc.x + (cols.saturating_sub(block_cols) / 2) as i32 * self.cell_w;
-        let label_x = x0 + key_w as i32 * self.cell_w;
-
-        // The logo claims whole rows, so the block below it stays on the text
-        // grid and the whole arrangement is still centred as one thing rather
-        // than as a picture with a list under it.
-        //
-        // One blank row between the picture and the text, when there is one.
-        let gap = if logo_rows > 0 { 1 } else { 0 };
-        let total = (rows.len() as i32 + logo_rows + gap) * self.line_h;
-        let y0 = match &stage {
-            Some((_, _, top)) => doc.y + *top as i32 * self.line_h,
-            None => doc.y + ((doc.h - total) / 2).max(0),
-        };
-
-        if let Some((id, im)) = logo {
-            let x = doc.x + (doc.w - im.width as i32) / 2;
-            self.draw_image_at(id, im, x, y0);
-        }
-        if let Some(art) = art {
-            // Centred as a block: it is a picture, and its lines hold each
-            // other's places.
-            let x0 = doc.x + (cols.saturating_sub(ART_SIZE.0) / 2) as i32 * self.cell_w;
-            self.draw_art(editor, art, x0, y0, |_, _| true);
-        }
-        let y0 = y0 + (logo_rows + gap) * self.line_h;
-
-        // With the theme's picture in its place the logo is a small one, at the
-        // far end of the first heading's line. Nothing is written there, and a
-        // scene keeps clear of it already, so it costs neither of them a row.
-        let head = rows.iter().position(|r| matches!(r, Dash::Heading(_)));
-        if let (Some((id, im)), Some(head)) = (mark, head) {
-            let blank = head > 0 && matches!(rows[head - 1], Dash::Blank);
-            let h = self.line_h * if blank { 2 } else { 1 };
-            let w = im.width as i32 * h / im.height.max(1) as i32;
-            let x = x0 + block_cols as i32 * self.cell_w - w;
-            let y = y0 + (head as i32 + 1) * self.line_h - h;
-            self.blit_image(id, im, x, y, w as u32, h as u32);
-        }
-
-        for (i, row) in rows.iter().enumerate() {
-            let y = y0 + i as i32 * self.line_h;
-            if y + self.line_h > doc.y + doc.h {
-                break;
+        self.stage = None;
+        if art.is_some_and(|a| a.full) && Stage::fits(cols, rows_of_pane) {
+            rows.retain(|r| !matches!(r, Dash::Banner(_) | Dash::Footer(_)));
+            // And the gap that was over the footer.
+            rows.truncate(rows.iter().rposition(|r| !matches!(r, Dash::Blank)).map_or(0, |i| i + 1));
+            let pad = self.air(10);
+            // As tall as leaves the scene its twelve rows, or if it cannot, as leaves
+            // a clear one at either end.
+            let left = |rows: usize| rows_of_pane.saturating_sub(rows) as i32 * self.line_h - 2 * pad;
+            let wide = doc.w * 9 / 10 - 2 * pad;
+            let beside = self.room_for_two(&rows, wide);
+            let tall = |r: &Dash| self.tall(r, true);
+            let fit = whole_fit(&rows, left(Stage::OVER), beside, tall)
+                .or_else(|| whole_fit(&rows, left(2), beside, tall))
+                .map(|beside| Fit { rows: rows.clone(), over: 0, beside })
+                .unwrap_or_else(|| fit_menu(rows, 0, true, left(2), beside, tall));
+            let menu = self.menu(fit, wide, true);
+            let cells = |px: i32, cell: i32| (px + cell - 1).div_euclid(cell.max(1)) as usize;
+            let (w, h) = (cells(menu.w + 2 * pad, self.cell_w), cells(menu.h + 2 * pad, self.line_h));
+            let stage = Stage::new(cols, rows_of_pane, (w, h));
+            self.stage = Some(stage);
+            if let Some(art) = art {
+                // Centred, which is nowhere but the corner unless the window has
+                // just changed size and the scene for the new one is still coming.
+                let off = cols as i32 - art.size.0 as i32;
+                self.draw_art(editor, art, doc.x + off / 2 * self.cell_w, doc.y, |row, col| {
+                    !stage.menu.contains(row, col + (cols.saturating_sub(art.size.0)) / 2)
+                });
             }
+            // The card is those cells to the pixel, or what stands on it would hang
+            // over it or be up to its ankles.
+            let m = stage.menu;
+            let card = Area {
+                x: doc.x + m.x as i32 * self.cell_w,
+                y: doc.y + m.y as i32 * self.line_h,
+                w: m.w as i32 * self.cell_w,
+                h: m.h as i32 * self.line_h,
+            };
+            let ground = popup_bg(editor, 0.0);
+            self.surface(card, rgb(ground), rgb(popup_border(editor, 0.18)), 8);
+            let at = Area { x: card.x + pad, y: card.y + (card.h - menu.h) / 2, w: card.w - 2 * pad, h: menu.h };
+            return self.draw_menu(editor, window, menu, at, ground, mark, true);
+        }
+
+        // Over the menu and not behind it: the picture, or the logo a config chose.
+        // A pane too small to be a stage has the menu and no scene.
+        let headed = art.is_some();
+        let art = art.filter(|a| !a.full);
+        let gap = self.air(16);
+        let over = match (art, mark) {
+            (Some(_), _) => ART_SIZE.1 as i32 * self.line_h + gap,
+            (None, Some((_, im))) if !headed => im.height as i32 + gap,
+            _ => 0,
+        };
+        let wide = doc.w - 2 * self.air(16);
+        let beside = self.room_for_two(&rows, wide);
+        let fit = fit_menu(rows, over, art.is_some(), doc.h, beside, |r| self.tall(r, headed));
+        let over = fit.over;
+        let menu = self.menu(fit, wide, headed);
+        let y = doc.y + ((doc.h - menu.h - over) / 2).max(0);
+        if over > 0 {
+            if let Some(art) = art {
+                // Centred as a block: it is a picture, and its lines hold each
+                // other's places.
+                let x = doc.x + (cols.saturating_sub(ART_SIZE.0) / 2) as i32 * self.cell_w;
+                self.draw_art(editor, art, x, y, |_, _| true);
+            } else if let Some((id, im)) = mark {
+                self.draw_image_at(id, im, doc.x + (doc.w - im.width as i32) / 2, y);
+            }
+        }
+        let at = Area { x: doc.x + (doc.w - menu.w) / 2, y: y + over, w: menu.w, h: menu.h };
+        self.draw_menu(editor, window, menu, at, editor.settings.background, mark, headed);
+    }
+
+    /// What fits, laid out in at most `wide` pixels.
+    fn menu(&self, fit: Fit, wide: i32, headed: bool) -> Menu {
+        let gap = self.air(20);
+        let columns = if fit.beside { 2 } else { 1 };
+        let column = self.column_w(&fit.rows, (wide - (columns - 1) * gap) / columns);
+        let (set, h) = set_rows(fit.rows, fit.beside, |r| self.tall(r, headed));
+        let head = set.iter().find_map(|(r, ..)| match r {
+            Dash::Tagline(t) if headed => Some(self.mark_side() + self.air(28) + self.ui_w(t, Ui::small().italic())),
+            _ => None,
+        });
+        let w = (columns * column + (columns - 1) * gap).max(head.unwrap_or(0)).min(wide);
+        Menu { set, column: (w - (columns - 1) * gap) / columns, columns, w, h }
+    }
+
+    /// Whether the menu has two sections, and they can be beside each other in `wide`
+    /// pixels without either being cut to a stub.
+    fn room_for_two(&self, rows: &[Dash], wide: i32) -> bool {
+        two_columns(rows) && (wide - self.air(20)) / 2 >= self.pt(230)
+    }
+
+    /// The side of the small logo at the head of the menu.
+    fn mark_side(&self) -> i32 {
+        self.ui_h(Ui::title().bold()) + self.ui_h(Ui::small())
+    }
+
+    /// How tall a row of the menu is.
+    fn tall(&self, row: &Dash, headed: bool) -> i32 {
+        match row {
+            Dash::Item { .. } => self.ui_h(Ui::body()) + self.air(8),
+            Dash::Heading(_) => self.ui_h(Ui::small()) + self.air(8),
+            Dash::Blank => self.air(12),
+            Dash::Tagline(_) if headed => self.mark_side() + self.air(6),
+            Dash::Tagline(_) => self.ui_h(Ui::small()) + self.air(12),
+            Dash::Banner(s) if is_picture(s) => self.line_h,
+            Dash::Banner(s) if s.trim().is_empty() => self.air(8),
+            Dash::Banner(_) => self.ui_h(Ui::body()) + self.air(2),
+            Dash::Footer(_) => self.ui_h(Ui::small()) + self.air(4),
+        }
+    }
+
+    /// How wide a column of the menu wants to be, and no more than `most`: every row
+    /// shares it, which is what makes the block a block, with one left edge for the
+    /// keys, one for the labels and one right edge for the hints.
+    fn column_w(&self, rows: &[Dash], most: i32) -> i32 {
+        let widest = rows.iter().filter_map(|r| match r {
+            Dash::Item { label, hint, file, .. } => {
+                let hint = match (hint.is_empty(), file) {
+                    (true, _) => 0,
+                    // A long path is no reason for a wide menu. Its end is shown.
+                    (false, true) => self.ui_w(hint, Ui::small()).min(self.pt(170)) + self.air(24),
+                    (false, false) => self.caps_w(hint) + self.air(24),
+                };
+                Some(self.label_x() + self.ui_w(label, Ui::body()) + hint + self.air(8))
+            }
+            _ => None,
+        });
+        // Not so narrow that a menu of short words is a stick in the middle of a wide
+        // window.
+        widest.max().unwrap_or(0).max(self.pt(330)).min(most).max(0)
+    }
+
+    /// From the left of a row to its label: its inset, its key, and the gap after.
+    fn label_x(&self) -> i32 {
+        self.air(8) + self.cap_h() + self.air(10)
+    }
+
+    /// The menu, its top left corner at `at`'s, on `ground`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_menu(
+        &mut self,
+        editor: &Editor,
+        window: WindowId,
+        menu: Menu,
+        at: Area,
+        ground: [f32; 3],
+        mark: Option<(ImageId, &Image)>,
+        headed: bool,
+    ) {
+        let fg = editor.settings.foreground;
+        let ink = |t: f32| rgb(mix(ground, fg, t));
+        let item_h = self.tall(&Dash::Item { key: ' ', label: String::new(), hint: String::new(), file: false, nth: 0, selected: false }, headed);
+        // What the card has more than the menu asked for goes to its columns.
+        let gap = if menu.columns > 1 { (menu.w - menu.columns * menu.column) / (menu.columns - 1) } else { 0 };
+        let column = menu.column + (at.w - menu.w) / menu.columns;
+        let left = |c: i32| at.x + c * (column + gap);
+        let r = (self.radius() * 3 / 4).min(item_h / 2);
+
+        let chosen = menu.set.iter().find(|(r, ..)| matches!(r, Dash::Item { selected: true, .. }));
+        let lit = |r: &Dash| matches!(r, Dash::Item { nth, selected: false, .. } if Some(*nth) == editor.dashboard.hover);
+        if let Some(&(_, c, y)) = menu.set.iter().find(|(r, ..)| lit(r)) {
+            self.fill_rounded(left(c), at.y + y, column, item_h, r, ink(0.06));
+        }
+        if let Some(&(_, c, y)) = chosen {
+            // From where the menu is and not from the window's corner, so that a
+            // window being dragged larger takes its highlight along.
+            let x = self.toward(Moving::Chosen(window, true), (left(c) - at.x) as f32).round() as i32;
+            let y = self.toward(Moving::Chosen(window, false), y as f32).round() as i32;
+            let fill = rgb(mix(ground, accent(editor), 0.17));
+            self.fill_rounded(at.x + x, at.y + y, column, item_h, r, fill);
+        }
+
+        for (row, c, y) in &menu.set {
+            let (x, y) = (left(*c), at.y + y);
+            let inset = self.air(8);
+            // Centred on the pane: prose, whose lines are ragged because that is
+            // what centred prose is.
+            let mid = |w: i32| at.x + (at.w - w) / 2;
             match row {
                 Dash::Blank => {}
-                // Prose, centred on its own width — the one thing here that
-                // should be ragged, because that is what centred prose is.
-                Dash::Banner(text) => {
-                    let x = doc.x + center_col(text, cols) as i32 * self.cell_w;
-                    self.draw_str(text, x, y, banner_c);
+                Dash::Banner(text) if is_picture(text) => {
+                    let w = str_cells(text) as i32 * self.cell_w;
+                    self.draw_str(text, mid(w), y, ink(0.72));
                 }
+                Dash::Banner(text) => {
+                    self.ui_text(text, mid(self.ui_w(text, Ui::body())), y, ink(0.72), Ui::body());
+                }
+                Dash::Tagline(text) if headed => self.draw_head(text, mark, (x + inset, y), ink(1.0), ink(0.62)),
                 Dash::Tagline(text) => {
-                    let x = doc.x + center_col(text, cols) as i32 * self.cell_w;
-                    self.draw_run(text, x, y, rgb(accent), Cut { italic: true, ..Cut::plain(100) });
+                    let ui = Ui::small().italic();
+                    self.ui_text(text, mid(self.ui_w(text, ui)), y, ink(0.62), ui);
                 }
                 Dash::Footer(text) => {
-                    let x = doc.x + center_col(text, cols) as i32 * self.cell_w;
-                    self.draw_str(text, x, y, foot_c);
+                    let text = self.ui_fit(text, at.w, Ui::small());
+                    self.ui_text(&text, mid(self.ui_w(&text, Ui::small())), y + self.air(4), ink(0.42), Ui::small());
                 }
-                // Bold, which is the whole job of a section title: it has to be
-                // skippable, and a heading you have to read to identify as one
-                // is not.
+                // Small and faint, which is the whole job of a section's title: it
+                // has to be skippable, and one you have to read to know it for a
+                // title is not.
                 Dash::Heading(text) => {
-                    self.draw_weighted(text, x0, y, head_c, true);
+                    let ui = Ui::small().bold();
+                    let y = y + self.air(4);
+                    self.ui_text(text, x + inset, y, ink(0.52), ui);
                 }
-                Dash::Item {
-                    key,
-                    label,
-                    hint,
-                    selected,
-                } => {
-                    if *selected {
-                        // A full-width bar across the block, not a box hugging
-                        // the text: rows of different lengths otherwise give
-                        // the selection a different shape on every row.
-                        self.fill(
-                            x0 - self.cell_w,
-                            y,
-                            (block_cols + 2) as i32 * self.cell_w,
-                            self.line_h,
-                            sel_bg,
-                        );
-                    }
-                    // The key is the accent even unselected. It is the one part
-                    // of the row that is an *instruction* rather than a name,
-                    // and colouring it is what makes the column scannable.
+                Dash::Item { key, label, hint, file, nth, selected } => {
+                    self.dash_rows.push((Area { x, y, w: column, h: item_h }, *nth));
+                    let under = if *selected { mix(ground, accent(editor), 0.17) } else { ground };
+                    let middle = y + item_h / 2;
                     let mut buf = [0u8; 4];
-                    self.draw_str(key.encode_utf8(&mut buf), x0, y, rgb(accent));
-                    let label_c = if *selected { rgb(accent) } else { row_c };
-                    self.draw_weighted(label, label_x, y, label_c, *selected);
-                    // Flush against the block's right edge, so the hints line
-                    // up as a column whatever their individual lengths.
-                    if !hint.is_empty() {
-                        let x = x0
-                            + (block_cols.saturating_sub(str_cells(hint))) as i32 * self.cell_w;
-                        self.draw_str(hint, x, y, hint_c);
+                    let key = key.encode_utf8(&mut buf);
+                    // In the middle of the room every key has, wide or narrow.
+                    let kx = x + inset + (self.cap_h() - self.caps_w(key)) / 2;
+                    self.keycaps(key, kx, middle, under, mix(under, fg, 0.85));
+                    let end = x + column - inset;
+                    let mut edge = end;
+                    if !hint.is_empty() && *file {
+                        let room = end - x - self.label_x() - self.ui_w(label, Ui::body()) - self.air(16);
+                        let hint = self.fit_end(hint, room.min(column / 2), Ui::small());
+                        let y = middle - self.ui_h(Ui::small()) / 2;
+                        edge = self.ui_right(&hint, end, y, ink(0.52), Ui::small()) - self.air(12);
+                    } else if !hint.is_empty() {
+                        // The way there from anywhere else, set as what it is: keys,
+                        // but not the one to press here.
+                        edge = end - self.caps_w(hint);
+                        self.keycaps(hint, edge, middle, under, mix(under, fg, 0.56));
+                        edge -= self.air(12);
                     }
+                    let lx = x + self.label_x();
+                    let label = self.ui_fit(label, edge - lx, Ui::body());
+                    let y = middle - self.ui_h(Ui::body()) / 2;
+                    self.ui_text(&label, lx, y, rgb(mix(under, fg, if *selected { 1.0 } else { 0.92 })), Ui::body());
                 }
             }
         }
     }
 
+    /// The mark, the name, and what the theme says of itself.
+    fn draw_head(&mut self, tagline: &str, mark: Option<(ImageId, &Image)>, at: (i32, i32), strong: Color, quiet: Color) {
+        let (mut x, y) = at;
+        let side = self.mark_side();
+        if let Some((id, im)) = mark {
+            x += self.draw_mark(id, im, x, y, side) + self.air(12);
+        }
+        let (name, line) = (Ui::title().bold(), Ui::small().italic());
+        let y = if tagline.is_empty() { y + (side - self.ui_h(name)) / 2 } else { y };
+        self.ui_text(NAME, x, y, strong, name);
+        self.ui_text(tagline, x, y + self.ui_h(name), quiet, line);
+    }
+
+    /// The end of `s` that fits in `w` pixels, for a path: what tells two of them
+    /// apart is nearly always there.
+    fn fit_end(&self, s: &str, w: i32, ui: Ui) -> String {
+        if self.ui_w(s, ui) <= w {
+            return s.to_string();
+        }
+        let cut = s.char_indices().skip(1).map(|(i, _)| format!("…{}", s[i..].trim_start_matches('…')));
+        cut.into_iter().find(|t| self.ui_w(t, ui) <= w).filter(|t| t.len() > 6).unwrap_or_default()
+    }
+
     /// The cells a full-screen scene has to play with, as of the last draw.
     pub fn stage(&self) -> Option<Stage> {
         self.stage
+    }
+
+    /// The entry of a dashboard at a point of the window, counted as
+    /// [`Dashboard::selected`] is: what a click opens and the pointer lights.
+    ///
+    /// [`Dashboard::selected`]: zemacs_core::dashboard::Dashboard::selected
+    pub fn dashboard_row_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.dash_rows.iter().find(|(a, _)| (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y)).map(|&(_, nth)| nth)
     }
 
     /// The theme's picture, its top left cell at `x0`, `y0`, wherever `shows`
@@ -204,44 +354,109 @@ impl Renderer {
     }
 }
 
-/// What of the dashboard fits in `fit` rows: the rows to draw, and how many
-/// rows the logo keeps (`0` when it was dropped).
-///
-/// Least important first: the logo, then every blank gap (a blank banner line
-/// is one), then the banner,
-/// then the footer — so the menu, which is the part you act on, is the last
-/// thing a short window loses. Since `line_spacing` made rows taller a 760px
-/// window was already losing the bottom of START and the footer. When even the
-/// menu does not fit, it is windowed to keep the selection on screen, because
-/// a dashboard whose highlighted row is below the edge picks a file you cannot
-/// see.
-pub(crate) fn dashboard_fit(mut rows: Vec<Dash>, logo_rows: usize, fit: usize) -> (Vec<Dash>, usize) {
-    // The logo's rows plus the blank one under it.
-    if rows.len() + logo_rows + usize::from(logo_rows > 0) <= fit {
-        return (rows, logo_rows);
-    }
-    let shed: [fn(&Dash) -> bool; 3] = [
-        // A banner's own empty lines are gaps too: a config spaces its
-        // epigraph out with them, and they should go before its words do.
-        |r| matches!(r, Dash::Blank) || matches!(r, Dash::Banner(s) if s.trim().is_empty()),
-        |r| matches!(r, Dash::Banner(_) | Dash::Tagline(_)),
-        |r| matches!(r, Dash::Footer(_)),
-    ];
-    for drop in shed {
-        if rows.len() <= fit {
-            break;
+/// Whether a line of a banner is drawn with characters, and has to keep to the grid
+/// of the font it was drawn in, or is only words.
+pub(crate) fn is_picture(line: &str) -> bool {
+    let line = line.trim();
+    let odd = line.chars().filter(|c| !c.is_alphanumeric() && !c.is_whitespace()).count();
+    line.contains("   ") || line.chars().any(|c| matches!(c, '\u{2500}'..='\u{259f}')) || (odd > 2 && odd * 3 > line.chars().count())
+}
+
+/// Whether there are two sections to put beside each other.
+fn two_columns(rows: &[Dash]) -> bool {
+    rows.iter().filter(|r| matches!(r, Dash::Heading(_))).count() == 2
+}
+
+/// The rows, each with its column and how far down it is, and how tall that makes
+/// the whole. `beside` puts the second section next to the first.
+pub(crate) fn set_rows(rows: Vec<Dash>, beside: bool, tall: impl Fn(&Dash) -> i32) -> (Set, i32) {
+    let (mut y, mut column, mut heads) = (0, 0, 0);
+    // Where the columns start, and how far down the first of them came.
+    let (mut top, mut low) = (0, 0);
+    let mut set = Vec::with_capacity(rows.len());
+    for row in rows {
+        match &row {
+            Dash::Heading(_) if beside => {
+                heads += 1;
+                if heads == 1 {
+                    top = y;
+                } else {
+                    (y, column) = (top, 1);
+                }
+            }
+            // The gap after a section: under the longer of the two, if both are done.
+            Dash::Blank if beside && heads == 1 => low = y,
+            Dash::Blank if beside && heads == 2 => (y, column) = (y.max(low), 0),
+            _ => {}
         }
-        rows.retain(|r| !drop(r));
+        let h = tall(&row);
+        set.push((row, column, y));
+        y += h;
     }
-    if rows.len() > fit {
-        let sel = rows
-            .iter()
-            .position(|r| matches!(r, Dash::Item { selected: true, .. }))
-            .unwrap_or(0);
-        let first = sel.saturating_sub(fit.saturating_sub(1));
-        rows = rows.into_iter().skip(first).take(fit).collect();
+    (set, y.max(low))
+}
+
+/// What of the dashboard fits, and how it is to be set.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Fit {
+    pub rows: Vec<Dash>,
+    /// What the picture over it and the gap under that keep: 0 when it was dropped.
+    pub over: i32,
+    /// The two sections next to each other.
+    pub beside: bool,
+}
+
+/// Whether all of `rows` fits in `room`, and if so whether it takes both columns.
+fn whole_fit(rows: &[Dash], room: i32, beside: bool, tall: impl Fn(&Dash) -> i32) -> Option<bool> {
+    if rows.iter().map(&tall).sum::<i32>() <= room {
+        return Some(false);
     }
-    (rows, 0)
+    (beside && two_columns(rows) && set_rows(rows.to_vec(), true, tall).1 <= room).then_some(true)
+}
+
+/// What of the dashboard fits in `room`, with `over` pixels of picture on top of it
+/// and each row as tall as `tall` says. `beside` allows two columns, which are tried
+/// before anything is dropped.
+///
+/// Least important first. The logo, which is always the same, is the first thing a
+/// short window loses; a theme's own picture (`art`) is nearly the last, because the
+/// default window is short enough that anything else would mean most people never saw
+/// it. Without it, every blank gap goes (a blank banner line is one), then the banner,
+/// then the footer, so the menu, which is the part you act on, is what is left. When
+/// even the menu does not fit it is windowed to keep the selection on screen, because
+/// a dashboard whose highlighted row is below the edge picks a file you cannot see.
+pub(crate) fn fit_menu(rows: Vec<Dash>, over: i32, art: bool, room: i32, beside: bool, tall: impl Fn(&Dash) -> i32) -> Fit {
+    type Drop = fn(&Dash) -> bool;
+    let none: Drop = |_| false;
+    let banner: Drop = |r| matches!(r, Dash::Banner(_));
+    let head: Drop = |r| matches!(r, Dash::Banner(_) | Dash::Tagline(_));
+    let foot: Drop = |r| matches!(r, Dash::Footer(_));
+    // A banner's own empty lines are gaps too: a config spaces its epigraph out with
+    // them, and they should go before its words do.
+    let gaps: Drop = |r| matches!(r, Dash::Blank) || matches!(r, Dash::Banner(s) if s.trim().is_empty());
+    let under: &[Drop] = match (over > 0, art) {
+        (false, _) => &[],
+        (true, false) => &[none],
+        (true, true) => &[none, banner, foot, gaps, head],
+    };
+    let mut left = rows.clone();
+    for (over, sheds) in [(over, under), (0, &[none, gaps, head, foot][..])] {
+        left.clone_from(&rows);
+        for drop in sheds {
+            left.retain(|r| !drop(r));
+            if let Some(beside) = whole_fit(&left, room - over, beside, &tall) {
+                return Fit { rows: left, over, beside };
+            }
+        }
+    }
+    let whole = |rows: &[Dash]| rows.iter().map(&tall).sum::<i32>();
+    let sel = left.iter().position(|r| matches!(r, Dash::Item { selected: true, .. })).unwrap_or(0);
+    // From the end first, down to the selection, and then from the start.
+    while left.len() > sel + 1 && whole(&left) > room {
+        left.pop();
+    }
+    let first = (0..sel).find(|&i| whole(&left[i..]) <= room).unwrap_or(sel.min(left.len()));
+    Fit { rows: left.split_off(first), over: 0, beside: false }
 }
 
 /// A rectangle of cells.
@@ -273,101 +488,23 @@ impl Stage {
     /// Smaller than this and there is no room for a scene *and* a menu.
     const LEAST: (usize, usize) = (60, 20);
 
-    /// What of `rows` to draw, the stage, and the row the text starts on. `None`
-    /// for a pane too small to be one.
+    /// The rows a scene would have over the menu, what happens in one being there,
+    /// and the clear one under it.
+    const OVER: usize = 12;
+
+    pub(crate) fn fits(cols: usize, rows: usize) -> bool {
+        cols >= Self::LEAST.0 && rows >= Self::LEAST.1
+    }
+
+    /// The stage round a menu of `menu` cells across and down.
     ///
-    /// The banner and the footer go: the scene is the banner. The menu sits
-    /// below the middle, because what happens in a scene happens above it.
-    pub(crate) fn new(rows: &[Dash], cols: usize, fit: usize) -> Option<(Vec<Dash>, Stage, usize)> {
-        if cols < Self::LEAST.0 || fit < Self::LEAST.1 {
-            return None;
-        }
-        let kept = rows.iter().filter(|r| !matches!(r, Dash::Banner(_) | Dash::Footer(_))).cloned();
-        let (kept, _) = dashboard_fit(kept.collect(), 0, fit - 2);
-        let spare = fit - kept.len();
-        // At least twelve rows above it where there are twelve to have, and two
-        // thirds of what is spare in a tall window; always one row below.
-        let top = (spare * 2 / 3).max(12).min(spare - 1);
-        let (_, body, hint) = menu_widths(&kept);
-        let widest = kept.iter().fold(body + hint, |w, r| match r {
-            Dash::Tagline(t) => w.max(str_cells(t)),
-            _ => w,
-        });
-        // Two clear columns either side and a clear row above and below.
-        let w = (widest + 4).min(cols);
-        let menu = Cells {
-            x: (cols - w) / 2,
-            y: top - 1,
-            w,
-            h: (kept.len() + 2).min(fit + 1 - top),
-        };
-        Some((kept, Stage { cols, rows: fit, menu }, top))
+    /// The menu sits below the middle, because what happens in a scene happens above
+    /// it: at least eleven rows of it where there are eleven to have, and two thirds
+    /// of what is spare in a tall window. There is always one under it.
+    pub(crate) fn new(cols: usize, rows: usize, menu: (usize, usize)) -> Stage {
+        let (w, h) = (menu.0.min(cols), menu.1.min(rows - 1));
+        let spare = rows - h;
+        let y = (spare * 2 / 3).max(Self::OVER - 1).min(spare - 1);
+        Stage { cols, rows, menu: Cells { x: (cols - w) / 2, y, w, h } }
     }
-}
-
-/// [`dashboard_fit`] for a screen whose picture is the theme's.
-///
-/// The logo is the first thing a short window drops; this is nearly the last.
-/// The standard banner, the footer and the gaps go before it, because they say
-/// the same thing every day, and the default window is short enough that
-/// anything else would mean most people never saw their theme's picture.
-pub(crate) fn dashboard_fit_art(rows: Vec<Dash>, art_rows: usize, fit: usize) -> (Vec<Dash>, usize) {
-    let mut short = rows.clone();
-    let shed: [fn(&Dash) -> bool; 4] = [
-        |_| false,
-        |r| matches!(r, Dash::Banner(_)),
-        |r| matches!(r, Dash::Footer(_)),
-        |r| matches!(r, Dash::Blank),
-    ];
-    for drop in shed {
-        short.retain(|r| !drop(r));
-        // The blank row under the picture counts, as the logo's does.
-        if short.len() + art_rows + 1 <= fit {
-            return (short, art_rows);
-        }
-    }
-    dashboard_fit(rows, art_rows, fit)
-}
-
-/// Column at which to start drawing `s` so it lands centered in `cols` columns.
-/// Counts *cells* — the dashboard banner is box-drawing art, so a byte count
-/// would push it a third of the way off screen and a character count would
-/// mis-centre any row with an emoji in it.
-pub(crate) fn center_col(s: &str, cols: usize) -> usize {
-    cols.saturating_sub(str_cells(s)) / 2
-}
-
-/// Cells between the key and the label it names.
-const KEY_PAD: usize = 3;
-
-/// Least gap between the longest label and the hint column. Four rather than
-/// one or two: with a single space the hint reads as part of the label, and the
-/// whole point of setting it flush right is that it is a different kind of
-/// thing.
-pub(crate) const HINT_PAD: usize = 4;
-
-/// How wide the dashboard's menu block is, in cells: `(key column, everything
-/// left of the hints, hint column)`. Every item shares them, which is what makes
-/// the block a block — one left edge for the keys, one for the labels, one right
-/// edge for the hints.
-///
-/// Headings are measured from the block's left edge rather than from the label
-/// column, because that is where they are drawn. A section title longer than
-/// every row under it would otherwise hang out of the block it is titling.
-pub(crate) fn menu_widths(rows: &[Dash]) -> (usize, usize, usize) {
-    let key_w = 1 + KEY_PAD;
-    let (mut body, mut hint) = (0, 0);
-    for row in rows {
-        match row {
-            Dash::Item { label, hint: h, .. } => {
-                body = body.max(key_w + str_cells(label));
-                if !h.is_empty() {
-                    hint = hint.max(str_cells(h) + HINT_PAD);
-                }
-            }
-            Dash::Heading(h) => body = body.max(str_cells(h)),
-            _ => {}
-        }
-    }
-    (key_w, body, hint)
 }

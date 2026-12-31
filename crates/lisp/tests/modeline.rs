@@ -113,15 +113,16 @@ fn the_image_builds_the_strip_and_the_editor_only_expands_it() {
     // ...and the position bookends the right edge.
     let last = format.right.last().expect("a right group");
     assert!(last.template.contains("%p"), "{last:?}");
-    assert_eq!(last.face, Face::Named(HlKind::Accent));
-    assert!(last.filled);
+    // Quietly: the mode is the one part of the strip on a chip, or none is.
+    assert!(!last.filled && !last.bold, "{last:?}");
+    assert!(format.right.iter().any(|s| s.template.contains("%B")), "the branch: {:#?}", format.right);
 
     // A face name from `face-list` survived the trip as the face it names —
     // which is the thing the integer packing in `command_for` could get wrong
     // without any test noticing, since a wrong face is still a colour.
     assert!(
-        format.right.iter().any(|s| s.face == Face::Named(HlKind::Type)),
-        "the major mode should be drawn in `type`: {:#?}",
+        format.right.iter().any(|s| s.template == "%N  " && s.face == Face::Named(HlKind::Accent)),
+        "a mode's note should be drawn in `accent`: {:#?}",
         format.right
     );
 

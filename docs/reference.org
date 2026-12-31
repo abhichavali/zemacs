@@ -1860,11 +1860,14 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 |-------------------------------------+---+-------------------------------------------|
 | =(dashboard-banner text)=             | P | The centred banner. Plain text; newlines allowed. |
 | =(clear-dashboard-items)=             | P | Empty the item list.                      |
-| =(%dashboard-item key label action hint)= | P | Add one. =key= may be =#\f= or ="f"=. =hint= is the key sequence printed dim on the right; =NIL= for none. |
+| =(%dashboard-item key label action hint)= | P | Add one. =key= may be =#\f= or ="f"=. =hint= is the key sequence on the right, each key on a cap; =NIL= for none. |
 | =(dashboard-item key label action &optional hint)= | L | The one to call. Defaults =hint= to the leader sequence bound to =action=. |
 | =(show-dashboard)=                    | P | Show it.                                  |
 
-=action= is a command string, exactly as in =define-key=.
+=action= is a command string, exactly as in =define-key=. A click on a row does what
+its key does. The recent files, with the directory of each, are a section over the
+items, or beside them where one under the other would cost the theme's picture its
+room.
 
 #+begin_src lisp
 (clear-dashboard-items)
@@ -1889,9 +1892,12 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 
 =load-theme= sends the tagline and the colours to the editor with the
 =theme-character= verb, and draws nothing. The picture takes the logo's place on
-the dashboard (the logo goes small, to the end of the first heading's line), and in a short window it outlasts the banner, the footer and the
-blank rows, but never the menu. A =:full= one is the dashboard: the banner and the
-footer go, and the scene fills the pane round the menu, down to 60 by 20 cells.
+the dashboard (the logo goes small, to the head of the menu, with the tagline beside
+it), and in a short window it outlasts the banner, the footer and the blank rows, but
+never the menu. A =:full= one is the dashboard: the banner and the footer go, and the
+scene fills the pane round the menu, down to 60 by 20 cells. The menu is then a card
+that covers =*art-menu*= to the pixel, so what is drawn in the row over it stands on
+it.
 
 What keeps a picture from slowing anything down:
 
@@ -1977,7 +1983,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-scroll-animation ms)=             | =(scroll-animation)=          | Milliseconds the view slides for when anything but the wheel moves it: =C-d=, =z z=, =n=, =j= at the edge, =scroll-lines=. Clamped 0–2000; default =100=, and =0= jumps. Drawing only: =(window-scroll)=, point and clicks are where the view is going from the first frame. A move of more than a screenful, or to another buffer, does not slide. |
 | =(set-key-repeat ms)=                   | =(key-repeat)=                | Milliseconds between steps of a movement key held down: the arrows, with Shift too, and =h= =j= =k= =l= where they are commands. Clamped 0–1000; default =40=. It starts when the system's own repeat does, and can only be faster than that: =0=, or a system that is already faster, leaves it to the system. Other keys repeat as the system says. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
-| =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =2=. |
+| =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =0=, which leaves the edges to =modeline-style=. |
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
 | =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
 | =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
@@ -2041,18 +2047,32 @@ one line and replacing the strip is =(clear-modeline)= and your own.
 (modeline-segment :left  " %m " :face :mode :bold t :filled t)
 (modeline-segment :left  "  %b" :bold t)
 (modeline-segment :left  " %+"  :face "warning")
+(modeline-segment :right "%B  ")
 (modeline-segment :right "%M  " :face "type")
-(modeline-segment :right "%l:%c" :bold t)
+(modeline-segment :right "%l:%c")
 #+end_src
 
 =SIDE= is =:left= or =:right= — the right group is placed from the edge inwards,
 so the position stays put as the file name changes length. =:face= is a name from
 =face-list=, NIL for the strip's own colour, or =:mode= for *the colour of the
 state you are in*, which is the one face that cannot be named ahead of time.
-=:bold= stacks with whatever weight the theme gave that face. =:filled= paints
-the face as a block and knocks the text out to the strip's colour, which is what
-makes the mode indicator a shape you can read at the edge of vision rather than a
-word you have to look at.
+=:bold= is for the part that matters: a segment with no face is a shade quieter
+without it. Whether the theme makes that face bold is not asked, since that is about
+code. =:filled= puts the text on a chip tinted with the face, or on whatever the
+=modeline-style= has instead of one, which is what makes the mode indicator a shape
+you can read at the edge of vision rather than a word you have to look at.
+
+The strip is set in the editor's own font and measured in pixels, so blanks are not
+drawn. How many there are between two segments says what the two are to each other:
+none, and the second goes straight on; one, and they are one thing, a word apart; two
+or more, and they are two things. A pill, a well or a slanted block goes round one
+thing.
+
+In a window too narrow for all of it, segments go whole, the least useful first: the
+position, the branch and the minor modes, then the major mode, the message, the line.
+The buffer's name and the message are cut short before anything goes for them. What a
+click hits is what was drawn there; =%modeline-click= in =library.lisp= says what each
+code does with one.
 
 The codes:
 
@@ -2068,6 +2088,8 @@ The codes:
 | =%P=   | Unix permissions, when there is a file behind it.       |
 | =%M=   | The major mode, as a word: =Rust=.                        |
 | =%n=   | The minor modes, =+each= in turn.                         |
+| =%N=   | A mode's standing note, =(modeline-note TEXT)=.           |
+| =%B=   | The git branch the file is on, or the start of the commit's name when it is on none. Read from =HEAD= beside git's index, a moment after the file opens. |
 | =%l=   | The line number, and =%c= the column, both 1-based.       |
 | =%p=   | Where you are: =Top=, =Bot=, =All=, or a percentage.        |
 | =%%=   | A literal =%=.                                            |
@@ -2118,7 +2140,7 @@ before these existed did not have to be rewritten to gain a themeable cursor.
 
 =accent= is the one worth naming even in a minimal theme: it is the colour the
 editor's own chrome uses — the bar down a selected completion row, an LSP kind
-chip, the dashboard's rule, the block at the right end of the modeline — and it
+chip, the chosen row of the dashboard, what asks in a prompt — and it
 falls back to =function=, which is a guess that is right in most themes and was
 never anything a theme got to say out loud.
 

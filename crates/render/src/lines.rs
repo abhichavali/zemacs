@@ -46,8 +46,8 @@ pub(crate) fn doc_rect(pane: Area, status_h: i32, measure: i32) -> Area {
 /// `measure` is 0 because [`Renderer::draw_terminal`] is called with 0: a
 /// terminal is a grid the child owns, so `text-width` does not narrow it the
 /// way it narrows a document.
-pub(crate) fn terminal_grid(cell_w: i32, line_h: i32, set: &Settings, pane: Area) -> (usize, usize) {
-    let doc = doc_rect(pane, modeline_h(line_h, set), 0);
+pub(crate) fn terminal_grid(cell_w: i32, line_h: i32, status_h: i32, pane: Area) -> (usize, usize) {
+    let doc = doc_rect(pane, status_h, 0);
     let cols = (doc.w / cell_w.max(1)).max(1) as usize;
     let rows = (doc.h / line_h.max(1)).max(1) as usize;
     (cols, rows)

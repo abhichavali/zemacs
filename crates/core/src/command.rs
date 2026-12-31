@@ -460,6 +460,10 @@ pub enum EditorCommand {
     /// panel describing the keyboard is not about the document at all.
     WhichKey(Option<String>),
 
+    /// What files with these names, or endings, are drawn as: a row of dired's
+    /// table, for the pickers. See `file_kind.rs`.
+    FileKind { names: Vec<String>, kind: crate::FileKind },
+
     /// Declare a transient, or change the one that is open. See `transient.rs`.
     Transient(crate::TransientEdit),
 

@@ -269,7 +269,7 @@ impl View {
             None => cursor,
         };
         let lines = std::mem::take(&mut self.lines);
-        let mut pen = Pen::new(self.width.max(20));
+        let mut pen = Pen::new(self.width.max(20), &editor.file_kinds);
         let mut rows: Vec<PageRow> = Vec::with_capacity(lines.len());
         for line in &lines {
             let colours = line.node.and_then(|node| self.colours_of(node, line));

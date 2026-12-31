@@ -102,27 +102,50 @@ impl Completion {
 pub struct ContextMenu {
     pub x: i32,
     pub y: i32,
-    /// `(label, verb)`. The verb goes through [`Editor::run_action`], which is
-    /// the same door a keybinding uses — so a menu entry cannot do anything a
-    /// key could not.
-    pub items: Vec<(&'static str, &'static str)>,
+    pub items: Vec<MenuItem>,
     /// The row under the pointer, for hover. `None` between the rows and in the
     /// padding, which is the honest answer and stops a click there picking the
     /// nearest one.
     pub hover: Option<usize>,
 }
 
+/// A row of the [`ContextMenu`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MenuItem {
+    pub label: &'static str,
+    /// Run through [`Editor::run_action`], which is the same door a keybinding
+    /// uses — so a menu entry cannot do anything a key could not.
+    pub verb: &'static str,
+    /// The keys that do the same, as a keymap spells them, for the row's far end.
+    /// Looked up as the menu opens: a menu is where people learn them.
+    pub keys: String,
+    /// There is nothing for it to do here, so it is shown faint and cannot be
+    /// picked. Better than leaving it out: a menu whose rows move is one that
+    /// has to be read every time.
+    pub off: bool,
+    /// The first of a group, with a line above it.
+    pub ruled: bool,
+}
+
+impl MenuItem {
+    /// `keys` are the grammar's own, for a verb no keymap has.
+    fn new(label: &'static str, verb: &'static str, keys: &str) -> Self {
+        MenuItem { label, verb, keys: keys.into(), ..Default::default() }
+    }
+}
+
 impl Default for ContextMenu {
     fn default() -> Self {
+        let item = MenuItem::new;
         ContextMenu {
             x: 0,
             y: 0,
             items: vec![
-                ("New Window", "new-frame"),
-                ("Split Right", "split-window-right"),
-                ("Split Below", "split-window-below"),
-                ("Float Window", "float-window"),
-                ("Close Window", "delete-window"),
+                item("New Window", "new-frame", ""),
+                MenuItem { ruled: true, ..item("Split Right", "split-window-right", "C-w v") },
+                item("Split Below", "split-window-below", "C-w s"),
+                item("Float Window", "float-window", ""),
+                MenuItem { ruled: true, ..item("Close Window", "delete-window", "C-w c") },
             ],
             hover: None,
         }
@@ -199,6 +222,9 @@ pub struct Notice {
     /// Drawn bold above the text. Empty for none.
     pub title: String,
     pub text: String,
+    /// The text is code, a diff or a value from a debugger, and keeps the coding
+    /// font and its columns. Prose is set in the editor's own face.
+    pub code: bool,
 }
 
 impl Editor {
@@ -262,9 +288,26 @@ impl Editor {
         self.tooltip = None;
         let mut menu = ContextMenu { x, y, ..Default::default() };
         if self.mode == Mode::Dired {
-            menu.items.insert(0, ("New File", "dired-create-file"));
+            menu.items.insert(0, MenuItem::new("New File", "dired-create-file", ""));
+        }
+        let only = self.frame().windows.len() < 2;
+        for item in &mut menu.items {
+            if let Some(keys) = self.keys_for(item.verb) {
+                item.keys = keys;
+            }
+            item.off = only && item.verb == "delete-window";
         }
         self.context_menu = Some(menu);
+    }
+
+    /// The shortest keys in reach that run `verb`: the ones to tell somebody.
+    fn keys_for(&self, verb: &str) -> Option<String> {
+        let of_mode = self.mode_keymap.iter().filter(|((m, _), v)| {
+            v.as_str() == verb && (*m == self.buffer.major_mode || self.buffer.minor_modes.contains(m))
+        });
+        let modes: Vec<Mode> = self.keymaps().collect();
+        let of_state = self.keymap.iter().filter(|((m, _), v)| v.as_str() == verb && modes.contains(m));
+        of_mode.map(|((_, k), _)| k).chain(of_state.map(|((_, k), _)| k)).min_by_key(|k| (k.len(), k.as_str())).cloned()
     }
 
     pub fn close_context_menu(&mut self) {
@@ -273,10 +316,15 @@ impl Editor {
 
     /// The verb on row `i`, and the menu taken down. `None` for a click that
     /// landed on no row, which closes the menu and does nothing else — the way
-    /// a click outside a menu does everywhere.
+    /// a click outside a menu does everywhere — and for one on a row that is off,
+    /// which leaves it up: that was a miss and not a change of mind.
     pub fn pick_context_menu(&mut self, i: Option<usize>) -> Option<&'static str> {
+        let menu = self.context_menu.as_ref()?;
+        if i.and_then(|i| menu.items.get(i)).is_some_and(|item| item.off) {
+            return None;
+        }
         let menu = self.context_menu.take()?;
-        Some(menu.items.get(i?)?.1)
+        Some(menu.items.get(i?)?.verb)
     }
 
     /// What the pointer resting on the line containing `at` has to say, out of
@@ -333,6 +381,17 @@ impl Editor {
         }
     }
 
+    /// Take candidate `i`, which somebody has clicked: what `RET` does for the
+    /// highlighted one, with the row said along with it, because the image keeps
+    /// its own count of which one that is.
+    pub fn pick_completion(&mut self, i: usize) -> Vec<EditorCommand> {
+        if self.completion().is_none_or(|c| c.accepting || i >= c.rows.len()) {
+            return vec![];
+        }
+        self.completion_accepting();
+        vec![EditorCommand::CallLisp(format!("(lsp-complete-accept {i})"))]
+    }
+
     /// Forget a popup that [`Editor::completion`] is already hiding.
     ///
     /// Without this, hidden is not gone: `Esc` then `i` puts you back in Insert
@@ -357,7 +416,7 @@ mod tests {
     #[test]
     fn a_notice_outlives_typing_and_esc_takes_it_down_and_leaves_insert() {
         let mut ed = fresh("");
-        ed.apply(EditorCommand::Notice(Some(Notice { title: "t".into(), text: "x".into() })));
+        ed.apply(EditorCommand::Notice(Some(Notice { title: "t".into(), text: "x".into(), code: false })));
         feed(&mut ed, &[Key::Char('i'), Key::Char('a')]);
         assert!(ed.notice.is_some());
         assert_eq!(ed.mode, Mode::Insert);
@@ -374,17 +433,56 @@ mod tests {
         let mut ed = fresh("a\n");
         ed.open_context_menu(10, 10);
         let plain = ed.context_menu.as_ref().unwrap().items.clone();
-        assert!(!plain.iter().any(|(l, _)| *l == "New File"));
+        assert!(!plain.iter().any(|item| item.label == "New File"));
 
         ed.apply(EditorCommand::SetMode(Mode::Dired));
         ed.open_context_menu(10, 10);
-        assert_eq!(ed.context_menu.as_ref().unwrap().items[0].0, "New File");
+        assert_eq!(ed.context_menu.as_ref().unwrap().items[0].label, "New File");
         assert_eq!(ed.context_menu.as_ref().unwrap().items[1..], plain[..]);
         assert_eq!(ed.pick_context_menu(Some(0)), Some("dired-create-file"));
         assert_eq!(
             ed.run_action("dired-create-file"),
             vec![EditorCommand::Dired("create-file".into())]
         );
+    }
+
+    /// The far end of a row is where people learn the keys, so it says what the keymap
+    /// says now, the shortest way there; a verb no keymap has shows the grammar's own.
+    #[test]
+    fn a_menu_row_shows_the_shortest_keys_that_do_the_same() {
+        let mut ed = fresh("a\n");
+        let keys_of = |ed: &mut Editor, verb: &str| {
+            ed.open_context_menu(10, 10);
+            let menu = ed.context_menu.take().unwrap();
+            menu.items.into_iter().find(|i| i.verb == verb).unwrap().keys
+        };
+        assert_eq!(keys_of(&mut ed, "split-window-right"), "C-w v");
+        assert_eq!(keys_of(&mut ed, "new-frame"), "");
+        for keys in ["SPC w v l", "SPC v"] {
+            ed.apply(EditorCommand::BindKey { mode: "normal".into(), keys: keys.into(), command: "split-window-right".into() });
+        }
+        assert_eq!(keys_of(&mut ed, "split-window-right"), "SPC v");
+    }
+
+    /// The one window of a frame cannot be closed. The row stays where it is, faint,
+    /// and a click on it is a miss that leaves the menu up.
+    #[test]
+    fn a_row_with_nothing_to_do_is_shown_and_cannot_be_picked() {
+        let mut ed = fresh("a\n");
+        let close = |ed: &Editor| ed.context_menu.as_ref().unwrap().items.iter().position(|i| i.verb == "delete-window").unwrap();
+        ed.open_context_menu(10, 10);
+        let i = close(&ed);
+        assert!(ed.context_menu.as_ref().unwrap().items[i].off);
+        assert_eq!(ed.pick_context_menu(Some(i)), None);
+        assert!(ed.context_menu.is_some(), "still up");
+        assert_eq!(ed.pick_context_menu(None), None);
+        assert!(ed.context_menu.is_none(), "a click outside takes it down");
+
+        for cmd in ed.run_action("split-window-right") {
+            ed.apply(cmd);
+        }
+        ed.open_context_menu(10, 10);
+        assert_eq!(ed.pick_context_menu(Some(i)), Some("delete-window"));
     }
 
     // --- corfu -----------------------------------------------------------
@@ -402,6 +500,17 @@ mod tests {
             ))));
         }
         ed
+    }
+
+    /// A clicked row goes to the image by its number, which keeps its own count of the
+    /// highlight, and a second click before it has answered inserts nothing twice.
+    #[test]
+    fn a_clicked_completion_is_accepted_by_its_row_and_once() {
+        let mut ed = completing("let foo", 4, 7, &["format!", "foo_bar"]);
+        assert_eq!(ed.pick_completion(2), vec![], "there is no such row");
+        assert_eq!(ed.pick_completion(1), vec![EditorCommand::CallLisp("(lsp-complete-accept 1)".into())]);
+        assert_eq!(ed.pick_completion(1), vec![]);
+        assert_eq!(fresh("").pick_completion(0), vec![], "no popup, no row");
     }
 
     /// The three keys core answers *instead of* the image, and the reason it

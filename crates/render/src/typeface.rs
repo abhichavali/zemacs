@@ -40,8 +40,16 @@ pub(crate) struct Source {
     pub(crate) fake_italic: bool,
 }
 
+/// Held while a face is opened or closed. The editor has one thread that does either,
+/// and the tests have as many as there are tests: SDL_ttf keeps one FreeType library
+/// for all of them, guards it when a face is opened and does not when one is closed.
+#[cfg(test)]
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Font {
     pub(crate) fn open(path: &Path, face: i64, size: f32) -> anyhow::Result<Self> {
+        #[cfg(test)]
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         use sdl3::sys::properties as props;
         ttf()?;
         let failed = || anyhow::anyhow!("{}", sdl3::get_error());
@@ -156,6 +164,8 @@ impl Font {
 
 impl Drop for Font {
     fn drop(&mut self) {
+        #[cfg(test)]
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: nothing else closes it, and SDL_ttf is never quit.
         unsafe { ttf_sys::TTF_CloseFont(self.raw()) }
     }

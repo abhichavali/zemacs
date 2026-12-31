@@ -100,8 +100,8 @@ impl Renderer {
         self.face_font(key).map_or_else(|| self.line_h * self.look.ui_size * ui.pct / 10_000, |f| f.line_spacing()).max(1)
     }
 
-    /// How far under the top of a line of [`Renderer::ui_text`] its letters stand.
-    pub(crate) fn ui_rise(&self, ui: Ui) -> i32 {
+    /// How far below the top of a line of it its baseline is.
+    pub(crate) fn ui_ascent(&self, ui: Ui) -> i32 {
         self.face_font(self.ui_key(ui)).map_or(self.ascent, Font::ascent)
     }
 
@@ -235,8 +235,11 @@ impl Renderer {
 
     /// A rounded box whose edge is spread over `blur` pixels each way.
     ///
-    /// Nine pieces of one small texture, which is white with the shape in its
-    /// alpha as a corner's is: so a shadow costs nine blits however big the panel.
+    /// Eight pieces of one small texture, which is white with the shape in its alpha
+    /// as a corner's is: so a shadow costs eight blits however big the panel. The
+    /// ninth, the middle, is under the panel that casts it. Drawn, it was half the
+    /// pixels of a frame with a palette up, which a machine drawing without a
+    /// graphics card (and every test) pays for.
     pub(crate) fn blurred(&mut self, a: Area, radius: i32, blur: i32, color: Color) {
         let color = self.tint(color);
         let (r, blur) = (radius.max(0), blur.max(1));
@@ -263,7 +266,7 @@ impl Renderer {
         let mut drawn = 0;
         for (sy, sh, dy, dh) in rows {
             for (sx, sw, dx, dw) in cols {
-                if dw > 0 && dh > 0 {
+                if dw > 0 && dh > 0 && (sw, sh) != (1, 1) {
                     let from = Rect::new(sx, sy, sw as u32, sh as u32);
                     let _ = canvas.copy(tex, from, Rect::new(dx, dy, dw as u32, dh as u32));
                     drawn += 1;

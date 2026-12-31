@@ -38,6 +38,7 @@
 //! - `page.rs` — a whole page drawn in one go, what each of its lines is, and
 //!   how the lines of a *sheet* are drawn: their height, their card, their cells.
 //! - `listing.rs` — what dired has on screen, where Lisp can read it.
+//! - `file_kind.rs` — the icon and the colour a file's name gets, in a list and on a tab.
 //! - `keys.rs` — `Key` and its tokens, `Mode`, how a sequence is spelled.
 //! - `evil/` — what a key does. It has a map of its own.
 //! - `minibuffer.rs`, `fuzzy.rs` — the prompt and its candidates, and the matcher
@@ -66,6 +67,7 @@
 pub mod dashboard;
 pub mod display;
 pub mod evil;
+pub mod file_kind;
 pub mod frame;
 pub mod fuzzy;
 pub mod git_marks;
@@ -111,6 +113,7 @@ pub use change::Change;
 pub use command::{CompletionEdit, EditorCommand};
 pub use dashboard::Dashboard;
 pub use evil::Cursors;
+pub use file_kind::{FileKind, FileKinds};
 pub use frame::{BufferId, Frame, Rect, Viewport, Window, WindowId};
 pub use git_marks::{hunk_at, GitHunk, GitMarks, HunkKind};
 pub use listing::{FileRow, Listing};
@@ -122,7 +125,7 @@ pub use overlay::{
     fold_hiding, fold_starts_in, Align, Hide, Image, ImageId, ImagePlace, Intangible, Overlay, OverlayEdit, OverlayId, Panel,
 };
 pub use page::{unit, CellEdit, CellLook, PageCell, PageCursor, PageLine, PageRow, RowLook};
-pub use popup::{Completion, ContextMenu, Notice, Tooltip};
+pub use popup::{Completion, ContextMenu, MenuItem, Notice, Tooltip};
 pub use section::{Section, Sections};
 pub use settings::{LineOverflow, Settings};
 pub use theme::{FaceStyle, HlKind, Span, Theme};
@@ -426,6 +429,11 @@ pub struct Editor {
     /// is pending any more. Filling it is the image's job, because what a prefix
     /// means is Lisp's opinion and not core's.
     pub which_key: Vec<String>,
+    /// Which page of them, when there are more than a window has room for. Counted
+    /// up without an end here, since only the renderer knows how many there are.
+    pub which_key_page: usize,
+    /// What a file's name says it is, for lists that are not drawn by Lisp.
+    pub file_kinds: FileKinds,
     /// The menus commands are, and the one that is up. See `transient.rs`.
     pub transients: Transients,
     /// What the modeline says, as a list of templates the image set.
@@ -563,6 +571,8 @@ impl Editor {
             visual_anchor: None,
             ace: None,
             which_key: Vec::new(), // which-key panel
+            which_key_page: 0,
+            file_kinds: FileKinds::default(),
             transients: Transients::default(),
             // Almost nothing until `runtime/init.lisp` says otherwise — see
             // `modeline::Format::default`.

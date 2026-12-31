@@ -104,7 +104,8 @@ anything taller than itself, and what was there reads from the top.")
                                shown)
                        (plusp more) more)
                (format nil "~:[Was, at line ~d~;Deleted below line ~d~]"
-                       (eq kind :deleted) line))))))))
+                       (eq kind :deleted) line)
+               t)))))))
 
 (defun git-toggle-blame ()
   "Show, or stop showing, who last changed the line the cursor is on."

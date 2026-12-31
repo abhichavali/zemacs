@@ -47,15 +47,8 @@ impl Tones {
 }
 
 impl Renderer {
-    /// Where the pointer is, in pixels, or `None` when the keyboard has been used
-    /// since: a row that lights up because it scrolled under a pointer nobody is
-    /// holding is a second cursor.
-    pub fn set_pointer(&mut self, at: Option<(i32, i32)>) {
-        self.pointer = at;
-    }
-
     /// [`Renderer::draw_document`] for a buffer that is a sheet.
-    pub(crate) fn draw_sheet(&mut self, editor: &Editor, buf: &Buffer, win: &Window, pane: Area, rim: Rim, active: bool) {
+    pub(crate) fn draw_things(&mut self, editor: &Editor, buf: &Buffer, win: &Window, pane: Area, rim: Rim, active: bool) {
         let set = &editor.settings;
         let zoom = win.zoom.max(100);
         let m = Metrics {
@@ -90,8 +83,9 @@ impl Renderer {
         let selection = if active { editor.selection_ranges() } else { Vec::new() };
         let chosen = self.chosen_on(buf, rows, doc, m.cell_w, &selection);
         let hits = editor.search_hits(buf, win.view.scroll, last + 1);
+        let covered = self.covered || editor.context_menu.is_some();
         let pointer = self.pointer.filter(|&(x, y)| {
-            editor.context_menu.is_none() && (doc.x..doc.x + doc.w).contains(&x) && (doc.y..doc.y + doc.h).contains(&y)
+            !covered && (doc.x..doc.x + doc.w).contains(&x) && (doc.y..doc.y + doc.h).contains(&y)
         });
 
         self.draw_cards(editor, buf, rows, doc, &tones);
@@ -371,7 +365,7 @@ impl Renderer {
         // One baseline for all of the row: the one its biggest letters have when they
         // are in the middle of it.
         let rise = |s: &Self, ui: Option<Ui>| match ui {
-            Some(ui) => (s.ui_h(ui), s.ui_rise(ui)),
+            Some(ui) => (s.ui_h(ui), s.ui_ascent(ui)),
             None => (m.line_h, scaled(s.ascent, zoom)),
         };
         let words = d.pieces.iter().filter(|p| p.w > 0 && p.icon.is_none() && p.shape() != Shape::Graph);
@@ -439,7 +433,7 @@ impl Renderer {
                     let x = x0 + p.tx - (w - text_w) / 2;
                     // About the letters and not about the row, whose line they share
                     // with bigger ones.
-                    let letters = p.ui.map_or(mid, |ui| py + base - self.ui_rise(ui) + self.ui_h(ui) / 2);
+                    let letters = p.ui.map_or(mid, |ui| py + base - self.ui_ascent(ui) + self.ui_h(ui) / 2);
                     let area = Area { x, y: letters - h / 2, w, h };
                     if key {
                         let r = self.radius().min(self.pt(4));
@@ -465,7 +459,7 @@ impl Renderer {
             };
             let mut x = x0 + p.tx;
             let dots = |s: &mut Self, x: i32| match p.ui {
-                Some(ui) => s.ui_text("…", x, py + base - s.ui_rise(ui), rgb(plain), ui),
+                Some(ui) => s.ui_text("…", x, py + base - s.ui_ascent(ui), rgb(plain), ui),
                 None => {
                     let c = rgb(tones.at(tones.fg, 42));
                     s.draw_run("…", x, py + base - scaled(s.ascent, zoom), c, Cut::plain(scale_step(zoom)))
@@ -481,7 +475,7 @@ impl Renderer {
                     let of = ink(a);
                     let b = (a + 1..p.shown.1).find(|&i| ink(i).0 != of.0).unwrap_or(p.shown.1);
                     let left = x0 + p.tx + self.shown_w(cells, p, a, cw);
-                    let y = py + base - self.ui_rise(ui);
+                    let y = py + base - self.ui_ascent(ui);
                     let to = self.ui_text(&letters(&cells[a..b]), left, y, rgb(color(of.0)), ui);
                     if of.2 || (hot && p.shape() == Shape::None && d.pieces.len() > 1) {
                         self.fill(left, py + base + self.pt(2), to - left, self.pt(1), rgb(color(of.0)));

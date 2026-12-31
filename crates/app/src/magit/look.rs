@@ -17,7 +17,7 @@ use std::path::Path;
 
 use zemacs_core::overlay::Align;
 use zemacs_core::page::{Shape, Trim};
-use zemacs_core::{HlKind, OverlayEdit, PageCell, PageRow, RowLook};
+use zemacs_core::{FileKinds, HlKind, OverlayEdit, PageCell, PageRow, RowLook};
 use zemacs_git::tree::TRAIL;
 use zemacs_git::{Band, Body, Cell, Face, Line};
 
@@ -41,8 +41,10 @@ const NARROW: usize = 64;
 const NOTE: u32 = u32::MAX;
 
 /// Draws the lines of one page, top to bottom, and remembers what the last one was in.
-pub(super) struct Pen {
+pub(super) struct Pen<'a> {
     cols: usize,
+    /// What has which icon: dired's table, as the tabs and the pickers read it.
+    kinds: &'a FileKinds,
     node: Option<usize>,
     at: Place,
     /// The numbers the next line of the hunk has, before and after; the next line of
@@ -62,10 +64,10 @@ struct Place {
     digits: (u8, u8),
 }
 
-impl Pen {
+impl<'a> Pen<'a> {
     /// For a page `cols` wide.
-    pub fn new(cols: usize) -> Pen {
-        Pen { cols, node: None, at: Place::default(), next: (0, 0) }
+    pub fn new(cols: usize, kinds: &'a FileKinds) -> Self {
+        Pen { cols, kinds, node: None, at: Place::default(), next: (0, 0) }
     }
 
     /// Whether a page `was` wide has to be drawn again when it is `now` wide. What
@@ -126,7 +128,7 @@ impl Pen {
             (_, at) if at >= TRAIL => trail(line),
             ("hunk", 0) => hunk_head(view, node, line),
             ("hunk", _) | ("chunk", 1..) => self.code(view, node, line, colours),
-            ("file", _) => file(line, base.card != 0, n.path.as_deref()),
+            ("file", _) => file(line, base.card != 0, n.path.as_deref(), self.kinds),
             ("chunk", _) => commit(line, SMALL, RowLook { tall: 130, rule: true, ..Default::default() }),
             ("message", 0) => self.title(line),
             ("message", _) => self.prose(line),
@@ -579,11 +581,11 @@ fn advice(line: &Line) -> PageRow {
 
 /// What happened to a file, its kind, its directory and its name, and at the edge how
 /// much of it is different.
-fn file(line: &Line, head: bool, path: Option<&Path>) -> PageRow {
+fn file(line: &Line, head: bool, path: Option<&Path>, kinds: &FileKinds) -> PageRow {
     let mut cells = vec![chevron(line)];
     let icon = |cell: PageCell| {
-        let name = path.map_or("file", icon_of);
-        cell.icon(zemacs_lisp::icon_file(name)).ui(76).dim(QUIET).wide(3).place(Align::Center)
+        let kind = kinds.of(&path.unwrap_or(Path::new("")).to_string_lossy());
+        cell.icon(kind.map(|k| k.icon.clone()).or_else(|| zemacs_lisp::icon_file("file"))).ui(76).dim(QUIET).wide(3).place(Align::Center)
     };
     let what = line.cells.first().filter(|c| c.face != Face::Path);
     match what {
@@ -825,61 +827,6 @@ pub(super) fn code(c: &Cell, runs: &Colours) -> Vec<PageCell> {
         .collect()
 }
 
-/// The icon a file has, by its name.
-///
-/// ponytail: dired's own table (`*dired-types*` in `runtime/modes/dired.lisp`) is the
-/// long one, and a config can add to it. This is what is usually in a repository. The
-/// way to one table is a reader the app can ask the image with, which does not exist:
-/// a page is drawn on this side, and may not wait for the other.
-fn icon_of(path: &Path) -> &'static str {
-    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if path.to_string_lossy().ends_with('/') {
-        return "folder";
-    }
-    match name.as_str() {
-        n if n.starts_with("readme") || n.starts_with("changelog") || n.starts_with("contributing") => return "info",
-        n if n.starts_with("license") || n == "copying" => return "license",
-        "makefile" | "cmakelists.txt" | "justfile" | "rakefile" => return "test",
-        "cargo.toml" | "package.json" | "pyproject.toml" | "go.mod" | "gemfile" | "dockerfile" | "setup.py" => return "package",
-        "package-lock.json" | "pnpm-lock.yaml" | "go.sum" => return "lock",
-        n if n.starts_with(".git") => return "git",
-        _ => {}
-    }
-    match name.rsplit_once('.').map_or("", |(_, ext)| ext) {
-        "txt" | "text" | "log" | "rst" => "text",
-        "md" | "markdown" | "mdx" => "markdown",
-        "org" => "outline",
-        "tex" | "bib" | "sty" | "cls" => "tex",
-        "pdf" | "ps" | "eps" => "pdf",
-        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "go" | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "hs"
-        | "ml" | "ex" | "exs" | "erl" | "scala" | "dart" | "r" | "jl" | "m" | "mm" | "cs" | "fs" | "s" | "asm" | "pl"
-        | "vim" | "nix" => "code",
-        "rs" => "gear",
-        "py" | "pyi" | "pyx" => "python",
-        "lisp" | "lsp" | "cl" | "asd" | "el" | "scm" | "rkt" | "clj" | "cljs" => "lambda",
-        "c" | "h" => "c",
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
-        "html" | "htm" | "vue" | "svelte" | "astro" => "web",
-        "css" | "scss" | "sass" | "less" => "style",
-        "sh" | "bash" | "zsh" | "fish" | "command" | "ps1" | "bat" => "terminal",
-        "ipynb" => "notebook",
-        "csv" | "tsv" | "xls" | "xlsx" => "table",
-        "db" | "sqlite" | "sqlite3" | "sql" => "database",
-        "json" | "jsonc" | "json5" | "jsonl" => "braces",
-        "toml" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "xml" | "plist" | "env" => "config",
-        "lock" => "lock",
-        "patch" | "diff" => "git",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tiff" | "ico" | "icns" => "image",
-        "mp4" | "mov" | "mkv" | "webm" => "video",
-        "mp3" | "wav" | "flac" | "m4a" | "ogg" => "audio",
-        "ttf" | "otf" | "woff" | "woff2" => "font",
-        "zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "7z" | "jar" => "archive",
-        "pem" | "key" | "crt" | "gpg" | "asc" => "key",
-        "o" | "a" | "so" | "dylib" | "dll" | "exe" | "bin" => "binary",
-        _ => "file",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -907,7 +854,7 @@ mod tests {
             cells: vec![cell("modified   ", Face::Changed), cell("src/lib.rs", Face::Path), cell("  +6", Face::Added), cell(" −1", Face::Removed)],
             ..Default::default()
         };
-        let row = file(&line, false, Some(Path::new("src/lib.rs")));
+        let row = file(&line, false, Some(Path::new("src/lib.rs")), &FileKinds::default());
         assert_eq!(row.cells.iter().map(|c| c.text.as_str()).collect::<String>(), "  modified   src/lib.rs  +6 −1");
         assert_ne!(row.look, RowLook::default());
     }

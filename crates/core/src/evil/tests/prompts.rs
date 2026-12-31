@@ -663,3 +663,24 @@ fn a_lisp_prompt_answers_its_continuation_either_way() {
     ed.apply(EditorCommand::PromptItem("stray".into()));
     assert_eq!(ed.prompt.as_ref().unwrap().items.len(), before);
 }
+
+/// The wheel and the mouse move the highlight as the arrows do: to a row that is
+/// there, and with the preview that goes with it.
+#[test]
+fn the_highlight_can_be_put_on_a_row_and_never_past_the_last() {
+    let mut ed = fresh("");
+    ed.commands = vec!["aa-one".into(), "aa-two".into(), "aa-three".into()];
+    ed.open_prompt(PromptKind::Command);
+    feed(&mut ed, &keys("aa-"));
+    let at = |ed: &Editor| ed.prompt.as_ref().unwrap().selected;
+    ed.point_at_candidate(2);
+    assert_eq!(at(&ed), 2);
+    ed.point_at_candidate(9999);
+    assert_eq!(at(&ed), ed.prompt.as_ref().unwrap().matches.len() - 1);
+    // Nothing matches: there is no row to be on.
+    feed(&mut ed, &keys("zzz"));
+    assert_eq!(ed.point_at_candidate(1), vec![]);
+    assert_eq!(at(&ed), 0);
+    ed.prompt = None;
+    assert_eq!(ed.point_at_candidate(1), vec![]);
+}

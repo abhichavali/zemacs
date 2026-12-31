@@ -25,7 +25,7 @@ impl Renderer {
         active: bool,
     ) {
         if buf.is_sheet() {
-            return self.draw_sheet(editor, buf, win, pane, rim, active);
+            return self.draw_things(editor, buf, win, pane, rim, active);
         }
         let set = &editor.settings;
         let (bg, fg) = (set.background, set.foreground);

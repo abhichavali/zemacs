@@ -11,19 +11,9 @@ use zemacs_core::{Editor, EditorCommand, Key, Mode};
 use super::App;
 
 impl App {
-    /// The pointer has moved: the row under it lights up. Whether it is over
-    /// something to press, which is what a hand says.
-    pub(crate) fn over_sheet(&mut self, editor: &Editor, i: usize, x: i32, y: i32) -> bool {
-        self.renderers[i].set_pointer(Some((x, y)));
+    /// Whether the pointer is over something to press, which is what a hand says.
+    pub(crate) fn over_sheet(&self, editor: &Editor, i: usize, x: i32, y: i32) -> bool {
         self.renderers[i].page_hit(editor, i, x, y).is_some_and(|hit| hit.click.is_some())
-    }
-
-    /// Nobody is pointing any more: a key was pressed, or the pointer has gone from
-    /// the window.
-    pub(crate) fn forget_pointer(&mut self) {
-        for r in &mut self.renderers {
-            r.set_pointer(None);
-        }
     }
 
     /// A press at a pixel of frame `i`, whose window under it has the keyboard by

@@ -1349,12 +1349,14 @@ static const char *LIBRARY_FORM =
      * thing, which is how a stream redraws; the renderer wraps it and shows the
      * tail when it is taller than the box. It owns no keys: typing goes on
      * underneath, and Esc takes it down. The title rides in the same string as
-     * its length, so one call is one frame — see `notice' in `command_for'. */
-    " (defun zemacs::notice-show (text &optional title)"
+     * its length, so one call is one frame — see `notice' in `command_for'.
+     * CODE keeps the coding font for text that is a diff or a value, where prose
+     * is set in the editor's own face. */
+    " (defun zemacs::notice-show (text &optional title code)"
     "   (let ((title (if title (string title) \"\")) (text (if text (string text) \"\")))"
     "     (if (and (string= title \"\") (string= text \"\"))"
     "         (zemacs::notice-hide)"
-    "         (zemacs::%do \"notice\" (concatenate 'string title text) (length title) 0))))"
+    "         (zemacs::%do \"notice\" (concatenate 'string title text) (length title) (if code 1 0)))))"
     " (defun zemacs::notice-hide () (zemacs::%do \"notice\" nil 0 0))"
     " (defun zemacs::notice-shown-p () (zemacs::%query \"notice-shown-p\" 0 0))"
     " (pushnew \"notice-shown-p\" zemacs::*readers* :test #'string=)"

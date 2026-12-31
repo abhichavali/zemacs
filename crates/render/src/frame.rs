@@ -88,7 +88,6 @@ impl Renderer {
             density,
             shade: Color::RGB(0, 0, 0),
             glow: Color::RGB(255, 255, 255),
-            pointer: None,
             glides: HashMap::new(),
             alpha: 1.0,
             motions: Motions::new(),
@@ -115,6 +114,9 @@ impl Renderer {
             films: HashMap::new(),
             pictures: Vec::new(),
             placed: Vec::new(),
+            spots: Vec::new(),
+            covered: false,
+            pointer: None,
         })
     }
 
@@ -316,6 +318,8 @@ impl Renderer {
         evict_images(&mut self.images, editor);
         self.pictures = films;
         self.placed.clear();
+        self.covered = self.pointer.is_some_and(|(x, y)| self.spot_at(x, y).is_some());
+        self.spots.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
         // the canvas they land on. A resize that happens to leave the same
@@ -518,19 +522,22 @@ impl Renderer {
         }
 
         // The prompt and its popup belong to the editor, not to a pane, so they
-        // are laid out in the whole window and drawn once over everything — and only on the frame that owns the
-        // keyboard, or every open frame would show the same M-x box.
+        // are laid out in the whole window and drawn once over everything — and only on
+        // the frame that owns the keyboard, or every open frame would show the same M-x
+        // box. What they keep clear of at its foot is the modeline and, where the panes
+        // are cards, the gap under it.
         let whole = area_of(self.window_area());
+        let foot = whole.h - area.y - area.h + status_h;
         if focused {
             // Under everything else here: it is the one surface that stays up
             // while you work, so whatever you summon next lands on top of it.
-            self.draw_notice(editor, whole.w, whole.h, status_h);
-            self.draw_which_key(editor, whole.w, whole.h, status_h);
-            self.draw_transient(editor, whole.w, whole.h, status_h);
+            self.draw_notice(editor, whole.w, whole.h, foot);
+            self.draw_which_key(editor, whole.w, whole.h, foot);
+            self.draw_transient(editor, whole.w, whole.h, foot);
             // corfu, between the two: over the document (it floats), under the
             // minibuffer's box (which is modal and dims everything anyway).
-            self.draw_completion_at_point(editor, whole.w, whole.h, status_h);
-            self.draw_completion(editor, whole.w, whole.h, status_h);
+            self.draw_completion_at_point(editor, whole.w, whole.h, foot);
+            self.draw_completion(editor, whole.w, whole.h, foot);
             // Last, and therefore on top of all of them: a menu the pointer
             // opened is the most recent thing you asked for.
             self.draw_context_menu(editor, whole.w, whole.h);

@@ -1,13 +1,13 @@
-//! The dashboard as Emacs would have it: every letter in the coding font and in its
-//! cell, and nothing that is not a letter but the bar across the row that is chosen. No
-//! panel, no caps, no corners, whatever the theme's are, and the bar does not glide: it
-//! is there and then it is here.
+//! The dashboard as Emacs would have it: everything a character of the coding font in
+//! its cell, the rules too, and nothing that is not but the bar across the row that is
+//! chosen. No panel and no corners, whatever the theme's are, and the bar does not glide:
+//! it is there and then it is here. The colours are the theme's own ([`Tones`]).
 //!
 //! What is on it, what a short pane goes without and what a click finds are
 //! `dashboard.rs`'s, which has the card. This is how wide it is and how it is drawn.
 
 use super::dashboard::{foot_that_fits, is_picture, path_that_fits, set_rows, Fit, Menu};
-use super::popup::{truncate, wrap_by};
+use super::popup::{truncate, wrap_by, HOVER};
 use super::*;
 use zemacs_core::dashboard::ART_SIZE;
 use zemacs_core::frame::WindowId;
@@ -23,10 +23,6 @@ pub(crate) const GAP: usize = 4;
 /// The narrowest a section is worth setting beside another.
 pub(crate) const LEAST: usize = 34;
 
-/// The least contrast the chosen row's label has with the bar it is on. A light theme's
-/// yellow was chosen for its page, and not for a tint of itself.
-const READ: f32 = 2.5;
-
 /// As much of a file's directory as is worth a wider menu. It gets more where a longer
 /// label has made the room.
 const PATH: usize = 20;
@@ -36,7 +32,8 @@ impl Renderer {
     /// which is the pane: a picture is centred on that too, and half a cell the other
     /// way would put the edges of one a column off the other's.
     pub(crate) fn draw_text_menu(&mut self, editor: &Editor, window: WindowId, menu: Menu, at: Area) {
-        let (bg, fg, hue) = (editor.settings.background, editor.settings.foreground, accent(editor));
+        let bg = editor.settings.background;
+        let page = Tones::on(editor, bg);
         let (cw, lh) = (self.cell_w, self.line_h);
         let cols = at.w / cw;
         let block = (menu.columns * menu.column + (menu.columns - 1) * GAP as i32 * cw) / cw;
@@ -49,54 +46,61 @@ impl Renderer {
             match row {
                 Dash::Blank => {}
                 Dash::Banner(text) => {
-                    self.draw_str(text, centre(text), y, rgb(mix(bg, fg, 0.72)));
+                    self.draw_str(text, centre(text), y, page.second);
                 }
+                // What a theme says of itself is a comment on the picture, and is set
+                // as the theme sets one.
                 Dash::Tagline(text) => {
-                    self.draw_run(text, centre(text), y, rgb(hue), Cut { italic: true, ..Cut::plain(100) });
+                    self.draw_run(text, centre(text), y, page.second, Cut { italic: true, ..Cut::plain(100) });
                 }
                 Dash::Footer(text) => {
                     let text = foot_that_fits(text, |s| str_cells(s) as i32 <= menu.w / cw);
-                    self.draw_str(text, centre(text), y, rgb(mix(bg, fg, 0.48)));
+                    self.draw_str(text, centre(text), y, page.third);
                 }
-                // Capitals, bold and a colour, which is every way a terminal has of
-                // saying that a word is a label for the eye to skip past.
-                Dash::Heading(text) => {
-                    let ink = rgb(editor.theme.color(HlKind::Keyword, fg));
-                    self.draw_weighted(&text.to_uppercase(), x, y, ink, true);
-                }
+                Dash::Heading(text) => self.draw_section(editor, text, x, y, menu.column),
                 Dash::Item { key, label, hint, file, nth, selected } => {
                     // The whole width of the menu and not the width of the words, or it
                     // would be another shape on every row.
                     let bar = Area { x: x - cw, y, w: menu.column + 2 * cw, h: lh };
                     self.dash_rows.push((window, bar, *nth));
                     let under = match selected {
-                        true => mix(bg, hue, 0.18),
-                        false if editor.dashboard.hover == Some(*nth) => mix(bg, fg, 0.07),
+                        true => chosen_ground(editor, bg),
+                        false if editor.dashboard.hover == Some(*nth) => mix(bg, editor.settings.foreground, HOVER),
                         false => bg,
                     };
+                    let tones = match under == bg {
+                        true => page,
+                        false => Tones::on(editor, under),
+                    };
                     if under != bg {
-                        self.fill(bar.x, bar.y, bar.w, bar.h, rgb(under));
+                        self.fill(bar.x, bar.y, bar.w, bar.h, tones.ground);
                     }
-                    // The key is in the accent on every row. It is the one part of a row
-                    // that is an instruction and not a name, and its colour is what
-                    // makes the column of them one to run an eye down.
                     let mut buf = [0u8; 4];
-                    self.draw_str(key.encode_utf8(&mut buf), x, y, rgb(hue));
+                    self.draw_weighted(key.encode_utf8(&mut buf), x, y, tones.key, true);
                     let column = (menu.column / cw) as usize;
                     let end = far_end(label, hint, *file, column);
-                    let ink = if *selected { read_on(hue, under, fg) } else { fg };
-                    self.draw_weighted(&truncate(label, column.saturating_sub(KEY)), x + KEY as i32 * cw, y, rgb(ink), *selected);
-                    self.draw_right(&end, x + menu.column, y, rgb(mix(under, fg, 0.54)));
+                    self.draw_weighted(&truncate(label, column.saturating_sub(KEY)), x + KEY as i32 * cw, y, tones.text, *selected);
+                    self.draw_right(&end, x + menu.column, y, tones.third);
                 }
             }
         }
     }
-}
 
-/// `ink` if it can be read on `ground`, and the text's own colour if not. Nothing between
-/// the two: half a yellow and half a grey is mud.
-pub(crate) fn read_on(ink: [f32; 3], ground: [f32; 3], fg: [f32; 3]) -> [f32; 3] {
-    if contrast(ink, ground) >= READ { ink } else { fg }
+    /// The name of a section, and a rule from it to the end of its column. The rule is
+    /// what makes two lists of words two lists, and says how wide the bar will be before
+    /// it is on a row of them. It is a character like the rest: `boxes.rs` draws that one
+    /// to the cell, so it has no gaps in any font.
+    fn draw_section(&mut self, editor: &Editor, name: &str, x: i32, y: i32, column: i32) {
+        let bg = editor.settings.background;
+        let ink = legible(editor.theme.color(HlKind::Heading2, accent(editor)), bg, 3.0);
+        let after = self.draw_weighted(&name.to_uppercase(), x, y, rgb(ink), true) + self.cell_w;
+        // A theme's divider is as wide as a window is tall, and may be all but the
+        // colour of the page. One line of it has to be a little more than that.
+        let rule = legible(divider_shade(editor), bg, 1.5);
+        for i in 0..(x + column - after) / self.cell_w {
+            self.draw_char('\u{2500}', after + i * self.cell_w, y, rgb(rule));
+        }
+    }
 }
 
 /// The prose of `rows` in a pane of `cols`: what is too long for it goes on on another

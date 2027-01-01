@@ -446,7 +446,7 @@ Lisp as you. See "The control server" in reference.org.
 #+end_src
 
 Recent files are a section of their own, and are not items. =(set-dashboard-style "card")=
-sets the menu like an application's panel, and ="text"=, the default, in the coding font
+puts the menu on a panel, and ="text"=, the default, in the coding font
 on its grid; a theme may choose either. A banner drawn with characters keeps to that grid
 in both, and is left out of a window too narrow for it.
 

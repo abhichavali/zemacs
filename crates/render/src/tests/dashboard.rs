@@ -270,13 +270,3 @@ fn prose_wraps_evenly_and_a_drawn_banner_does_not() {
     assert_eq!(lines(banner(), 11), ["a lisp", "Blank"]);
     assert_eq!(lines(vec![Dash::Blank, Dash::Heading("Start")], 30).len(), 1, "no gap over nothing");
 }
-
-/// The chosen row is in the accent where that can be read on a tint of itself, and in the
-/// text's colour where it cannot.
-#[test]
-fn a_pale_accent_does_not_hide_the_chosen_row() {
-    let (white, ink) = ([1.0; 3], [0.3, 0.3, 0.35]);
-    for (hue, read) in [([0.0, 0.2, 0.8], true), ([1.0, 0.67, 0.2], false)] {
-        assert_eq!(read_on(hue, mix(white, hue, 0.18), ink), if read { hue } else { ink });
-    }
-}

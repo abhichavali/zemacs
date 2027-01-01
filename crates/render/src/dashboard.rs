@@ -1,9 +1,10 @@
 //! The dashboard: the theme's picture, and over it or under it the menu. What is
 //! dropped first when the window is too short for all of it is here too.
 //!
-//! The menu has two styles, which are a setting a theme may choose. As a *card* it is
-//! set like a panel of an application, and that is here; as *text* it is on the grid of
-//! the coding font, and how wide that is and how it is drawn are `dashboard_text.rs`.
+//! The menu has two styles, which are a setting a theme may choose. As a *card* it is one
+//! of the editor's panels, in their colours and their shape, and that is here; as *text*
+//! it is on the grid of the coding font with no panel, and how wide that is and how it is
+//! drawn are `dashboard_text.rs`.
 //! The rest is one and the same: what is on it, what a short pane loses, two sections
 //! beside each other, the picture, and the rows a click finds.
 //!
@@ -98,13 +99,7 @@ impl Renderer {
                 w: m.w as i32 * self.cell_w,
                 h: m.h as i32 * self.line_h,
             };
-            let ground = if text { editor.settings.background } else { popup_bg(editor, 0.0) };
-            if !text {
-                self.surface(card, rgb(ground), rgb(popup_border(editor, 0.18)), 8);
-            }
-            let at = Area { x: card.x + pad, y: card.y + (card.h - menu.h) / 2, w: card.w - 2 * pad, h: menu.h };
-            let at = if text { Area { x: doc.x, w: doc.w, ..at } } else { at };
-            return self.draw_menu(editor, window, menu, at, ground, mark, true);
+            return self.draw_menu(editor, window, menu, if text { Area { x: doc.x, w: doc.w, ..card } } else { card }, mark, true);
         }
 
         // Over the menu and not behind it: the picture, or the logo a config chose.
@@ -122,14 +117,18 @@ impl Renderer {
             (None, Some((_, im))) if !headed => im.height as i32 + gap,
             _ => 0,
         };
-        let wide = doc.w - 2 * if text { self.cell_w } else { self.air(16) };
+        // What a card keeps clear inside its line, and round it: a panel that touches the
+        // modeline looks dropped there.
+        let (pad, round) = if text { (0, 0) } else { (self.air(10), self.air(10)) };
+        let wide = doc.w - 2 * if text { self.cell_w } else { pad + round };
         let beside = self.room_for_two(&rows, wide);
-        let fit = fit_menu(rows, over, art.is_some(), text, doc.h, beside, |r| self.tall(r, headed));
+        let fit = fit_menu(rows, over, art.is_some(), text, doc.h - 2 * (pad + round), beside, |r| self.tall(r, headed));
         let over = fit.over;
         let menu = self.menu(fit, false, wide, headed);
         // On the grid in text: two panes side by side are then one page.
         let row = if text { self.line_h } else { 1 };
-        let y = doc.y + (doc.h - menu.h - over).max(0) / 2 / row * row;
+        let tall = menu.h + 2 * pad;
+        let y = doc.y + (doc.h - tall - over).max(0) / 2 / row * row;
         if over > 0 {
             if let Some((art, col)) = art {
                 self.draw_art(editor, art, doc.x + col * self.cell_w, y, |_, _| true);
@@ -137,9 +136,9 @@ impl Renderer {
                 self.draw_image_at(id, im, doc.x + (doc.w - im.width as i32) / 2, y);
             }
         }
-        let at = Area { x: doc.x + (doc.w - menu.w) / 2, y: y + over, w: menu.w, h: menu.h };
-        let at = if text { Area { x: doc.x, w: doc.w, ..at } } else { at };
-        self.draw_menu(editor, window, menu, at, editor.settings.background, mark, headed);
+        let w = if text { doc.w } else { menu.w + 2 * pad };
+        let at = Area { x: doc.x + (doc.w - w) / 2, y: y + over, w, h: tall };
+        self.draw_menu(editor, window, menu, at, mark, headed);
     }
 
     fn text_dashboard(&self) -> bool {
@@ -164,12 +163,12 @@ impl Renderer {
     }
 
     /// Whether the menu has two sections, and they can be beside each other in `wide`
-    /// pixels without either being cut to a stub.
+    /// pixels without a word of either being cut. A path may be: its end is shown.
     fn room_for_two(&self, rows: &[Dash], wide: i32) -> bool {
         let (gap, least) = if self.text_dashboard() {
             (GAP as i32 * self.cell_w, LEAST as i32 * self.cell_w)
         } else {
-            (self.air(20), self.pt(230))
+            (self.air(20), rows.iter().map(|r| self.item_w(r, 0)).max().unwrap_or(0))
         };
         two_columns(rows) && (wide - gap) / 2 >= least
     }
@@ -199,21 +198,22 @@ impl Renderer {
     /// shares it, which is what makes the block a block, with one left edge for the
     /// keys, one for the labels and one right edge for the hints.
     fn column_w(&self, rows: &[Dash], most: i32) -> i32 {
-        let widest = rows.iter().filter_map(|r| match r {
-            Dash::Item { label, hint, file, .. } => {
-                let hint = match (hint.is_empty(), file) {
-                    (true, _) => 0,
-                    // A long path is no reason for a wide menu. Its end is shown.
-                    (false, true) => self.ui_w(hint, Ui::small()).min(self.pt(170)) + self.air(24),
-                    (false, false) => self.keys_w(hint) + self.air(24),
-                };
-                Some(self.label_x() + self.ui_w(label, Ui::body()) + hint + self.air(8))
-            }
-            _ => None,
-        });
+        // A long path is no reason for a wide menu. Its end is shown.
+        let widest = rows.iter().map(|r| self.item_w(r, self.pt(170))).max();
         // Not so narrow that a menu of short words is a stick in the middle of a wide
         // window.
-        widest.max().unwrap_or(0).max(self.pt(330)).min(most).max(0)
+        widest.unwrap_or(0).max(self.pt(330)).min(most).max(0)
+    }
+
+    /// How wide one row of it wants to be, with at most `path` of a file's directory.
+    fn item_w(&self, row: &Dash, path: i32) -> i32 {
+        let Dash::Item { label, hint, file, .. } = row else { return 0 };
+        let hint = match (hint.is_empty(), file) {
+            (true, _) => 0,
+            (false, true) => self.ui_w(hint, Ui::small()).min(path) + self.air(24),
+            (false, false) => self.keys_w(hint) + self.air(24),
+        };
+        self.label_x() + self.ui_w(label, Ui::body()) + hint + self.air(8)
     }
 
     /// From the left of a row to its label: its inset, its key, and the gap after.
@@ -221,23 +221,16 @@ impl Renderer {
         self.air(8) + self.cap_h() + self.air(10)
     }
 
-    /// The menu, its top left corner at `at`'s, on `ground`.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_menu(
-        &mut self,
-        editor: &Editor,
-        window: WindowId,
-        menu: Menu,
-        at: Area,
-        ground: [f32; 3],
-        mark: Option<(ImageId, &Image)>,
-        headed: bool,
-    ) {
+    /// The menu in the middle of `card`, which as a card is the panel it is on.
+    fn draw_menu(&mut self, editor: &Editor, window: WindowId, menu: Menu, card: Area, mark: Option<(ImageId, &Image)>, headed: bool) {
+        let at = Area { y: card.y + (card.h - menu.h) / 2, h: menu.h, ..card };
         if self.text_dashboard() {
             return self.draw_text_menu(editor, window, menu, at);
         }
-        let fg = editor.settings.foreground;
-        let ink = |t: f32| rgb(mix(ground, fg, t));
+        let panel = Tones::of(editor);
+        self.surface(card, panel.ground, panel.edge, 8);
+        let pad = self.air(10);
+        let at = Area { x: at.x + pad, w: at.w - 2 * pad, ..at };
         let item_h = self.tall(&Dash::Item { key: ' ', label: String::new(), hint: String::new(), file: false, nth: 0, selected: false }, headed);
         // What the card has more than the menu asked for goes to its columns.
         let gap = if menu.columns > 1 { (menu.w - menu.columns * menu.column) / (menu.columns - 1) } else { 0 };
@@ -248,15 +241,14 @@ impl Renderer {
         let chosen = menu.set.iter().find(|(r, ..)| matches!(r, Dash::Item { selected: true, .. }));
         let lit = |r: &Dash| matches!(r, Dash::Item { nth, selected: false, .. } if Some(*nth) == editor.dashboard.hover);
         if let Some(&(_, c, y)) = menu.set.iter().find(|(r, ..)| lit(r)) {
-            self.fill_rounded(left(c), at.y + y, column, item_h, r, ink(0.06));
+            self.fill_rounded(left(c), at.y + y, column, item_h, r, panel.hover);
         }
         if let Some(&(_, c, y)) = chosen {
             // From where the menu is and not from the window's corner, so that a
             // window being dragged larger takes its highlight along.
             let x = self.toward(Moving::Chosen(window, true), (left(c) - at.x) as f32).round() as i32;
             let y = self.toward(Moving::Chosen(window, false), y as f32).round() as i32;
-            let fill = rgb(mix(ground, accent(editor), 0.17));
-            self.fill_rounded(at.x + x, at.y + y, column, item_h, r, fill);
+            self.fill_rounded(at.x + x, at.y + y, column, item_h, r, panel.chosen);
         }
 
         for (row, c, y) in &menu.set {
@@ -269,32 +261,31 @@ impl Renderer {
                 Dash::Blank => {}
                 Dash::Banner(text) if is_picture(text) => {
                     let w = str_cells(text) as i32 * self.cell_w;
-                    self.draw_str(text, mid(w), y, ink(0.72));
+                    self.draw_str(text, mid(w), y, panel.second);
                 }
                 Dash::Banner(text) => {
-                    self.ui_text(text, mid(self.ui_w(text, Ui::body())), y, ink(0.72), Ui::body());
+                    self.ui_text(text, mid(self.ui_w(text, Ui::body())), y, panel.second, Ui::body());
                 }
-                Dash::Tagline(text) if headed => self.draw_head(text, mark, (x + inset, y), at.x + at.w - inset, ink(1.0), ink(0.62)),
+                Dash::Tagline(text) if headed => self.draw_head(text, mark, (x + inset, y), at.x + at.w - inset, &panel),
                 Dash::Tagline(text) => {
                     let ui = Ui::small().italic();
-                    self.ui_text(text, mid(self.ui_w(text, ui)), y, ink(0.62), ui);
+                    self.ui_text(text, mid(self.ui_w(text, ui)), y, panel.second, ui);
                 }
                 Dash::Footer(text) => {
                     let text = foot_that_fits(text, |s| self.ui_w(s, Ui::small()) <= at.w);
-                    self.ui_text(text, mid(self.ui_w(text, Ui::small())), y + self.air(4), ink(0.42), Ui::small());
+                    self.ui_text(text, mid(self.ui_w(text, Ui::small())), y + self.air(4), panel.third, Ui::small());
                 }
-                // Small and faint, which is the whole job of a section's title: it
-                // has to be skippable, and one you have to read to know it for a
-                // title is not.
+                // Small and faint, as a transient sets the same thing: it has to be
+                // skippable, and one you have to read to know it for a title is not.
                 Dash::Heading(text) => {
                     let ui = Ui::small().bold();
                     let y = y + self.air(4);
-                    self.ui_text(text, x + inset, y, ink(0.52), ui);
+                    self.ui_text(text, x + inset, y, panel.third, ui);
                 }
                 Dash::Item { key, label, hint, file, nth, selected } => {
                     self.dash_rows.push((window, Area { x, y, w: column, h: item_h }, *nth));
-                    let under = if *selected { chosen_ground(editor, ground) } else { ground };
-                    let (middle, tones) = (y + item_h / 2, Tones::on(editor, under));
+                    let tones = if *selected { panel.on_chosen(editor) } else { panel };
+                    let middle = y + item_h / 2;
                     let mut buf = [0u8; 4];
                     let key = key.encode_utf8(&mut buf);
                     // In the middle of the room every key has, wide or narrow.
@@ -306,7 +297,7 @@ impl Renderer {
                         let room = end - x - self.label_x() - self.ui_w(label, Ui::body()) - self.air(16);
                         let hint = path_that_fits(hint, |s| self.ui_w(s, Ui::small()) <= room.min(column / 2));
                         let y = middle - self.ui_h(Ui::small()) / 2;
-                        edge = self.ui_right(&hint, end, y, ink(0.52), Ui::small()) - self.air(12);
+                        edge = self.ui_right(&hint, end, y, tones.third, Ui::small()) - self.air(12);
                     } else if !hint.is_empty() {
                         // The way there from anywhere else, set as what it is: keys,
                         // but not the one to press here.
@@ -317,14 +308,14 @@ impl Renderer {
                     let lx = x + self.label_x();
                     let label = self.ui_fit(label, edge - lx, Ui::body());
                     let y = middle - self.ui_h(Ui::body()) / 2;
-                    self.ui_text(&label, lx, y, rgb(mix(under, fg, if *selected { 1.0 } else { 0.92 })), Ui::body());
+                    self.ui_text(&label, lx, y, tones.text, Ui::body());
                 }
             }
         }
     }
 
     /// The mark, the name, and what the theme says of itself as far as `end`.
-    fn draw_head(&mut self, tagline: &str, mark: Option<(ImageId, &Image)>, at: (i32, i32), end: i32, strong: Color, quiet: Color) {
+    fn draw_head(&mut self, tagline: &str, mark: Option<(ImageId, &Image)>, at: (i32, i32), end: i32, tones: &Tones) {
         let (mut x, y) = at;
         let side = self.mark_side();
         if let Some((id, im)) = mark {
@@ -332,9 +323,9 @@ impl Renderer {
         }
         let (name, line) = (Ui::title().bold(), Ui::small().italic());
         let y = if tagline.is_empty() { y + (side - self.ui_h(name)) / 2 } else { y };
-        self.ui_text(NAME, x, y, strong, name);
+        self.ui_text(NAME, x, y, tones.text, name);
         let tagline = self.ui_fit(tagline, end - x, line);
-        self.ui_text(&tagline, x, y + self.ui_h(name), quiet, line);
+        self.ui_text(&tagline, x, y + self.ui_h(name), tones.second, line);
     }
 
     /// The cells a full-screen scene has to play with, as of the last draw: in the

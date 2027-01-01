@@ -1936,8 +1936,9 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 its key does. The recent files, with the directory of each, are a section over the
 items, or beside them where one under the other would cost the theme's picture its
 room. =dashboard-style= says how the menu is drawn, and nothing else about it: ="text"=
-is letters on the coding font's grid, ="card"= an application's panel. What is on it,
-what its keys and a click do, and what a small window goes without are the same.
+is letters on the coding font's grid, ="card"= one of the editor's panels, with the
+theme's corners, border and shadow. What is on it, what its keys and a click do, and what
+a small window goes without are the same.
 
 #+begin_src lisp
 (clear-dashboard-items)

@@ -13,8 +13,10 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::wrap::{align_lines, clamp_u32, line_width, wrap_to, Line};
+use crate::wrap::{align_lines, clamp_u32, excerpt, line_width, longest_word, wrap_to, Line};
 use crate::{Align, Block, Dir, Justify, Length, List, Measure, Node, NodeId, Rect, Run, Scene, Style, Tag};
 
 /// How deep the tree may nest before layout gives up on it.
@@ -27,6 +29,13 @@ use crate::{Align, Block, Dir, Justify, Length, List, Measure, Node, NodeId, Rec
 /// deep, which no prose is. The upgrade path is marking nodes as they are
 /// entered and refusing a repeat, which costs a bitset the size of the arena.
 pub(crate) const MAX_DEPTH: u32 = 64;
+
+/// What a paragraph that is to fit is set at instead, in percent, when its longest
+/// word is wider than the page: the first of these that it fits at, or the last.
+pub const FITS: [u16; 3] = [84, 70, 58];
+
+/// As much room as a cell of a table could want.
+const WIDE: i32 = i32::MAX / 8;
 
 /// Every node's place on the page, flat and in paint order.
 ///
@@ -53,6 +62,8 @@ pub struct Region {
     pub parent: Option<usize>,
     /// How tall what is in it is.
     pub height: i32,
+    /// It stays at its end: [`Block::stick`].
+    pub stick: bool,
 }
 
 /// One node, placed.
@@ -105,6 +116,61 @@ impl Layout {
         self.regions.get(n).map_or(0, |r| (r.height - r.view.h).max(0))
     }
 
+    /// How far region `n` of `scene` is scrolled, of what there is of it. One that stays
+    /// at its end is there for as long as nobody has moved it since it last was, however
+    /// much has arrived under it.
+    pub fn scrolled(&self, scene: &Scene, n: usize) -> i32 {
+        let (at, most) = (scene.scrolled(n), self.furthest(n));
+        match self.regions.get(n).is_some_and(|r| r.stick) && scene.rested(n) == at {
+            true => most,
+            false => at.clamp(0, most),
+        }
+    }
+
+    /// Where the page has the buffer's own text, if it does, and where that is now.
+    pub fn area(&self, scene: &Scene) -> Option<Rect> {
+        let id = scene.area()?;
+        let f = self.frames.iter().find(|f| f.node == id)?;
+        Some(Rect { y: f.rect.y - self.offset(f.region, &|n| self.scrolled(scene, n)), ..f.rect })
+    }
+
+    /// The named parts of the page, each with the region it scrolls with and its place.
+    fn names<'s>(&'s self, scene: &'s Scene) -> impl Iterator<Item = (&'s Arc<str>, Option<usize>, Rect)> + 's {
+        self.frames.iter().filter_map(|f| match scene.node(f.node)? {
+            Node::Block(Block { name: Some(name), .. }) => Some((name, f.region, f.rect)),
+            _ => None,
+        })
+    }
+
+    /// How far the region of the part called `name` has to have scrolled for that part
+    /// to be at the top of it, `air` from the edge. In a region beside the one the keys
+    /// scroll, a list of contents, it is only as far as brings it into sight.
+    pub fn bring(&self, scene: &Scene, name: &str, air: i32) -> Option<(usize, i32)> {
+        let (_, region, rect) = self.names(scene).find(|(n, ..)| ***n == *name)?;
+        let n = region?;
+        let view = self.regions.get(n)?.view;
+        let top = rect.y - air - view.y;
+        let to = match n {
+            0 => top,
+            n => self.scrolled(scene, n).max(rect.y + rect.h + air - view.y - view.h).min(top),
+        };
+        Some((n, to.clamp(0, self.furthest(n))))
+    }
+
+    /// The named part that is being read: the last to have begun in the upper third of
+    /// what is seen of the page, or the last of all once the page is at its end.
+    pub fn reading<'s>(&'s self, scene: &'s Scene) -> Option<&'s Arc<str>> {
+        let (view, at) = (self.regions.first()?.view, self.scrolled(scene, 0));
+        let line = if at > 0 && at == self.furthest(0) { view.h } else { view.h / 3 };
+        let mut out = None;
+        for (name, _, rect) in self.names(scene).filter(|(_, region, _)| *region == Some(0)) {
+            if out.is_none() || rect.y - at - view.y <= line {
+                out = Some(name);
+            }
+        }
+        out
+    }
+
     /// How far up something in `region` is drawn from where it was placed, each
     /// region having been scrolled by what `scrolled` says.
     pub fn offset(&self, region: Option<usize>, scrolled: &dyn Fn(usize) -> i32) -> i32 {
@@ -133,7 +199,7 @@ impl Layout {
 
     /// The region under a point, which is what the wheel turns.
     pub fn region_at(&self, scene: &Scene, x: i32, y: i32) -> usize {
-        let scrolled = |n| scene.scrolled(n);
+        let scrolled = |n| self.scrolled(scene, n);
         let inside = |n: &usize| {
             let r = self.regions[*n];
             Rect { y: r.view.y - self.offset(r.parent, &scrolled), ..r.view }.contains(x, y)
@@ -161,7 +227,7 @@ impl Layout {
         let view = self.regions.get(n)?.view;
         let least = rect.y + rect.h + air - (view.y + view.h);
         let most = if scene.selected == Some(0) { 0 } else { rect.y - air - view.y };
-        Some((n, scene.scrolled(n).max(least).min(most).clamp(0, self.furthest(n))))
+        Some((n, self.scrolled(scene, n).max(least).min(most).clamp(0, self.furthest(n))))
     }
 }
 
@@ -185,7 +251,7 @@ pub fn layout(scene: &Scene, viewport: Rect, m: &dyn Measure) -> Layout {
     let (w, h) = ctx.measure(root, viewport.w, viewport.h, 0);
     let mut out = Layout { page: !own, ..Layout::default() };
     if !own {
-        out.regions.push(Region { view: viewport, parent: None, height: h });
+        out.regions.push(Region { view: viewport, parent: None, height: h, stick: false });
     }
     let rect = Rect { x: viewport.x, y: viewport.y, w, h };
     ctx.place(root, rect, None, (!own).then_some(0), 0, &mut out);
@@ -220,7 +286,7 @@ pub fn row(scene: &Scene, list: &List, row: u32, w: i32, h: i32, m: &dyn Measure
 /// clicked the figure, which means nothing" from "you clicked outside the
 /// scene".
 pub fn hit(layout: &Layout, scene: &Scene, window: Rect, x: i32, y: i32) -> Option<Hit> {
-    let scrolled = |n| scene.scrolled(n);
+    let scrolled = |n| layout.scrolled(scene, n);
     // Asked once for a stretch of frames that scroll together, and not for each.
     let mut last: Option<(Option<usize>, i32, bool)> = None;
     for f in layout.frames.iter().rev() {
@@ -269,7 +335,7 @@ fn declared(node: &Node, axis: Dir) -> Length {
         (Node::Rect { w, .. }, Dir::Row) => *w,
         (Node::Rect { h, .. }, Dir::Column) => *h,
         // As wide as there is room for, and as tall as its rows.
-        (Node::List(_), Dir::Row) => Length::Fill,
+        (Node::List(_) | Node::TextArea { .. }, Dir::Row) => Length::Fill,
         _ => Length::Auto,
     }
 }
@@ -280,6 +346,39 @@ fn along(dir: Dir, w: i32, h: i32) -> (i32, i32) {
     match dir {
         Dir::Column => (h, w),
         Dir::Row => (w, h),
+    }
+}
+
+/// Share `room` among the columns of a table that want so much each, and have a word so
+/// long. What a short column wants it gets, since a key's name broken over two lines is
+/// what makes a table unreadable, and the long ones have the rest in proportion.
+pub(crate) fn column_widths(want: &[i32], least: &[i32], room: i32) -> Vec<i32> {
+    let mut out = want.to_vec();
+    if want.iter().map(|&w| i64::from(w)).sum::<i64>() <= i64::from(room) {
+        return out;
+    }
+    let (mut left, mut open) = (room, (0..want.len()).collect::<Vec<_>>());
+    while let Some(at) = open.iter().position(|&c| want[c] <= left / open.len() as i32) {
+        left -= want[open.remove(at)];
+    }
+    // No narrower than its longest word, as far as an even share goes.
+    let even = |left: i32, n: usize| left / (n as i32).max(1);
+    loop {
+        let total: i64 = open.iter().map(|&c| i64::from(want[c])).sum::<i64>().max(1);
+        let part = |c: usize| (i64::from(left) * i64::from(want[c]) / total) as i32;
+        let held = |c: usize| least[c].min(even(left, open.len()));
+        match open.iter().position(|&c| open.len() > 1 && part(c) < held(c)) {
+            Some(at) => {
+                let c = open[at];
+                out[c] = held(c);
+                left -= out[c];
+                open.remove(at);
+            }
+            None => {
+                open.iter().for_each(|&c| out[c] = part(c));
+                return out;
+            }
+        }
     }
 }
 
@@ -313,11 +412,14 @@ struct Ctx<'a> {
     /// What [`Ctx::measure`] has answered. The two walks ask for a node's size
     /// once for each box around it, and every block asks about all it contains.
     sizes: RefCell<HashMap<(NodeId, i32, i32), (i32, i32)>>,
+    /// How wide the columns of a row of a table are, by where the row is kept and the
+    /// room inside it. All the rows of a table have the same ones.
+    columns: RefCell<HashMap<(*const Block, i32), Rc<[i32]>>>,
 }
 
 impl<'a> Ctx<'a> {
     fn new(scene: &'a Scene, m: &'a dyn Measure, row: Option<(&'a List, usize)>) -> Self {
-        Ctx { scene, m, row, sizes: RefCell::default() }
+        Ctx { scene, m, row, sizes: RefCell::default(), columns: RefCell::default() }
     }
 
     /// A length of the page's in pixels, and one of padding.
@@ -369,23 +471,98 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let words = |text: &str, style: Style| Run::Text { text: text.to_string(), style, tag: None };
-        let one = |r: &Run| match r {
-            Run::Cell { col, style, when } => {
-                let text = self.row.map_or("", |(l, row)| l.rows.cell(row, usize::from(*col)));
-                let case = when.iter().find(|(value, _)| value == text);
-                case.map_or_else(|| words(text, *style), |(_, run)| run.clone())
-            }
-            Run::Field { style } => match self.scene.field() {
-                Some(f) if f.text.is_empty() => {
-                    words(&f.placeholder, Style { face: Some(crate::ink::TERTIARY), ..*style })
+        let mut out = Vec::with_capacity(runs.len());
+        for r in runs {
+            out.push(match r {
+                Run::Cell { col, style, when, around } => {
+                    let text = self.row.map_or("", |(l, row)| l.rows.cell(row, usize::from(*col)));
+                    match (when.iter().find(|(value, _)| value == text), around) {
+                        (Some((_, run)), _) => run.clone(),
+                        (None, Some(mark)) => {
+                            excerpt(text, self.scene.field().map_or("", |f| &f.text), *style, *mark, &mut out);
+                            continue;
+                        }
+                        (None, None) => words(text, *style),
+                    }
                 }
-                Some(f) => words(&f.text, *style),
-                None => words("", *style),
-            },
-            Run::Tally { style } => words(&self.scene.tally().to_string(), *style),
-            r => r.clone(),
+                Run::Field { style } => match self.scene.field() {
+                    Some(f) if f.text.is_empty() => {
+                        words(&f.placeholder, Style { face: Some(crate::ink::TERTIARY), ..*style })
+                    }
+                    Some(f) => words(&f.text, *style),
+                    None => words("", *style),
+                },
+                Run::Tally { style } => words(&self.scene.tally().to_string(), *style),
+                r => r.clone(),
+            });
+        }
+        Some(out)
+    }
+
+    /// The runs of a paragraph as they are drawn in a box so wide, if that is not as
+    /// they are.
+    fn said(&self, runs: &[Run], fit: bool, avail_w: i32) -> Option<Vec<Run>> {
+        let live = self.resolve(runs);
+        let now = live.as_deref().unwrap_or(runs);
+        if !fit || longest_word(now, self.m) <= avail_w {
+            return live;
+        }
+        let at = |pct: u16| -> Vec<Run> { now.iter().map(|r| r.smaller(pct)).collect() };
+        let [tries @ .., last] = &FITS;
+        Some(tries.iter().map(|&p| at(p)).find(|r| longest_word(r, self.m) <= avail_w).unwrap_or_else(|| at(*last)))
+    }
+
+    /// How narrow a cell of a table can be before a word in it is broken.
+    fn least(&self, id: NodeId, depth: u32) -> i32 {
+        let (Some(node), true) = (self.scene.node(id), depth <= MAX_DEPTH) else {
+            return 0;
         };
-        Some(runs.iter().map(one).collect())
+        match node {
+            Node::Text { runs, .. } => longest_word(self.resolve(runs).as_deref().unwrap_or(runs), self.m),
+            Node::Image { width, .. } => clamp_u32(*width),
+            Node::Rect { w, .. } => self.fixed(*w, 0).unwrap_or(0),
+            Node::List(_) | Node::TextArea { .. } => 0,
+            Node::Block(b) => {
+                let (_, right, _, left) = self.pad(b);
+                let kids = b.children.iter().map(|&c| self.least(c, depth + 1));
+                let inside: i32 = match b.dir {
+                    Dir::Row if !b.wrap => kids.sum::<i32>() + self.air(b.gap) * (b.children.len() as i32 - 1).max(0),
+                    _ => kids.max().unwrap_or(0),
+                };
+                (inside + left + right).max(self.bounds(b).0 .0)
+            }
+        }
+    }
+
+    /// Settle how wide the columns of the table `b` are, for its rows to find in
+    /// [`Ctx::shares`].
+    fn set_columns(&self, b: &'a Block, inner_w: i32, depth: u32) {
+        let inside = |c| match self.scene.node(c) {
+            Some(Node::Block(r)) if r.dir == Dir::Row => {
+                let (_, right, _, left) = self.pad(r);
+                Some((r, (inner_w - left - right).max(0)))
+            }
+            _ => None,
+        };
+        let rows: Vec<(&Block, i32)> = self.flow(b, inner_w).filter_map(inside).collect();
+        let Some(&(first, room)) = rows.first() else { return };
+        if self.columns.borrow().contains_key(&(first as *const Block, room)) {
+            return;
+        }
+        let (mut want, mut least) = (Vec::new(), Vec::new());
+        for &(r, w) in &rows {
+            for (n, c) in self.flow(r, w).enumerate() {
+                want.resize(want.len().max(n + 1), 0);
+                least.resize(want.len(), 0);
+                want[n] = self.measure(c, WIDE, 0, depth + 2).0.max(want[n]);
+                least[n] = self.least(c, depth + 2).max(least[n]);
+            }
+        }
+        let gaps = self.air(first.gap) * (want.len() as i32 - 1).max(0);
+        let widths: Rc<[i32]> = column_widths(&want, &least, (room - gaps).max(0)).into();
+        for (r, w) in rows {
+            self.columns.borrow_mut().insert((r as *const Block, w), widths.clone());
+        }
     }
 
     /// The size `id` settles on when offered a box of `avail_w` by `avail_h`.
@@ -407,6 +584,7 @@ impl<'a> Ctx<'a> {
                 (self.fixed(*w, avail_w).unwrap_or(0), self.fixed(*h, avail_h).unwrap_or(0))
             }
             Node::List(l) => (avail_w.max(0), self.row_h(l) * l.shown.len() as i32),
+            Node::TextArea { least, .. } => (avail_w.max(0), self.m.area(*least)),
             Node::Text { .. } | Node::Block(_) => {
                 let key = (id, avail_w, avail_h);
                 if let Some(size) = self.sizes.borrow().get(&key) {
@@ -418,8 +596,8 @@ impl<'a> Ctx<'a> {
                     // what makes an `Auto` parent shrink to its prose rather than
                     // to its pane. The paragraph is then handed the parent's full
                     // measure to align inside; see `children`.
-                    Node::Text { runs, lines, leading, .. } => {
-                        let live = self.resolve(runs);
+                    Node::Text { runs, lines, leading, fit, .. } => {
+                        let live = self.said(runs, *fit, avail_w);
                         let lines = wrap_to(live.as_deref().unwrap_or(runs), avail_w, *lines, *leading, self.m);
                         let w = lines.iter().map(line_width).max().unwrap_or(0);
                         (w, lines.iter().map(|l| l.height).sum())
@@ -459,6 +637,9 @@ impl<'a> Ctx<'a> {
         let inner_h = (own_h.unwrap_or(hold(avail_h, min_h, max_h)) - top - bottom).max(0);
         let gap = self.air(b.gap);
         let between = |n: usize| gap * (n as i32 - 1).max(0);
+        if b.table {
+            self.set_columns(b, inner_w, depth);
+        }
         let lines = self.shares(b, inner_w, inner_h, depth);
         // A child that lives on what is left over counts only for what it has
         // without it: anything more would make an `Auto` parent grow to make room
@@ -510,6 +691,17 @@ impl<'a> Ctx<'a> {
         };
         let mut lines: Vec<Shares> = Vec::new();
         let mut used = 0;
+        // The row of a table has its columns given.
+        let columns = self.columns.borrow().get(&(b as *const Block, inner_w)).cloned();
+        if let Some(columns) = columns {
+            let one = |(node, &main): (NodeId, &i32)| {
+                let cross = ask(node, main).1;
+                Share { node, main, cross, base: main, grow: 0, shrink: false, min: 0, max: main }
+            };
+            let kids: Vec<Share> = self.flow(b, inner_w).zip(columns.iter()).map(one).collect();
+            let cross = kids.iter().map(|k| k.cross).max().unwrap_or(0);
+            return vec![Shares { kids, cross }];
+        }
         for node in self.flow(b, inner_w) {
             let kid = self.scene.node(node);
             let fill = kid.map(|n| declared(n, b.dir)) == Some(Length::Fill);
@@ -597,27 +789,27 @@ impl<'a> Ctx<'a> {
             // Wrapped a second time, at the width the parent settled on rather than
             // the one it offered, and only now aligned — alignment needs the final
             // measure, which is the one thing the walk down did not have.
-            Node::Text { runs, align, lines, leading } => {
-                frame.runs = self.resolve(runs);
+            Node::Text { runs, align, lines, leading, fit } => {
+                frame.runs = self.said(runs, *fit, rect.w);
                 frame.lines = wrap_to(frame.runs.as_deref().unwrap_or(runs), rect.w, *lines, *leading, self.m);
                 align_lines(&mut frame.lines, rect.w, *align);
                 out.frames.push(frame);
             }
-            Node::Image { .. } | Node::Rect { .. } => out.frames.push(frame),
+            Node::Image { .. } | Node::Rect { .. } | Node::TextArea { .. } => out.frames.push(frame),
             Node::List(l) => {
                 (frame.row, frame.tag) = (self.row_h(l), l.tag.or(tag));
                 out.frames.push(frame);
             }
             Node::Block(b) => {
-                // The block's own tag, if it has one, becomes what everything
-                // inside inherits. `or` and not `and`: an untagged block passes its
+                // The block's own tag, if it has one, or the place it goes to, becomes
+                // what everything inside inherits. `or` and not `and`: an untagged block passes its
                 // parent's tag through, which is what makes "the nearest enclosing
                 // tag" nearest rather than merely enclosing.
-                let tag = b.tag.or(tag);
+                let tag = b.tag.or(b.goes.is_some().then(|| crate::goes_tag(id))).or(tag);
                 frame.tag = tag;
                 out.frames.push(frame);
                 let inside = if b.scroll {
-                    out.regions.push(Region { view: rect, parent: region, height: 0 });
+                    out.regions.push(Region { view: rect, parent: region, height: 0, stick: b.stick });
                     Some(out.regions.len() - 1)
                 } else {
                     region
@@ -650,6 +842,9 @@ impl<'a> Ctx<'a> {
         };
         let gap = self.air(b.gap);
         let (room, across) = along(b.dir, inner.w, inner.h);
+        if b.table {
+            self.set_columns(b, inner.w, depth);
+        }
         let lines = self.shares(b, inner.w, inner.h, depth);
         let mut line_at = 0;
         let mut end = 0;
@@ -702,6 +897,9 @@ impl<'a> Ctx<'a> {
                     };
                 let r = match b.dir {
                     Dir::Column => Rect { x: inner.x + off, y: inner.y + at, w: cross, h: k.main },
+                    Dir::Row if b.reverse => {
+                        Rect { x: inner.x + inner.w - at - k.main, y: inner.y + off, w: k.main, h: cross }
+                    }
                     Dir::Row => Rect { x: inner.x + at, y: inner.y + off, w: k.main, h: cross },
                 };
                 end = end.max(r.y + r.h - inner.y);

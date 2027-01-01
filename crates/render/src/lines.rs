@@ -20,6 +20,9 @@ pub(crate) struct Rim {
 }
 
 impl Rim {
+    /// None at all: what a part of a page that holds a text has.
+    pub(crate) const NONE: Rim = Rim { foot: 0, side: 0, top: 0 };
+
     /// The look's margins, over a modeline `foot` high.
     ///
     /// Less of it above than beside, once it is more than a sliver: a page is set
@@ -102,6 +105,9 @@ pub(crate) fn terminal_grid(cell_w: i32, line_h: i32, rim: Rim, pane: Area) -> (
 /// it — nothing about that pane had changed but the one global number it was
 /// measured by. See [`Buffer::text_width`].
 pub(crate) fn measure_px(buf: &Buffer, set: &Settings, cell_w: i32) -> i32 {
+    if buf.in_page() {
+        return 0; // the page's to say, which has given it its box
+    }
     buf.text_width.unwrap_or(set.text_width) as i32 * cell_w.max(1)
 }
 
@@ -378,6 +384,7 @@ pub(crate) fn gutter_digits(buf: &Buffer) -> usize {
 pub fn gutter_on(buf: &Buffer, set: &Settings) -> bool {
     match buf.kind {
         BufferKind::Dashboard | BufferKind::Terminal => false,
+        _ if buf.in_page() => false,
         _ => buf.line_numbers.unwrap_or(set.line_numbers),
     }
 }

@@ -6,6 +6,7 @@
 use sdl3::keyboard::Scancode;
 
 use super::*;
+use zemacs_core::scene::SceneEdit;
 use zemacs_core::tabs::TabEdit;
 use zemacs_render::BarId;
 use zemacs_core::Cursors as EdCursors; // `Cursors` here is the pointer's shapes
@@ -617,7 +618,7 @@ impl App {
             return;
         }
         let Some((part, top)) = self.renderers[i].bar_fraction(bar, grip, to.1) else { return };
-        if editor.buffer.scene.is_some() {
+        if editor.buffer.scene.is_some() && region != zemacs_render::TEXT_BAR {
             let Some(layout) = self.renderers[i].scene_layout(editor, i) else { return };
             let at = (part * layout.furthest(region) as f32).round() as i32;
             if let Some(scene) = &mut editor.buffer.scene {
@@ -1035,7 +1036,9 @@ impl App {
                     // up over it still, as a button is everywhere: till then
                     // it is drawn held down, and moving off it lets it go.
                     // What cannot be is told at once, with NIL.
-                    let on_a_page = editor.buffer.scene.is_some();
+                    // The part of a page that is the buffer's own text is clicked as
+                    // that is, anywhere.
+                    let on_a_page = editor.buffer.scene.is_some() && !self.renderers[i].in_text_area(window, x, y);
                     match on_a_page {
                         true => {
                             self.point(i, x, y);
@@ -1152,6 +1155,12 @@ impl App {
                     self.point(i, x, y);
                     let clicked = self.renderers[i].press_scene(editor, i, false);
                     if let Some((_, zemacs_gui::Hit { tag: Some(tag), row, .. })) = clicked {
+                        // To another part of the page, which takes nobody but the page.
+                        if let Some(name) = editor.buffer.scene.as_ref().and_then(|s| s.goes(tag)) {
+                            let cmd = EditorCommand::SceneEdit(SceneEdit::Go(name.to_string(), 0));
+                            self.dispatch(editor, cmd);
+                            return ControlFlow::Continue(());
+                        }
                         // A row by its number in the table, which is what it is
                         // called whatever the filter.
                         let row = row.and_then(|_| editor.buffer.scene.as_ref()?.says(editor.buffer.scene.as_ref()?.selected?)?.1);
@@ -1363,7 +1372,9 @@ impl App {
                     } else if editor.mode == zemacs_core::Mode::Terminal {
                         let (col, row, _) = cell_at(editor, &self.renderers, px, py);
                         self.term.wheel(editor, -y * SCROLL_LINES, col, row);
-                    } else if editor.buffer.scene.is_some() {
+                    } else if editor.buffer.scene.is_some()
+                        && !window.is_some_and(|w| self.renderers[i].text_area_scrolls(w, px, py))
+                    {
                         // A scene scrolls in pixels and has no viewport of
                         // lines for `ScrollLines` to move — the cursor does
                         // not exist here, so there is nothing to keep on
@@ -1423,16 +1434,21 @@ pub(crate) fn settle_scene(editor: &mut Editor, renderer: &mut Renderer, frame_i
     let Some(layout) = renderer.scene_layout(editor, frame_index) else { return };
     let air = renderer.cell_size().1 / 2;
     let Some(scene) = editor.buffer.scene.as_mut() else { return };
+    // What goes to a part of it is a jump made in full; what moves the reader by rows is
+    // kept as short as it can be.
+    for (name, above) in std::mem::take(&mut scene.go) {
+        if let Some((region, to)) = layout.bring(scene, &name, air + above * 2 * air) {
+            scene.scroll_to(region, to);
+        }
+    }
     if std::mem::take(&mut scene.follow) {
         if let Some((region, to)) = layout.reveal(scene, air) {
             scene.scroll_to(region, to);
         }
     }
     for n in 0..layout.regions.len() {
-        let at = scene.scrolled(n);
-        if at != at.clamp(0, layout.furthest(n)) {
-            scene.scroll_to(n, at.clamp(0, layout.furthest(n)));
-        }
+        let at = layout.scrolled(scene, n);
+        scene.rest(n, at, at == layout.furthest(n));
     }
 }
 
@@ -1444,7 +1460,7 @@ fn wheel_scene(editor: &mut Editor, renderer: &mut Renderer, i: usize, step: f32
     let window = editor.frames[i].current;
     let Some(scene) = editor.buffer.scene.as_mut() else { return };
     let n = layout.region_at(scene, x, y);
-    let to = (scene.scrolled(n) + step.round() as i32).clamp(0, layout.furthest(n));
+    let to = (layout.scrolled(scene, n) + step.round() as i32).clamp(0, layout.furthest(n));
     scene.scroll_to(n, to);
     if step.fract() != 0.0 || step.abs() < renderer.cell_size().1 as f32 {
         renderer.scene_moved(window, n, to);

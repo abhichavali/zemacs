@@ -228,7 +228,8 @@ impl Renderer {
             true => sheet_extent(buf, at.view.scroll as f32 + into.clamp(0.0, 1.0), p.rows, rows_of),
             false => Extent::of_text(last + 1, at.view.scroll, into, win.view.viewport_lines, past),
         };
-        self.draw_bar(editor, win, 0, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
+        let bar = if buf.in_page() { scene_paint::TEXT_BAR } else { 0 };
+        self.draw_bar(editor, win, bar, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
     }
 
     /// Hold the row point is on at the pane's edge until the slide has brought

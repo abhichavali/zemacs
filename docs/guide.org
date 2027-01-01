@@ -2,9 +2,10 @@
 
 What the editor does and the keys that do it, one feature per top-level heading.
 =M-x help= (or =SPC h h=) shows any heading here, or in [[file:reference.org][reference.org]], as a page
-beside what you are reading: =SPC h h=, type a word, =RET=. Keys are the shipped
+beside what you are reading; "Help" says how to find one. Keys are the shipped
 defaults; a binding in your own =~/.zemacs.d/init.lisp= wins over them.
 
+# Group: Getting started
 * Start here
 
 zemacs is a vim-style editor whose configuration and most features are a live
@@ -48,13 +49,41 @@ turns the page. A click on a row presses its key.
 | What just went wrong            | =SPC h m=, the message log                               |
 | To change a key or setting      | =M-x help=, Configuring                                 |
 
-Topics, for =SPC h h=: Start here · Editing like vim · Searching and jumping · Files and
+Topics, for =SPC h h=: Start here · Help · Editing like vim · Searching and jumping · Files and
 saving · Buffers, windows and frames · Tabs, panes and the title bar · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Videos · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
 zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
+* Help
+
+=SPC h h= opens this guide as pages in a buffer, with the list of every topic and a field to
+search in. Type a few words and =RET=: the topics with those words in their names come
+first, then the parts of a topic, then any line of the text, so =amend= finds the key that
+amends a commit and opens on its row. =SPC m ?=, in most modes, opens the topic about that
+mode.
+
+The topics are down the left where the window has room, in groups, with the one you are
+reading marked and its parts under it. A click goes to any of them, and so does one on a
+link in the text. After the user's guide come the reference for writing Lisp, the settings
+and the recipes, which the same search looks in.
+
+| Keys          | Does                                                          |
+|---------------+---------------------------------------------------------------|
+| =/=             | Search all of it; =C-n= and =C-p= choose, =RET= goes, =Esc= lets go  |
+| =]=, =[=          | The next topic, the one before                                |
+| =l=, =r=          | Back to where you were, and forward again                     |
+| =j=, =k=, =C-d=, =C-u= | Down and up                                                   |
+| =g g=, =G=        | The top, the end                                              |
+| =SPC m z=       | The same as text, to copy from, and the page again            |
+| =q=             | Close it, or leave the list of topics                         |
+
+The name of a key in the text is in the colour of a key. Click one and the status line says
+which command it runs in *your* editor, which is the quickest way to see whether your config
+has something else on it.
+
+# Group: Editing
 * Editing like vim
 
 Normal mode is vim's grammar, =[count] operator motion=: =d2w=, =3j=, =c$=, =dfx=,
@@ -171,6 +200,7 @@ from the popup is put in at every cursor that has typed the same word.
 =r= replaces a string across every file in it, =q= puts it away. =<esc>= clears
 the search highlight, and =n= brings it back.
 
+# Group: Files and windows
 * Files and saving
 
 | Keys                   | Does                                                        |
@@ -341,6 +371,7 @@ A project is the nearest directory above the file you are in holding =.git=,
 | =SPC p r=       | Where the root is, and what identified it                |
 | =SPC p F=       | Forget the cached file list (after big changes on disk)  |
 
+# Group: Writing
 * Org
 
 =.org= files are drawn as the document they are, and you type into that. A title is
@@ -428,6 +459,7 @@ reads. =SPC n m= transcribes a photographed page of handwriting into LaTeX (see
 If you would rather see every =#+= line all the time, put =(setf *org-document* nil)= in
 your config.
 
+# Group: Code
 * Git with magit
 
 =SPC g g= opens the status of the repository you are in: what is changed, staged,
@@ -588,6 +620,7 @@ marks where lines are gone. Unsaved edits count.
 
 =(set-git-gutter nil)= turns the marks off, =(set-inline-blame t)= keeps the blame on.
 
+# Group: Files and windows
 * Dired
 
 The files in a directory. =SPC f d= opens the one your file is in, =SPC p d= the
@@ -668,6 +701,7 @@ top and the whole page can be too. Ask Claude (=SPC a c=) for the look you want,
 =docs/config.org=, "Configuring dired", for every setting and =docs/recipes.org=, "Dired,
 your way", for examples to copy.
 
+# Group: Writing
 * Videos
 
 An =.mp4=, =.mov= or =.m4v= opens as a film, playing, wherever you open it from: dired's
@@ -736,6 +770,7 @@ one it has its own size.
 - =(setf *video-inline* nil)= in your config leaves every document as its text. The
   printed page (=SPC m z=) does not show videos.
 
+# Group: Code
 * Terminals
 
 A terminal is a buffer running a shell or any program, as many as you like.
@@ -924,6 +959,7 @@ of it in the running editor.
 A value is echoed in the status line. =M-x help=, Evaluating and the topics
 after it are the reference for writing commands.
 
+# Group: Claude and agents
 * Coding agents and Claude
 
 Claude Code, Codex, Cursor and opencode run as terminal buffers. =SPC a c= is a
@@ -951,38 +987,60 @@ editor. The answer comes up in a panel at the bottom right, and =Esc= puts it aw
 *The first time*, run =M-x claude-login=. Your browser opens to sign in to Anthropic,
 and that is all there is to set up; there is no key to paste. It uses Anthropic's own
 command, =ant=. If that is not installed, =M-x claude-setup= shows the one line that
-installs it, and afterwards which account you are signed in with.
+installs it, and afterwards whether you are signed in.
 
 =⌘⏎= keeps it. Press it in place of =RET= when you ask, over the answer, or at any other
-time, and the conversation opens in a floating window with a line at the bottom to
-write the next question on. Code in the answers is coloured. It is a buffer like
-any other: search it, copy from it, drag it by its title bar, size it by its edges, or
-push it against a side or corner of the frame to make it a pane. Dragged by its bar at
-the bottom, a pane floats again. "Buffers, windows and frames" has the rest, and the keys.
+time, and the conversation opens in a floating window. Drag it by its title bar, size it by
+its edges, or push it against a side or corner of the frame to make it a pane. "Buffers,
+windows and frames" has the rest, and the keys.
 
-Your questions stand on a band of their own. The grey line above the one you write on
-names the model and, while Claude works, says what it is doing: thinking, reading a
-file, searching.
+The box at the bottom is where you write, and it is an ordinary buffer: all of vim works in
+it, it grows with what is in it, and you can write the next question while an answer is still
+arriving. Above it is the conversation, which only Claude and you asking can add to. Your
+questions are its headings, with a =>= in the margin. What Claude did on the way is one line
+for each thing, =eval=, =grep=, =edit the config=; click one, or press =SPC m t=, to see what
+it was asked and what it answered. While Claude works, the last line says at what.
 
-| Keys in the window  | Does                                                   |
-|---------------------+--------------------------------------------------------|
-| =⌘⏎=, or =RET= in Normal | Send what you wrote                                  |
-| =q=                   | Close it; =⌘⏎= brings it back as it was                  |
-| =SPC m s=             | Stop the answer                                        |
-| =SPC m m=             | Pick another model; the conversation goes on with it   |
-| =SPC m n=             | A new conversation                                     |
-| =SPC m l=             | Everything Claude did, each evaluated form included    |
-| =SPC m ?=             | This page                                              |
+The page stays at its end as the answer arrives, until you go up to read something. Code has
+a button that copies it.
+
+| Keys in the window    | Does                                                   |
+|-----------------------+--------------------------------------------------------|
+| =⌘⏎=, or =RET= in Normal  | Send what you wrote                                    |
+| =C-c C-k=               | Stop the answer, or decline the edit it asks about     |
+| =C-c C-c=               | Apply the edit it asks about                           |
+| =C-u=, =C-d= in Normal    | Up and down the conversation                           |
+| =SPC m t=               | Open what the tools did, and close it                  |
+| =SPC m y=               | Copy the last answer                                   |
+| =SPC m z=               | The conversation as text, to search and copy from; again for the page |
+| =SPC m m=               | Another model; the conversation goes on with it        |
+| =SPC m n=               | A new conversation                                     |
+| =SPC m r=               | Ask the last question again                            |
+| =SPC m l=               | Everything Claude did, each evaluated form included    |
+| =SPC m ?=               | This page                                              |
+| =q= in Normal           | Close it; =⌘⏎= brings it back as it was                  |
+
+*An edit is yours to allow.* Before Claude changes your file or your config you see what it
+would take away and put in. With the window open it asks there, over the box, and what you are
+typing goes on; =C-c C-c= applies it and =C-c C-k= does not. Without, a prompt asks, and only
+=yes= is a yes. =u= undoes an edit of a file.
+
+*When something is wrong* the page says so where the answer would have been, with a button for
+what to do: sign in, choose another model, ask again. Nothing of the conversation is lost.
+
+=SPC a l=, or =SPC m l= in the window, is the log: what you asked, what Claude answered, and
+every form it evaluated in your editor with its value. =/= filters it, =RET= opens a line, and
+=SPC m z= shows it as text.
 
 *AI reformat*, ~SPC a =~, has Claude tidy the layout of the buffer, or of the lines you
 selected: notes, a pasted table, a log, a config file. It keeps the words as they
 are. If any changed, you see which and are asked before anything happens. =u= undoes
 it. For Python and C++ use =SPC m f=, which is quicker and exact.
 
-You can write the next question while an answer is still arriving. Follow-ups are
-about the file you were last in. In org text =⌘⏎= makes a heading or item as before,
-unless an answer is up.
+Follow-ups are about the file you were last in. In org text =⌘⏎= makes a heading or item as
+before, unless an answer is up.
 
+# Group: Learning
 * LeetCode problems
 
 Solve problems from your own LeetCode server without leaving the editor. =SPC L L= lists
@@ -1066,6 +1124,7 @@ Files go in =~/leetcode/=. The first line, =# leetcode: two-sum= (=//= in C and 
 the editor knows which problem a file answers, so rename or move files as you like and keep
 that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 
+# Group: Configuring
 * Themes, fonts and zoom
 
 | Keys                 | Does                                          |
@@ -1178,6 +1237,7 @@ replaces them. =(where-is "magit-status")= finds a command's keys, and
 =(key-bindings)= lists all of them. [[file:config.org][config.org]] is every knob;
 [[file:recipes.org][recipes.org]] has worked examples.
 
+# Group: Learning
 * Learning: the tutor and curricula
 
 =SPC h t= is the tutorial: a lesson on the left, your answer on the right,

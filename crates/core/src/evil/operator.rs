@@ -174,9 +174,11 @@ impl Editor {
                 cmds
             }
             Op::Change => {
-                // `cc`/`cj` keep the line, clearing its contents.
+                // `cc`/`cj` keep the line, clearing its contents: all but its newline,
+                // which the last line of a buffer may not have.
+                let newline = end > start && self.buffer.char_at(end - 1) == Some('\n');
                 let (start, end) = if linewise {
-                    (start, end.saturating_sub(1))
+                    (start, end - usize::from(newline))
                 } else {
                     (start, end)
                 };

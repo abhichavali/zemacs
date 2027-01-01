@@ -3146,7 +3146,10 @@ counts the bindings, so four separate calls also pass; a loop is the point."
         :template "(define-key \"normal\" \"SPC m z\" \"tutor-shout\")"
         :answer "(dolist (state '(\"normal\" \"visual\" \"visual-line\" \"visual-block\"))
   (define-key state \"SPC m z\" \"tutor-shout\"))"
-        :check (>= (count-if (lambda (b) (string= (second b) "SPC m z")) (key-bindings)) 4)
+        :check (>= (count-if (lambda (b) (and (string= (second b) "SPC m z")
+                                                 (string= (third b) "tutor-shout")))
+                                (key-bindings))
+                      4)
         :hint "`dolist' over a list of state names.")))
 
      ;; -----------------------------------------------------------------------

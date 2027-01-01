@@ -30,6 +30,20 @@ impl Editor {
         if !self.pending.keys.is_empty() || !matches!(key, Key::Char(_)) {
             self.pending.keys.push(key.token());
             let seq = self.pending.keys.join(" ");
+            // A minor mode's `C-c` keys come first: `C-c C-c` in the box a question to
+            // Claude is typed in means what its button says, without leaving Insert.
+            // Only minor modes, which are on for this buffer because of what it is for,
+            // and only `C-c`, which Emacs keeps for a mode: org's `RET` would follow a
+            // link under the cursor instead of breaking the line.
+            if seq == "C-c" || seq.starts_with("C-c ") {
+                if let Some(cmd) = self.minor_binding(&seq) {
+                    self.pending.clear();
+                    return self.run_action(&cmd);
+                }
+                if self.minor_prefix(&seq) {
+                    return vec![];
+                }
+            }
             // The same two questions Normal mode asks, through the same two
             // readers: [`Editor::keymaps`] is the only statement anywhere of
             // which maps a key is looked up in, and Insert layers over nothing,

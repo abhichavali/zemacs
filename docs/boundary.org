@@ -273,10 +273,9 @@ leading space and leaves with it on a buffer that has no file behind it. A forma
 language with conditionals in it is a programming language written in strings,
 and the image is right there.
 
-How far apart two segments are is in the templates too, as the blanks between them:
-the strip is set in a proportional font, where a blank has no useful width, so the
-renderer reads them as "one thing" or "two" and measures the rest
-(=crates/render/src/strip.rs=).
+What a *page* has to say is data of the same kind: =(modeline-fact :items "41 files")=
+puts a text in the buffer under a name, and =%i= draws whatever is there. A mode says it
+when it changes and is not asked again.
 
 Two ceilings, both marked =ponytail:= in the source. Which face each *mode* takes
 — insert green, visual magenta — is still a table in Rust; a config can move the
@@ -846,11 +845,11 @@ part is not a ceiling but a boundary: a span is recomputed from scratch on every
 keystroke, and weight is something a mode *puts* rather than something a parser
 derives.
 
-** Two render colours are not settable
+** A raised edge's colours are not settable
 
-=crates/render/src/mode_line.rs=: the modeline highlight and shadow shades, and the
-window divider seam, are hardcoded. A theme that wants a coloured seam has no
-reader or writer for it.
+The lit and the shadowed edge of a raised modeline (=crates/render/src/mode_line.rs=) and
+of a raised button (=crates/render/src/chrome.rs=) are worked out from the ground they are
+on. A theme that wants a coloured edge has no face for it.
 
 ** A terminal consults only the =terminal= keymap — *closed*
 

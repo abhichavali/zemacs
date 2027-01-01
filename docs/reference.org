@@ -2097,7 +2097,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-scroll-animation ms)=             | =(scroll-animation)=          | Milliseconds the view slides for when anything but the wheel moves it: =C-d=, =z z=, =n=, =j= at the edge, =scroll-lines=. Clamped 0–2000; default =100=, and =0= jumps. Drawing only: =(window-scroll)=, point and clicks are where the view is going from the first frame. A move of more than a screenful, or to another buffer, does not slide. |
 | =(set-key-repeat ms)=                   | =(key-repeat)=                | Milliseconds between steps of a movement key held down: the arrows, with Shift too, and =h= =j= =k= =l= where they are commands. Clamped 0–1000; default =40=. It starts when the system's own repeat does, and can only be faster than that: =0=, or a system that is already faster, leaves it to the system. Other keys repeat as the system says. |
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
-| =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =0=, which leaves the edges to =modeline-style=. |
+| =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =0=, which is flat unless =modeline-style= is ="bevel"=. |
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
 | =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
 | =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
@@ -2124,7 +2124,8 @@ theme may say besides its colours.
 | =(set-pane-gap n)=                      | =(pane-gap)=                  | Points, 0–32, default =0=. More than 0 makes each window a card on a darker ground. |
 | =(set-tab-bar word)=                    | =(tab-bar)=                   | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
 | =(set-tab-style word)=                  | =(tab-style)=                 | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
-| =(set-modeline-style word)=             | =(modeline-style)=            | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
+| =(set-modeline-style word)=             | =(modeline-style)=            | ="flat"=, ="line"=, ="bevel"=, ="slant"=; default ="flat"=. What the strip under a window is made of. |
+| =(set-modeline-scope word)=             | =(modeline-scope)=            | ="window"=, ="frame"=; default ="window"=. ="frame"= draws one modeline along the foot of the frame, for the window with the keyboard, and a head with its name over each of several windows. |
 | =(set-dashboard-style word)=            | =(dashboard-style)=           | ="text"=, ="card"=; default ="text"=. The startup screen's menu: in the coding font on its grid, or on one of the editor's panels, as square or as round as the theme has them. |
 | =(set-cursor-style word)=               | =(cursor-style)=              | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="block"=. Its shape in Normal state. Insert's is always a bar. |
 | =(set-cursor-animation n)=              | =(cursor-animation)=          | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
@@ -2162,31 +2163,32 @@ one line and replacing the strip is =(clear-modeline)= and your own.
 (modeline-segment :left  " %m " :face :mode :bold t :filled t)
 (modeline-segment :left  "  %b" :bold t)
 (modeline-segment :left  " %+"  :face "warning")
-(modeline-segment :right "%B  ")
 (modeline-segment :right "%M  " :face "type")
-(modeline-segment :right "%l:%c")
+(modeline-segment :right "%l:%c " :bold t)
+(modeline-segment :right "  %p " :face "accent" :bold t :filled t)
 #+end_src
 
 =SIDE= is =:left= or =:right= — the right group is placed from the edge inwards,
 so the position stays put as the file name changes length. =:face= is a name from
 =face-list=, NIL for the strip's own colour, or =:mode= for *the colour of the
 state you are in*, which is the one face that cannot be named ahead of time.
-=:bold= is for the part that matters: a segment with no face is a shade quieter
-without it. Whether the theme makes that face bold is not asked, since that is about
-code. =:filled= puts the text on a chip tinted with the face, or on whatever the
-=modeline-style= has instead of one, which is what makes the mode indicator a shape
-you can read at the edge of vision rather than a word you have to look at.
+=:bold= stacks with whatever weight the theme gave that face. =:filled= paints
+the face as a block and knocks the text out to the strip's colour, which is what
+makes the mode indicator a shape you can read at the edge of vision rather than a
+word you have to look at. =:help= is a template too, and what pointing at the segment
+says; without it, its first code has words of its own (=*modeline-help*=).
 
-The strip is set in the editor's own font and measured in pixels, so blanks are not
-drawn. How many there are between two segments says what the two are to each other:
-none, and the second goes straight on; one, and they are one thing, a word apart; two
-or more, and they are two things. A pill, a well or a slanted block goes round one
-thing.
+The strip is a row of the text's own cells, and a template's blanks are some of them.
+Letters knocked out of a block are in the strip's colour where that can be read on it,
+and in the theme's page or text where it cannot; a face too near the strip's own colour
+is moved towards white or black until it is 3:1 from it (=comment=, which is dim on
+purpose, 2.5:1).
 
-In a window too narrow for all of it, segments go whole, the least useful first: the
-position, the branch and the minor modes, then the major mode, the message, the line.
-The buffer's name and the message are cut short before anything goes for them. What a
-click hits is what was drawn there; =%modeline-click= in =library.lisp= says what each
+In a window too narrow for all of it, segments go whole, the least missed first: the
+minor modes and the permissions, then what a page says of itself and the branch, the
+message, the major mode, the line, the pending keys, the position. Only the buffer's name
+and the message are cut, and the message goes when there is not room for a word or two of
+it. A click hits what was drawn there; =%modeline-click= in =library.lisp= says what each
 code does with one.
 
 The codes:
@@ -2194,25 +2196,42 @@ The codes:
 | Code | Expands to                                              |
 |------+---------------------------------------------------------|
 | =%m=   | The modal state — =NORMAL=, =INSERT ×3= with three cursors. Focused pane only. |
-| =%b=   | What its tab is called: a file's name, =Magit=, =LeetCode=. |
+| =%b=   | The buffer's name.                                      |
 | =%f=   | Its path, or the name again when it has none.           |
-| =%+=   | =●= when there are changes that could be lost, as on its tab. |
+| =%+=   | =●= when there are changes that could be lost.            |
 | =%r=   | =◈= when it is read-only *and* unmodified.                |
-| =%s=   | The last message. Focused pane only. Not which-key's list of keys while its panel is up. |
+| =%s=   | The last message. Focused pane only. While which-key's panel is up, the keys typed so far: =SPC g-=. |
 | =%k=   | The half-typed key sequence. Focused pane only.         |
 | =%P=   | Unix permissions, when there is a file behind it.       |
-| =%M=   | The major mode, as a word: =Rust=. Nothing on a page named after it. Then what the mode says its process is doing, =(mode-line-process TEXT BUFFER)=: =Notebook: python3, busy=. |
+| =%M=   | The major mode, as a word: =Rust=. Then what the mode says its process is doing, =(mode-line-process TEXT BUFFER)=: =Notebook: python3, busy=. |
 | =%n=   | The minor modes, =+each= in turn.                         |
 | =%N=   | A mode's standing note, =(modeline-note TEXT)=.           |
+| =%i=   | What a page's mode says about it, =(modeline-fact KEY TEXT …)=, a segment for each: =41 items=. |
 | =%B=   | The git branch the file is on, or the start of the commit's name when it is on none. Read from =HEAD= beside git's index, a moment after the file opens. |
-| =%l=   | The line number, and =%c= the column, both 1-based.       |
-| =%p=   | Where you are: =Top=, =Bot=, =All=, or a percentage.        |
+| =%l=   | The line number, and =%c= the column, both 1-based. Nothing on a page drawn in pixels. |
+| =%p=   | Where you are: =Top=, =Bot=, =All=, a percentage, or what the page calls it, =3/40=. |
 | =%%=   | A literal =%=.                                            |
 
 *A segment whose codes all come back empty is dropped whole*, which is the whole
 of the conditional logic and why none of this needs an =if= around it: ="  %P"=
 carries its own two spaces and leaves with them on a buffer that has no file. An
 unknown code stays on screen as itself, so inventing =%z= shows you that you did.
+
+A page says what it is with =modeline-fact=. It belongs to one buffer, the live one or
+=:buffer='s, is there until it is changed or taken down with a text of =NIL=, and goes
+when the buffer changes its major mode:
+
+#+begin_src lisp
+(modeline-fact :items "41 items" :help "12 of them hidden" :command "dired-sort")
+(modeline-fact :branch "main" :icon "git" :command "magit-status")
+(modeline-fact :where "3/40" :help "Page 3 of 40")
+#+end_src
+
+The key is its name: saying it again under the same one changes it where it stands.
+=:face= colours it (the segment's own =comment= otherwise), =:icon= is a shape as in
+=add-dired-type=, =:help= what pointing at it says and =:command= what a click calls.
+One called =:where= is not with the others: it is what =%p= says, on the block at the end
+of the strip.
 
 These are templates the editor expands per pane per frame, not a function it
 calls — see [[file:boundary.org][boundary.org]]. It is why a modeline cannot be slow here the way a
@@ -3428,7 +3447,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
 | ="mode-line-process"=                        | text after the major mode's name, =""= for none | a buffer's id, 0 for the live one | — |
 | ="modeline-clear"=                           | —     | —          | —   |
-| ="modeline-segment"=                         | template | side\vert bold\vert filled | face |
+| ="modeline-segment"=                         | ="TEMPLATE HELP"=, a tab between | side\vert bold\vert filled | face |
+| ="modeline-fact"=                            | ="KEY TEXT ICON HELP COMMAND"=, tabs between; no text and no icon takes it down | a buffer's id | face |
 | ="font-path"=                                | a font file, =""= for the renderer's own search | 0 text, 1 typeset pages, 2 the editor's own words | — |
 | ="list-fonts"= ="clipboard-image"=             | —     | —          | —   |
 | ="term-key"=                                 | key token | —      | —   |
@@ -3456,7 +3476,7 @@ handled beside =paste='s checkpoint rather than in =command_for=.
 =modeline-segment= is cramped on purpose — the envelope carries a string and two
 integers, and the alternative was a C primitive taking five arguments. Nobody
 should write it by hand: =(modeline-segment SIDE TEMPLATE :face … :bold …
-:filled …)= in =library.lisp= is the door, and the section on the modeline above
+:filled … :help …)= in =library.lisp= is the door, and the section on the modeline above
 is what to read.
 
 Adding a verb is an =EditorCommand= variant (=crates/core/src/command.rs=) with

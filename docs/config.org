@@ -104,7 +104,8 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Gap between windows  | =(set-pane-gap 8)=                     | =(pane-gap)=                | Points, 0–32, default =0=. More than 0 makes each window a card on a darker ground. |
 | Tabs                 | =(set-tab-bar "auto")=                 | =(tab-bar)=                 | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
 | Tab style            | =(set-tab-style "pill")=               | =(tab-style)=               | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
-| Modeline style       | =(set-modeline-style "island")=        | =(modeline-style)=          | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
+| Modeline style       | =(set-modeline-style "bevel")=         | =(modeline-style)=          | ="flat"=, ="line"=, ="bevel"=, ="slant"=; default ="flat"=. What the strip under a window is made of. |
+| Modeline scope       | =(set-modeline-scope "frame")=         | =(modeline-scope)=          | ="window"=, ="frame"=; default ="window"=. One modeline for the whole frame instead of one for every window, which then has its name over it where there are several. |
 | Dashboard style      | =(set-dashboard-style "card")=         | =(dashboard-style)=         | ="text"=, ="card"=; default ="text"=. The startup screen's menu: in the coding font on its grid, as Emacs would have it, or on one of the editor's panels, as square or as round as the theme has them. |
 | Cursor               | =(set-cursor-style "block")=           | =(cursor-style)=            | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="block"=. Its shape in Normal state. Insert's is always a bar. |
 | Cursor travel        | =(set-cursor-animation 0)=             | =(cursor-animation)=        | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
@@ -217,38 +218,35 @@ new =*arcade-skill*= counts from the next match, new keys at once:
 (clear-modeline)
 (modeline-segment :left  " %m " :face :mode :bold t :filled t)
 (modeline-segment :left  "  %b" :bold t)
-(modeline-segment :right "%B  ")
-(modeline-segment :right "%l:%c")
+(modeline-segment :right "%B  " :face "comment")
+(modeline-segment :right "%l:%c " :bold t)
+(modeline-segment :right "  %p " :face "accent" :bold t :filled t)
 #+end_src
 
 =:face= is a face name, or =:mode= for the colour of the current modal state;
-=:filled= puts it on a chip tinted with that colour; =:bold= is for the part that
-matters, and the rest is a shade quieter. Codes: =%m= state, =%b= the buffer as its tab names it, =%f= path,
-=%+= modified, =%r= read-only, =%s= last message, =%k= pending keys, =%P= permissions,
-=%M= major mode, =%n= minor modes, =%N= a mode's note, =%B= git branch, =%l= line,
-=%c= column, =%p= position. A segment whose codes are all empty is dropped, and in a
-narrow window so are the least useful ones. =(default-modeline)= restores the shipped
-one.
+=:filled= paints the segment as a block; =:help "Line %l"= is what pointing at it says.
+Codes: =%m= state, =%b= buffer, =%f= path, =%+= modified, =%r= read-only, =%s= last
+message, =%k= pending keys, =%P= permissions, =%M= major mode, =%n= minor modes, =%N= a
+mode's note, =%i= what a page says about itself, =%B= git branch, =%l= line, =%c= column,
+=%p= position. A segment whose codes are all empty is dropped, and in a narrow window so
+are the least useful ones. =(default-modeline)= restores the shipped one.
 
-The strip is in the editor's own font and measured, so the blanks at the ends of a
-template say how far apart two segments are: one makes them one thing, a word apart
-(a file's name and its unsaved dot), two or more make them two.
+The strip is a row of the text's own cells, so a blank in a template is a blank on it.
+Every style draws the same segments in the same places:
 
-Every style draws the same segments and is a different thing:
+| Style     | What it is                                                                     |
+|-----------+--------------------------------------------------------------------------------|
+| ="flat"=  | A bar in the =modeline= face, the mode a solid block at one end and the position at the other. |
+| ="bevel"= | The same bar raised, with a lit edge and a shadowed one.                       |
+| ="line"=  | No bar: the page goes on under it, with a rule along the top.                  |
+| ="slant"= | The same bar, its blocks cut at a slant.                                       |
 
-| Style      | What it is                                                                  |
-|------------+-----------------------------------------------------------------------------|
-| ="flat"=   | A slim bar in the =modeline= face, the mode a small tinted chip.              |
-| ="line"=   | A hairline on the page, a stretch of it in the mode's colour over the mode.  |
-| ="bevel"=  | A raised bar with each part in a well of its own, as Motif had it.           |
-| ="pills"=  | No bar: each part is a rounded block on the page.                            |
-| ="island"= | A rounded bar with a shadow, clear of the window's edges.                    |
-| ="slant"=  | Blocks that lean on each other, the mode in its colour whole.                |
-| ="bare"=   | The words, on the page.                                                      |
+=(set-modeline-relief n)= is how far any of them is raised, or sunk below 0; at 0 only
+="bevel"= is. =(set-modeline-pad n)= is height added to the bar.
 
-=(modeline-relief)= raises or sinks whichever of them has an edge, on top of that; at
-0 the style decides, so ="bevel"= still has its lip. =(modeline-pad)= is height added to
-the bar in all seven.
+Letters on a block are in whichever of the theme's own inks can be read there, and a
+face too near the bar's colour is moved until it can be. =modeline-text=,
+=modeline= and =modeline-inactive= are used as you set them.
 
 * Keys
 

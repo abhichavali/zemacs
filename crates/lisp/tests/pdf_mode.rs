@@ -59,7 +59,9 @@ fn at(shared: &Shared, page: usize, scroll: i32) {
     let want = format!("page {page} of 2");
     wait(shared, &format!("{want} scrolled to {scroll}"), |ed| {
         let y = ed.buffer.scene.as_ref()?.scroll;
-        (ed.status == want && y == scroll).then_some(())
+        // The strip's last block has it too, where a document has its percentage.
+        let said = ed.buffer.facts.iter().any(|f| f.key == "where" && f.text == format!("{page}/2"));
+        (ed.status == want && y == scroll && said).then_some(())
     });
 }
 
@@ -92,7 +94,7 @@ fn a_pdf_opens_as_pages_that_scroll_into_one_another() {
         &init,
         format!(
             "(in-package :zemacs)\n{}(message \"pdf mode test init loaded\")\n",
-            ["modes/modes.lisp", "gui.lisp", "modes/pdf.lisp"]
+            ["library.lisp", "modes/modes.lisp", "gui.lisp", "modes/pdf.lisp"]
                 .map(|f| format!("(load {:?} :verbose nil :print nil)\n", runtime(f)))
                 .concat()
         ),

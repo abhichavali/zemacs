@@ -977,6 +977,69 @@ fn a_click_on_a_dashboard_row_does_what_the_row_is_for() {
     assert!(!through, "a click on the float went through it");
 }
 
+/// A part of the modeline is pressed where it is drawn, under each window and where one
+/// bar at the foot of the frame is for all of them: the name says its path, the block at
+/// the right end where you are, and the mode's at the left end what it is.
+#[test]
+fn a_part_of_the_modeline_is_pressed_where_it_is_drawn() {
+    let home = std::env::temp_dir().join(format!("zstrip-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let file = home.join("notes.txt").display().to_string();
+    std::fs::write(&file, "one\ntwo\n").expect("write");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command.env("HOME", &home);
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+    let mut id = 0;
+    let mut req = |z: &mut Zemacs, op: &str, args: serde_json::Value| {
+        id += 1;
+        let mut line = serde_json::json!({"id": id, "op": op});
+        line.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        z.send(&line.to_string());
+        z.until("a reply", |f| (f["id"] == id).then(|| f["result"].clone()))
+    };
+    let run = |form: String| serde_json::json!({"form": format!("(progn {form} (message \"done\"))")});
+    req(&mut z, "eval", run(format!("(find-file {file:?})")));
+    for (scope, above) in [("window", true), ("frame", false)] {
+        req(&mut z, "eval", run(format!("(set-modeline-scope {scope:?})")));
+        // Applied when a frame has been drawn since, and a picture is one.
+        let pane = settles(|| {
+            req(&mut z, "screenshot", serde_json::json!({"path": home.join("s.png").display().to_string()}));
+            let state = req(&mut z, "state", serde_json::json!({}));
+            let scope = req(&mut z, "eval_value", serde_json::json!({"form": "(modeline-scope)"}));
+            let here = scope.to_string().contains(if above { "window" } else { "frame" });
+            (here && state["path"] == file.as_str()).then(|| state["panes"][0].clone())
+        });
+        let at = |k: &str| pane[k].as_i64().expect(k);
+        // A few pixels into the bar, which is the foot of its pane or is under it.
+        let y = at("y") + at("h") + if above { -8 } else { 8 };
+        let mut press = |x: i64, want: &str| {
+            req(&mut z, "drag", serde_json::json!({"points": [[x, y]]}));
+            // What a click is for is done on Lisp's thread.
+            req(&mut z, "eval_value", serde_json::json!({"form": "1"}));
+            let status = req(&mut z, "state", serde_json::json!({}))["status"].to_string();
+            assert!(status.contains(want), "{scope}, a click at {x}: {status}");
+        };
+        press(20, "Normal state");
+        press(at("x") + at("w") - 20, "line 1 of");
+        // The first part after the mode's block, whatever font this machine has.
+        press(130, "notes.txt");
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// What `f` answers once it answers something.
+fn settles<T>(mut f: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(Instant::now() < deadline, "it never came about");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The dashboard is set as text or as a card, and a row of it is found by the pointer
 /// and opened by a click in both, and where it was before is no row once the style has
 /// changed under it. There is a picture over the menu too, for what the menu is under.

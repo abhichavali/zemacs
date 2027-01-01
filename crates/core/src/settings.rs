@@ -534,6 +534,15 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "modeline-scope",
+        doc: "Whether every window has a modeline or the frame has one.",
+        kind: Kind::OneOf {
+            values: ModelineScope::WORDS,
+            get: |s| s.look.modeline_scope.name(),
+            set: |s, w| ModelineScope::from_name(w).map(|v| s.look.modeline_scope = v).is_some(),
+        },
+    },
+    Setting {
         name: "dashboard-style",
         doc: "The startup screen: a page of text, or a panel of an application.",
         kind: Kind::OneOf {

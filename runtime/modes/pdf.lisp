@@ -119,8 +119,11 @@ drawing it first if it is not on disk. NIL, having said why, when mutool fails."
             ((nil))
             (:bottom (scene-scroll bottom))
             (t (scene-scroll scroll))))
-        (message (format nil "page ~d of ~d~:[~;  (~d%)~]" (getf doc :page)
-                         (getf doc :count) (/= zoom 1) (round (* 100 zoom))))))))
+        (let ((where (format nil "page ~d of ~d~:[~;  (~d%)~]" (getf doc :page)
+                             (getf doc :count) (/= zoom 1) (round (* 100 zoom)))))
+          (modeline-fact :where (format nil "~d/~d" (getf doc :page) (getf doc :count))
+                         :help (format nil "~a. Click to go to another" where) :command "pdf-goto-page")
+          (message where))))))
 
 (defun %pdf-goto (page &optional (scroll 0))
   (let ((doc (%pdf-doc)))

@@ -119,6 +119,9 @@ impl Renderer {
             placed: Vec::new(),
             spots: Vec::new(),
             pointer: None,
+            modeline: Kept::default(),
+            foot_h: 0,
+            head_h: 0,
         })
     }
 
@@ -266,13 +269,13 @@ impl Renderer {
     /// to [`zemacs_core::Frame::panes`], and what the app hit-tests dividers
     /// against. What is left of the window under the strip of tabs, and in from its
     /// edges by the gap when the panes are cards. Every pane carries its own
-    /// modeline, so nothing is reserved below them.
+    /// modeline, so nothing is reserved below them unless the frame has one for all.
     pub fn content_area(&self) -> zemacs_core::Rect {
         let zemacs_core::Rect { w, h, .. } = self.window_area();
         let (top, gap) = (self.strip_h(), self.pt(self.look.pane_gap));
         // The strip has air of its own under the tabs.
         let above = gap / 3;
-        zemacs_core::Rect::new(gap, top + above, (w - 2 * gap).max(0), (h - top - above - gap).max(0))
+        zemacs_core::Rect::new(gap, top + above, (w - 2 * gap).max(0), (h - top - above - gap - self.foot_h).max(0))
     }
 
     /// An SDL mouse position (logical window coordinates) in the pixel space
@@ -336,6 +339,8 @@ impl Renderer {
         self.motions.begin(std::time::Instant::now());
         self.bars.begin();
         self.open_ui_faces();
+        self.measure_foot(&editor.settings);
+        self.settle_rest();
         self.dash_rows.clear();
         self.stage = None;
         self.pictured = false;
@@ -385,11 +390,11 @@ impl Renderer {
         let Some(frame) = editor.frames.get_mut(frame_index) else {
             return Ok(());
         };
-        (frame.title_h, frame.seam, frame.rim) = (title_h, seam, edge);
+        (frame.title_h, frame.seam, frame.rim, frame.head) = (title_h, seam, edge, self.head_h);
         frame.area = area_rect(area);
         let current = frame.current;
         let panes = frame.panes(area_rect(area));
-        let dividers = frame.dividers(area_rect(area));
+        let (dividers, heads) = (frame.dividers(area_rect(area)), frame.heads(area_rect(area)));
 
         for p in &panes {
             let pane = area_of(p.rect);
@@ -484,19 +489,28 @@ impl Renderer {
         let frame = &editor.frames[frame_index];
         let (floating, tiled): (Vec<&zemacs_core::frame::Pane>, Vec<_>) = panes.iter().partition(|p| frame.is_floating(p.window));
         let cards = self.look.pane_gap > 0;
+        // A pane and the head over it are one card.
+        let tile = |p: &zemacs_core::frame::Pane| {
+            let (a, head) = (area_of(p.rect), heads.iter().find(|h| h.window == p.window).map_or(0, |h| h.rect.h));
+            Area { y: a.y - head, h: a.h + head, ..a }
+        };
         if cards {
             let whole = area_of(self.window_area());
-            self.fill(whole.x, whole.y, whole.w, whole.h, rgb(frame_ground(editor)));
-            self.cast_cards(&tiled.iter().map(|p| area_of(p.rect)).collect::<Vec<_>>());
+            self.fill(whole.x, whole.y, whole.w, whole.h, rgb(chrome(editor)));
+            self.cast_cards(&tiled.iter().map(|p| tile(p)).collect::<Vec<_>>());
         }
         // First of all, since what a pane casts must not fall on it.
         self.draw_strip(editor, frame_index);
         for p in &tiled {
-            let a = area_of(p.rect);
+            let a = tile(p);
             if cards {
                 self.card(editor, a);
             }
             self.draw_pane(editor, frame, p, terminals, status_h, focused, &mut slides);
+            let whose = frame.window(p.window).and_then(|w| editor.buffer_by_id(w.buffer));
+            if let Some((h, buf)) = heads.iter().find(|h| h.window == p.window).zip(whose) {
+                self.draw_pane_head(editor, buf, area_of(h.rect), focused && p.window == current);
+            }
             if cards {
                 self.finish_card(editor, a, focused && tiled.len() > 1 && p.window == current);
             }
@@ -504,6 +518,12 @@ impl Renderer {
         for d in &dividers {
             let hot = frame.hover_divider.as_ref() == Some(&d.path);
             self.draw_divider(editor, area_of(d.rect), &d.path, hot);
+        }
+
+        // Under the floats, which may be anywhere.
+        let whose = frame.window(current).and_then(|w| editor.buffer_by_id(w.buffer));
+        if let Some((rect, buf)) = self.foot_area().zip(whose) {
+            self.draw_modeline(editor, buf, rect, focused);
         }
 
         // Over the seams and lowest first, each with the whole of its own ground:

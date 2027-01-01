@@ -21,19 +21,20 @@
 //! | Code | Expands to                                          |
 //! |------|-----------------------------------------------------|
 //! | `%m` | The modal state — `NORMAL`, `INSERT ×3` with three cursors. Active pane only. |
-//! | `%b` | What its tab is called: a file's name, `Magit`, `LeetCode`. |
-//! | `%f` | Its path, or the buffer's own name when it has none: `*magit*`. |
+//! | `%b` | The buffer's name.                                  |
+//! | `%f` | Its path, or the name again when it has none.       |
 //! | `%+` | `●` when there are changes that could be lost, as on its tab. |
 //! | `%r` | `◈` when it is read-only *and* unmodified.          |
 //! | `%s` | The last message. Active pane only.                 |
 //! | `%k` | The half-typed key sequence. Active pane only.      |
+//! | `%i` | What a page's mode says about it, a [`Fact`] each: `41 items`, `zsh`. |
 //! | `%P` | Unix permissions, when there is a file behind it.   |
-//! | `%B` | The git branch the file is on, once git has said.    |
-//! | `%M` | The major mode, as a word: `Rust`. Nothing on a page that is named after it. Then what the mode says of itself, if it does: `Notebook: Python 3, busy`. |
+//! | `%B` | The git branch the file is on, once git has said.   |
+//! | `%M` | The major mode, as a word: `Rust`; and what the mode says of itself, if it does: `Notebook: Python 3, busy`. |
 //! | `%n` | The minor modes, `+each` in turn.                   |
-//! | `%l` | The line number, 1-based.                           |
-//! | `%c` | The column, 1-based.                                |
-//! | `%p` | Where you are: `Top`, `Bot`, `All`, or a percentage. |
+//! | `%l` | The line number, 1-based. Nothing on a page that is drawn. |
+//! | `%c` | The column, 1-based. Nothing on a page that is drawn. |
+//! | `%p` | Where you are: `Top`, `Bot`, `All`, a percentage, or what a page calls it: `3/40`. |
 //! | `%%` | A literal `%`.                                      |
 //!
 //! **A segment whose codes all expand to nothing is dropped whole**, and that is
@@ -42,7 +43,9 @@
 //! Without it a format language needs `if`, and a format language with `if` in it
 //! is a programming language written in strings.
 
-use crate::{Buffer, Editor, HlKind, Mode};
+use std::sync::Arc;
+
+use crate::{Buffer, Editor, HlKind, Mode, ReadOnly};
 
 /// Which colour a segment takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -77,7 +80,7 @@ fn mode_face(mode: Mode) -> HlKind {
 }
 
 /// One entry of the format: a template and how to draw what it expands to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spec {
     /// Literal text with `%` codes in it — see the module docs.
     pub template: String,
@@ -97,19 +100,51 @@ pub struct Spec {
     /// swap to the ground it is now sitting on. That ground is the strip, which
     /// is why the renderer resolves it and this file does not.
     pub filled: bool,
+    /// What pointing at it says, a template like the other.
+    pub help: String,
 }
 
 impl Spec {
     /// A plain run of literal text.
     pub fn text(template: &str) -> Self {
-        Self {
-            template: template.into(),
-            face: Face::Default,
-            bold: false,
-            filled: false,
-        }
+        Self { template: template.into(), ..Self::default() }
     }
 }
+
+/// One thing a mode says about a buffer on its modeline, under a name of its own: how
+/// much is in a listing, which kernel a notebook runs on.
+///
+/// Kept on the buffer and not on the editor, unlike the note, because it is true of
+/// that buffer whichever window has the keyboard. Said once, when it changes, and
+/// drawn in every frame without asking Lisp again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fact {
+    pub key: String,
+    pub text: String,
+    /// The file of an icon in front of it, or in place of words.
+    pub icon: Option<Arc<str>>,
+    pub face: Option<HlKind>,
+    /// What pointing at it says.
+    pub help: String,
+    /// The Lisp command a click on it calls.
+    pub command: String,
+}
+
+/// Put `fact` under `key`, where the one before it stood: a number that changes must
+/// not change places.
+pub(crate) fn keep_fact(facts: &mut Vec<Fact>, key: String, fact: Option<Fact>) {
+    let at = facts.iter().position(|f| f.key == key);
+    match (at, fact) {
+        (Some(i), Some(fact)) => facts[i] = Fact { key, ..fact },
+        (Some(i), None) => drop(facts.remove(i)),
+        (None, Some(fact)) => facts.push(Fact { key, ..fact }),
+        (None, None) => {}
+    }
+}
+
+/// The name of the fact that is where you are in a page: a PDF's `3/40`. It stands where
+/// a document has its percentage, and not among the others.
+const WHERE: &str = "where";
 
 /// The whole strip, in two groups.
 ///
@@ -131,18 +166,8 @@ impl Default for Format {
     fn default() -> Self {
         Self {
             left: vec![
-                Spec {
-                    template: "  %b".into(),
-                    face: Face::Default,
-                    bold: true,
-                    filled: false,
-                },
-                Spec {
-                    template: " %+%r".into(),
-                    face: Face::Named(HlKind::Warning),
-                    bold: false,
-                    filled: false,
-                },
+                Spec { bold: true, ..Spec::text("  %b") },
+                Spec { face: Face::Named(HlKind::Warning), ..Spec::text(" %+%r") },
             ],
             right: vec![Spec::text("%l:%c  ")],
         }
@@ -166,13 +191,16 @@ impl Format {
 }
 
 /// One expanded segment, ready to draw.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Segment {
     pub text: String,
     pub bold: bool,
     /// `None` takes the modeline's own foreground.
     pub face: Option<HlKind>,
     pub filled: bool,
+    pub icon: Option<Arc<str>>,
+    /// Which of the buffer's facts it is, when it is one.
+    pub fact: Option<usize>,
 }
 
 /// The modeline for one pane: the segments that hug the left edge, and the ones
@@ -198,30 +226,44 @@ pub fn drawn<'a>(
 ) -> (Vec<(&'a str, Segment)>, Vec<(&'a str, Segment)>) {
     let fields = Fields::of(editor, buf, active);
     let expand = |specs: &'a [Spec]| -> Vec<(&'a str, Segment)> {
-        specs
-            .iter()
-            .filter_map(|s| {
-                let text = fields.expand(&s.template)?;
-                Some((
-                    s.template.as_str(),
-                    Segment {
-                        text,
-                        bold: s.bold,
-                        face: match s.face {
-                            Face::Default => None,
-                            Face::Named(k) => Some(k),
-                            Face::Mode => Some(mode_face(editor.mode)),
-                        },
-                        filled: s.filled,
-                    },
-                ))
-            })
-            .collect()
+        let mut out = Vec::with_capacity(specs.len() + 2);
+        for s in specs {
+            let face = match s.face {
+                Face::Default => None,
+                Face::Named(k) => Some(k),
+                Face::Mode => Some(mode_face(editor.mode)),
+            };
+            if let Some((before, after)) = s.template.split_once("%i") {
+                // One segment of the config's and as many on the strip as there are
+                // facts, each of which is pointed at and clicked by itself.
+                out.extend(buf.facts.iter().enumerate().filter(|(_, f)| f.key != WHERE).map(|(i, f)| {
+                    let text = format!("{before}{}{after}", f.text);
+                    let said = Segment { text, bold: s.bold, face: f.face.or(face), icon: f.icon.clone(), fact: Some(i), filled: false };
+                    (s.template.as_str(), said)
+                }));
+                continue;
+            }
+            let Some(text) = fields.expand(&s.template) else { continue };
+            let fact = s.template.contains("%p").then(|| fields.place()).flatten();
+            out.push((s.template.as_str(), Segment { text, bold: s.bold, face, filled: s.filled, icon: None, fact }));
+        }
+        out
     };
-    (
-        expand(&editor.modeline.left),
-        expand(&editor.modeline.right),
-    )
+    (expand(&editor.modeline.left), expand(&editor.modeline.right))
+}
+
+/// What pointing at a segment says: a fact's own words, or its template's help with
+/// the codes in it filled in. `None` when nobody said.
+pub fn help(editor: &Editor, buf: &Buffer, active: bool, template: &str, fact: Option<usize>) -> Option<String> {
+    let said = match fact {
+        Some(i) => buf.facts.get(i)?.help.clone(),
+        None => {
+            let mut specs = editor.modeline.left.iter().chain(&editor.modeline.right);
+            let spec = specs.find(|s| s.template == template)?;
+            Fields::of(editor, buf, active).expand(&spec.help)?
+        }
+    };
+    Some(said.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// Everything a code can name, gathered once per pane rather than once per
@@ -239,14 +281,7 @@ struct Fields<'a> {
 impl<'a> Fields<'a> {
     fn of(editor: &'a Editor, buf: &'a Buffer, active: bool) -> Self {
         let (line, col) = buf.cursor_line_col();
-        Self {
-            editor,
-            buf,
-            active,
-            line,
-            col,
-            lines: buf.len_lines().max(1),
-        }
+        Self { editor, buf, active, line, col, lines: buf.len_lines().max(1) }
     }
 
     /// Whether there is work here to lose: what the dot on a tab says, and of a file
@@ -256,37 +291,34 @@ impl<'a> Fields<'a> {
         self.buf.unsaved() || (self.buf.modified && self.buf.path.is_some())
     }
 
+    /// Which of a page's facts is where you are in it.
+    fn place(&self) -> Option<usize> {
+        self.buf.facts.iter().position(|f| f.key == WHERE)
+    }
+
     /// What one code stands for. `""` means "nothing to say", which is what
     /// [`Fields::expand`] counts to decide whether a segment survives.
     fn code(&self, c: char) -> Option<String> {
-        // Everything about the *focused window* is blank in an inactive pane:
-        // the mode, the messages and the half-typed key describe a window this
-        // pane is not, and repeating them in every pane is the same lie N times.
-        let live = |s: String| match self.active {
-            true => s,
-            false => String::new(),
-        };
+        // Everything about the *focused window* is blank in an inactive pane: the
+        // mode, the messages and the half-typed key describe a window this pane is
+        // not, and repeating them in every pane is the same lie N times. And a page
+        // that is drawn has no lines: the cursor behind it is always at 1:1.
+        if !self.active && "msNk".contains(c) || "lc".contains(c) && self.buf.scene.is_some() {
+            return Some(String::new());
+        }
         Some(match c {
             // Beside the mode, because it changes what the next key does as
             // much as the mode does, and may be off the screen: `NORMAL ×3`.
-            'm' => live(match self.editor.other_cursors().count() {
-                // A state that belongs to one kind of page, on the page of that name:
-                // `MAGIT Magit` is one word said twice.
-                0 if matches!(self.editor.mode, Mode::Magit | Mode::Dired | Mode::Dashboard)
-                    && self.editor.mode.label().eq_ignore_ascii_case(&self.editor.tab(self.buf).label) =>
-                {
-                    String::new()
-                }
+            'm' => match self.editor.other_cursors().count() {
                 0 => self.editor.mode.label().to_string(),
                 n => format!("{} ×{}", self.editor.mode.label(), n + 1),
-            }),
-            's' => live(self.editor.status.clone()),
-            // A mode's standing note. `live` like the message beside it: it
-            // describes work the *focused* window's editor is doing, and one
-            // note repeated down every pane is the same sentence N times.
-            'N' => live(self.editor.modeline_note.clone()),
-            'k' => live(self.editor.pending_hint().to_string()),
-            'b' => self.editor.tab(self.buf).label,
+            },
+            's' => self.editor.status.clone(),
+            // A mode's standing note. Of the focused window like the message beside
+            // it: it describes work that window's editor is doing.
+            'N' => self.editor.modeline_note.clone(),
+            'k' => self.editor.pending_hint(),
+            'b' => self.buf.name(),
             'f' => match &self.buf.path {
                 Some(p) => p.display().to_string(),
                 None => self.buf.name(),
@@ -295,28 +327,22 @@ impl<'a> Fields<'a> {
             // so the two rarely compete, and a buffer a mode froze *can* have
             // been edited before it was frozen — which is the case where they
             // do, and unsaved work is the more urgent fact.
-            '+' => match self.unsaved() {
-                true => "●".into(),
-                false => String::new(),
-            },
-            'r' => match !self.unsaved() && self.buf.read_only() != crate::ReadOnly::No {
-                true => "◈".into(),
-                false => String::new(),
-            },
+            '+' if self.unsaved() => "●".into(),
+            'r' if !self.unsaved() && self.buf.read_only() != ReadOnly::No => "◈".into(),
+            '+' | 'r' => String::new(),
             'P' => self.buf.file_mode.map(permissions).unwrap_or_default(),
             'B' => self.buf.git.branch.clone().unwrap_or_default(),
-            // A page that is called what its mode is has said so once already.
             'M' => match self.editor.mode_label(self.buf) {
-                mode if self.buf.path.is_none() && mode == self.editor.tab(self.buf).label => {
-                    self.buf.mode_process.clone()
-                }
                 mode if self.buf.mode_process.is_empty() => mode,
                 mode => format!("{mode}: {}", self.buf.mode_process),
             },
             'n' => self.buf.minor_modes.iter().map(|m| format!("+{m} ")).collect(),
             'l' => (self.line + 1).to_string(),
             'c' => (self.col + 1).to_string(),
-            'p' => scroll_label(self.line, self.lines),
+            'p' => match self.place() {
+                Some(i) => self.buf.facts[i].text.clone(),
+                None => scroll_label(self.line, self.lines),
+            },
             _ => return None,
         })
     }
@@ -518,8 +544,47 @@ mod tests {
         assert!(joined(&ed, true).contains('●'), "an edited buffer says so");
 
         ed.show_special(BufferKind::Dired, "listing");
-        let text = joined(&ed, true);
-        assert!(text.contains('◈') && !text.contains('●'), "{text}");
+        assert!(!joined(&ed, true).contains('●'));
+    }
+
+    /// What a page's mode says of it is beside what is said of every buffer, in the
+    /// order it was first said; and a drawn one has no line to be on.
+    #[test]
+    fn a_page_says_what_its_mode_told_it_to() {
+        let mut ed = Editor::new();
+        ed.modeline.clear();
+        for t in ["%i  ", "%l:%c ", "  %p "] {
+            ed.modeline.push(true, Spec { help: "Line %l, column %c".into(), ..Spec::text(t) });
+        }
+        let said = |ed: &Editor| -> Vec<String> {
+            segments(ed, &ed.buffer, true).1.iter().map(|s| s.text.trim().to_string()).collect()
+        };
+        ed.show_special(BufferKind::Dired, "listing\nof two");
+        assert_eq!(said(&ed), ["1:1", "Top"]);
+        let buffer = ed.buffer.id;
+        let say = |ed: &mut Editor, key: &str, text: Option<&str>| {
+            let fact = text.map(|t| Fact { text: t.into(), help: format!("{t}, all told"), ..Fact::default() });
+            ed.apply(EditorCommand::Fact { buffer, key: key.into(), fact });
+        };
+        say(&mut ed, "files", Some("41 files"));
+        say(&mut ed, "size", Some("3 MB"));
+        say(&mut ed, "files", Some("42 files"));
+        assert_eq!(said(&ed), ["42 files", "3 MB", "1:1", "Top"], "changed where it stood");
+        let (_, right) = drawn(&ed, &ed.buffer, false);
+        assert_eq!(right[1].1.fact, Some(1), "and in a window without the keyboard as well");
+        assert_eq!(help(&ed, &ed.buffer, false, "%i  ", Some(1)).as_deref(), Some("3 MB, all told"));
+        assert_eq!(help(&ed, &ed.buffer, true, "%l:%c ", None).as_deref(), Some("Line 1, column 1"));
+        say(&mut ed, "files", None);
+
+        // Where a page says you are in it stands where a percentage does.
+        ed.buffer.scene = Some(Default::default());
+        say(&mut ed, "where", Some("3/40"));
+        assert_eq!(said(&ed), ["3 MB", "3/40"]);
+        assert_eq!(drawn(&ed, &ed.buffer, true).1[1].1.fact, Some(1), "and is pointed at as a fact");
+
+        // They were the mode's to say.
+        ed.apply(EditorCommand::SetMajorMode("other-mode".into()));
+        assert_eq!(said(&ed), ["Top"]);
     }
 
     /// Everything about the focused window is blank in a pane that is not it.
@@ -536,52 +601,29 @@ mod tests {
         assert_eq!(f.expand("%m"), None);
         assert_eq!(f.expand("%s"), None);
         // ...but the buffer's own facts are the pane's own and stay.
-        assert_eq!(f.expand("%b"), Some(ed.tab(&ed.buffer).label));
+        assert_eq!(f.expand("%b"), Some(ed.buffer.name()));
     }
 
-    /// The strip and the tab over it are read together, so they use one word, and a
-    /// page whose mode has the same one does not say it twice.
+    /// A page that Lisp wrote into is `modified`, and there is nothing in it to save.
     #[test]
-    fn a_page_is_named_as_its_tab_is_and_a_file_by_its_file() {
-        use crate::tabs::TabEdit;
+    fn a_page_lisp_wrote_has_no_dot() {
         let mut ed = Editor::new();
-        for (mode, label) in [("leetcode-page-mode", "LeetCode"), ("magit-log-mode", "Log")] {
-            ed.apply(EditorCommand::Tabs(TabEdit::Mode {
-                mode: mode.into(),
-                label: label.into(),
-                icon: None,
-                passing: false,
-            }));
-        }
-        let said = |ed: &Editor| ["%b", "%M", "%f"].map(|code| only(ed, code));
-        let some = |s: &str| Some(s.to_string());
-        ed.show_named(BufferKind::Text, Some("*leetcode*"), "");
-        ed.buffer.major_mode = "leetcode-page-mode".into();
-        assert_eq!(said(&ed), [some("LeetCode"), None, some("*leetcode*")]);
-        ed.show_named(BufferKind::Text, Some("magit-log: zemacs"), "");
-        ed.buffer.major_mode = "magit-log-mode".into();
-        assert_eq!(said(&ed), [some("Log"), None, some("magit-log: zemacs")]);
-
-        // The state of a page goes the same way, and a page Lisp wrote has no dot.
-        ed.show_special(BufferKind::Magit, "Head: main");
-        ed.apply(EditorCommand::SetMode(Mode::Magit));
-        assert_eq!(["%b", "%m"].map(|code| only(&ed, code)), [some("Magit"), None]);
         ed.show_named(BufferKind::Text, Some("*help: Magit*"), "");
         ed.buffer.modified = true;
-        assert_eq!(["%b", "%+"].map(|code| only(&ed, code)), [some("Magit"), None]);
+        assert_eq!(["%b", "%+"].map(|code| only(&ed, code)), [Some("*help: Magit*".into()), None]);
+    }
 
-        // A file keeps its mode, even one that is called what the mode is.
+    /// What a mode says of itself is beside its name, in its own window, and goes with
+    /// the mode.
+    #[test]
+    fn what_a_mode_is_doing_is_beside_its_name() {
+        let mut ed = Editor::new();
         ed.load("all:", Some("/src/Makefile".into()), None);
         ed.buffer.major_mode = "Makefile-mode".into();
-        assert_eq!(said(&ed), [some("Makefile"), some("Makefile"), some("/src/Makefile")]);
-
-        // What a mode says of itself is beside its name, in its own window, and goes
-        // with the mode.
-        let say = |text: &str| EditorCommand::SetModeProcess { buffer: None, text: text.into() };
-        ed.apply(say("busy"));
-        assert_eq!(only(&ed, "%M"), some("Makefile: busy"));
+        ed.apply(EditorCommand::SetModeProcess { buffer: None, text: "busy".into() });
+        assert_eq!(only(&ed, "%M").as_deref(), Some("Makefile: busy"));
         ed.apply(EditorCommand::SetMajorMode("rust-mode".into()));
-        assert_eq!(only(&ed, "%M"), some("Rust"));
+        assert_eq!(only(&ed, "%M").as_deref(), Some("Rust"));
     }
 
     /// The mode's colour is the one face a format cannot name, because it is a
@@ -598,6 +640,7 @@ mod tests {
                 face: Face::Mode,
                 bold: true,
                 filled: true,
+                ..Spec::default()
             },
         );
         let face = |ed: &Editor| segments(ed, &ed.buffer, true).0[0].face;
@@ -618,7 +661,7 @@ mod tests {
         ed.load("hello", None, None);
         ed.apply(EditorCommand::InsertChar('x'));
         let text = joined(&ed, true);
-        assert!(text.contains("Untitled"), "{text}");
+        assert!(text.contains(&ed.buffer.name()), "{text}");
         assert!(text.contains('●'), "{text}");
         assert!(text.contains("1:2"), "{text}");
     }

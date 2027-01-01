@@ -196,6 +196,8 @@ impl Editor {
                 // which runs in whichever buffer is live by the time it does.
                 if self.buffer.major_mode != name {
                     self.buffer.video = None;
+                    // What it said on the modeline was true of its pages.
+                    self.buffer.facts.clear();
                     self.buffer.mode_process.clear();
                 }
                 self.buffer.major_mode = name.clone();
@@ -533,6 +535,12 @@ impl Editor {
                 Some((right, spec)) => self.modeline.push(right, spec),
                 None => self.modeline.clear(),
             },
+            // A buffer killed meanwhile has nothing to say and nobody to tell.
+            EditorCommand::Fact { buffer, key, fact } => {
+                if let Some(buf) = self.buffer_by_id_mut(buffer) {
+                    modeline::keep_fact(&mut buf.facts, key, fact);
+                }
+            }
             // avy. A plain assignment and not a push: there is one next
             // keystroke, so a second `GrabKey` before the first is spent is a
             // change of mind rather than a queue.

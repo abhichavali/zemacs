@@ -85,12 +85,12 @@
 //!   floating surface.
 //! - `strip.rs` — the modeline's arithmetic: how tall it is, which parts fit and
 //!   where each goes, for the drawing and the pointer alike.
-//! - `mode_line.rs` — how the modeline looks in each of its seven styles, the
-//!   prompt typed in it, and the chrome colours derived from the theme. Not
-//!   `modeline.rs`: `modeline` is already `zemacs_core::modeline`, which the code
-//!   names by that path.
-//! - `signs.rs` — the signs of the chrome that no font has (a slope, a padlock, a
-//!   branch) and the logo made small.
+//! - `mode_line.rs` — drawing the modeline, the prompt typed in it, and what the
+//!   pointer does on it. Not `modeline.rs`: `modeline` is already
+//!   `zemacs_core::modeline`, which the code names by that path.
+//! - `chrome.rs` — the colours of the editor's own furniture, derived from the theme:
+//!   its one ground, what can be read there, the panels, a raised edge.
+//! - `signs.rs` — the slope a slanted modeline's blocks end at, and the logo made small.
 //! - `dashboard.rs` — the dashboard: the theme's picture, the menu as a card, and
 //!   what to drop when the window is short.
 //! - `dashboard_text.rs` — the same menu as a terminal would have it.
@@ -143,6 +143,7 @@ use zemacs_term::Screen;
 mod backdrop;
 mod boxes;
 mod cards;
+mod chrome;
 mod cursor;
 mod dashboard;
 mod dashboard_text;
@@ -176,16 +177,18 @@ mod which_key;
 #[cfg(test)]
 mod tests;
 
+pub use chrome::panel_colors;
 pub use dashboard::Stage;
 pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
-pub use mode_line::panel_colors;
+pub use mode_line::StripHit;
 pub use popup::Spot;
 pub use scene_paint::TEXT_BAR;
 pub use scroll_bar::BarId;
 use boxes::*;
 use cards::*;
+use chrome::*;
 use draw::*;
 use font::*;
 use kit::*;
@@ -466,6 +469,11 @@ pub struct Renderer {
     /// Typing puts it away, or the row it was left on would stay lit under a list
     /// that is changing.
     pointer: Option<(i32, i32)>,
+    /// What the modeline remembers, and the heights of the frame's own and of the head
+    /// over each pane, which are nothing where every window has a modeline.
+    modeline: Kept,
+    foot_h: i32,
+    head_h: i32,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn

@@ -493,6 +493,9 @@ pub enum EditorCommand {
     /// [`modeline`](crate::modeline) for the codes and for why it is not a
     /// callback.
     Modeline(Option<(bool, modeline::Spec)>),
+    /// What a buffer's page has to say on its modeline under one name, or nothing any
+    /// more. See [`modeline::Fact`].
+    Fact { buffer: BufferId, key: String, fact: Option<modeline::Fact> },
 
     /// corfu: the in-buffer completion popup, which is which-key's sibling and
     /// is filled the same way — see [`CompletionEdit`] and [`Completion`].

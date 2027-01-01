@@ -17,7 +17,7 @@ use zemacs_core::look::TabStyle;
 use zemacs_gui::{ink, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
 
 /// How long the pointer rests on a thing before it is told what the thing is.
-const REST: Duration = Duration::from_millis(550);
+pub(crate) const REST: Duration = Duration::from_millis(550);
 
 /// The scroll bar of the text in a page's text area, which is none of its regions'.
 pub const TEXT_BAR: usize = usize::MAX;
@@ -41,7 +41,7 @@ pub(crate) struct Scenes {
     /// Whether the pointer is on something that floats over the panes, by the last
     /// frame: they are painted after the pages.
     pub(crate) covered: bool,
-    tip: Option<(std::sync::Arc<str>, Area)>,
+    pub(crate) tip: Option<(std::sync::Arc<str>, Area)>,
     /// The height of the text area of the page being laid out, which its [`Measure`]
     /// answers with; how wide each buffer's came out last, in a window that wide; and
     /// where each window has it, with whether there is more text than that shows.

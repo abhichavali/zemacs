@@ -200,7 +200,8 @@ back, and q closes it. SPC m z shows the text."
 It is on a topic's page too, so that what is typed straight after the `/' is typed there:
 see `ui-keys'."
   (ui-bar where
-          (ui-space)
+          ;; In a narrow window the room is the field's, and not shared with it.
+          (block :width :fill :above 480 (ui-space))
           (when *help-back*
             (ui-button nil :icon "chevron-left" :kind :quiet :help "Back (l)" :tag #'help-back))
           (block :width 220 :above 480 (ui-field))

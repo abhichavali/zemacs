@@ -359,6 +359,7 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         # What went wrong is said where the answer would be, with what to do.
         z.eval('(claude-send "before signing in")')
         check(page(z, "ANTHROPIC_API_KEY was refused", "invalid x-api-key"), "a refused key is a page of its own")
+        check(until(z, "(> (scene-scroll) %d)" % end, timeout=10), "and asking brings you back to the end")
         z.keys("SPC m l")
         check(page(z, "What Claude did", "eval", "edit"), "SPC m l is the log")
         z.keys("SPC m z")

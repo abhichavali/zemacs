@@ -2281,6 +2281,10 @@ buffer."
 ;;;                   what it was built to display.
 ;;;   org-export.lisp `SPC m X': this org buffer as LaTeX in `*org-latex*',
 ;;;                   one line at a time. Its `ponytail:' says what it skips.
+;;;   help.lisp       `SPC h h' and every `SPC m ?': the guide, the reference, the
+;;;                   settings and the recipes as pages, with a search in the text
+;;;                   of all four. After `document.lisp', which reads and draws
+;;;                   them, and `org-modern.lisp', whose mode the text is in.
 ;;;   notebook.lisp   `.ipynb' as cells you edit as text, outputs under them, and
 ;;;                   kernels on a Jupyter server — local, a URL, or over ssh
 ;;;                   (`SPC m k'). `jupyter_bridge.py' is the child that speaks

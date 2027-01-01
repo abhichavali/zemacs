@@ -712,14 +712,21 @@ list. A node or a run is a printed form, so a builder's answer is only good insi
 | =(block ...)= =(text ...)= =(run string ...)= =(image id ...)= =(image-run id ...)= =(rect ...)= =(pct n)= | H | The nodes and runs. |
 | =(icon name ...)=               | H | A shape from =runtime/icons/= or =~/.zemacs.d/icons/=, in a =text=. =:spin t= turns it. |
 | =(rows table ...)= =(cell column ...)= =(cell-when value run)= | H | The rows of a table, drawn as they come into view. |
+| =(text-area :rows :most :placeholder)= | H | The part of a page the buffer's own text is in, which can be typed in as ever. One to a page; =ui-input= is the box round it. |
 | =(field-run ...)= =(tally-run ...)= | H | What is typed in the page's filter; how many rows it leaves. |
-| =(scene-table rows &optional table)= | P | Hand rows over, as a list of lists of strings or one string of lines and tabs; answers the number =rows= takes. |
+| =(scene-table rows &optional table)= | P | Hand rows over, as a list of lists of strings or one string of lines and tabs; answers the number =rows= takes. With =TABLE=, in the place of that one's, on a page that is showing it too. |
 | =(scene-row table row)=         | P | Its cells.                                            |
 | =(scene-text)= =(scene-type text)= | P | What is typed in the page's filter; type =TEXT= in it. |
 | =(scene-search)=                | P | Put the keyboard in the filter.                       |
 | =(scene-select n)= =(scene-next)= =(scene-previous)= | P | Put the keyboard on an item. The last two scroll a page that has none. |
 | =(scene-activate)=              | H | Do what clicking the item the keyboard is on does.    |
 | =(scene-down)= =(scene-up)= =(scene-top)= =(scene-bottom)= | P | Half a window, and the ends. Bound to a key, these and the ones above are run in Rust with no Lisp between, as every verb is. |
+| =(scene-goto name &optional above)= | P | Bring the =block= with that =:name= to the top of the window, under =ABOVE= lines of what is before it. |
+| =(scene-words)=                 | P | Every word on the live buffer's page, a paragraph to a line; =NIL= on text. |
+| =(scene-keep function)= =(scene-forget kept)= | H | Nodes to be put in one page after another, as =(NODES . TAGS)=; and done with them. |
+| =(doc-blocks text syntax)= =(doc-nodes blocks &key mark)= | H | =runtime/document.lisp=: Markdown (=:markdown=) or org (=:org=) as a list of blocks, and those as nodes for a =ui-page=. The list is described at the top of that file. =MARK= is a block to light up, or =(BLOCK . ROW)=. |
+| =(doc-runs inlines ...)= =(doc-words inlines)= | H | One paragraph's words, as runs in a style and as a string. |
+| =(doc-copy text)=               | H | Put =TEXT= on the clipboard and say so.               |
 | =(scene-tag function)=          | H | One tag for several nodes. =:tag= takes a function by itself. |
 | =(ui-keys mode)=                | H | Bind =j k C-d C-u g g G RET /= and the arrows in a mode's keymap to the commands above. |
 | =(ui-highlight code language)=  | H | Code as a list of lines, each a list of runs in its colours. |
@@ -728,7 +735,7 @@ The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-aside=
 =ui-chips= =ui-spinner= =ui-row= =ui-column= =ui-space= =ui-divider= =ui-card= =ui-item=
 =ui-callout= =ui-state= =ui-section= =ui-branch= =ui-empty= =ui-notice= =ui-button= =ui-tools= =ui-act=
 =ui-switch= =ui-tabs= =ui-segments= =ui-field=
-=ui-progress= =ui-headings= =ui-list= =ui-table= =ui-code= =ui-bar= =ui-page=.
+=ui-input= =ui-progress= =ui-headings= =ui-list= =ui-table= =ui-cells= =ui-code= =ui-diff= =ui-bar= =ui-page=.
 
 * Videos from Lisp
 
@@ -854,7 +861,7 @@ click on the site opens the problem but does not bring the window to the front.
 
 The variables are in [[file:config.org][config.org]]. =scripts/fake_leetcode.py= is a server to test against.
 
-* Notebooks
+* Notebooks, and the kernels under them
 
 A =.ipynb= opens in =notebook-mode= as text you edit like any other. Each cell is
 a header line and its source, and a code cell's outputs follow under a header of
@@ -1330,6 +1337,7 @@ macros, the jump list and the clipboard.
 | =(switch-to-buffer name)=               | H | Switch by name. =T=, or =NIL= and a message.          |
 | =(with-current-buffer name &body body)= | H | Switch, run =body=, switch back. Answers =body='s value, or =NIL= if there is no such buffer. |
 | =(create-buffer name &optional language)= | H | A buffer with no file behind it. Shows it if it is already open. Answers =name=. |
+| =(rename-buffer name)=                 | P | Call the live buffer something else. =M-x rename-buffer= asks. |
 | =(kill-buffer &optional name)=          | H | Kill it, or the live one. =T=, or =NIL= and a message.  |
 | =(set-language &optional language)=     | H | What tree-sitter colours the live buffer as. =(set-language nil)= is plain text; with *no* argument it asks, since it is declared =interactive=. |
 | =(set-buffer-read-only &optional on)=   | H | Refuse, or stop refusing, every edit to the live buffer. |
@@ -2645,8 +2653,12 @@ editor, and save lasting settings in your init file.
 |------------------------+---------+-----------------------------------------------------------|
 | =claude-ask=             | =SPC a c= | Prompt for a request and send it.                         |
 | =(claude-send prompt &optional keep)= | — | The same with the text in hand, for commands of your own. With =keep=, answered in the window. |
-| =claude-window=          | =⌘⏎=     | The conversation in a floating window, with a line to write the next question on. |
+| =claude-window=          | =⌘⏎=     | The conversation in a floating window, with a box to write the next question in. |
 | =claude-window-send=     | =⌘⏎=, =RET= | In that window: send what is written.                   |
+| =claude-apply= =claude-cancel= | =C-c C-c=, =C-c C-k= | There: apply the edit that is asked about; decline it, or stop the answer. |
+| =claude-tools=           | =SPC m t= | There: open what the tools of the last turn were asked and answered, or close it. |
+| =claude-copy= =claude-as-text= | =SPC m y=, =SPC m z= | There: copy the last answer; the conversation as Markdown in =*claude-text*=. |
+| =claude-ask-again=       | =SPC m r= | There: send the last question again, in the place of what came of it. |
 | =ai-reformat=            | ~SPC a =~ | Have Claude lay out the buffer, or the selected lines, better; one undo. |
 | =claude-log=             | =SPC a l= | The session's exchange in =*claude-log*=, every evaluated form and proposed edit included. |
 | =claude-new=             | =SPC m n= in the window | Forget the conversation.                  |
@@ -2665,19 +2677,21 @@ Follow-ups continue the same conversation until =claude-new=, because the
 history is the agent process's memory.
 
 *The window.* =*ask-claude*= is a =text-mode= buffer with the minor mode
-=claude-chat=, coloured as markdown, and opened with ="open-float"=. The text is its
-whole state: lines beginning with =❯= are questions, and the last of them is the one
-being written. Over that is the foot, a line beginning with =⋯= that names the model
-and, during a turn, what Claude is doing. The answer goes between the foot and the
-question above it, through
-=%replace-buffer-range=, whether or not the buffer is on screen. Nothing is remembered
-by position, so all of it can be edited, the marks included, while an answer arrives.
-Overlays put a =line-background= behind each question; they are made again from the text
-when you come to the buffer. While it is on
-screen the panel stays down. A question sent from it is about the last editable
-buffer you were in, which is what =read_source= and =edit_source= then work on.
-=⌘⏎= is =claude-meta-return= in every state; in org text it is org's own =M-<ret>=
+=claude-chat=, coloured as markdown, and opened with ="open-float"=. Its text is the question
+being written and nothing else; the conversation is a page round it (see "A page that is
+written in" in [[file:gui.org][gui.org]]), drawn from =*claude-chat*=, a =claude-turn= for each question. A
+turn is its question and its parts in order: the text, the notes between tools and the tools.
+Each part keeps the nodes it was drawn as until it changes, and a text keeps them a block at a
+time, so what a few more words cost does not grow with the answer. =*claude-page-room*= (12000)
+is how many characters of the conversation are on the page; the button for what is before it
+adds ten turns. While the window is on screen the panel stays down. A question sent from it is
+about the last editable buffer you were in, which is what =read_source= and =edit_source= then
+work on. =⌘⏎= is =claude-meta-return= in every state; in org text it is org's own =M-<ret>=
 unless the panel is up.
+
+=*claude-log*= and =*claude-setup*= are pages too, in =claude-page-mode=; the first has its text
+under it, for =SPC m z=. =*claude-log*= the variable is =(TIME KIND TEXT ANSWER)= for each thing
+said or done, newest first. A form is in it before it is evaluated.
 
 *Reformat.* =ai-reformat= sends the text in a call of its own: no tools, and no part
 of the conversation. The answer is compared with what was sent, by its words, and in
@@ -2704,23 +2718,27 @@ link leads to, and nothing else; =edit_config= changes the init file only.
 *How it acts.* The agent is a JSON-RPC child. It runs the tool loop and can
 evaluate Lisp in package =ZEMACS=, reload the init file through the checked
 loader (see [[*Evaluating][Evaluating]]), ask for confirmation, and read or edit
-the source buffer. It tells the editor two things, as notifications, and
-=claude.lisp= decides how to show them: =status= (a progress line) and =say= (the
-answer so far, whole, a few times a second).
+the source buffer. It tells the editor three things, as notifications, and
+=claude.lisp= decides how to show them: =status= (a progress line), =say= (the
+answer so far, whole, a few times a second) and =tool= (one it runs, and how far that
+has got). A turn is several requests to the model, and =part= says which part of the turn
+each is: the same number again is the same part, further on.
 
 | Direction       | Message                         | Answer                                         |
 |-----------------+---------------------------------+------------------------------------------------|
-| editor → agent | =ask {prompt, context, model}=    | ={text}=, the final answer                       |
+| editor → agent | =ask {prompt, context, model}=    | ={text, trouble}=: the final answer, and null or what went wrong: =ant=, =sign-in=, =key=, =network=, =busy=, =model=, =stopped= or =error= |
 | editor → agent | =interrupt= (notification)        | —                                              |
 | editor → agent | =reformat {text, mode, width, model}= | ={text}=, or an error if it did not come back whole |
 | editor → agent | =models {}=                       | ={models}=, the names =claude-model= offers         |
+| editor → agent | =about {}=                        | ={version, signed_in, by_key, status}= of =ant=. Nothing leaves the machine |
 | agent → editor | =eval {code}=                     | what was printed and the value, or =ERROR: …=    |
 | agent → editor | =load-config {}=                  | ="ok"= or =ERROR: …=                              |
 | agent → editor | =confirm-edit {file, old, new}=   | ="yes"= applies the edit; anything else refuses it |
 | agent → editor | =read-source {offset}=           | A page of live source starting at the character offset |
 | agent → editor | =edit-source {old, new}=          | Result of replacing a unique match after confirmation |
 | agent → editor | =status {text}= (notification)    | —                                              |
-| agent → editor | =say {text}= (notification)       | —                                              |
+| agent → editor | =say {text, part, note}= (notification) | —. =note= is true for what it says between tools |
+| agent → editor | =tool {part, name, input, state, answer}= (notification) | —. =state= is =writing=, =running=, =ok= or =error=; =answer= its first 4000 characters |
 
 *Source edits.* Ask for a change from the buffer you want to edit. Claude reads
 the live text, including unsaved changes, and proposes an exact replacement.
@@ -2728,7 +2746,9 @@ The edit stays bound to that buffer if you switch panes or files. A buffer
 change while the preview is open cancels the edit. After approval it takes
 effect immediately, with one undo step. Save the buffer to write it to disk.
 
-*Edits are confirmed.* Before a source or init file edit is applied, the notice
+*Edits are confirmed.* With the window on screen, the change is shown over the box in it,
+eight lines of each side at most, until =claude-apply= or =claude-cancel=: nothing takes the
+keyboard. Otherwise, before a source or init file edit is applied, the notice
 shows it — the old text on lines marked =-=, the new on lines marked =+=, five
 of each at most and each cut to the panel's width, the whole of both in =SPC a l=
 — and a prompt asks
@@ -2825,16 +2845,19 @@ replaced was ever produced at all. =runtime/library.lisp= puts it in a buffer wi
 =messages-buffer=, bound to =SPC h m= and written in five lines over
 =create-buffer= — there is nothing in Rust behind it.
 
-=M-x help= (=SPC h h=) is [[file:guide.org][guide.org]] — the user guide, one feature per heading —
-and then this file, one top-level section at a time: it asks for a heading
-(completing on all of them, the guide's first, so =RET= alone is its "Start
-here"; a word picks the first heading containing it, so notebook is enough) and
-opens that section as an =org-frozen-mode= page in =*help: HEADING*=, in a split
-to the right — or in the help split already open, so asking again does not keep
-splitting. It reads both files beside the runtime each time, so what it shows
-is never a copy. A guide heading must not repeat one here, or it hides this
-file's. =(help "notebook")= from Lisp. =SPC m z= shows the
-text, for =/= and copying.
+=M-x help= (=SPC h h=, =runtime/modes/help.lisp=) is [[file:guide.org][guide.org]], this file,
+[[file:config.org][config.org]] and [[file:recipes.org][recipes.org]] as the pages of one buffer, in a split to the
+right, or in the help split already open. A page is one top-level heading. The guide's "Help"
+has the keys. From Lisp, =(help)= is the list of topics and =(help "notebook")= the first whose
+heading has that in it, the guide's before the others, then the first with a part called that.
+The files are read again when they change, so what it shows is never a copy.
+
+What a command of yours calls for its mode is =(help "My mode")=, over a section of the guide.
+A guide heading must not repeat one here, or it hides this file's. A line =# Group: NAME= in
+the guide puts the headings after it in that group of the contents; a group may be taken up
+again further down. A word written as code that is the name of a key is drawn as one, and a
+click on it says what it runs. A link, =[[*Heading]]= or =[[file:guide.org::*Heading]]=, goes
+to that page: one that goes nowhere fails =crates/lisp/tests/help.rs=.
 
 =status-message= is for what is true for half a second — a stream's running
 count, "thinking…" — which as =message= would bury the log in progress lines.
@@ -3349,6 +3372,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="open-at"=                                  | =path:line:text= | —  | —   |
 | ="revert-buffer"=                            | —     | —          | —   |
 | ="create-buffer"=                            | name  | —          | —   |
+| ="rename-buffer"=                            | the new name | —     | —   |
 | ="kill-buffer"=                              | —     | index      | —   |
 | ="set-language"=                             | language, =NIL= for none | — | — |
 | ="set-read-only"=                            | —     | on?        | —   |
@@ -3381,6 +3405,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-select"= ="scene-move"=                | —     | the item; how many on from the current one | — |
 | ="scene-focus"=                              | —     | 1 puts the keyboard in the page's filter, 0 takes it out | — |
 | ="scene-type"=                               | what is to be typed in it | — | — |
+| ="scene-goto"=                               | the =:name= of a part of the page | lines of what is before it to keep | — |
 | ="scene-table"=                              | rows, a line each with tabs between the cells | the table's number | — |
 | ="video"=                                    | what to do with a film: see [[*Videos from Lisp][Videos from Lisp]] | how much | overlay, 0 for the buffer's own |
 | ="video-inline"=                             | path of a film to hang on it | overlay | width: pixels, −percent, 0 its own |

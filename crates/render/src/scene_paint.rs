@@ -716,7 +716,9 @@ impl Renderer {
                     }
                     Run::Icon { path, style, spin, .. } => {
                         let (h, ascent) = self.line(*style);
-                        let c = rgb(page.inks.of(style.face));
+                        // Read on what it is on, as the words beside it are.
+                        let over = Area { x: left, y: baseline - ascent, w: p.width, h };
+                        let c = self.run_ground(page, *style, over);
                         let turn = if *spin { self.turning() } else { 0.0 };
                         self.draw_icon_turned(path, left, baseline - ascent, h, c, turn);
                     }

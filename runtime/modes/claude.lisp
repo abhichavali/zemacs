@@ -445,6 +445,8 @@ calls when the question is known in advance:
          (setf *claude-earlier* 0)
          (%claude-note "you" prompt)
          (%claude-draw)
+         ;; However far up you were reading, you want to see this answered.
+         (when (%claude-here-p) (scene-bottom))
          (status-message "claude: thinking…")
          (rpc-request *claude-conn* "ask"
                       (jobj "prompt" prompt
@@ -597,10 +599,14 @@ few more words arrive, so how long one is is how long that takes.")
     ("edit_config" "edit the config"))
   "What the line of each tool says: a few words, and which part of what it was given.")
 
+(defvar *claude-margin* 18
+  "The room for a mark beside a turn: an icon at the size of the largest font, since a theme
+that sits close takes some of the gap after it.")
+
 (defun %claude-beside (mark &rest body)
   "BODY with MARK, a run, in the margin."
-  (block :dir :row :gap 8 :width :fill
-         (block :width 14 (when mark (text mark)))
+  (block :dir :row :gap 6 :width :fill
+         (block :width *claude-margin* (when mark (text mark)))
          (apply #'block :width :fill body)))
 
 (defun %claude-stale (part)
@@ -642,13 +648,13 @@ few more words arrive, so how long one is is how long that takes.")
          (open (%part-open part)) (old (jget input "old")) (new (jget input "new")))
     (multiple-value-bind (verb what) (%claude-tool-words part)
       (block :width :fill :gap 6
-             (block :dir :row :align :center :gap 8 :width :fill :corners :control
+             (block :dir :row :align :center :gap 6 :width :fill :corners :control
                     :help "What was asked and answered (SPC m t)"
                     :tag (lambda ()
                            (setf (%part-open part) (not (%part-open part)))
                            (%claude-stale part)
                            (%claude-draw))
-                    (block :width 14
+                    (block :width *claude-margin*
                            (text (icon (if open "chevron-down" "chevron-right") :face "tertiary")))
                     (text :lines 1
                           (run verb :face "secondary" :bold t)
@@ -849,8 +855,8 @@ far up the conversation you are."
               (when *claude-chat*
                 (list (block :above 560 (ui-button "New" :icon "plus" :kind :quiet :key "SPC m n" :tag #'claude-new))
                       (block :below 560 (tool "plus" "A new conversation (SPC m n)" #'claude-new))
-                      (tool "text" "The conversation as text (SPC m z)" #'claude-as-text)))
-              (tool "history" "Everything Claude did this session (SPC m l)" #'claude-log)
+                      (block :above 340 (tool "text" "The conversation as text (SPC m z)" #'claude-as-text))))
+              (block :above 340 (tool "history" "Everything Claude did this session (SPC m l)" #'claude-log))
               (tool "help" "Help (SPC m ?)" #'claude-help)))))
 
 (defun %claude-foot ()

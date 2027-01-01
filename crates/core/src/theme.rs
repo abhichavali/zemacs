@@ -393,8 +393,16 @@ impl Theme {
             HlKind::GitAdded => return Some(added),
             HlKind::GitRemoved => return Some(removed),
             // Red and green say something that no other colour does. This one says only
-            // that it is neither, so a theme of one hue has it in its accent.
-            HlKind::GitChanged => return Some(self.nearest(205.0, named(HlKind::Accent, [0.0, 0.47, 0.83]))),
+            // that it is neither, so a theme without a blue has it in its accent. Or in
+            // plain ink where the accent is the red or the green: a file that was modified
+            // would look like one that was deleted.
+            HlKind::GitChanged => {
+                let blue = [0.0, 0.47, 0.83];
+                let accent = named(HlKind::Accent, blue);
+                let taken = |by: [f32; 3]| accent.iter().zip(by).map(|(a, b)| (a - b).abs()).sum::<f32>() < 0.3;
+                let own = if taken(added) || taken(removed) { named(HlKind::Default, blue) } else { accent };
+                return Some(self.nearest(205.0, own));
+            }
             HlKind::DiffAdded => (added, 0.15),
             HlKind::DiffRemoved => (removed, 0.15),
             HlKind::DiffAddedWord => (added, 0.38),
@@ -466,6 +474,11 @@ mod tests {
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), [0.18, 0.63, 0.26], "it has none");
         theme.set(HlKind::Accent, pink);
         assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), pink, "nor a blue, and that one need not be one");
+        let (red, ink) = ([0.77, 0.09, 0.11], [0.08, 0.08, 0.08]);
+        for (k, c) in [(HlKind::Accent, red), (HlKind::Error, red), (HlKind::Default, ink)] {
+            theme.set(k, c);
+        }
+        assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), ink, "and is not the red of what was deleted");
         theme.set(HlKind::String, mint);
         theme.set(HlKind::Type, ice);
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), mint);

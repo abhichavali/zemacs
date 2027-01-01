@@ -2721,7 +2721,9 @@ screen. There is no hook for a new answer; read =(git-hunks)= when you need it.
 conflict, and none is reported unless you ask for a hunk. A file with a git filter
 other than a line-ending one (git-lfs, =ident=) is marked and cannot be staged by
 the hunk. The faces are =git-added=, =git-changed= and =git-removed=; a theme without
-them gets a fixed green and blue, and its =error= colour.
+them gets the green and the blue among its other faces, and its =error= colour. Without a
+green it is a fixed one; without a blue, what changed is in the =accent=, or in the colour of
+text where the accent is the red or the green.
 
 * AI mode — coding agents as buffers
 

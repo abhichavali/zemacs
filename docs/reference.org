@@ -564,10 +564,11 @@ language" is what a markdown fence, a docstring or a diff view would each want.
 
 Two things to get right when calling it:
 
-- =LANG= is a *tree-sitter* language id, not a babel name. =(languages)= is the
-  list; =emacs-lisp= is =lisp= and =py= is =python=, and a name no grammar answers to
-  simply gets an empty list back — the same answer a parse failure gives, so
-  there is one case to handle and not three.
+- =LANG= is =rust=, =lisp=, =python=, =json=, =toml=, =c=, =cpp=, =javascript=, =org= or
+  =markdown=, or the extension of a file in one of them, as =rs=: a line of a file is
+  =(highlight (pathname-type path) line)=. It is not a babel name, =emacs-lisp= being
+  =lisp=, and one that is none of these simply gets an empty list back — the same
+  answer a parse failure gives, so there is one case to handle and not three.
 - =TEXT= is measured in characters and so are the offsets it answers, which is
   the same unit =buffer-substring= hands out and the same unit =make-overlay=
   takes — so a run's start is a buffer offset with nothing done to it. This used

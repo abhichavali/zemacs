@@ -1,15 +1,9 @@
-//! `runtime/modes/xref.lisp` — the results buffer, and the replace over it.
+//! `runtime/modes/xref.lisp` — the page of places, and the replace over it.
 //!
-//! `TODO.org` predicted this would need a generated buffer kind in Rust with its
-//! own keymap and a line-to-location table. It needed none: the rows are
-//! `PATH:LINE:TEXT`, which is what ripgrep prints and what `find-file-at`
-//! already parses, so the text *is* the table — and the read-only flag and the
-//! mode were each one call that already existed.
-//!
-//! What that buys is the thing this file mostly asserts: because the listing is
-//! ordinary text, **deleting a row excludes a hit**, and a project-wide replace
-//! is an operation over whatever rows are left. That is `wgrep`'s gesture in
-//! Emacs, arrived at from the other end.
+//! The places are kept beside the page and the page is drawn from them, each row
+//! with the number of its place for a key. What that buys is what this file mostly
+//! asserts: **leaving a place out excludes a hit**, and a project-wide replace is an
+//! operation over the lines that are left, and over no other line of their files.
 //!
 //! Deliberately a single `#[test]`: `cl_boot` initialises a process-wide image.
 
@@ -17,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use zemacs_core::{Editor, ReadOnly, Shared};
+use zemacs_core::{Editor, HlKind, ReadOnly, Shared};
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -78,7 +72,7 @@ fn runtime(name: &str) -> PathBuf {
 }
 
 #[test]
-fn the_listing_is_text_and_a_replace_is_an_operation_over_it() {
+fn a_place_left_out_of_the_page_is_left_out_of_a_replace() {
     let dir = std::env::temp_dir().join(format!("zemacs_xref-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -142,33 +136,46 @@ fn the_listing_is_text_and_a_replace_is_an_operation_over_it() {
         o = one.display(),
         t = two.display()
     );
-    lisp.eval(format!("(xref-show \"3 hits\" {rows})"));
+    lisp.eval(format!("(xref-show \"3 hits\" {rows} :sought \"alpha\")"));
 
     // Waited on the *mode* and not on the name: a primitive takes the editor
     // lock one at a time, so a poll on the buffer's name catches `xref-show`
     // between `create-buffer` and everything after it.
-    let (name, mode, read_only, line) = wait(&shared, "the listing", |ed| {
-        (ed.buffer.major_mode == "xref-mode" && ed.buffer.read_only() != ReadOnly::No).then(|| {
-            (
-                ed.buffer.name(),
-                ed.buffer.major_mode.clone(),
-                ed.buffer.read_only(),
-                ed.buffer.cursor_line_col().0,
-            )
-        })
+    let (name, read_only, line, text) = wait(&shared, "the page", |ed| {
+        (ed.buffer.major_mode == "xref-mode" && ed.buffer.read_only() != ReadOnly::No && ed.buffer.row_key(3) != 0)
+            .then(|| (ed.buffer.name(), ed.buffer.read_only(), ed.buffer.cursor_line_col().0, ed.buffer.text.to_string()))
     });
     assert_eq!(name, "*xref*");
-    assert_eq!(mode, "xref-mode");
-    // Read-only, so the listing is walked rather than typed into — and the
-    // whole of what a "generated buffer kind" would have bought here.
     assert_ne!(read_only, ReadOnly::No);
-    // Point on the first row, which is also what pulls the *view* to the top:
-    // a buffer keeps whatever scroll the window had, and only a cursor above it
-    // makes `ensure_cursor_visible` come down to meet it. The title went to the
-    // status line rather than into the buffer, which is what leaves row 1 free.
-    assert_eq!(line, 0, "point should start on the first hit");
-    let text = shared.lock().unwrap().buffer.text.to_string();
-    assert!(text.starts_with(&one.display().to_string()), "{text}");
+    // The lines are under the name of their file, which is not repeated on each, and
+    // without their indentation. The cursor is on the first place and not on a title.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "3 hits  in 2 files");
+    assert!(lines[1].starts_with("one.rs ") && lines[1].ends_with(" (2)"), "{text}");
+    assert_eq!(lines[2..4], ["let alpha = 1;", "let beta = alpha + alpha;"]);
+    assert!(lines[4].starts_with("two.rs "), "{text}");
+    assert_eq!(line, 2, "point should start on the first hit");
+    {
+        // The line is numbered as in its file, is in the colours it has there, and
+        // what was looked for is marked every time it is in it.
+        let ed = shared.lock().unwrap();
+        assert_eq!((ed.buffer.row_key(3), ed.buffer.row_look(3).unwrap().numbers.1), (2, 2));
+        let from = ed.buffer.row_start(3);
+        let on = |from: usize, word: &str| -> (usize, usize) { (from, from + word.len()) };
+        let has = |(a, b): (usize, usize), f: &dyn Fn(&zemacs_core::overlay::Overlay) -> bool| {
+            ed.buffer.overlays().iter().any(|o| o.start <= a && o.end >= b && f(o))
+        };
+        assert!(has(on(from, "let"), &|o| o.face == Some(HlKind::Keyword)));
+        for at in [11, 19] {
+            assert!(has(on(from + at, "alpha"), &|o| o.background == Some(HlKind::Match)), "{at}");
+        }
+        assert!(!has(on(from + 4, "beta"), &|o| o.background.is_some()));
+    }
+
+    // One left out, and brought back to where it was.
+    says(&shared, &lisp, "(progn (xref-leave-out) (list :left (mapcar #'car *xref-places*) (%query \"row-key\" 0 0)))", "(LEFT (2 3) 2)");
+    wait(&shared, "the title to say so", |ed| ed.buffer.text.to_string().starts_with("3 hits  in 2 files  1 left out").then_some(()));
+    says(&shared, &lisp, "(progn (xref-bring-back) (list :back (mapcar #'car *xref-places*) (%query \"row-key\" 0 0)))", "(BACK (1 2 3) 1)");
 
     // `RET` still has to tell a location from whatever else a line may hold —
     // the rows come from ripgrep and a server, and neither is this file's.
@@ -213,6 +220,17 @@ fn the_listing_is_text_and_a_replace_is_an_operation_over_it() {
     // Untouched: it was not the file asked about. The point of the listing being
     // a work list is that the work list is what runs.
     assert_eq!(std::fs::read_to_string(&two).unwrap(), "fn alpha() {}\n");
+
+    // By the numbers of the lines that are on the page, when it is the page that
+    // asks: the first line is not one of them, and keeps its word.
+    lisp.eval(format!(
+        "(message (format nil \"lines ~a\" (%xref-replace-in-file \"{}\" \"omega\" \"alpha\" '(2))))",
+        one.display()
+    ));
+    wait(&shared, "the rewrite of one line", |ed| ed.messages.iter().any(|m| m == "lines 2").then_some(()));
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "let omega = 1;\nlet beta = alpha + alpha;\n");
+    std::fs::write(&one, "let omega = 1;\nlet beta = omega + omega;\n").unwrap();
+    std::fs::remove_file(version(&one, 2)).unwrap();
 
     // --- the way back ------------------------------------------------------
     //

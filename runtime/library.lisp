@@ -2247,10 +2247,10 @@ buffer."
 ;;;                   `pylsp' and `clangd' — and a third is one line in your
 ;;;                   init: `(lsp-register-server 'rust-mode "rust-analyzer")'.
 ;;;
-;;;   xref.lisp       a list of places in an ordinary buffer: rows are
-;;;                   `PATH:LINE:TEXT', `RET' opens one and `r' replaces across
-;;;                   them. `xref-show' is what `lsp.lisp', the agenda and
-;;;                   project search hand their results to.
+;;;   xref.lisp       a list of places on a page, file by file: `RET' opens one,
+;;;                   `x' leaves one out and `r' replaces across them. `xref-show'
+;;;                   is what `lsp.lisp', the agenda and project search hand their
+;;;                   results to.
 ;;;   which-key.lisp  what continues the prefix you just pressed, in the status
 ;;;                   line — and the same table read the other way round, as the
 ;;;                   docstring and key `M-x' now shows beside a command.

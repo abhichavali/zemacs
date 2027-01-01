@@ -1237,44 +1237,25 @@ look at it — which is `%lsp-redraw-on-switch', below."
 
 (add-hook '*after-change-functions* '%lsp-redraw-on-switch)
 
-(defparameter *lsp-diagnostics-file*
-  (zemacs-file "diagnostics.txt")
-  "Where `lsp-list-diagnostics' writes its listing. A real file for the same
-reason the scratch buffer is one: `find-file' is the only way to put the editor
-in a different buffer.")
-
 (defun lsp-list-diagnostics ()
-  "Every diagnostic from every server, in a buffer, as `path:line:message' —
-the same shape ripgrep prints, so `SPC' on a line opens it there.
-
-ponytail: a plain file, and the editor switches to an already-open buffer rather
-than re-reading it, so running this twice in a session shows the first listing.
-The fix is a `revert-buffer' or a real generated buffer kind, neither of which
-exists yet."
-  (handler-case
-      (let ((rows nil))
-        (maphash (lambda (path ds)
-                   (dolist (d ds)
-                     (push (format nil "~a:~a:~a: ~a" path (first d)
-                                   (lsp-severity-name (third d)) (fourth d))
-                           rows)))
-                 *lsp-diagnostics*)
-        (setf rows (sort rows #'string<))
-        (ensure-directories-exist *lsp-diagnostics-file*)
-        (with-open-file (out *lsp-diagnostics-file*
-                             :direction :output :if-exists :supersede
-                             :if-does-not-exist :create
-                             ;; Characters, like everything else in the image, so
-                             ;; the encoder that spells them is the one the file
-                             ;; is read back with. This was `:latin-1' for as
-                             ;; long as these strings were already-encoded bytes
-                             ;; and utf-8 would have encoded them a second time.
-                             :external-format :utf-8)
-          (if rows
-              (dolist (r rows) (write-line r out))
-              (write-line "no diagnostics" out)))
-        (find-file (namestring *lsp-diagnostics-file*)))
-    (error (e) (message (format nil "lsp-list-diagnostics: ~a" e)))))
+  "Every problem that every server has found, file by file. Bound to `SPC l E'."
+  (let ((places '()))
+    (maphash (lambda (path ds)
+               (loop for (line nil severity text) in ds
+                     do (push (%xref-place path line (substitute #\Space #\Newline (or text ""))
+                                           :mark (lsp-severity-name severity)
+                                           :face (or (cdr (assoc severity *lsp-diagnostic-faces*)) "comment"))
+                              places)))
+             *lsp-diagnostics*)
+    (if (null places)
+        (message "lsp: no problems found")
+        (xref-show (format nil "~a problem~:p" (length places))
+                   (sort places (lambda (a b)
+                                  (let ((p (xref-place-path a)) (q (xref-place-path b)))
+                                    (if (string= p q)
+                                        (< (xref-place-line a) (xref-place-line b))
+                                        (string< p q))))))))
+  nil)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Incoming
@@ -2094,7 +2075,7 @@ error in this function."
             when (member n wanted) collect (cons n text)))))
 
 (defun %xref-rows (locations)
-  "`PATH:LINE:TEXT' for each Location, files read once and in order.
+  "A place for each Location, files read once and in order.
 
 Grouped by file first: a hundred references in one file is one `open' rather
 than a hundred, and the sort inside a group is what makes the listing read down
@@ -2110,21 +2091,22 @@ the file the way the file does."
             (if cell
                 (push line (cdr cell))
                 (push (cons path (list line)) by-file))))))
-    (setf by-file (nreverse by-file))
-    (let (rows)
-      (dolist (cell by-file (nreverse rows))
-        (let* ((path (car cell))
-               (wanted (sort (remove-duplicates (cdr cell)) #'<))
-               (found (%xref-lines-of path wanted)))
-          (dolist (n wanted)
-            (let ((text (cdr (assoc n found))))
-              (push (format nil "~a:~a:~a" path n
-                            ;; A line the file no longer has — the server's index
-                            ;; is older than the file — still names a place worth
-                            ;; jumping to, so the row keeps its position and says
-                            ;; what happened instead of being dropped.
-                            (or text "(file has changed)"))
-                    rows))))))))
+    (loop for (path . lines) in (nreverse by-file)
+          for wanted = (sort (remove-duplicates lines) #'<)
+          for found = (%xref-lines-of path wanted)
+          append (loop for n in wanted
+                       ;; A line the file no longer has, the server's index being
+                       ;; older than the file, still names a place worth jumping
+                       ;; to, so it is listed and says what happened.
+                       collect (%xref-place path n (or (cdr (assoc n found)) "(file has changed)"))))))
+
+(defun %lsp-name-here ()
+  "The name the cursor is on, or NIL: what a page of its uses is called, and marks."
+  (let* ((line (line-string)) (at (min (length line) (column))))
+    (flet ((in-name-p (c) (or (alphanumericp c) (char= c #\_))))
+      (let ((from (1+ (or (position-if-not #'in-name-p line :end at :from-end t) -1)))
+            (to (or (position-if-not #'in-name-p line :start at) (length line))))
+        (when (< from to) (subseq line from to))))))
 
 (defun lsp-find-references ()
   "Every use of the symbol under the cursor, in a buffer you can walk.
@@ -2133,7 +2115,8 @@ Bound to `g r', beside `g d'. `includeDeclaration' is on, which is Emacs'
 default and the useful one: the definition is the reference you most often want
 to get back to from the list."
   (let ((key (lsp-session-for-buffer))
-        (path (buffer-file-name)))
+        (path (buffer-file-name))
+        (name (%lsp-name-here)))
     (if (null key)
         (message "lsp: no server for this buffer")
         (rpc-request
@@ -2146,17 +2129,17 @@ to get back to from the list."
              (error (message (format nil "lsp: ~a" (jget error "message"))))
              ;; A bare `Location' rather than a list, which is not what the spec
              ;; says and is what a server or two sends anyway.
-             ((jget result "uri") (%lsp-references-show (list result)))
-             ((consp result) (%lsp-references-show result))
+             ((jget result "uri") (%lsp-references-show (list result) name))
+             ((consp result) (%lsp-references-show result name))
              (t (message "lsp: no references found")))))))
   nil)
 
-(defun %lsp-references-show (locations)
-  "Put LOCATIONS in the xref listing, or say there were none."
+(defun %lsp-references-show (locations &optional name)
+  "Put LOCATIONS, the uses of NAME, on the page of places, or say there were none."
   (let ((rows (%xref-rows locations)))
     (if (null rows)
         (message "lsp: no references found")
-        (xref-show (format nil "~a reference~:p" (length rows)) rows))))
+        (xref-show (format nil "~a reference~:p~@[ to ~a~]" (length rows) name) rows :sought name))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Completion at point — corfu

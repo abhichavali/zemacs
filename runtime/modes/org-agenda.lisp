@@ -93,8 +93,20 @@ tag run ending in one and so read every tagged headline in the file as untagged.
                (char= (char run (1- (length run))) #\:))
       (remove "" (split-string run #\:) :test #'string=))))
 
+(defun %org-agenda-place (path line keyword heading)
+  "The headline at LINE of PATH as a row of the list: its keyword as a mark before it, and
+its cookie and its tags in the colours they have in the file."
+  (let* ((cookie (search "[#" heading)) (tags (%org-agenda-tags heading))
+         (colon (and tags (1+ (position #\Space heading :from-end t)))))
+    (%xref-place path line heading
+                 :mark (or keyword "")
+                 :face (if (equal keyword (car (last *org-todo-keywords*))) "string" "warning")
+                 :spans `(,@(when (and cookie (<= (+ cookie 4) (length heading)))
+                              `((,cookie ,(+ cookie 4) "error")))
+                          ,@(when colon `((,colon ,(length heading) "comment")))))))
+
 (defun %org-agenda-scan (path text keep)
-  "Rows for every headline in TEXT that KEEP accepts, as `PATH:LINE:TEXT'.
+  "A place on the page of places for every headline in TEXT that KEEP accepts.
 
 KEEP is called with (KEYWORD TAGS HEADING) and answers whether to list it, which
 is the whole of what the two commands below differ by.
@@ -125,11 +137,8 @@ are pushed at level 0, which no headline can ever close."
              (when (funcall keep keyword
                             (loop for open in stack append (cdr open))
                             heading)
-               ;; The stars go back on, so the listing reads as an outline rather
-               ;; than a flat list — depth is most of what a headline means.
-               (push (format nil "~a:~a:~a ~a" path n
-                             (make-string stars :initial-element #\*)
-                             (string-trim '(#\Space #\Tab #\Return) heading))
+               (push (%org-agenda-place path n keyword
+                                        (string-trim '(#\Space #\Tab #\Return) heading))
                      rows))))
           ;; Org allows several of these and unions them, which falls out of
           ;; pushing rather than replacing. A headline above one does not get
@@ -138,20 +147,15 @@ are pushed at level 0, which no headline can ever close."
           ((%org-directive-p line "#+FILETAGS:")
            (push (cons 0 (%org-agenda-tags line)) stack)))))))
 
-(defun %org-agenda-priority (row)
-  "The letter in ROW's `[#A]' cookie, or `B' when it carries none.
+(defun %org-agenda-priority (place)
+  "The letter in PLACE's `[#A]' cookie, or `B' when it carries none.
 
 Org's own default, and the surprising half of it is the default: an item with no
 cookie sorts as though it had the middle priority, so `[#A]' floats above the
-undecided majority and `[#C]' sinks below it. Read off the row rather than the
-headline because the row is what there is by the time the files have been put
-end to end — from *after* the `PATH:LINE:' prefix, so a directory with a `[#'
-in its name cannot be read as a priority."
-  (let* ((a (position #\: row))
-         (b (and a (position #\: row :start (1+ a))))
-         (at (and b (search "[#" row :start2 b))))
-    (if (and at (< (+ at 3) (length row)) (char= (char row (+ at 3)) #\]))
-        (char-upcase (char row (+ at 2)))
+undecided majority and `[#C]' sinks below it."
+  (let* ((text (xref-place-text place)) (at (search "[#" text)))
+    (if (and at (< (+ at 3) (length text)) (char= (char text (+ at 3)) #\]))
+        (char-upcase (char text (+ at 2)))
         #\B)))
 
 (defun %org-agenda-text (path)
@@ -178,8 +182,8 @@ same missing reader `with-current-buffer' names in its own ceiling."
           (let ((s (make-string (file-length in))))
             (subseq s 0 (read-sequence s in)))))))
 
-(defun %org-agenda-show (keep title)
-  "Scan the agenda files with KEEP and put the result up under TITLE.
+(defun %org-agenda-show (keep title thing)
+  "Scan the agenda files with KEEP and put the result up: each a THING that is TITLE.
 
 `%expand-home' on every path, and it matters twice over: `with-open-file' would
 read a literal `~' directory that is not there, and the row carries the path on
@@ -215,10 +219,10 @@ three files that scanned and one that did not still want the three."
           ;; it was written — file order across the list, outline order within a
           ;; file — which is the only other order these rows have that means
           ;; anything.
-          (rows (xref-show (format nil "~a ~a~@[ (~a unreadable)~]"
-                                   (length rows) title
+          (rows (xref-show (format nil "~a ~a~p ~a~@[ (~a unreadable)~]"
+                                   (length rows) thing (length rows) title
                                    (and unread (length unread)))
-                           rows))
+                           rows :flat t))
           (unread (message (format nil "org: cannot read ~{~a~^, ~}"
                                    (nreverse unread))))
           (t (message (format nil "org: nothing ~a" title)))))
@@ -234,7 +238,7 @@ would be an outline rather than an agenda."
    (lambda (keyword tags heading)
      (declare (ignore tags heading))
      (and keyword (not (member keyword *org-agenda-done* :test #'string=))))
-   "unfinished"))
+   "unfinished" "task"))
 
 (defun org-agenda-tags ()
   "Every item carrying a tag you name. Bound to `SPC m G'.
@@ -252,7 +256,7 @@ way anybody who tags a file actually tags it."
            (lambda (keyword tags heading)
              (declare (ignore keyword heading))
              (member tag tags :test #'string-equal))
-           (format nil "tagged :~a:" tag))))))
+           (format nil "tagged :~a:" tag) "headline")))))
   nil)
 
 (export '(org-todo-list org-agenda-tags *org-agenda-files* *org-agenda-done*)

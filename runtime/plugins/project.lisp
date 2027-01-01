@@ -404,7 +404,7 @@ what makes them absolute — it prints what it was given."
                                        rows)))
                          (xref-show (format nil "~a hit~:p for ~a"
                                             (length rows) pattern)
-                                    rows)))))))))))))
+                                    rows :sought pattern)))))))))))))
   nil)
 
 (defun project-open ()

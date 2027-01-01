@@ -116,6 +116,8 @@ fn the_agenda_lists_what_is_unfinished_and_reads_orgs_own_rules() {
             .then_some(())
     });
 
+    lisp.eval("(defun %place (p) (format nil \"~a:~a:~a\" (xref-place-path p) (xref-place-line p) (xref-place-text p)))".into());
+
     // --- what counts as a headline ------------------------------------------
     //
     // Stars *and then a space*. `**bold**` at the start of a line is emphasis,
@@ -155,9 +157,9 @@ fn the_agenda_lists_what_is_unfinished_and_reads_orgs_own_rules() {
     let work = "(lambda (k tags h) (declare (ignore k h)) \
                  (member \"work\" tags :test #'string-equal))";
     says(&shared, &lisp, 14,
-        &format!("(second (%org-agenda-scan \"f\" \
-                  (format nil \"* Work :work:~%** TODO Write it~%\") {work}))"),
-        "f:2:** Write it");
+        &format!("(%place (second (%org-agenda-scan \"f\" \
+                  (format nil \"* Work :work:~%** TODO Write it~%\") {work})))"),
+        "f:2:Write it");
     // ...and it closes at the right place: a *sibling* of the tagged heading is
     // out from under it, and so is everything below that sibling.
     says(&shared, &lisp, 15,
@@ -166,17 +168,17 @@ fn the_agenda_lists_what_is_unfinished_and_reads_orgs_own_rules() {
         "1");
     // `#+FILETAGS:` is the same rule at level 0 — nothing can close it.
     says(&shared, &lisp, 16,
-        &format!("(first (%org-agenda-scan \"f\" \
-                  (format nil \"#+FILETAGS: :work:~%* TODO Write it~%\") {work}))"),
-        "f:2:* Write it");
+        &format!("(%place (first (%org-agenda-scan \"f\" \
+                  (format nil \"#+FILETAGS: :work:~%* TODO Write it~%\") {work})))"),
+        "f:2:Write it");
 
     // --- priority -------------------------------------------------------------
     //
-    // Read from after the `PATH:LINE:` prefix, so a directory with a `[#` in its
-    // name is not a priority; no cookie sorts as `B`, which is org's default and
-    // what puts `[#C]` *below* the undecided majority rather than above it.
-    says(&shared, &lisp, 17, "(%org-agenda-priority \"/tmp/[#z]/n.org:2:* [#A] Do it\")", "A");
-    says(&shared, &lisp, 18, "(%org-agenda-priority \"/tmp/n.org:2:* Do it\")", "B");
+    // A directory with a `[#` in its name is not a priority; no cookie sorts as
+    // `B`, which is org's default and what puts `[#C]` *below* the undecided
+    // majority rather than above it.
+    says(&shared, &lisp, 17, "(%org-agenda-priority (%xref-place \"/tmp/[#z]/n.org\" 2 \"[#A] Do it\"))", "A");
+    says(&shared, &lisp, 18, "(%org-agenda-priority (%xref-place \"/tmp/n.org\" 2 \"Do it\"))", "B");
 
     // --- and the list itself -------------------------------------------------
 
@@ -209,31 +211,33 @@ fn the_agenda_lists_what_is_unfinished_and_reads_orgs_own_rules() {
         (ed.buffer.name() == "*xref*").then(|| ed.buffer.text.to_string())
     });
 
-    let rows: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
-    assert_eq!(rows.len(), 5, "{rows:#?}");
+    // The title, and a row for each: the keyword, the headline, and at the far end
+    // the file and the line it is on.
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(rows[0], "5 tasks unfinished", "{rows:#?}");
+    let rows = &rows[1..];
     // Unfinished only: `DONE Ship it` is out, and so is every headline with no
     // keyword — a heading is not a task.
-    assert!(rows.iter().all(|r| !r.contains("Ship it")), "{rows:#?}");
-    assert!(rows.iter().all(|r| !r.contains("plain heading")), "{rows:#?}");
-    assert!(rows.iter().any(|r| r.ends_with("** Write the report :urgent:")), "{rows:#?}");
-    assert!(rows.iter().any(|r| r.ends_with("** Fix the sink")), "{rows:#?}");
-    // The stars go back on, so the listing reads as an outline — depth is most
-    // of what a headline means — and the row is still `PATH:LINE:TEXT`, which
-    // is what `RET` in the listing parses.
-    let first = rows[0];
-    assert!(first.starts_with(&file.display().to_string()), "{first}");
+    //
     // `[#A]` was written last and is listed first. Everything else keeps the
     // order it was written in, which is what makes the sort *stable* rather
-    // than merely sorted — so the second row is still the file's first task.
-    assert!(first.ends_with("** [#A] Call the plumber"), "{first}");
-    assert!(rows[1].contains(":2:"), "the line number rides along: {}", rows[1]);
+    // than merely sorted.
+    //
     // Characters, not bytes, on both sides of the read: `file-length` counts the
     // file in bytes and `read-sequence` fills the string in characters, which is
     // why the reader trims to what it actually read. An accented heading is
     // where the two used to be confused, and it would show up as a truncated
     // row and a line number counted off the wrong text.
-    let accented = format!("{}:10:** Écrire le résumé :maison:", file.display());
-    assert!(rows.contains(&accented.as_str()), "{rows:#?}");
+    assert_eq!(
+        rows,
+        [
+            "TODO [#A] Call the plumber notes.org:9",
+            "TODO Write the report :urgent: notes.org:2",
+            "TODO Review PRs notes.org:4",
+            "TODO Fix the sink notes.org:8",
+            "TODO Écrire le résumé :maison: notes.org:10",
+        ]
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&init);

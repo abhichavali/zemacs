@@ -481,7 +481,9 @@ impl Renderer {
         let after = if old > 0 { (old as i32 + 1) * cw } else { 0 };
         for (n, digits, x) in [(d.look.numbers.0, old, at), (d.look.numbers.1, new, at + after)] {
             if n > 0 && digits > 0 {
+                // Chosen to be faint on the page, which on the bar of a row can be gone.
                 let c = theme.color(HlKind::LineNumber, paint.faint);
+                let c = if on == paint.bg { c } else { legible(c, on, SEEN) };
                 let ty = top + (d.tall - m.line_h) / 2;
                 self.draw_run(&format!("{n:>digits$}"), x, ty, rgb(c), Cut::plain(scale_step(zoom)));
             }

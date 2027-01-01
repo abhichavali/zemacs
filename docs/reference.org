@@ -3282,7 +3282,7 @@ tries it again, and =SPC l s= lists it under "Did not start".
 | =(lsp-workspace-symbols)=           | H | Pick one anywhere in the project. =SPC l w=.                |
 | =(lsp-diagnostics &optional path)=  | H | =((LINE COLUMN SEVERITY MESSAGE SOURCE END-LINE END-COLUMN) ...)=. =LINE= is 1-based, =COLUMN= 0-based, =SEVERITY= 1 error … 4 hint. An error and a warning have a mark in the gutter and a wavy line under their words. |
 | =(lsp-diagnostics-at-point)=        | H | Echo the diagnostics on this line. =SPC l e=.               |
-| =(lsp-list-diagnostics)=            | H | All of them in a buffer, as =path:line:message=. =SPC l E=.  |
+| =(lsp-list-diagnostics)=            | H | All of them on a page of places, file by file. =SPC l E=.    |
 | =(lsp-register-server mode program &rest args)= | H | Which server serves which major mode.         |
 | =(lsp-register-view mode server-mode-fn text-fn)= | H | Serve MODE with the server of the mode =(funcall server-mode-fn)= names (=NIL=: none yet), sending it =(funcall text-fn buffer-text)=. TEXT-FN must keep every line where it is: no position is translated. =notebook-mode= uses it. |
 | =*lsp-local-bin*=                   |   | Directories under a project root searched for the project's *own* copy of a server before =$PATH= — =.venv/bin=, =node_modules/.bin=. |
@@ -3327,22 +3327,40 @@ open, and the ones that are open go stale and are picked up by the auto-revert
 sweep within its own interval. There is no undo across it — the same ceiling
 =xref-replace= has, for the same reason.
 
-** The results buffer
+** A page of places
 
-=lsp-find-references= and =project-grep= both answer into =*xref*=, which is an
-*ordinary buffer* of =PATH:LINE:TEXT= rows — ripgrep's format, and what
-=find-file-at= parses. =RET= opens the place on the line, =q= puts the listing away,
-and =r= replaces a string across every file named in it.
+=lsp-find-references=, =lsp-list-diagnostics=, =project-grep= and =org-todo-list= all
+answer with lines of files, and all show them on one page, =*xref*=, in =xref-mode=. What
+its keys are is in [[file:guide.org][the guide]], under "Lists of places".
 
-That the rows are ordinary text is the feature: **deleting a row excludes a
-hit**, so narrowing a project-wide replace is =dd=. It is =wgrep='s gesture arrived
-at from the other end, and it needed nothing built — the listing has no table
-beside it to keep in step, because the text is the table.
+| Form                                   |   | Effect                                          |
+|----------------------------------------+---+-------------------------------------------------|
+| =(xref-show title rows &key sought flat)= | H | Show =rows= under =title=, and switch to them.       |
+| =(%xref-place path line text &key mark face spans)= | H | A row with more to it than its text. |
+| =(xref-open)= =(xref-quit)=                | H | =RET= and =q=.                                      |
+| =(xref-leave-out)= =(xref-bring-back)=     | H | =x= and =u=: a place out of the list, and back.     |
+| =(xref-replace)=                         | H | =r=: replace a string in the lines on the page.   |
 
 #+begin_src lisp
 ;; Anything with a list of places can use it.
 (xref-show "3 things" '("/tmp/a.rs:12:let x = 1;" "/tmp/b.rs:4:let x = 2;"))
+
+;; With a word before the line, in a colour of its own, and a word to mark.
+(xref-show "1 thing to settle"
+           (list (%xref-place "/tmp/a.rs" 12 "is x ever 2?" :mark "ask" :face "warning"))
+           :sought "x")
 #+end_src
+
+A row is =PATH:LINE:TEXT=, ripgrep's format and what =find-file-at= parses, or a
+=%xref-place=. They are shown file by file, in the order they come in, each line in the
+colours of its file's language. =:flat t= keeps them in one list with the file at the far
+end, for an order that means something, as the priority of a task does. =:sought= is
+marked wherever it is in a line. =:spans= are colours for the text, =(START END FACE)= for
+each as =highlight= answers them, where it is not a line of the file. At most
+=*xref-coloured*= lines are coloured, 400 of them.
+
+What =r= replaces is what is in the lines on the page: one that was left out stays as it
+is, and so does any other line of the same file.
 
 ** =after-change-hook=
 

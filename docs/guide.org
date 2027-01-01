@@ -49,8 +49,8 @@ turns the page. A click on a row presses its key.
 | What just went wrong            | =SPC h m=, the message log                               |
 | To change a key or setting      | =M-x help=, Configuring                                 |
 
-Topics, for =SPC h h=: Start here · Help · Editing like vim · Searching and jumping · Files and
-saving · Buffers, windows and frames · Tabs, panes and the title bar · Completing prompts · Projects · Org ·
+Topics, for =SPC h h=: Start here · Help · Editing like vim · Searching and jumping · Lists of places ·
+Files and saving · Buffers, windows and frames · Tabs, panes and the title bar · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Videos · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
 zoom · Drawing · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
@@ -191,14 +191,33 @@ from the popup is put in at every cursor that has typed the same word.
 | =* #=                          | The word under the cursor, forward, back              |
 | =C-s=, =SPC s l=                 | Pick a line holding every word typed                  |
 | =C-g=, =SPC s p=                 | Ripgrep the project as you type, and jump to a hit    |
-| =SPC p g=                      | Ripgrep the project into a buffer you can walk        |
+| =SPC p g=                      | Ripgrep the project into a page of every hit          |
 | =SPC j c=                      | Jump to any character on screen: type it, then its label |
 | =SPC j j=, =C-M-j=               | Switch buffer                                         |
 | =C-o=, =C-i=                     | Back, forward through the places you jumped from      |
 
-=SPC p g= and =g r= (references) fill a listing: =RET= opens the line under point,
-=r= replaces a string across every file in it, =q= puts it away. =<esc>= clears
-the search highlight, and =n= brings it back.
+=SPC p g= and =g r= (references) fill a page of [[*Lists of places][places]]. =<esc>= clears the search
+highlight, and =n= brings it back.
+
+* Lists of places
+
+A search of the project (=SPC p g=), the references to a name (=g r=), what the
+language servers complain of (=SPC l E=) and the tasks in your org files (=SPC m g=)
+are each a page of lines out of files. The lines are under the name of their file, in
+the colours they have in it, and what you looked for is marked.
+
+| Key     | Does                                                                     |
+|---------+--------------------------------------------------------------------------|
+| =RET=     | Open the file at the line. Two clicks do too                             |
+| =j k=     | The next place, the one before; =/= searches the page                      |
+| =x=       | Leave the place out of the list                                          |
+| =u=       | Bring back the one left out last                                         |
+| =r=       | Replace a string in every line that is listed, and in no other           |
+| =q=       | Put the page away                                                        |
+| =SPC m ?= | This help                                                                |
+
+To change a name everywhere but in two places: =SPC p g=, the name, =x= on each of the
+two, =r=. Each file is copied to =~/.zemacs.d/backup/= before it is written.
 
 # Group: Files and windows
 * Files and saving
@@ -367,7 +386,7 @@ A project is the nearest directory above the file you are in holding =.git=,
 | =SPC p n=       | Clone a repository into =*project-directory*= and open it  |
 | =SPC p f=, =SPC p D= | A file, a directory, from anywhere in the project   |
 | =SPC p d=       | Dired at the root                                        |
-| =SPC p g=       | Ripgrep into a buffer you can walk                       |
+| =SPC p g=       | Ripgrep into a page of [[*Lists of places][places]]                       |
 | =SPC p c=, =SPC p t=, =SPC p m= | Build, test, or run a Makefile target, in an output pane (=q= closes it) |
 | =SPC p !=, =SPC p s= | One shell line at the root; a shell there           |
 | =SPC p r=       | Where the root is, and what identified it                |

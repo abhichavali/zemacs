@@ -38,7 +38,7 @@ as a file does; with PASSING it has one only while a window shows it."
         ("help-mode"                   nil           "help")
         ("help-text-mode"              nil           "help")
         ("lsp-help-mode"               "Docs"        "help"     t)
-        ("xref-mode"                   "References"  "link"     t)
+        ("xref-mode"                   "Results"     "search"   t)
         ;; And so is a directory on the way to a file.
         ("dired-mode"                  nil           "folder-open" t)
         ("terminal-mode"               nil           "terminal")

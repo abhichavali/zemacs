@@ -282,6 +282,9 @@ pub struct Editor {
     /// has to be rasterised at this size or it comes out half-height on a
     /// Retina display.
     pub font_px: f32,
+    /// Device pixels to a point on the focused window's display, in percent. The
+    /// renderer's to know, as `font_px` is.
+    pub display_scale: u32,
     /// The focused pane's page area in device pixels, `(width, height)` — the
     /// box a scene is laid out in. Parked by the renderer beside `font_px`, and
     /// for the same reason: a PDF page fitted to the window has to be rendered
@@ -470,6 +473,8 @@ pub struct Editor {
     pub tooltip: Option<Tooltip>,
     /// The image's floating text box, if one is up. See [`Notice`].
     pub notice: Option<Notice>,
+    /// What is behind the text when `backdrop` is `"paint"`.
+    pub backdrop_paint: Option<std::sync::Arc<zemacs_paint::Paint>>,
     /// The socket `(server-start)` is listening on, written by the app and read
     /// back by the `server-socket` reader. `None` when no server is running.
     pub server_socket: Option<String>,
@@ -539,6 +544,7 @@ impl Editor {
             next_marker_id: 1,
             next_overlay_id: 1,
             images: HashMap::new(),
+            display_scale: 100,
             font_px: Settings::default().font_size,
             viewport_px: (0, 0),
             tables: HashMap::new(),
@@ -584,6 +590,7 @@ impl Editor {
             context_menu: None,
             tooltip: None,
             notice: None,
+            backdrop_paint: None,
             server_socket: None,
             desired_col: None,
             register: "".into(),

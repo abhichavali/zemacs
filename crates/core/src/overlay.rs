@@ -251,6 +251,9 @@ pub struct Overlay {
     /// A rule under the covered text, and one through it, in the text's colour.
     pub underline: bool,
     pub strike: bool,
+    /// A wavy line under the covered text, in this face's colour and not the text's:
+    /// something is wrong here, as every editor says it.
+    pub wave: Option<HlKind>,
     /// The covered text on a rounded tab of this face's colour: a tag, a keyword.
     pub badge: Option<HlKind>,
     /// Where the lines this overlay touches sit between the margins. A fact about
@@ -353,6 +356,7 @@ impl Overlay {
             hide: Hide::No,
             underline: false,
             strike: false,
+            wave: None,
             badge: None,
             align: None,
             hang: None,
@@ -388,6 +392,7 @@ impl Overlay {
             OverlayEdit::Hide(_, h) => self.hide = h,
             OverlayEdit::Underline(_, on) => self.underline = on,
             OverlayEdit::Strike(_, on) => self.strike = on,
+            OverlayEdit::Wave(_, k) => self.wave = k,
             OverlayEdit::Badge(_, k) => self.badge = k,
             OverlayEdit::Align(_, a) => self.align = a,
             OverlayEdit::Hang(_, n) => self.hang = n,
@@ -495,6 +500,7 @@ pub enum OverlayEdit {
     Hide(OverlayId, Hide),
     Underline(OverlayId, bool),
     Strike(OverlayId, bool),
+    Wave(OverlayId, Option<HlKind>),
     Badge(OverlayId, Option<HlKind>),
     Align(OverlayId, Option<Align>),
     Hang(OverlayId, Option<u16>),
@@ -532,6 +538,7 @@ impl OverlayEdit {
             | OverlayEdit::Hide(id, _)
             | OverlayEdit::Underline(id, _)
             | OverlayEdit::Strike(id, _)
+            | OverlayEdit::Wave(id, _)
             | OverlayEdit::Badge(id, _)
             | OverlayEdit::Align(id, _)
             | OverlayEdit::Hang(id, _)

@@ -40,6 +40,11 @@ pub(crate) struct Source {
     pub(crate) fake_italic: bool,
 }
 
+/// Held while a font is opened and while one is closed. FreeType keeps a list of its
+/// faces that two threads may not change at once. The editor draws from one; the
+/// tests open fonts from eight, and one run in some dozens died of it.
+static FACES: Mutex<()> = Mutex::new(());
+
 impl Font {
     pub(crate) fn open(path: &Path, face: i64, size: f32) -> anyhow::Result<Self> {
         use sdl3::sys::properties as props;
@@ -50,6 +55,7 @@ impl Font {
         // the string it is given, and SDL_ttf was initialised by `ttf` and is
         // never quit.
         let raw = unsafe {
+            let _one = FACES.lock();
             let p = props::SDL_CreateProperties();
             props::SDL_SetStringProperty(p, ttf_sys::TTF_PROP_FONT_CREATE_FILENAME_STRING, file.as_ptr());
             props::SDL_SetNumberProperty(p, ttf_sys::TTF_PROP_FONT_CREATE_FACE_NUMBER, face);
@@ -66,6 +72,12 @@ impl Font {
         // CoreText at four sizes, none is the closest at all of them.
         unsafe { ttf_sys::TTF_SetFontHinting(font.raw(), ttf_sys::TTF_HintingFlags::NONE) };
         Ok(font)
+    }
+
+    /// Draw only the outline of the letters from now on, reaching `px` pixels to
+    /// each side of it.
+    pub(crate) fn outlined(&mut self, px: i32) {
+        unsafe { ttf_sys::TTF_SetFontOutline(self.raw(), px) };
     }
 
     pub(crate) fn raw(&self) -> *mut ttf_sys::TTF_Font {
@@ -156,6 +168,7 @@ impl Font {
 
 impl Drop for Font {
     fn drop(&mut self) {
+        let _one = FACES.lock();
         // SAFETY: nothing else closes it, and SDL_ttf is never quit.
         unsafe { ttf_sys::TTF_CloseFont(self.raw()) }
     }

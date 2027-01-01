@@ -487,6 +487,10 @@ impl Renderer {
                     if (linked || under) && ch != PICTURE_CELL {
                         self.fill(x, y + row_h - 2, lb.cw, 1, color);
                     }
+                    if let Some(k) = overlay_wave(&ov_runs, src).filter(|_| ch != PICTURE_CELL) {
+                        let ink = crate::git_marks::face_color(&editor.theme, k, fg);
+                        self.draw_wave(x, y + row_h, lb.cw, rgb(ink));
+                    }
                     if through && ch != PICTURE_CELL {
                         self.fill(x, ty + scaled(line_h, pct) * 11 / 20, lb.cw, (line_h / 18).max(1), color);
                     }

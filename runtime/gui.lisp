@@ -260,6 +260,56 @@ hand."
                  (t (error "scene: (~a ...) cannot take ~s" head arg)))))
     (write-char #\) out)))
 
+(defparameter *block-looks*
+  '(:radius :border-width :shadow :glow :opacity :blend :move :rotate :scale :skew :origin
+    :filter :backdrop :clip :mask :hover :enter :transition :key)
+  "The keys of `block' that `graphics.lisp' prints and the drawing engine reads.")
+
+(defun %scene-paint-p (x)
+  "Whether X, given where a face goes, is a colour or a gradient and not a face."
+  (or (consp x) (and (stringp x) (find-if (lambda (c) (find c "#%(")) x))))
+
+(defun %block-args (args)
+  "ARGS of a `block', with all of how it looks under one `:style' if anything in them is
+more than a skin can say. All of it and not only that, so that nothing is painted twice
+and a hover can change the ground or the line as well as the rest."
+  (let ((looks '()) (rest '()) (ground nil) (line nil) (tint nil))
+    (loop while args
+          do (let ((a (pop args)))
+               (if (and (keywordp a) args)
+                   (let ((v (pop args)))
+                     (case a
+                       (:background (setf ground v))
+                       (:border (setf line v))
+                       (:tint (setf tint v))
+                       (:style (error "scene: (block ...) has no :style, its keys are the block's own"))
+                       (t (if (member a *block-looks*)
+                              (setf (getf looks a) v)
+                              (setf rest (list* v a rest))))))
+                   (push a rest))))
+    (flet ((face (x)
+             (if (integerp x) (or (car (rassoc x *scene-inks*)) (nth x (face-list))) x))
+           (state (keys)
+             (loop for (k v) on keys by #'cddr collect (if (eq k :background) :fill k) collect v)))
+      (if (or looks (%scene-paint-p ground) (%scene-paint-p line))
+          (let ((through (or tint (when (getf looks :backdrop) 60))))
+            (dolist (k '(:hover :enter))
+              (when (getf looks k) (setf (getf looks k) (state (getf looks k)))))
+            (when ground
+              (setf (getf looks :fill)
+                    (if (and through (not (%scene-paint-p ground)))
+                        (format nil "~a / ~d%" (%scene-word (face ground)) (round through))
+                        (face ground))))
+            (when line
+              (setf (getf looks :border) (face line))
+              (unless (getf looks :border-width) (setf (getf looks :border-width) (border-width))))
+            (setf rest (list* looks :style rest)))
+          (progn
+            (when ground (setf rest (list* ground :background rest)))
+            (when tint (setf rest (list* tint :tint rest)))
+            (when line (setf rest (list* line :border rest))))))
+    (nreverse rest)))
+
 (defun block (&rest args)
   "A box holding other nodes, and the only container there is.
 
@@ -294,10 +344,19 @@ box is marked while the part is the one being read. `:when-empty' is for what
 a page says when its lists have no row left to show.
 
 How it looks: `:corners' is `:card', `:control' or `:pill', and the theme says how
-round that is; `:lift' is how many points it stands off the page; `:tint' is what
+round that is; `:bevel' is `:raised' or `:sunken', for the lit edge and the dark one
+of an old workstation's button, whatever lines the theme has; `:lift' is how many points it stands off the page; `:tint' is what
 percentage of `:background' is laid on. `:strip (tabs N)' or `(segments N)' marks
 child N as the current one. `:help' is what a tooltip says, and `:item' makes it
-one of the things `j', `k' and `RET' go between: see `ui-item'."
+one of the things `j', `k' and `RET' go between: see `ui-item'.
+
+The rest of what CSS has is here too. `:background' and `:border' take a colour or a
+gradient where they take a face: `\"accent / 20%\"', `(linear 90 \"accent\" \"keyword\")'.
+`:radius', `:border-width', `:shadow', `:glow', `:opacity', `:move', `:rotate',
+`:scale', `:filter', `:backdrop' (glass), `:clip' and `:mask' are as they are on a
+shape in a drawing; `:hover' and `:enter' are lists of the same keys, for while the
+pointer is on it and for what it comes in from, and `:transition' how it goes from one
+to another. See `docs/graphics.org'."
   (%scene-form "block"
                '(:pad %scene-ints :gap %scene-int :dir %scene-word
                  :width %scene-length :height %scene-length :align %scene-word
@@ -308,9 +367,11 @@ one of the things `j', `k' and `RET' go between: see `ui-item'."
                  :grow %scene-int :shrink %scene-bool :place %scene-ints
                  :above %scene-int :below %scene-int :when-empty %scene-bool :scroll %scene-scroll
                  :background %scene-face :tint %scene-int :border %scene-face
-                 :corners %scene-word :lift %scene-int :strip %scene-strip
-                 :item %scene-bool :help %scene-string :tag %scene-tag-id)
-               nil args))
+                 :corners %scene-word :bevel %scene-word :lift %scene-int :strip %scene-strip
+                 :item %scene-bool :help %scene-string :tag %scene-tag-id
+                 ;; What `%block-args' made of the keys that are not above.
+                 :style %scene-style)
+               nil (%block-args args)))
 
 (defun text (&rest args)
   "A paragraph: one or more runs wrapped as a *single* flow. With `:lines N' it is

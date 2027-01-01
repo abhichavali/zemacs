@@ -7,190 +7,122 @@
 //! them, and what of the card's shadow falls there. See [`Renderer::round_off`].
 
 use super::*;
+use engine::{Fill, Form, Stamp, FAR};
 use zemacs_core::frame::{Button, Frame, Side, BUTTONS};
+use zemacs_paint::Affine;
 
-/// A shape as a white texture with its coverage in the alpha, which takes any colour
-/// when it is drawn: what `corner_texture` is, for the other few that chrome needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Stamp {
-    /// The pictures on buttons, by how many pixels across.
-    Cross(i32),
-    Window(i32),
-    Windows(i32),
-    Docked(i32),
-    /// The four corners of a box of radius `.0`, a quarter each.
-    Inside(i32),
-    /// What is outside the curve in them.
-    Outside(i32),
-    /// The line of `.1` pixels just inside the same curve.
-    Arc(i32, i32),
-    /// The part of a shadow in the same corners, outside the curve: the radius, the
-    /// shadow's spread, and how far across and down it is cast.
-    Shade(i32, i32, i32, i32),
+/// The pictures on buttons. Drawn and not glyphs, which a font may lack or set off
+/// centre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sign {
+    Cross,
+    Window,
+    /// Two of them, one behind the other: a full one's button gives it its size back.
+    Windows,
+    /// One with its right half filled.
+    Docked,
 }
 
-/// How much of a pixel is inside an edge `d` pixels away from its centre.
-fn cover(d: f32) -> f32 {
-    (0.5 - d).clamp(0.0, 1.0)
-}
-
-/// How far `(x, y)` is from the segment between `a` and `b`.
-fn from_segment((x, y): (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-    (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
-}
-
-/// How far `(x, y)` is outside a rounded box from `at`, `size` across and down.
-fn from_box((x, y): (f32, f32), at: (f32, f32), size: f32, r: f32) -> f32 {
-    let half = size / 2.0;
-    let e = |v: f32, o: f32| (v - o - half).abs() - (half - r);
-    let (ex, ey) = (e(x, at.0), e(y, at.1));
-    ex.max(0.0).hypot(ey.max(0.0)) + ex.max(ey).min(0.0) - r
-}
-
-impl Stamp {
-    /// How many pixels the texture is each way.
-    fn side(self) -> i32 {
-        match self {
-            Stamp::Cross(s) | Stamp::Window(s) | Stamp::Windows(s) | Stamp::Docked(s) => s,
-            Stamp::Inside(r) | Stamp::Outside(r) | Stamp::Arc(r, _) | Stamp::Shade(r, ..) => 2 * r,
-        }
-    }
-
-    /// How much of the pixel centred on `p` is in the shape.
-    pub(crate) fn at(self, p: (f32, f32)) -> f32 {
-        let s = self.side() as f32;
-        // A line on a button: a pixel and a little, and twice that on a display with
-        // twice as many.
-        let line = (s / 9.0).max(1.0);
-        let boxed = |at: (f32, f32), size: f32| from_box(p, at, size, size / 6.0);
-        let outline = |at: (f32, f32), size: f32| cover((boxed(at, size) + line / 2.0).abs() - line / 2.0);
-        // From the centre the four quarters turn about, which is each one's own.
-        let (ex, ey) = ((p.0 - s / 2.0).abs(), (p.1 - s / 2.0).abs());
-        let curve = |r: f32| cover(ex.hypot(ey) - r);
-        match self {
-            Stamp::Cross(_) => {
-                let (a, b) = (s * 0.14, s * 0.86);
-                let d = from_segment(p, (a, a), (b, b)).min(from_segment(p, (b, a), (a, b)));
-                cover(d - line / 2.0)
-            }
-            Stamp::Window(_) => outline((0.0, 0.0), s),
-            Stamp::Windows(_) => {
-                let (front, step) = (s * 0.74, s * 0.26);
-                let behind = 1.0 - cover(boxed((0.0, step), front) - line / 2.0);
-                outline((0.0, step), front).max(outline((step, 0.0), front) * behind)
-            }
-            Stamp::Docked(_) => {
-                let inside = cover(boxed((0.0, 0.0), s));
-                outline((0.0, 0.0), s).max(inside * cover(s / 2.0 - p.0))
-            }
-            Stamp::Inside(r) => curve(r as f32),
-            Stamp::Outside(r) => 1.0 - curve(r as f32),
-            Stamp::Arc(r, b) => curve(r as f32) - curve((r - b) as f32),
-            Stamp::Shade(r, blur, dx, dy) => {
-                let r = r as f32;
-                // Towards the corner is out, whichever corner, and the shadow has
-                // gone right and down.
-                let out = |v: f32, half: f32, by: i32| (v - half).abs() - (by as f32) * (v - half).signum();
-                let (sx, sy) = (out(p.0, s / 2.0, dx), out(p.1, s / 2.0, dy));
-                let d = sx.max(0.0).hypot(sy.max(0.0)) + sx.max(sy).min(0.0) - r;
-                (1.0 - curve(r)) * spread(d, blur)
-            }
-        }
-    }
-
-    fn pixels(self) -> Vec<u8> {
-        let side = self.side();
-        let mut out = vec![255u8; (side * side * 4) as usize];
-        for y in 0..side {
-            for x in 0..side {
-                let a = self.at((x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0);
-                out[((y * side + x) * 4 + 3) as usize] = (a * 255.0).round() as u8;
-            }
-        }
-        out
-    }
+/// What a corner that is taken off something shows: one colour, or this page.
+#[derive(Clone, Copy)]
+enum Under {
+    Ink(Color),
+    Page(Area),
 }
 
 impl Renderer {
-    /// Part of a stamp, as it is or a quarter of it, at `(x, y)`.
-    pub(crate) fn stamp(&mut self, stamp: Stamp, quarter: Option<(i32, i32)>, x: i32, y: i32, color: Color) {
-        let color = self.tint(color);
-        let side = stamp.side();
-        if side <= 0 || color.a == 0 {
-            return;
-        }
-        let Renderer { stamps, textures, canvas, .. } = self;
-        if stamps.len() >= 64 && !stamps.contains_key(&stamp) {
-            stamps.clear();
-        }
-        let made = stamps.entry(stamp).or_insert_with(|| {
-            let mut pixels = stamp.pixels();
-            let n = side as u32;
-            let surface = Surface::from_data(&mut pixels, n, n, n * 4, PixelFormat::ABGR8888).ok()?;
-            let mut tex = textures.create_texture_from_surface(&surface).ok()?;
-            tex.set_blend_mode(BlendMode::Blend);
-            Some(tex)
-        });
-        let Some(tex) = made else { return };
-        tex.set_color_mod(color.r, color.g, color.b);
-        tex.set_alpha_mod(color.a);
-        let (n, from) = match quarter {
-            Some((h, v)) => (side / 2, (h * side / 2, v * side / 2)),
-            None => (side, (0, 0)),
-        };
-        let _ = canvas.copy(tex, Rect::new(from.0, from.1, n as u32, n as u32), Rect::new(x, y, n as u32, n as u32));
-        self.draws += 1;
-        let (kind, a, b) = match stamp {
-            Stamp::Inside(r) => (0, r, 0),
-            Stamp::Cross(s) => (1, s, 0),
-            Stamp::Window(s) => (2, s, 0),
-            Stamp::Windows(s) => (3, s, 0),
-            Stamp::Docked(s) => (4, s, 0),
-            Stamp::Outside(r) => (5, r, 0),
-            Stamp::Arc(r, b) => (6, r, b),
-            Stamp::Shade(r, blur, dx, dy) => (7 + (dx as u64) * 16 + (dy as u64) * 4096, r, blur),
-        };
-        self.mark([TAG_STAMP ^ kind ^ pack(from.0, from.1).rotate_left(40), pack(x, y), pack(a, b), bits(color)]);
-    }
-
-    /// `stamp` in each of the corners of `a` that `ends` says, top and bottom.
-    fn corners_of(&mut self, a: Area, r: i32, stamp: Stamp, color: Color, ends: (bool, bool)) {
-        for (h, v) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            if [ends.0, ends.1][v as usize] {
-                self.stamp(stamp, Some((h, v)), a.x + h * (a.w - r), a.y + v * (a.h - r), color);
+    /// The picture of a button, `side` pixels each way.
+    pub(crate) fn chrome_sign(&mut self, sign: Sign, x: i32, y: i32, side: i32, color: Color) {
+        let s = side as f32;
+        // A pixel and a little, and twice that on a display with twice as many.
+        let line = (s / 9.0).max(1.0);
+        let whole = Area { x, y, w: side, h: side };
+        match sign {
+            Sign::Cross => {
+                let long = s * 0.72 * std::f32::consts::SQRT_2 + line;
+                let form = Form::full([-long / 2.0, -line / 2.0, long, line], [line / 2.0; 4]);
+                let middle = Affine::shift(x as f32 + s / 2.0, y as f32 + s / 2.0);
+                for turn in [45.0, -45.0] {
+                    let out = middle.then_inside(Affine::turn(turn));
+                    self.canvas.stamp(&Stamp { form: form.clone(), fill: Fill::Ink(ink(self.tint(color))), out, alpha: 1.0 });
+                    self.draws += 1;
+                }
+            }
+            Sign::Window => self.boxed(whole, side / 6, (-line, 0.0), color),
+            Sign::Windows => {
+                let step = (s * 0.26).round() as i32;
+                let (front, r) = (side - step, side / 7);
+                self.boxed(Area { x, y: y + step, w: front, h: front }, r, (-line, 0.0), color);
+                // What shows of the other is over it and to the right of it.
+                let gap = line.round() as i32;
+                let behind = Area { x: x + step, y, w: front, h: front };
+                for part in [
+                    Area { x, y, w: side, h: step - gap },
+                    Area { x: x + front + gap, y: y + step - gap, w: step - gap, h: side },
+                ] {
+                    self.within(part, |r_| r_.boxed(behind, r, (-line, 0.0), color));
+                }
+            }
+            Sign::Docked => {
+                self.boxed(whole, side / 6, (-line, 0.0), color);
+                let half = Area { x: x + side / 2, w: side - side / 2, ..whole };
+                self.within(half, |r| r.boxed(whole, side / 6, (-FAR, 0.0), color));
             }
         }
+    }
+
+    /// What a quarter circle leaves of the square of `r` pixels it is drawn in. The
+    /// corner is on the left or the right (`h`) and at the top or the bottom (`v`).
+    pub(crate) fn notch(&mut self, x: i32, y: i32, r: i32, (h, v): (i32, i32), color: Color) {
+        let color = self.tint(color);
+        if r <= 0 || color.a == 0 {
+            return;
+        }
+        let r = r as f32;
+        let (x, y) = (x as f32, y as f32);
+        let hole = [x - h as f32 * r, y - v as f32 * r, 2.0 * r, 2.0 * r];
+        let form = Form::Inset { at: [x, y, r, r], radii: [0.0; 4], hole, hole_radii: [r; 4], blur: 0.0 };
+        self.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+        self.draws += 1;
     }
 
     /// A line of `b` pixels just inside a rounded box.
     pub(crate) fn outline(&mut self, a: Area, r: i32, b: i32, color: Color) {
         let r = r.min(a.w / 2).min(a.h / 2).max(0);
-        if b <= 0 {
-            return;
+        if b > 0 {
+            self.boxed(a, r, (-b as f32, 0.0), color);
         }
-        if r > 0 {
-            self.corners_of(a, r, Stamp::Arc(r, b), color, (true, true));
-        }
-        self.fill(a.x + r, a.y, a.w - 2 * r, b, color);
-        self.fill(a.x + r, a.y + a.h - b, a.w - 2 * r, b, color);
-        // Between the corners, or between the two lines above where there are none.
-        let in_ = r.max(b);
-        self.fill(a.x, a.y + in_, b, a.h - 2 * in_, color);
-        self.fill(a.x + a.w - b, a.y + in_, b, a.h - 2 * in_, color);
     }
 
-    /// Take the corners off something painted square: `ground` back over them, under
-    /// what is there of the shadow `cast` gave the box.
-    pub(crate) fn round_off(&mut self, a: Area, r: i32, lift: i32, ground: Color, ends: (bool, bool)) {
+    /// Take the corners off something painted square: the ground back over them, on
+    /// the left and on the right, under what is there of the shadow `cast` gave the
+    /// box. `ends` is which, top and bottom.
+    fn round_off(&mut self, a: Area, r: i32, lift: i32, ground: [Under; 2], ends: (bool, bool)) {
         let r = r.min(a.w / 2).min(a.h / 2);
         if r <= 0 {
             return;
         }
-        self.corners_of(a, r, Stamp::Outside(r), ground, ends);
-        for s in self.shadows(lift) {
-            self.corners_of(a, r, Stamp::Shade(r, s.blur, s.dx, s.dy), s.color, ends);
+        let shadows = self.shadows(lift);
+        for (h, v) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            if ![ends.0, ends.1][v as usize] {
+                continue;
+            }
+            let (x, y) = (a.x + h * (a.w - r), a.y + v * (a.h - r));
+            match ground[h as usize] {
+                Under::Ink(color) => self.notch(x, y, r, (h, v), color),
+                Under::Page(sheet) => self.notch_ground((x, y), r, (h, v), sheet),
+            }
+            self.within(Area { x, y, w: r, h: r }, |me| {
+                for s in &shadows {
+                    let color = me.tint(s.color);
+                    let over = [a.x, a.y, a.w, a.h].map(|v| v as f32);
+                    let at = [over[0] + s.dx as f32, over[1] + s.dy as f32, over[2], over[3]];
+                    let radii = [r as f32; 4];
+                    let form = Form::Shadow { over: Some((over, radii)), at, radii, blur: s.blur as f32 / 2.0 };
+                    me.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+                    me.draws += 1;
+                }
+            });
         }
     }
 
@@ -233,9 +165,22 @@ impl Renderer {
     /// The edge of a card, after it.
     pub(crate) fn finish_card(&mut self, editor: &Editor, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
-        self.round_off(a, r, CARD_LIFT, rgb(chrome(editor)), (true, true));
+        self.round_off(a, r, CARD_LIFT, [Under::Ink(rgb(chrome(editor))); 2], (true, true));
+        self.card_edge(editor, a, r, active);
+    }
+
+    /// What is round a pane that is a card, and a float, over what is in it.
+    fn card_edge(&mut self, editor: &Editor, a: Area, r: i32, active: bool) {
+        let b = self.pt(self.look.border);
+        // The line says which pane has the keyboard, which two tones cannot.
         let line = self.card_line(editor, active);
-        self.outline(a, r, self.pt(self.look.border), line);
+        if !self.bevelled() || r > 0 {
+            return self.outline(a, r, b, line);
+        }
+        let n = self.pt(1);
+        self.outline(a, 0, n, line);
+        let a = Area { x: a.x + n, y: a.y + n, w: a.w - 2 * n, h: a.h - 2 * n };
+        self.relief_edges(a, b, rgb(editor.settings.background));
     }
 
     /// The line between two panes that touch, and what says that it can be moved: a
@@ -323,12 +268,12 @@ impl Renderer {
             }
             let px = self.pt(9);
             let picture = match button {
-                Button::Close => Stamp::Cross(px),
-                Button::Full if frame.full == Some(p.window) => Stamp::Windows(px),
-                Button::Full => Stamp::Window(px),
-                Button::Dock => Stamp::Docked(px),
+                Button::Close => Sign::Cross,
+                Button::Full if frame.full == Some(p.window) => Sign::Windows,
+                Button::Full => Sign::Window,
+                Button::Dock => Sign::Docked,
             };
-            self.stamp(picture, None, x + (side - px) / 2, y + (side - px) / 2, ink);
+            self.chrome_sign(picture, x + (side - px) / 2, y + (side - px) / 2, px, ink);
         }
     }
 
@@ -339,25 +284,19 @@ impl Renderer {
     /// its lower corners. The way out is to draw it into a texture of its own.
     pub(crate) fn finish_float(&mut self, editor: &Editor, frame: &Frame, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
-        for (h, x) in [(0, a.x), (1, a.x + a.w - 1)] {
-            let ground = rgb(self.behind_float(editor, frame, x, a.y + a.h - 1));
-            self.stamp(Stamp::Outside(r), Some((h, 1)), a.x + h * (a.w - r), a.y + a.h - r, ground);
-        }
-        for s in self.shadows(FLOAT_LIFT) {
-            self.corners_of(a, r, Stamp::Shade(r, s.blur, s.dx, s.dy), s.color, (false, true));
-        }
-        let line = self.card_line(editor, active);
-        self.outline(a, r, self.pt(self.look.border), line);
+        let ground = [a.x, a.x + a.w - 1].map(|x| self.behind_float(editor, frame, x, a.y + a.h - 1));
+        self.round_off(a, r, FLOAT_LIFT, ground, (false, true));
+        self.card_edge(editor, a, r, active);
     }
 
-    fn behind_float(&self, editor: &Editor, frame: &Frame, x: i32, y: i32) -> [f32; 3] {
+    fn behind_float(&self, editor: &Editor, frame: &Frame, x: i32, y: i32) -> Under {
         if self.look.pane_gap == 0 {
-            return self.ground_at((x, y), area_of(frame.area));
+            return Under::Page(area_of(frame.area));
         }
         let on = |r: Area| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y);
         let panes = frame.panes(frame.area);
         let card = panes.iter().filter(|p| !frame.is_floating(p.window)).map(|p| area_of(p.rect)).find(|&r| on(r));
-        card.map_or(chrome(editor), |sheet| self.ground_at((x, y), sheet))
+        card.map_or(Under::Ink(rgb(chrome(editor))), Under::Page)
     }
 
     /// How big an icon beside the editor's own words is.
@@ -369,54 +308,3 @@ impl Renderer {
 /// How far off the ground a card is, and a float off the cards, in points.
 const CARD_LIFT: i32 = 4;
 const FLOAT_LIFT: i32 = 14;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A stamp's corner is used beside `fill_rounded`'s, so the two curves have to be
-    /// one: what one leaves out the other covers.
-    #[test]
-    fn what_is_outside_a_corner_is_what_a_rounded_box_leaves_of_it() {
-        for r in [1, 6, 16] {
-            let (inside, outside) = (corner_mask(r), Stamp::Outside(r).pixels());
-            assert_eq!(inside, Stamp::Inside(r).pixels());
-            assert_eq!(inside.len(), outside.len());
-            for (i, o) in inside.chunks(4).zip(outside.chunks(4)) {
-                assert!((i32::from(i[3]) + i32::from(o[3]) - 255).abs() <= 1);
-            }
-        }
-    }
-
-    #[test]
-    fn a_line_follows_the_curve_and_a_shadow_leaves_the_card_alone() {
-        let at = |s: Stamp, x: i32, y: i32| s.at((x as f32 + 0.5, y as f32 + 0.5));
-        let arc = Stamp::Arc(10, 2);
-        // Along the middle of an edge the line is its whole width and no more.
-        assert_eq!([at(arc, 9, 0), at(arc, 9, 1)].map(|c| c > 0.9), [true, true]);
-        assert!(at(arc, 9, 3) < 0.1 && at(arc, 0, 0) == 0.0);
-        let shade = Stamp::Shade(10, 6, 0, 3);
-        // Nothing inside the curve, and more under a card than over it.
-        assert_eq!(at(shade, 9, 9), 0.0);
-        assert!(at(shade, 0, 19) > at(shade, 0, 0));
-        assert_eq!(at(shade, 0, 0), at(shade, 19, 0), "and as much on either side");
-        // A hard one is cast to the right as well.
-        let hard = Stamp::Shade(10, 0, 4, 4);
-        assert!(at(hard, 19, 19) > 0.9 && at(hard, 0, 0) == 0.0);
-    }
-
-    #[test]
-    fn the_pictures_on_buttons_are_told_apart_and_lie_square() {
-        let ink = |s: Stamp| s.pixels().chunks(4).map(|p| u32::from(p[3])).sum::<u32>();
-        for n in [9, 18] {
-            let all = [Stamp::Cross(n), Stamp::Window(n), Stamp::Windows(n), Stamp::Docked(n)];
-            for (i, a) in all.iter().enumerate() {
-                assert!(ink(*a) > 0);
-                assert!(all[..i].iter().all(|b| a.pixels() != b.pixels()));
-            }
-            let cross = Stamp::Cross(n).pixels();
-            let flipped: Vec<u8> = cross.chunks(4 * n as usize).rev().flatten().copied().collect();
-            assert_eq!(cross, flipped);
-        }
-    }
-}

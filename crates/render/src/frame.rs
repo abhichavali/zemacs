@@ -6,13 +6,9 @@ use super::*;
 use std::sync::Arc;
 
 impl Renderer {
-    /// The SDL render backend actually in use — `"metal"` on macOS, `"opengl"`
-    /// or `"vulkan"` elsewhere.
-    ///
-    /// SDL3 has no "ask for acceleration" flag to check the result of: it picks
-    /// the best driver it has and falls back to `"software"` only when there is
-    /// nothing else. So this went from confirming a request to reporting what
-    /// happened, which is the only thing it was ever read for.
+    /// What is doing the drawing: `"gpu"` for the graphics card with our shaders
+    /// (`engine/gpu.rs`), and otherwise the SDL renderer that was to be had:
+    /// `"metal"`, `"opengl"`, and `"software"` where there is no display.
     pub fn backend(&self) -> String {
         self.canvas.renderer_name.clone()
     }
@@ -40,19 +36,7 @@ impl Renderer {
             builder.hidden();
         }
         let window = builder.build()?;
-        // `into_canvas` in SDL3 is infallible-by-panic; the fallible spelling is
-        // what keeps the `?` this function is built on.
-        let mut canvas = sdl3::render::create_renderer(window, None)?;
-        // **Vsync is off by default in SDL3** and is no longer part of creating
-        // the renderer. Without this the editor spins at unbounded frame rate
-        // and `present` stops pacing the loop — see the note on `present`, which
-        // is only true because of this line.
-        if !unsafe { sdl3::sys::render::SDL_SetRenderVSync(canvas.raw(), 1) } {
-            // Not fatal: a display or driver that refuses vsync still draws.
-            // The loop's own timeout keeps it from becoming a busy spin.
-            eprintln!("zemacs: vsync unavailable, falling back to the frame timer");
-        }
-        canvas.set_blend_mode(BlendMode::Blend);
+        let canvas = WindowCanvas::open(window)?;
 
         let textures: &'static TextureCreator<WindowContext> =
             Box::leak(Box::new(canvas.texture_creator()));
@@ -77,9 +61,9 @@ impl Renderer {
             faces: HashMap::new(),
             symbols: HashMap::new(),
             images: HashMap::new(),
-            corners: HashMap::new(),
             boxes: HashMap::new(),
             shapes: HashMap::new(),
+            wave: None,
             small_mark: None,
             icons: HashMap::new(),
             scenes: Default::default(),
@@ -92,12 +76,11 @@ impl Renderer {
             glow: Color::RGB(255, 255, 255),
             alpha: 1.0,
             motions: Motions::new(),
-            blurs: HashMap::new(),
+            studio: art::Studio::new(),
             grounds: Default::default(),
             sheet: Area { x: 0, y: 0, w: 0, h: 0 },
             carets: Default::default(),
             bars: Default::default(),
-            stamps: HashMap::new(),
             strip: TabStrip::default(),
             symbol_paths,
             point_size,
@@ -158,6 +141,7 @@ impl Renderer {
         if (&prose, &ui, set.look.ui_size) != (&self.prose_path, &self.ui_path, self.look.ui_size) {
             (self.prose_path, self.ui_path) = (prose, ui);
             self.faces.clear();
+            self.studio.forget();
             self.scenes.forget();
         }
         if self.look != set.look {
@@ -206,6 +190,7 @@ impl Renderer {
         // pixels. This is also what keeps the map's bound honest — see the
         // field, whose "between two clears" is this line.
         self.symbols.clear();
+        self.studio.forget();
         let (cell_w, natural) = metrics(&self.body.font);
         self.cell_w = cell_w;
         // The row grows and most glyphs do not, which is what centres text in
@@ -285,8 +270,41 @@ impl Renderer {
     /// twice the window and the two spaces are a factor of two apart. Skipping
     /// this puts every divider grab and pane click in the wrong half of the
     /// window.
+    ///
+    /// And where the window has the curved glass of an old screen, the pixel of the
+    /// flat picture that is seen there.
+    ///
+    /// Not a way to ask how large a point is: behind a curved glass a place is
+    /// somewhere else as well. That is [`Renderer::pixels_per_point`].
     pub fn to_pixels(&self, x: i32, y: i32) -> (i32, i32) {
-        scale_point(dpi_scale(&self.canvas), x, y)
+        self.behind_glass(scale_point(dpi_scale(&self.canvas), x, y))
+    }
+
+    /// The pixel of the flat picture that is seen at this pixel of the window, or of a
+    /// screenshot of it. The same one, unless the glass is curved.
+    pub fn behind_glass(&self, at: (i32, i32)) -> (i32, i32) {
+        self.tube().behind(at, self.canvas.window().size_in_pixels())
+    }
+
+    pub fn pixels_per_point(&self) -> f32 {
+        dpi_scale(&self.canvas)
+    }
+
+    /// The look's glass in front of the window.
+    fn tube(&self) -> engine::Tube {
+        if !self.canvas.has_glass() {
+            return engine::Tube::default();
+        }
+        let share = |n: i32| n as f32 / 100.0;
+        let l = &self.look;
+        engine::Tube {
+            scanlines: share(l.scanlines),
+            glow: share(l.phosphor),
+            curve: share(l.curve),
+            vignette: share(l.vignette),
+            page: self.grounds.bg,
+            density: self.density,
+        }
     }
 
     /// Draw frame `frame_index` of the editor. Writes `viewport_lines` and
@@ -337,6 +355,8 @@ impl Renderer {
         self.drawn = FNV_SEED;
         self.draws = 0;
         self.motions.begin(std::time::Instant::now());
+        self.begin_art(editor);
+        self.grounds.paint = self.ground_paint(editor);
         self.bars.begin();
         self.open_ui_faces();
         self.measure_foot(&editor.settings);
@@ -365,6 +385,7 @@ impl Renderer {
         // default, half height on Retina), or before a zoom, it was wrong until
         // the cursor walked into it. `org-latex.lisp' re-typesets on this.
         if frame_index == editor.focus_frame {
+            editor.display_scale = (self.density * 100.0).round() as u32;
             let px = f32::from(self.point_size);
             if px != editor.font_px {
                 editor.font_px = px;
@@ -593,6 +614,13 @@ impl Renderer {
         self.draw_tooltip(editor, frame_index, whole.w, whole.h);
         self.draw_scene_tip(editor, whole.w, whole.h);
 
+        self.end_art();
+        // After all of it: the tabs and the menus are behind the same glass.
+        let tube = self.tube();
+        if tube.is_on() {
+            self.canvas.screen(&tube);
+            self.mark([TAG_TUBE, pack(self.look.scanlines, self.look.phosphor), pack(self.look.curve, self.look.vignette), bits(rgb(tube.page))]);
+        }
         self.motions.end();
         self.bars.end();
         let placed = &self.placed;
@@ -651,6 +679,7 @@ impl Renderer {
             let area = video::screen(pane, status_h);
             self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
+            self.studio.turn_to(buf.id);
             self.scenes.slide = slides.remove(&p.window);
             self.draw_pane_scene(editor, win, scene, scene_paint::scene_area(pane, rim, scene), page, active);
         } else {
@@ -720,9 +749,8 @@ impl Renderer {
     /// gets a reason instead of a black rectangle it cannot distinguish from a
     /// hung editor.
     pub fn save_png(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        // `read_pixels` flushes the command list on its way in, so this sees the
-        // frame `render` queued even though nothing has touched the GPU yet.
-        let shot = self.canvas.read_pixels(None).map_err(|e| {
+        // Draws the frame first: until now it was a list.
+        let shot = self.canvas.read_pixels().map_err(|e| {
             anyhow::anyhow!(
                 "the {} backend refused a pixel readback ({e}); \
                  screenshot the window some other way",
@@ -760,31 +788,13 @@ impl Renderer {
         Ok(())
     }
 
-    /// Throw the frame just drawn away instead of putting it on screen.
-    ///
-    /// **The other half of [`Renderer::changed`], and not optional.** Nothing in
-    /// `render` talks to the GPU: every `fill` and every glyph blit is appended
-    /// to a command list inside SDL, and that list is drained only when the
-    /// renderer is *flushed* — which `present` does on its way to the swap.
-    /// Skipping the present therefore does not skip the work; it leaves it
-    /// queued, and the next frame appends to the same list. Nothing ever drops
-    /// it, so an editor sitting still and drawing frames it decides not to show
-    /// grows by a whole frame's worth of commands per display frame.
-    ///
-    /// Measured before this existed, on an untouched window: 3 MB a second, a
-    /// 96-byte command per glyph plus the vertex buffer they index — reallocated
-    /// ever larger because SDL resets its high-water mark only on a flush. An
-    /// idle hour was 11 GB.
-    ///
-    /// So the list is executed and dropped. That spends the GPU the frame we
-    /// just decided nobody wanted, which is a real cost and exactly why this is
-    /// not simply a `present`: what a present *also* does is block until the
-    /// next vertical blank, and that blank is the 14 ms the skip exists to save.
+    /// Throw the frame just drawn away instead of putting it on screen: the other
+    /// half of [`Renderer::changed`]. It costs nothing, having never been more than
+    /// a list, see `engine/mod.rs`. Until there was one it was four thousand
+    /// commands in SDL's own queue, which had to be sent to the graphics card to be
+    /// got rid of, and which grew by 3 MB a second when they were not.
     pub fn discard(&mut self) {
-        // Safe in spite of the signature. `SDL_RenderFlush` takes the renderer
-        // and answers a status; `sdl3` marks the entry points it added late as
-        // `unsafe` rather than auditing them.
-        unsafe { self.canvas.flush_renderer() };
+        self.canvas.discard();
     }
 
     /// Whether the frame [`Renderer::render`] just drew differs from the one on
@@ -816,7 +826,11 @@ impl Renderer {
 
     /// Take the keyboard. macOS does not reliably send `FocusGained` for a
     /// window the application opened itself, so a new frame has to ask.
+    /// One that is not on screen has no use for it.
     pub fn focus(&mut self) {
+        if self.canvas.window().window_flags() & sdl3::sys::video::SDL_WINDOW_HIDDEN != 0 {
+            return;
+        }
         self.canvas.window_mut().raise();
     }
 

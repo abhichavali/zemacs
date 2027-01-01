@@ -264,6 +264,7 @@ impl Renderer {
     /// on lights up in the next frame.
     pub fn point_at(&mut self, at: Option<(i32, i32)>) {
         self.pointer = at;
+        self.draw_pointer(at);
     }
 }
 

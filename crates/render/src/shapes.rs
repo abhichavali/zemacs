@@ -1,33 +1,28 @@
 //! A box whose corners are not all alike, for a selection that steps in and out from
 //! line to line; and drawing inside another shape's edges.
 //!
-//! [`Renderer::fill_rounded`] is for a panel, whose four corners are one quarter of
-//! a disc each. The quarters themselves are [`Stamp`]s.
+//! [`Renderer::fill_rounded`] is for a panel, whose four corners are alike.
 
 use super::*;
+use engine::{Fill, Form, Stamp};
+use zemacs_paint::Affine;
 
 impl Renderer {
     /// A box with a radius for each corner: top left, top right, bottom left,
-    /// bottom right. No pixel is painted twice, so it may be translucent.
+    /// bottom right.
     pub(crate) fn fill_corners(&mut self, a: Area, radii: [i32; 4], color: Color) {
         if a.w <= 0 || a.h <= 0 {
             return;
         }
-        let most = (a.w / 2).min(a.h / 2);
-        let [tl, tr, bl, br] = radii.map(|r| r.clamp(0, most));
-        let (left, right) = (tl.max(bl), tr.max(br));
-        self.fill(a.x + left, a.y, a.w - left - right, a.h, color);
-        let (x1, y1) = (a.x + a.w, a.y + a.h);
-        // Each side is a strip as wide as its bigger corner, less the two corners,
-        // with the step beside the smaller one filled in.
-        for (h, x, w, top, bottom) in [(0, a.x, left, tl, bl), (1, x1 - right, right, tr, br)] {
-            self.fill(x, a.y + top, w, a.h - top - bottom, color);
-            for (v, r, y) in [(0, top, a.y), (1, bottom, y1 - bottom)] {
-                let (corner, rest) = if h == 0 { (x, x + r) } else { (x + w - r, x) };
-                self.stamp(Stamp::Inside(r), Some((h, v)), corner, y, color);
-                self.fill(rest, y, w - r, r, color);
-            }
+        let color = self.tint(color);
+        if color.a == 0 {
+            return;
         }
+        let most = (a.w / 2).min(a.h / 2);
+        let [tl, tr, bl, br] = radii.map(|r| r.clamp(0, most) as f32);
+        let form = Form::full([a.x as f32, a.y as f32, a.w as f32, a.h as f32], [tl, tr, br, bl]);
+        self.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+        self.draws += 1;
     }
 
     /// Do `draw` with nothing outside `a` touched, and the clip put back after.

@@ -18,10 +18,11 @@ below. It is kept true by the rule in
 |---|---|---|---|
 | `crates/app` | `zemacs-app` (bin `zemacs`) | `src/main.rs` | SDL3 loop; owns the `Editor`; `App::dispatch` (in `main.rs`) performs app-only effects (files, git, dired, terminals, projects); `--control` (`src/control.rs`); one file per concern (map of its files in `main.rs`) |
 | `crates/core` | `zemacs-core` | `src/lib.rs` | Pure model: buffers, windows, frames, `EditorCommand` (`src/command.rs`), `Editor::apply` (`src/apply.rs`); vim grammar in `src/evil/` (map of its files in `mod.rs`); Lisp readers in `src/query.rs`; one file per concern (map of its files in `lib.rs`) |
-| `crates/render` | `zemacs-render` | `src/lib.rs`, `src/titlebar.m` | Draws a frame with SDL3 + SDL3_ttf: glyphs, tabs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`). The macOS title bar that the tabs are drawn in is `titlebar.m`, compiled by `build.rs` |
+| `crates/render` | `zemacs-render` | `src/lib.rs`, `src/titlebar.m` | Draws a frame with SDL3 + SDL3_ttf: glyphs, tabs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`). What it draws on, a graphics card or without one, is `src/engine/`. The macOS title bar that the tabs are drawn in is `titlebar.m`, compiled by `build.rs` |
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
 | `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree, its layout (`src/layout.rs`, `src/wrap.rs`) and the tables its lists show (`src/rows.rs`); no dependencies |
+| `crates/paint` | `zemacs-paint` | `src/lib.rs` | What a drawing is (shapes, paints, shadows, filters, transforms, and how they move); no dependencies. The renderer draws it, `crates/gui` puts one on a box |
 | `crates/term` | `zemacs-term` | `src/lib.rs` | Terminal emulator in a buffer (`alacritty_terminal`) |
 | `crates/rpc` | `zemacs-rpc` | `src/lib.rs` | JSON-RPC over a child's stdio; knows no protocol |
 | `crates/git` | `zemacs-git` | `src/lib.rs` | git via the `git` binary: magit's pages, diffs and hunks, running a command (map of its files in `lib.rs`); the app's half is `crates/app/src/magit/` |
@@ -39,7 +40,10 @@ below. It is kept true by the rule in
   a theme's dashboard animation is drawn with), `arcade-fight.lisp` (the rules and
   the opponent of the game on the `arcade` theme's dashboard, loaded when it is first
   played), `gui.lisp`, `document.lisp` (Markdown and org text as
-  nodes of a page, which help and Claude's answers are drawn with), `rpc.lisp`, `lsp.lisp`,
+  nodes of a page, which help and Claude's answers are drawn with), `graphics.lisp`
+  (drawings; its examples are `graphics-gallery.lisp`, which no config loads), `shaders/`
+  (the backdrops the graphics card draws, one `.metal` file each; a user's own are in
+  `~/.zemacs.d/shaders/`), `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
   `~/.zemacs.d/icons/`), `fonts/` (JetBrains Mono, which the editor is set in unless a
   theme, a config or `ZEMACS_FONT` says otherwise; Inter, for its own words; and nine more a
@@ -171,7 +175,9 @@ warns only for the names it lists; an unknown `%query` answers `NIL` silently,
 and an unknown `%do` verb says `no such command: VERB` in the status line.
 
 Environment: `ZEMACS_INIT`, `ZEMACS_RUNTIME`, `ZEMACS_FONT`,
-`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.md`), `ZEMACS_RESTORE`,
+`ZEMACS_PROSE_FONT`, `ZEMACS_PERF` (all in `README.md`), `ZEMACS_RENDERER` (what draws: `gpu`,
+the graphics card with our shaders and the default, or an SDL renderer by name, `metal` or
+`software`; `gpu` under a bare `--control` draws in a window that is never shown), `ZEMACS_RESTORE`,
 `ZEMACS_RESTORE_READY`, `ZEMACS_RESTORE_WINDOWS` (set by `load-new-build` for
 the process it starts; cleared at startup), `ZEMACS_DENSITY` (pixels to a point, for
 `--control` pictures as a Retina display would show them: `2`), `ZEMACS_SSH` (ssh
@@ -186,6 +192,8 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
   `cargo test -p zemacs-lisp --test pdf_mode`
 - One crate's unit tests: `cargo test -p zemacs-core --lib [-- name_filter]`
 - Protocol end to end: `cargo test -p zemacs-app --test control`
+- What a graphics card draws against what the processor does, on every example of the
+  gallery: `cargo test -p zemacs-app --test gpu` (skips itself without a card)
 - `SPC a c`: `python3 scripts/test_claude_agent.py` (the agent, `ant` and a fake
   API; seconds, no build) and `python3 scripts/test_claude.py` (the same in the real
   editor). Both skip without `ant`
@@ -232,6 +240,8 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
   a bare `"ESC"` is split into the letters `E S C`.
 - It loads the owner's real `~/.zemacs.d/init.lisp`; set
   `ZEMACS_INIT=$PWD/runtime/init.lisp` to test the shipped defaults.
+- Bare `--control` has no graphics card and draws with the processor, to the same
+  picture; `ZEMACS_RENDERER=gpu` gives it one, for a picture of what the card draws.
 - Bare `--control` runs SDL's dummy video driver, which polls: fine for
   behaviour, wrong for timing. Measure with `--control --show` (window
   frontmost, script in the foreground) and `ZEMACS_PERF=1`.
@@ -307,6 +317,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | User-facing command or key | its `docs/guide.org` section (what `SPC h h` shows; a new feature gets a heading there, in the style of the others), its `docs/reference.org` section, the command's docstring, and `README.md` if it is in the key table there |
 | A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists (a table setting missing from its Appearance table fails a test) |
 | Scenes / pixel GUI | `docs/gui.org` |
+| What a drawing can have: a shape, a fill, an effect, a shader's inputs | `docs/graphics.org`, and an example in `runtime/graphics-gallery.lisp` |
 | Threads, locking, the Lisp thread's contract | `docs/threading.org`, and the thread table in `docs/architecture.org` |
 | Crate graph, keypress path, dispatch, boot order | `docs/architecture.org` |
 | Control protocol (ops, events, flags) | `docs/control-mode.md` (and `scripts/zemacs_ctl.py`) |
@@ -330,6 +341,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/config.org` | changing or adding a setting: every knob a config has, on one page |
 | `docs/recipes.org` | writing config-style Lisp: commands, hooks, minor modes, themes, prompts |
 | `docs/gui.org` | building any page that is not text (the widgets of `runtime/gui.lisp`), or working on scenes (`crates/gui`, scene drawing) |
+| `docs/graphics.org` | drawing anything from Lisp: shapes, gradients, shadows, motion, shaders, and how a block of a page looks |
 | `docs/curriculum.org` | touching `runtime/modes/math*.lisp` or curriculum files |
 | `docs/control-mode.md` | driving the editor headless or changing `--control` |
 | `docs/testing.org` | writing or debugging tests |

@@ -53,7 +53,7 @@ Topics, for =SPC h h=: Start here · Help · Editing like vim · Searching and j
 saving · Buffers, windows and frames · Tabs, panes and the title bar · Completing prompts · Projects · Org ·
 Notebooks · PDFs · Git with magit · Dired · Videos · Terminals · Code intelligence ·
 Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask Claude · LeetCode problems · Themes, fonts and
-zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
+zoom · Drawing · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
 * Help
@@ -1133,6 +1133,7 @@ the editor's others, and a theme may choose that itself.
 A theme is more than its colours: it can set the room round the text, the shape of
 the cursor and of the line it is on, how round a selection is, guides down the
 indentation, and a backdrop behind it all, from a faint grid to a sheet of paper.
+Backdrops can move, too: ="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"=.
 Each is a setting of yours as well, and yours wins: =(set-backdrop "glow")=,
 =(set-page-margin 24)=, =(set-density "roomy")=, =(set-indent-guides "line")=.
 
@@ -1147,6 +1148,40 @@ typewriter's to a video terminal's, and some themes are set in one of those.
 =M-x choose-font= lists them all with every monospace font you have, and what you
 choose there is kept in every theme. Bold and italic are the font's own where it has
 them.
+
+* Drawing
+
+A page, and the space behind your text, can have on them what a web page can: shapes,
+gradients, shadows, frosted glass, things that move and small shaders. =M-x
+graphics-gallery= shows each one beside the Lisp that made it.
+
+| Keys             | Does                                         |
+|------------------+----------------------------------------------|
+| =j= =k=, =C-d= =C-u= | Scroll a little, or half a window            |
+| =gg= =G=           | The top, the end                             |
+| =gr=             | Read the examples again and draw them        |
+| =q=              | Close it                                     |
+| =?=, =SPC m ?=     | This                                         |
+
+The examples are in =runtime/graphics-gallery.lisp=: change one, press =gr=, and see.
+The buttons at its top put the window behind the glass of an old screen: its rows, its
+glow, its curve and its dark corners each have a setting, and a theme can ask for them.
+In your init:
+
+#+begin_src lisp
+(set-screen-scanlines 25)
+(set-screen-glow 35)
+(set-border-style "bevel")      ; buttons and panels with a lit edge and a dark one
+(set-backdrop "dither")
+#+end_src
+
+To put something of your own behind the text:
+
+#+begin_src lisp
+(backdrop-paint '(linear 160 "accent 14%" page))
+#+end_src
+
+[[file:graphics.org][graphics.org]] says what each shape, fill and effect takes, and how to write a shader.
 
 * The arcade
 

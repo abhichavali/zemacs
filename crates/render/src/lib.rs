@@ -57,6 +57,9 @@
 //! - `typeface.rs` — one open font, and where a family keeps its regular, its
 //!   bold and its italic.
 //! - `boxes.rs` — box drawing and block elements, drawn to the cell they fill.
+//! - `engine/` — what all of it is drawn on: the frame as a list, drawn by a
+//!   graphics card or without one, with the shapes, layers and shaders neither
+//!   rectangles nor glyphs are. Its files are listed in its `mod.rs`.
 //! - `titlebar.rs`, `titlebar.m` — on macOS, the window's title bar made ours: the
 //!   strip runs under it, and its three lights stand in the middle of that.
 //! - `tabs.rs` — the strip along the top: the tabs, or the name of the buffer.
@@ -102,6 +105,8 @@
 //! - `which_key.rs` — the panel of what can follow the keys typed so far.
 //! - `transient.rs` — the panel of a transient: a command's arguments and keys.
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
+//! - `art.rs` — drawings: a canvas and the style of a box, as `zemacs_paint` has
+//!   them, with what moves in them, what the pointer is on, and shaders.
 //! - `scene.rs` — scenes: measuring for `crates/gui`, and the layouts kept.
 //! - `scene_paint.rs` — a scene painted: boxes, words, the rows of lists, and
 //!   what the pointer and the keyboard are on.
@@ -115,7 +120,6 @@ use std::sync::OnceLock;
 
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::rect::Rect;
-use sdl3::render::{BlendMode, Texture, TextureCreator, WindowCanvas};
 use sdl3::surface::Surface;
 use sdl3::ttf::Sdl3TtfContext;
 use sdl3::video::WindowContext;
@@ -140,6 +144,7 @@ use zemacs_gui::{
 };
 use zemacs_term::Screen;
 
+mod art;
 mod backdrop;
 mod boxes;
 mod cards;
@@ -149,6 +154,7 @@ mod dashboard;
 mod dashboard_text;
 mod document;
 mod draw;
+mod engine;
 mod font;
 mod frame;
 mod git_marks;
@@ -173,12 +179,14 @@ mod titlebar;
 mod transient;
 mod typeface;
 mod video;
+mod wave;
 mod which_key;
 #[cfg(test)]
 mod tests;
 
 pub use chrome::panel_colors;
 pub use dashboard::Stage;
+pub use zemacs_paint::Tag as DrawingTag;
 pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
@@ -190,6 +198,7 @@ use boxes::*;
 use cards::*;
 use chrome::*;
 use draw::*;
+use engine::{BlendMode, Texture, TextureCreator, WindowCanvas};
 use font::*;
 use kit::*;
 use ligature::*;
@@ -218,19 +227,9 @@ const FOLD_MARKER: char = '…';
 pub struct Renderer {
     canvas: WindowCanvas,
 
-    // ponytail: the `TextureCreator` is leaked so `Texture` gets a `'static`
-    // lifetime instead of forcing a self-referential struct (it normally borrows
-    // from the canvas we would have to store beside it). Ceiling: a closed frame
-    // leaves its creator — one `Rc` and a pointer — behind for good, and it is
-    // *because* nothing will ever drop that `Rc` that [`Drop`] has to take the
-    // SDL renderer and window down by hand. Upgrade path: `self_cell`/
-    // `ouroboros`, or the sdl3 `unsafe_textures` feature (which would also leak
-    // into the app crate).
-    //
-    // The TTF context was leaked the same way and per renderer, which is what
-    // made "one `Renderer` per process" a ceiling of a C library that is global
-    // whatever we do. It is one [`ttf`] for the whole process now, so a second
-    // frame costs a refcount rather than a documented restriction.
+    // Leaked, one `Rc` for each window ever opened, so that what makes textures
+    // can be handed about as a plain `&'static`. The textures themselves do not
+    // hold the window up: see `engine/atlas.rs`.
     textures: &'static TextureCreator<WindowContext>,
 
     font_path: PathBuf,
@@ -258,16 +257,14 @@ pub struct Renderer {
     /// How solid what is being drawn is: [`Renderer::faded`].
     alpha: f32,
     motions: Motions,
-    /// The spread boxes shadows are made of, by corner and spread.
-    blurs: HashMap<(i32, i32), Option<Texture<'static>>>,
+    /// What the drawings on screen remember from one frame to the next.
+    studio: art::Studio,
     /// What is behind the text, and the page the pane being drawn is a part of.
     grounds: backdrop::Grounds,
     sheet: Area,
     /// The cursors of the active pane, and the scroll bars of all of them.
     carets: cursor::Carets,
     bars: scroll_bar::Bars,
-    /// The other shapes chrome is cut from.
-    stamps: HashMap<Stamp, Option<Texture<'static>>>,
     /// The tabs, where they were last drawn.
     strip: TabStrip,
     /// The shipped coding face and the [`SYMBOL_CANDIDATES`] this box actually
@@ -357,27 +354,13 @@ pub struct Renderer {
     /// Swept once a frame by [`evict_images`], which is where the lifetime of an
     /// entry is written down: core's bitmap is the only thing keeping one alive.
     images: HashMap<ImageId, Option<Texture<'static>>>,
-    /// One alpha mask per corner radius — see [`corner_texture`].
-    ///
-    /// Keyed by radius and not by anything else, which is the whole reason a
-    /// rounded box costs a lookup rather than a rasteriser: the mask is white,
-    /// and the colour arrives at blit time through `set_color_mod`, exactly as a
-    /// glyph's does. So every panel on screen at every colour shares one 2r×2r
-    /// texture, and in practice there is exactly one entry in here.
-    ///
-    /// Not dropped by [`Renderer::sync`], unlike the font caches: a radius is in
-    /// physical pixels and does not move when the point size or the DPI does.
-    /// `None` records a mask that would not upload, so it is not retried every
-    /// frame — and a box whose mask is missing draws square rather than not at
-    /// all, which is the same failure contract [`Renderer::blit_image`] has.
-    corners: HashMap<i32, Option<Texture<'static>>>,
     /// Box drawing characters by the size of cell each was made for. See
     /// [`Renderer::draw_box`].
     boxes: HashMap<(char, i32, i32), Option<Texture<'static>>>,
     /// The few shapes of the chrome that are no rectangle, by size. See
     /// [`Renderer::draw_shape`].
     shapes: HashMap<(Shape, i32, i32), Option<Texture<'static>>>,
-    /// One alpha mask per icon and size, white like a corner's and inked at blit
+    /// One alpha mask per icon and size, white like a glyph's and inked at blit
     /// time, so a listing of a thousand folders is one texture. `None` records a
     /// file that is not there or is not an SVG, so it is not read every frame.
     ///
@@ -417,6 +400,9 @@ pub struct Renderer {
     cell_w: i32,
     line_h: i32,
     /// The logo small, with whose it is and how tall. See [`Renderer::draw_logo`].
+    /// A stretch of the wavy line under an error, for the display it was made for.
+    /// See [`wave`].
+    wave: Option<wave::Wave>,
     small_mark: Option<(ImageId, i32, Option<(i32, Texture<'static>)>)>,
     /// The first dashboard of the last frame that had a full-screen scene behind it.
     stage: Option<Stage>,
@@ -489,42 +475,11 @@ struct Caret {
     row_h: i32,
 }
 
-/// Take the window down by hand, because nothing else will.
-///
-/// [`Renderer::new`] leaks its `TextureCreator` to get `Texture<'static>`, and
-/// that handle holds an `Rc` on the renderer context, which holds one on the
-/// window context. So dropping this struct drops neither: `SDL_DestroyRenderer`
-/// and `SDL_DestroyWindow` never run, and a frame closed with the red button
-/// vanishes from `editor.frames` while its window sits on screen, drawn by
-/// nobody and routed to nothing. That is the whole of "close does nothing when a
-/// second frame is open" — with one frame the close is an `SDL_QUIT` and the
-/// process exits before anyone notices.
-///
-/// Textures first. Destroying a renderer invalidates every texture made from
-/// it, and the caches below outlive this call by one field-drop each.
+/// What AppKit was asked to keep of the window goes before the window, which is the
+/// canvas's to take down.
 impl Drop for Renderer {
     fn drop(&mut self) {
-        self.body.glyphs.clear();
-        self.bold.glyphs.clear();
-        self.body.runs.clear();
-        self.bold.runs.clear();
-        self.faces.clear();
-        self.images.clear();
-        self.icons.clear();
-        self.films.clear();
-        self.grounds = backdrop::Grounds::default();
-        // Read before the renderer goes: `window()` walks through the context we
-        // are about to free.
         titlebar::drop(self.native_window());
-        let window = self.canvas.window().raw();
-        let renderer = self.canvas.raw();
-        // Safe to do once, precisely *because* of the leak: the `Rc`s that would
-        // free these are in a `Box::leak` that never drops, so no destructor can
-        // run behind us and double-free.
-        unsafe {
-            sdl3::sys::render::SDL_DestroyRenderer(renderer);
-            sdl3::sys::video::SDL_DestroyWindow(window);
-        }
     }
 }
 

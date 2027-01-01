@@ -2227,9 +2227,17 @@ buffer."
 ;;;                   `block' back from Common Lisp, which is the one symbol the
 ;;;                   runtime shadows; the file says why.
 ;;;
+;;;   graphics.lisp   `canvas', the drawn looks of a `block', and `backdrop-paint':
+;;;                   shapes, gradients, shadows, motion and shaders, given as
+;;;                   lists. After `gui.lisp', whose printing it uses. `M-x
+;;;                   graphics-gallery' reads its examples from
+;;;                   `graphics-gallery.lisp', which is not a module: nothing
+;;;                   loads it.
+;;;
 ;;;   document.lisp   Markdown and org text as blocks, and blocks as the widgets of a
 ;;;                   page: what help and Claude's answers are drawn with. After
 ;;;                   `gui.lisp', whose widgets they are.
+;;;
 ;;;   rpc.lisp        JSON-RPC over a child's stdin and stdout, knowing nothing
 ;;;                   about language servers.
 ;;;   lsp.lisp        the whole client written on top of it: the handshake,
@@ -2406,7 +2414,7 @@ buffer."
 
 (defparameter *runtime-modules*
   '("plugins/project.lisp"
-    "gui.lisp" "document.lisp" "rpc.lisp" "lsp.lisp"
+    "gui.lisp" "graphics.lisp" "document.lisp" "rpc.lisp" "lsp.lisp"
     ;; Above `lsp.lisp' would be tidier and is wrong: `xref-show' is called from
     ;; there and `xref.lisp' calls nothing back, so the only ordering that
     ;; matters is that both are loaded before a key is pressed.

@@ -83,6 +83,9 @@ pub struct Frame {
     pub runs: Option<Vec<Run>>,
     /// How tall one row of a [`Node::List`] is. 0 for every other kind.
     pub row: i32,
+    /// The place in [`Layout::frames`] after the last one that is inside this one: a
+    /// block that is faint or turned is so with all of them.
+    pub end: usize,
 }
 
 /// What is under a point.
@@ -334,6 +337,8 @@ fn declared(node: &Node, axis: Dir) -> Length {
         (Node::Block(b), Dir::Column) => b.height,
         (Node::Rect { w, .. }, Dir::Row) => *w,
         (Node::Rect { h, .. }, Dir::Column) => *h,
+        (Node::Canvas { w, .. }, Dir::Row) => *w,
+        (Node::Canvas { h, .. }, Dir::Column) => *h,
         // As wide as there is room for, and as tall as its rows.
         (Node::List(_) | Node::TextArea { .. }, Dir::Row) => Length::Fill,
         _ => Length::Auto,
@@ -520,7 +525,7 @@ impl<'a> Ctx<'a> {
         match node {
             Node::Text { runs, .. } => longest_word(self.resolve(runs).as_deref().unwrap_or(runs), self.m),
             Node::Image { width, .. } => clamp_u32(*width),
-            Node::Rect { w, .. } => self.fixed(*w, 0).unwrap_or(0),
+            Node::Rect { w, .. } | Node::Canvas { w, .. } => self.fixed(*w, 0).unwrap_or(0),
             Node::List(_) | Node::TextArea { .. } => 0,
             Node::Block(b) => {
                 let (_, right, _, left) = self.pad(b);
@@ -582,6 +587,17 @@ impl<'a> Ctx<'a> {
             Node::Image { width, height, .. } => (clamp_u32(*width), clamp_u32(*height)),
             Node::Rect { w, h, .. } => {
                 (self.fixed(*w, avail_w).unwrap_or(0), self.fixed(*h, avail_h).unwrap_or(0))
+            }
+            // One side of a drawing that says how many units it is each way is as long
+            // as the other makes it.
+            Node::Canvas { w, h, canvas } => {
+                let part = canvas.units.map_or(0.0, |[w, h]| if w.0 > 0.0 && h.0 > 0.0 { h.0 / w.0 } else { 0.0 });
+                let of = |n: i32, k: f32| (n as f32 * k).round() as i32;
+                match (self.fixed(*w, avail_w), self.fixed(*h, avail_h)) {
+                    (Some(w), None) => (w, of(w, part)),
+                    (None, Some(h)) if part > 0.0 => (of(h, 1.0 / part), h),
+                    (w, h) => (w.unwrap_or(0), h.unwrap_or(0)),
+                }
             }
             Node::List(l) => (avail_w.max(0), self.row_h(l) * l.shown.len() as i32),
             Node::TextArea { least, .. } => (avail_w.max(0), self.m.area(*least)),
@@ -784,7 +800,8 @@ impl<'a> Ctx<'a> {
         let (Some(node), true) = (self.scene.node(id), depth <= MAX_DEPTH) else {
             return;
         };
-        let mut frame = Frame { node: id, rect, tag, region, lines: Vec::new(), runs: None, row: 0 };
+        let mut frame = Frame { node: id, rect, tag, region, lines: Vec::new(), runs: None, row: 0, end: 0 };
+        let me = out.frames.len();
         match node {
             // Wrapped a second time, at the width the parent settled on rather than
             // the one it offered, and only now aligned — alignment needs the final
@@ -795,7 +812,7 @@ impl<'a> Ctx<'a> {
                 align_lines(&mut frame.lines, rect.w, *align);
                 out.frames.push(frame);
             }
-            Node::Image { .. } | Node::Rect { .. } | Node::TextArea { .. } => out.frames.push(frame),
+            Node::Image { .. } | Node::Rect { .. } | Node::Canvas { .. } | Node::TextArea { .. } => out.frames.push(frame),
             Node::List(l) => {
                 (frame.row, frame.tag) = (self.row_h(l), l.tag.or(tag));
                 out.frames.push(frame);
@@ -820,6 +837,7 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
+        out.frames[me].end = out.frames.len();
     }
 
     /// Place the children of `b`, whose box is `rect`, and answer how tall a box

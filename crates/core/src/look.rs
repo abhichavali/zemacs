@@ -80,6 +80,18 @@ words! {
 }
 
 words! {
+    /// What is round a panel, a button, a card.
+    BorderStyle {
+        /// A line of one colour.
+        Line = "line",
+        /// Lit along the top and the left and dark along the other two, as a button
+        /// of Motif's is and a face of Emacs's with a `:box': it stands out of the
+        /// page, and goes in when it is pressed.
+        Bevel = "bevel",
+    }
+}
+
+words! {
     /// What the strip at the foot of a window is.
     ModelineStyle {
         /// A bar of its own shade.
@@ -178,18 +190,54 @@ words! {
     /// What is behind the text.
     Backdrop {
         Plain = "plain",
+        /// The rows of a cathode-ray tube.
+        Scanlines = "scanlines",
+        /// Darker at the foot, in squares of two colours and nothing between.
+        Dither = "dither",
+        /// The same in a newspaper's dots.
+        Halftone = "halftone",
+        /// The cells of a flat screen with few of them, as a pocket computer's.
+        Pixels = "pixels",
+        /// The grain of a sheet of paper.
+        Paper = "paper",
+        Grid = "grid",
+        Dots = "dots",
+        /// Lines of phosphor, and the beam going down them. This one moves and is
+        /// drawn by the graphics card, as are the grain and the four at the end.
+        Crt = "crt",
+        /// The grain of a film.
+        Grain = "grain",
         /// Lighter at the top than at the bottom.
         Gradient = "gradient",
         /// Darker towards the corners.
         Vignette = "vignette",
         /// The accent's light coming up from the bottom.
         Glow = "glow",
-        Dots = "dots",
-        Grid = "grid",
-        /// The rows of a cathode-ray tube.
-        Scanlines = "scanlines",
-        /// The grain of a sheet of paper.
-        Paper = "paper",
+        /// The page's own colour, drifting a little.
+        Haze = "haze",
+        Stars = "stars",
+        /// Curtains of the theme's colours.
+        Aurora = "aurora",
+        /// Light on the floor of a pool.
+        Water = "water",
+        /// Whatever `backdrop-paint` was given.
+        Paint = "paint",
+    }
+}
+
+impl Backdrop {
+    /// For one the graphics card draws: its file in `runtime/shaders/`, and which of
+    /// the others stands in for it where there is none.
+    pub fn shader(self) -> Option<(&'static str, Backdrop)> {
+        Some(match self {
+            Backdrop::Aurora => ("aurora", Backdrop::Glow),
+            Backdrop::Haze => ("haze", Backdrop::Gradient),
+            Backdrop::Water => ("water", Backdrop::Vignette),
+            Backdrop::Stars => ("stars", Backdrop::Vignette),
+            Backdrop::Crt => ("crt", Backdrop::Scanlines),
+            Backdrop::Grain => ("grain", Backdrop::Paper),
+            _ => return None,
+        })
     }
 }
 
@@ -218,6 +266,7 @@ pub enum FontRole {
 pub struct Look {
     pub radius: i32,
     pub border: i32,
+    pub border_style: BorderStyle,
     pub shadow: i32,
     pub shadow_style: ShadowStyle,
     pub density: Density,
@@ -237,6 +286,11 @@ pub struct Look {
     pub scroll_bar: ScrollBar,
     pub backdrop: Backdrop,
     pub backdrop_strength: i32,
+    /// What the glass of an old terminal does to all that is on it, in percent.
+    pub scanlines: i32,
+    pub phosphor: i32,
+    pub curve: i32,
+    pub vignette: i32,
     pub ui_face: UiFace,
     pub ui_size: i32,
     pub font_scale: i32,
@@ -250,6 +304,7 @@ impl Default for Look {
             // A theme turns any of it up.
             radius: 0,
             border: 1,
+            border_style: BorderStyle::Line,
             shadow: 0,
             shadow_style: ShadowStyle::Soft,
             density: Density::Normal,
@@ -272,6 +327,10 @@ impl Default for Look {
             scroll_bar: ScrollBar::Auto,
             backdrop: Backdrop::Plain,
             backdrop_strength: 50,
+            scanlines: 0,
+            phosphor: 0,
+            curve: 0,
+            vignette: 0,
             ui_face: UiFace::Mono,
             ui_size: 84,
             font_scale: 100,

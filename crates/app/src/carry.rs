@@ -77,7 +77,7 @@ fn welcome(files: &[PathBuf], dir: &Path) -> bool {
 impl App {
     /// How many pixels a point is, in frame `i`.
     fn density(&self, i: usize) -> f64 {
-        self.renderers[i].to_pixels(1000, 0).0 as f64 / 1000.0
+        self.renderers[i].pixels_per_point().into()
     }
 
     fn points(&self, i: usize, r: Rect) -> zemacs_drag::Rect {

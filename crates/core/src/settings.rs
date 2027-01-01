@@ -458,6 +458,15 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "border-style",
+        doc: "What is round a panel or a button: a line, or the two tones of an old workstation's, which go in when it is pressed.",
+        kind: Kind::OneOf {
+            values: BorderStyle::WORDS,
+            get: |s| s.look.border_style.name(),
+            set: |s, w| BorderStyle::from_name(w).map(|v| s.look.border_style = v).is_some(),
+        },
+    },
+    Setting {
         // Not `shadow`, whose reader would be `cl:shadow`.
         name: "shadow-strength",
         doc: "How strong a panel's shadow is, in percent; 0 casts none.",
@@ -632,6 +641,46 @@ pub const SETTINGS: &[Setting] = &[
             max: 100,
             get: |s| s.look.backdrop_strength as i64,
             set: |s, v| s.look.backdrop_strength = v as i32,
+        },
+    },
+    Setting {
+        name: "screen-scanlines",
+        doc: "How dark it is between the rows an old screen draws the window in, in percent; 0 is no such screen.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.look.scanlines as i64,
+            set: |s, v| s.look.scanlines = v as i32,
+        },
+    },
+    Setting {
+        name: "screen-glow",
+        doc: "How much light text and blocks spill on the glass round them, in percent; 0 is none.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.look.phosphor as i64,
+            set: |s, v| s.look.phosphor = v as i32,
+        },
+    },
+    Setting {
+        name: "screen-curve",
+        doc: "How far the glass of the window bulges, in percent; 0 is flat.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.look.curve as i64,
+            set: |s, v| s.look.curve = v as i32,
+        },
+    },
+    Setting {
+        name: "screen-vignette",
+        doc: "How much darker the window is towards its corners, in percent; 0 is not at all.",
+        kind: Kind::Integer {
+            min: 0,
+            max: 100,
+            get: |s| s.look.vignette as i64,
+            set: |s, v| s.look.vignette = v as i32,
         },
     },
     Setting {

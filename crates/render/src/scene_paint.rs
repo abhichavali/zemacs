@@ -8,13 +8,14 @@
 //! image nothing.
 
 use super::*;
+use crate::art::{self, Around};
 use crate::scroll_bar::Extent;
 use kit::Moving;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use zemacs_core::frame::WindowId;
 use zemacs_core::look::TabStyle;
-use zemacs_gui::{ink, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
+use zemacs_gui::{ink, Bevel, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
 
 /// How long the pointer rests on a thing before it is told what the thing is.
 pub(crate) const REST: Duration = Duration::from_millis(550);
@@ -120,15 +121,15 @@ impl Glide {
 }
 
 /// The colours a page is painted in: the theme's faces, and the inks made out of
-/// its ground and its text.
-struct Inks<'e> {
+/// its ground and its text. A drawing's are the same: see `art::Around`.
+pub(crate) struct Inks<'e> {
     editor: &'e Editor,
-    inks: [[f32; 3]; ink::NAMES.len()],
-    accent: [f32; 3],
+    pub(crate) inks: [[f32; 3]; ink::NAMES.len()],
+    pub(crate) accent: [f32; 3],
 }
 
 impl<'e> Inks<'e> {
-    fn new(editor: &'e Editor) -> Self {
+    pub(crate) fn new(editor: &'e Editor) -> Self {
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
         let accent = accent(editor);
         // Darker than the page where there is anywhere darker to go.
@@ -192,7 +193,12 @@ struct Page<'a> {
     /// last of them that it is on.
     grounds: Vec<(Area, [f32; 3])>,
     strips: u64,
+    around: Around<'a>,
 }
+
+/// The boxes with a `style` that what is being drawn is inside of: where the last
+/// frame of each is, what of it can be seen, and how it is to be put down. `art.rs`.
+type Open = Vec<(usize, Area, art::Styled)>;
 
 impl Page<'_> {
     fn under(&self, x: i32, y: i32) -> [f32; 3] {
@@ -203,6 +209,14 @@ impl Page<'_> {
 /// Whether a point is in `a`.
 fn on(a: Area, x: i32, y: i32) -> bool {
     x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h
+}
+
+/// The skin of a box that has a style, and that.
+fn style_of<'a>(scene: &'a Scene, f: &SceneFrame) -> Option<(&'a zemacs_paint::Style, &'a Skin)> {
+    match scene.node(f.node)? {
+        Node::Block(Block { skin: Some(skin), .. }) => Some((skin.style.as_deref()?, skin)),
+        _ => None,
+    }
 }
 
 fn boxed(r: zemacs_gui::Rect) -> Area {
@@ -317,6 +331,7 @@ impl Renderer {
             grounds: Vec::new(),
             scrolled,
             strips: 0,
+            around: Around::new(editor),
         };
 
         let restore = self.canvas.clip_rect();
@@ -325,7 +340,11 @@ impl Renderer {
         self.mark([TAG_SCENE, u64::from(scene.scroll as u32), layout.frames.len() as u64, pack(area.w, area.h)]);
         let mut within = None;
         let (mut off, mut view) = (0, whole);
-        for f in &layout.frames {
+        let mut open = Open::new();
+        for (n, f) in layout.frames.iter().enumerate() {
+            if self.close_styles(&page, &mut open, n) {
+                within = None;
+            }
             if within != Some(f.region) {
                 within = Some(f.region);
                 let at = |n: usize| page.scrolled.get(n).copied().unwrap_or(0);
@@ -338,7 +357,9 @@ impl Renderer {
             // of it. Culled here rather than left to the clip because a curriculum
             // is thousands of frames and every one of them would otherwise be a
             // command SDL builds, queues and throws away.
-            if r.h <= 0 || r.y + r.h <= view.y || r.y >= view.y + view.h {
+            // A little more of a styled box than shows, for a shadow that does.
+            let more = if style_of(scene, f).is_some() { self.pt(64) } else { 0 };
+            if r.h <= 0 || r.y + r.h + more <= view.y || r.y - more >= view.y + view.h {
                 // Counted though it is not drawn, so that the ones after it keep
                 // their numbers.
                 if let Some(Node::Block(Block { skin: Some(Skin { strip: Some(_), .. }), .. })) = scene.node(f.node) {
@@ -346,8 +367,10 @@ impl Renderer {
                 }
                 continue;
             }
+            self.open_style(&mut page, &mut open, f, r, view);
             self.draw_node(&mut page, f, r, view);
         }
+        self.close_styles(&page, &mut open, usize::MAX);
         self.draw_bars(&page, win, whole);
 
         match restore {
@@ -361,6 +384,30 @@ impl Renderer {
             sdl3::render::ClippingRect::Zero => self.set_clip(Area { x: 0, y: 0, w: 0, h: 0 }),
             sdl3::render::ClippingRect::None => self.clear_clip(),
         }
+    }
+
+    /// Begin what a box's `style` says of it, if it has one: all that is drawn until
+    /// it closes is on that box.
+    fn open_style(&mut self, page: &mut Page, open: &mut Open, f: &SceneFrame, r: Area, view: Area) {
+        if let Some((style, skin)) = style_of(page.scene, f) {
+            let radius = self.corner(skin.corners, r);
+            let under = page.under(r.x + r.w / 2, r.y + r.h / 2);
+            let (styled, ground) = self.begin_style(style, f.node, r, radius, i32::from(skin.lift), under, &page.around);
+            open.push((f.end, view, styled));
+            page.grounds.extend(ground.map(|g| (r, g)));
+        }
+    }
+
+    /// Put down the boxes whose last frame was before number `n`, and say whether
+    /// there were any: the clip is then theirs.
+    fn close_styles(&mut self, page: &Page, open: &mut Open, n: usize) -> bool {
+        let mut any = false;
+        while let Some((_, view, styled)) = open.pop_if(|(end, ..)| *end <= n) {
+            self.set_clip(view);
+            self.end_style(styled, &page.around);
+            any = true;
+        }
+        any
     }
 
     /// One node at `r`, of which `view` is what can be seen.
@@ -383,6 +430,7 @@ impl Renderer {
             }
             Node::Text { runs, .. } => self.draw_words(page, f.runs.as_deref().unwrap_or(runs), runs, f, r),
             Node::List(list) => self.draw_list(page, list, f, r, view),
+            Node::Canvas { canvas, .. } => self.draw_canvas(canvas, f.node, r, &page.around),
             Node::TextArea { hint, .. } => self.draw_text_area(page, hint, r, view),
         }
     }
@@ -425,8 +473,32 @@ impl Renderer {
 
     /// Everything a [`Skin`] says about how a box looks, and nothing else does. What
     /// is on the box is then on the ground this leaves in `page`.
-    fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area) {
+    ///
+    /// One with a `style` was painted when the box was begun, by `open_style`, since
+    /// what is in the box may be faded and turned with it.
+    fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area, down: bool) {
         let radius = self.corner(skin.corners, r);
+        // A square control is Emacs' `:box' whatever the look; in a bevelled one what is
+        // read out of a page is sunk, and a card stands out by `framed`.
+        let control = skin.corners == Corners::Control && radius == 0 && skin.background.is_some();
+        let sunken = skin.background == Some(ink::SUNKEN);
+        let edge = match skin.bevel {
+            None if skin.border.is_some() && (control || (sunken && self.bevelled())) => {
+                Some(if sunken { Bevel::Sunken } else { Bevel::Raised })
+            }
+            edge => edge,
+        };
+        // What stands out goes in while it is held down. Two pixels at the least: one
+        // of them is a line, and says nothing about the light.
+        let n = self.pt(self.look.border.max(1)).max(2);
+        let edge = edge.map(|e| if e == Bevel::Sunken || down { -n } else { n });
+        if skin.style.is_some() {
+            if let Some(n) = edge {
+                let on = page.under(r.x + r.w / 2, r.y + r.h / 2);
+                self.relief_edges(r, n, rgb(on));
+            }
+            return;
+        }
         let under = page.under(r.x + r.w / 2, r.y + r.h / 2);
         let ground = skin.background.map(|face| match skin.tint {
             0 => page.inks.of(Some(face)),
@@ -436,6 +508,12 @@ impl Renderer {
         if skin.lift > 0 {
             self.cast(r, radius, i32::from(skin.lift));
         }
+        if let Some(n) = edge {
+            let on = ground.unwrap_or(under);
+            self.relief(r, radius, n, rgb(on));
+            page.grounds.push((r, on));
+            return;
+        }
         match (ground, skin.border) {
             (None, None) if skin.lift == 0 => {}
             // The line of a document's own box: a pixel, on whatever is there.
@@ -443,12 +521,6 @@ impl Renderer {
                 self.stroke(r.x, r.y, r.w, r.h, rgb(page.inks.of(Some(line))));
             }
             (ground, None) => self.fill_rounded(r.x, r.y, r.w, r.h, radius, rgb(ground.unwrap_or(under))),
-            // Emacs' `:box' with a released button's light on it.
-            (Some(ground), Some(_)) if skin.corners == Corners::Control && radius == 0 => {
-                self.fill(r.x, r.y, r.w, r.h, rgb(ground));
-                let relief = self.pt(1).max(2);
-                self.draw_bevel(r, if skin.background == Some(ink::SUNKEN) { -relief } else { relief }, ground);
-            }
             (ground, Some(line)) => {
                 let line = rgb(page.inks.of(Some(line)));
                 self.framed(r, radius, rgb(ground.unwrap_or(under)), line);
@@ -462,13 +534,14 @@ impl Renderer {
     fn draw_block(&mut self, page: &mut Page, b: &Block, f: &SceneFrame, r: Area) {
         let skin = b.skin.as_ref();
         if let Some(skin) = skin {
-            self.draw_skin(page, skin, r);
+            let held = |h: Option<Hit>| b.tag.is_some() && h.is_some_and(|h| h.tag == b.tag);
+            self.draw_skin(page, skin, r, held(page.hot) && held(page.pressed));
         }
         let corners = skin.map_or(Corners::Square, |s| s.corners);
         if let Some(tag) = b.tag {
             // A box with a look is lit to its edges. One that is only a place to
             // click has its words at its edge, so the light goes a little past.
-            let bare = skin.is_none_or(|s| s.background.is_none() && s.border.is_none()) && b.pad.x() == 0;
+            let bare = skin.is_none_or(|s| s.background.is_none() && s.border.is_none() && s.bevel.is_none() && s.style.is_none()) && b.pad.x() == 0;
             let out = if bare { self.pt(6) } else { 0 };
             let lit = Area { x: r.x - out, w: r.w + 2 * out, ..r };
             let radius = match corners {
@@ -607,10 +680,17 @@ impl Renderer {
                 }
             }
             let row = self.row_layout(page.scene, f.node, list, list.shown[n], at.w, h);
-            for g in &row.frames {
+            // One template is drawn as every row, and what moves in it is each row's own.
+            let page_id = self.studio.turn_to_row(list.shown[n]);
+            let mut open = Open::new();
+            for (m, g) in row.frames.iter().enumerate() {
+                self.close_styles(page, &mut open, m);
                 let to = Area { x: g.rect.x + at.x, y: g.rect.y + at.y, ..boxed(g.rect) };
+                self.open_style(page, &mut open, g, to, view);
                 self.draw_node(page, g, to, view);
             }
+            self.close_styles(page, &mut open, usize::MAX);
+            self.studio.turn_back(page_id);
         }
     }
 

@@ -216,6 +216,15 @@ with it for free.
 swapped in whole, and Lisp names a node only in a click reply or a
 scroll-into-view, where the scene is already known.
 
+** Drawings
+
+Two things in the model are =crates/paint='s. =Node::Canvas= is a drawing with a width and
+a height, laid out as a =Rect= is, except that one that says how many units it is each way
+is as high as its width makes it. =Skin::style= is how a box looks beyond a background and
+a border, and does not change where anything goes. Both are read by
+=crates/lisp/src/graphics.rs= and drawn by =crates/render/src/art.rs=; [[file:graphics.org][graphics.org]] is what
+an author writes.
+
 * Measuring
 
 #+begin_src rust
@@ -518,6 +527,7 @@ blockarg  := ":pad" edges | ":gap" i32 | ":dir" ("row"|"column") | ":wrap" bool
            | ":reverse" bool | ":table" bool | ":name" string | ":goto" string
            | ":background" face | ":tint" 0..=100 | ":border" face
            | ":corners" ("nil"|"card"|"control"|"pill") | ":lift" 0..=64
+           | ":bevel" ("raised"|"sunken")
            | ":strip" "(" ("tabs"|"segments") u16 ")"
            | ":item" bool | ":help" string | ":tag" tag | node
 edges     := i32 | "(" i32 i32 ")" | "(" i32 i32 i32 i32 ")"

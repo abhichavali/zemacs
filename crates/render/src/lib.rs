@@ -85,12 +85,12 @@
 //!   floating surface.
 //! - `strip.rs` — the modeline's arithmetic: how tall it is, which parts fit and
 //!   where each goes, for the drawing and the pointer alike.
-//! - `mode_line.rs` — how the modeline looks in each of its seven styles, the
-//!   prompt typed in it, and the chrome colours derived from the theme. Not
-//!   `modeline.rs`: `modeline` is already `zemacs_core::modeline`, which the code
-//!   names by that path.
-//! - `signs.rs` — the signs of the chrome that no font has (a slope, a padlock, a
-//!   branch) and the logo made small.
+//! - `mode_line.rs` — drawing the modeline, the prompt typed in it, and what the
+//!   pointer does on it. Not `modeline.rs`: `modeline` is already
+//!   `zemacs_core::modeline`, which the code names by that path.
+//! - `chrome.rs` — the colours of the editor's own furniture, derived from the theme:
+//!   its one ground, what can be read there, the panels, a raised edge.
+//! - `signs.rs` — the slope a slanted modeline's blocks end at, and the logo made small.
 //! - `dashboard.rs` — the dashboard: the theme's picture, the menu as a card, and
 //!   what to drop when the window is short.
 //! - `dashboard_text.rs` — the same menu as a terminal would have it.

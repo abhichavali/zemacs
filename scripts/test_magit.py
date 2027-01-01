@@ -259,6 +259,15 @@ def committing(z):
     r.keys("<esc> M-p").shows("kept")
     r.keys("C-c C-c").git_says("kept", "log", "-1", "--format=%s")
     check(True, "a message given up on comes back with M-p")
+    r.edit("f3.txt", "line 3\n", "line three\n")
+    r.git("add", "-A")
+    r.status().keys("c c").until(lambda: r.z.state()["buffer"] == "COMMIT_EDITMSG", "the message buffer")
+    r.keys("L o s t <esc>").until(lambda: "Lost" in r.z.text()["text"], "it typed")
+    r.keys("SPC b k").until(lambda: r.z.state()["buffer"] != "COMMIT_EDITMSG", "it gone")
+    r.status().keys("c c").until(lambda: r.z.state()["buffer"] == "COMMIT_EDITMSG", "the message buffer")
+    r.keys("<esc> M-p").shows("Lost")
+    r.keys("C-c C-c").git_says("Lost", "log", "-1", "--format=%s")
+    check(True, "and so does one whose tab was closed")
 
 
 @part

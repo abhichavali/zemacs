@@ -498,6 +498,9 @@ impl Editor {
             (line, at.min(b.len_chars()) - b.line_start(line))
         };
         let was = place(buf, buf.cursor);
+        // The other end of a selection is an offset too, and would name other rows.
+        let anchor = self.visual_anchor.filter(|_| id == self.buffer.id);
+        let anchor = anchor.and_then(|at| Some(place(self.buffer_by_id(id)?, at)));
         // The windows without the keyboard keep a cursor of their own, and it is
         // an offset into text that is about to be replaced.
         let parked: Vec<(usize, usize, (usize, usize))> = self
@@ -549,9 +552,13 @@ impl Editor {
             .into_iter()
             .map(|(f, w, at)| (f, w, offset(buf, buf.page_target(&old, at, cursor))))
             .collect();
+        let anchor = anchor.map(|at| offset(buf, buf.page_target(&old, at, cursor)));
         let dropped = buf.overlays.take_dropped();
 
         self.next_overlay_id = next;
+        if anchor.is_some() {
+            self.visual_anchor = anchor;
+        }
         for (f, w, at) in windows {
             self.frames[f].windows[w].cursor = at;
         }
@@ -630,6 +637,22 @@ mod tests {
         ed.apply(EditorCommand::MoveTo(ed.buffer.cursor + 2));
         ed.draw_page(ed.buffer.id, listing(&[(7, "alpha"), (8, "beta")]), PageCursor::Keep);
         assert_eq!(on(&ed), (7, 4));
+    }
+
+    /// What is discarded is what was selected, when a file turns up above it meanwhile.
+    #[test]
+    fn a_redraw_keeps_both_ends_of_a_selection_on_what_they_were_on() {
+        let mut ed = page(&[(2, "two"), (3, "three"), (4, "four"), (5, "five")]);
+        ed.mode = crate::Mode::Normal;
+        press(&mut ed, "jVj");
+        let chosen = |ed: &Editor| {
+            let (from, to) = ed.selection_ranges()[0];
+            let line = |at: usize| ed.buffer.text.char_to_line(at);
+            (line(from)..=line(to - 1)).map(|l| ed.buffer.row_key(l)).collect::<Vec<_>>()
+        };
+        assert_eq!(chosen(&ed), [3, 4]);
+        ed.draw_page(ed.buffer.id, listing(&[(1, "one"), (2, "two"), (3, "three"), (4, "four"), (5, "five")]), PageCursor::Keep);
+        assert_eq!(chosen(&ed), [3, 4]);
     }
 
     /// Dired's `..` is above the files and is not where a listing opens.
@@ -839,6 +862,13 @@ mod tests {
         ed.apply(EditorCommand::InsertText("\nexec make".into()));
         let tall = |ed: &Editor| (0..4).map(|l| ed.buffer.row_look(l).unwrap().tall).collect::<Vec<_>>();
         assert_eq!(tall(&ed), [140; 4]);
+        // The column is kept past a shorter line, as in any text.
+        ed.mode = crate::Mode::Normal;
+        ed.apply(EditorCommand::MoveTo(0));
+        ed.apply(EditorCommand::InsertText("abcdefgh\n\nabcdefgh\n".into()));
+        ed.apply(EditorCommand::MoveTo(5));
+        press(&mut ed, "jj");
+        assert_eq!(ed.buffer.cursor_line_col(), (2, 5));
         assert!(ed.dress_page(id, Vec::new()));
         assert!(!ed.buffer.is_sheet() && ed.buffer.overlays().is_empty(), "undressed, it is a text");
     }

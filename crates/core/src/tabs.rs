@@ -72,12 +72,12 @@ impl Types {
 
 impl Buffer {
     /// Whether closing this would lose something that was typed. Not `modified`,
-    /// which is also said of a page that Lisp has written into.
+    /// which is also said of a page that Lisp has written into. A file's typing is
+    /// there to lose also when a mode has frozen it since.
     pub fn unsaved(&self) -> bool {
         self.modified
             && self.kind == BufferKind::Text
-            && self.read_only() == ReadOnly::No
-            && (self.path.is_some() || self.given_name.is_none())
+            && (self.path.is_some() || (self.given_name.is_none() && self.read_only() == ReadOnly::No))
     }
 }
 
@@ -447,6 +447,13 @@ mod tests {
             }
         }
         assert!(ed.buffer_by_id(b).is_none());
+        // Frozen since it was typed in, which is how org shows a page.
+        ed.apply(EditorCommand::InsertText("typed".into()));
+        ed.buffer.read_only = true;
+        close(&mut ed, a);
+        assert!(ed.buffer_by_id(a).is_some() && ed.prompt.is_some(), "what was typed is there to lose");
+        ed.handle_key(crate::Key::Esc);
+        ed.buffer.modified = false;
         // The live one, by the number a command has for it.
         assert_eq!(ed.buffer.id, a);
         close(&mut ed, 0);

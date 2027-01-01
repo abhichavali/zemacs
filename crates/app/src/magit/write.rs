@@ -37,6 +37,8 @@ pub struct Writing {
     /// The window opened for the diff.
     beside: Option<WindowId>,
     seen: Option<u64>,
+    /// The message as it was then, for when the buffer is killed under it.
+    said: String,
     marks: Vec<OverlayId>,
     /// `M-p`: what was typed, then the messages before it, newest first.
     older: Vec<String>,
@@ -101,7 +103,7 @@ impl Magit {
         if !list && text.lines().next().is_none_or(str::is_empty) {
             editor.apply(EditorCommand::SetMode(Mode::Insert));
         }
-        let mut writing = Writing { job, repo: repo.clone(), buffer, to, back, beside: None, seen: None, marks: Vec::new(), older: Vec::new(), at: 0 };
+        let mut writing = Writing { job, repo: repo.clone(), buffer, to, back, beside: None, seen: None, said: String::new(), marks: Vec::new(), older: Vec::new(), at: 0 };
         if let Some(page) = beside.filter(|_| editor.settings.commit_diff) {
             let here = editor.frame().current;
             let dir = if editor.viewport_cols >= SIDE_BY_SIDE { Split::Columns } else { Split::Rows };
@@ -126,16 +128,14 @@ impl Magit {
         let w = self.writing.as_ref().context("no message is being written")?;
         let buffer = editor.buffer_by_id(w.buffer).context("the message is gone")?;
         let text = buffer.text.to_string();
-        if buffer.kind == BufferKind::CommitMessage {
-            let kept = message_in(&text);
-            // Kept whether or not it is used: a hook that refuses the commit
-            // must not cost anybody the message.
-            if !kept.is_empty() && self.drafts.last() != Some(&kept) {
-                self.drafts.push(kept);
-            }
-        }
+        let message = buffer.kind == BufferKind::CommitMessage;
         if let (true, To::File(path, _)) = (ready, &w.to) {
             std::fs::write(path, &text).with_context(|| format!("writing {}", path.display()))?;
+        }
+        if message {
+            // Kept whether or not it is used: a hook that refuses the commit
+            // must not cost anybody the message.
+            self.keep_draft(message_in(&text));
         }
         let w = self.writing.take().expect("looked at above");
         self.close_writing(editor, &w);
@@ -175,6 +175,13 @@ impl Magit {
         }
     }
 
+    /// For `M-p` in the next message.
+    fn keep_draft(&mut self, said: String) {
+        if !said.is_empty() && self.drafts.last() != Some(&said) {
+            self.drafts.push(said);
+        }
+    }
+
     /// Put the windows back as they were.
     fn close_writing(&mut self, editor: &mut Editor, w: &Writing) {
         if let Some(id) = w.beside.filter(|&id| editor.frame().window(id).is_some()) {
@@ -197,7 +204,8 @@ impl Magit {
     pub(super) fn watch_writing(&mut self, editor: &mut Editor) {
         let Some(w) = &mut self.writing else { return };
         let Some(b) = editor.buffer_by_id(w.buffer) else {
-            let w = self.writing.take().expect("matched above");
+            let mut w = self.writing.take().expect("matched above");
+            self.keep_draft(std::mem::take(&mut w.said));
             if let To::File(_, desk) = &w.to {
                 let _ = desk.answer(false);
             }
@@ -212,6 +220,7 @@ impl Magit {
         }
         w.seen = Some(b.change_count());
         let text = b.text.to_string();
+        w.said = message_in(&text);
         let marks = marks(&text);
         editor.dress_page(w.buffer, super::look::message(&text));
         for id in std::mem::take(&mut w.marks) {

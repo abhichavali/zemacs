@@ -18,7 +18,7 @@ A fast modal editor in Rust, with a live Lisp image inside that you can reprogra
 
 <img src="assets/readme/dashboards.gif" width="900" alt="The zemacs dashboard in five themes, each with its own animation: a train in the rain, a synthwave sunset, the deep sea, a Mars rover and two arcade fighters">
 
-<sub>The dashboard. Each of the 75 themes comes with its own animation.</sub>
+<sub>The dashboard. Each of the 75 themes comes with its own animation, and its own way of drawing the editor.</sub>
 
 </div>
 
@@ -49,7 +49,7 @@ One fuzzy prompt for files, buffers, commands, lines and project-wide search, wi
 Breakpoints, stepping, variables and a console for Python, C and C++, through <code>debugpy</code> and <code>lldb-dap</code>. Start with <code>SPC d d</code>.
 </td>
 <td valign="top">
-<img src="assets/readme/git.png" alt="A Rust file with changed lines marked at the left edge, beside a magit-style status buffer showing the diff">
+<img src="assets/readme/git.png" alt="A magit status page: the branch, a row of keys, the untracked files, and a diff with the words that changed marked">
 <h3>Git, the magit way</h3>
 Magit's keys, panels and pages from <code>SPC g g</code>: stage a line, fix up an older commit, rebase, bisect, blame. Changed lines are marked in the file as you type.
 </td>
@@ -64,6 +64,18 @@ Titles, theorems, equations, figures with captions, comments and citations, draw
 <img src="assets/readme/arcade.gif" alt="Two ASCII fighters trading blows on the dashboard of the arcade theme">
 <h3>Yes, it has a fighting game</h3>
 Pick the <code>arcade</code> theme with <code>SPC t t</code>, press <code>i</code> on the dashboard, and fight your editor.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="assets/readme/leetcode.png" alt="A solution in Python on the left, and beside it the problem's page with an accepted result and its test cases">
+<h3>Pages, not only text</h3>
+LeetCode problems, help, notebooks and the debugger are pages with buttons and tabs, drawn by the editor on the graphics card. There is no browser in it, and <a href="docs/graphics.org">your own Lisp can draw one</a>.
+</td>
+<td valign="top">
+<img src="assets/readme/themes.png" alt="The same git page in four themes: black and white like a Lisp machine, a green phosphor screen, newsprint and synthwave">
+<h3>Themes you can feel</h3>
+A theme is more than colours: borders, buttons, the cursor, the paper under the text, even the glass of an old screen. <code>SPC t t</code> shows each one as you move through them.
 </td>
 </tr>
 </table>

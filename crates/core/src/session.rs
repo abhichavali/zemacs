@@ -7,8 +7,8 @@
 //! mode, its codec, its highlighting, a dired listing — is re-derived by
 //! opening it again through the app, because that is the one path that knows
 //! how. Generated buffers that are a rendering of a process or of git state
-//! (the dashboard, magit, terminals, a commit message) cannot be rebuilt from
-//! text and are left behind; a window that showed one shows another buffer.
+//! (the dashboard, magit, terminals, a commit message) and pages that a mode drew
+//! (results, help) cannot be rebuilt from text and are left behind; a window that showed one shows another buffer.
 //!
 //! The format is line records with **length-prefixed bodies**, the length in
 //! bytes of the UTF-8: `TAG LEN\n` then exactly LEN bytes then `\n`. Counted
@@ -59,11 +59,17 @@ const HISTORY_KINDS: [(PromptKind, &str); 8] = [
     (PromptKind::Grep, "grep"),
 ];
 
+/// Whether this is a page that a mode drew and nobody types in: results, help. Its
+/// text says nothing of what its rows are about, and every one would be dead.
+fn drawn(b: &crate::Buffer) -> bool {
+    b.read_only() != crate::ReadOnly::No && (b.scene.is_some() || b.page.iter().any(|l| l.key != 0))
+}
+
 /// Whether a buffer can be brought back, and from where: a file or directory
 /// is reopened, a buffer of plain text is remade from its text.
 fn carried(b: &crate::Buffer) -> bool {
     match b.kind {
-        BufferKind::Text => b.path.is_some() || !b.is_pristine(),
+        BufferKind::Text => b.path.is_some() || !(b.is_pristine() || drawn(b)),
         BufferKind::Scratch | BufferKind::Dired => true,
         _ => false,
     }
@@ -636,6 +642,19 @@ mod tests {
         untitled.sort();
         assert_eq!(untitled, ["first untitled", "second untitled"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_that_a_mode_drew_is_left_behind() {
+        let mut ed = Editor::new();
+        let row = crate::page::PageRow { key: 4, cells: vec![crate::page::PageCell::new("a hit")], ..Default::default() };
+        for (name, read_only) in [("*xref*", true), ("*mine*", false)] {
+            ed.create_buffer(name.into());
+            ed.draw_page(ed.buffer.id, vec![row.clone()], crate::page::PageCursor::First);
+            ed.buffer.read_only = read_only;
+        }
+        let text = snapshot(&ed);
+        assert!(!text.contains("*xref*") && text.contains("*mine*"), "{text}");
     }
 
     #[test]

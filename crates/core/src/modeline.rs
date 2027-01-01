@@ -284,13 +284,6 @@ impl<'a> Fields<'a> {
         Self { editor, buf, active, line, col, lines: buf.len_lines().max(1) }
     }
 
-    /// Whether there is work here to lose: what the dot on a tab says, and of a file
-    /// also when a mode has frozen it since it was typed in. A page that Lisp wrote
-    /// into is `modified` too, and there is nothing in it to save.
-    fn unsaved(&self) -> bool {
-        self.buf.unsaved() || (self.buf.modified && self.buf.path.is_some())
-    }
-
     /// Which of a page's facts is where you are in it.
     fn place(&self) -> Option<usize> {
         self.buf.facts.iter().position(|f| f.key == WHERE)
@@ -327,8 +320,8 @@ impl<'a> Fields<'a> {
             // so the two rarely compete, and a buffer a mode froze *can* have
             // been edited before it was frozen — which is the case where they
             // do, and unsaved work is the more urgent fact.
-            '+' if self.unsaved() => "●".into(),
-            'r' if !self.unsaved() && self.buf.read_only() != ReadOnly::No => "◈".into(),
+            '+' if self.buf.unsaved() => "●".into(),
+            'r' if !self.buf.unsaved() && self.buf.read_only() != ReadOnly::No => "◈".into(),
             '+' | 'r' => String::new(),
             'P' => self.buf.file_mode.map(permissions).unwrap_or_default(),
             'B' => self.buf.git.branch.clone().unwrap_or_default(),

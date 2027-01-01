@@ -98,7 +98,8 @@ impl Editor {
                 for _ in 0..n {
                     l = self.step_row(l, down);
                 }
-                match buf.is_sheet() {
+                // A message somebody writes is a text, whatever it is drawn as.
+                match buf.is_sheet() && buf.read_only() != crate::ReadOnly::No {
                     true => self.along(line, l),
                     false => buf.line_start(l) + self.held_col(col).min(buf.line_len(l)),
                 }

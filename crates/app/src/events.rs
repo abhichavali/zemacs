@@ -1022,10 +1022,14 @@ impl App {
                         self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
                         return ControlFlow::Continue(());
                     }
+                    // What was pressed has been done: a hand that moves a little
+                    // before it lets go is not selecting text.
                     if self.click_video(editor, i, x, y) || self.click_sheet(editor, i, (x, y), clicks) {
+                        self.mouse.spent = true;
                         return ControlFlow::Continue(());
                     }
                     if let Some(row) = self.dashboard_row(editor, i, x, y) {
+                        self.mouse.spent = true;
                         for cmd in editor.dashboard_pick(row) {
                             self.dispatch(editor, cmd);
                         }
@@ -1104,6 +1108,7 @@ impl App {
                                 self.dispatch(editor, EditorCommand::MoveTo(at));
                                 // Twice on a file opens it.
                                 if clicks == 2 && editor.mode == zemacs_core::Mode::Dired && editor.buffer.row_key_at(at) != 0 {
+                                    self.mouse.spent = true;
                                     for cmd in editor.run_action("dired-enter") {
                                         self.dispatch(editor, cmd);
                                     }

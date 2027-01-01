@@ -270,37 +270,13 @@ indent then matches the source whatever the display's scale is.")
 (defparameter *org-frozen-table-row-gap* 4
   "Logical pixels between two rows of a table.")
 
-(defparameter *org-frozen-table-pad* 3
-  "Characters of gutter added to every table column's share of the measure.
+(defparameter *org-frozen-table-gutter* 24
+  "Logical pixels between two columns of a table.
 
-Which is to say: **no vertical rules**. That is the printed convention — a
-book's table has horizontal rules and white space, and the vertical lines in an
-org table are there because a text editor has no other way to say where a column
-ends. Once the columns are actually aligned they are noise. A cell's box is this
-much wider than its widest text and the slack falls on the right, which is the
-gutter.
-
-*Characters*, because the widths this feeds are **percentages**. `docs/gui.org'
-is explicit that a column's width is a constraint across siblings — the widest
-cell of that column in *every* row — and that no per-child `Length' expresses
-it, so the writer computes the widths once and every row states the same ones;
-`:auto' would size each cell to its own content and the table would not line up
-at all. What the document does *not* say is which unit to state them in, and
-pixels are the wrong answer: Lisp cannot measure a font, so a pixel width is a
-character count times a guess, and a guess that comes out low wraps every cell.
-A percentage needs no guess — each column takes the share of the measure its
-content asks for, and the shares are equal in every row by construction.
-
-ponytail: a table therefore always fills the measure, so a two-column table of
-short cells is spread out rather than compact. And a *character* is not a width
-— a table's cells are prose, and prose is set in the proportional face, where
-`W' and `i' are a factor of three apart — so a column's share is proportional to
-what it says rather than to what it draws. Every row still states the same
-shares, so the columns line up whatever the estimate; a column the estimate was
-mean to wraps, and nothing clips. Ceiling: a table of prose, or one column of
-capitals beside one of narrow letters. The upgrade path is the fifth node kind
-`docs/gui.org' names, `Grid', which is the only thing that makes a column's
-width a fact about the column rather than about its cells.")
+Which is to say: **no vertical rules**. That is the printed convention — a book's
+table has horizontal rules and white space, and the vertical lines in an org table
+are there because a text editor has no other way to say where a column ends. Once
+the columns are actually aligned they are noise.")
 
 (defparameter *org-frozen-src-languages*
   '(("elisp" . "lisp") ("emacs-lisp" . "lisp") ("common-lisp" . "lisp")
@@ -702,12 +678,6 @@ text as written rather than a glyph for something that is not there."
 (defun %org-frozen-pieces (text &optional (from 0))
   "TEXT from FROM as a list of (STRING . PLIST) — what to draw, and how.
 
-One scanner pass with two consumers: `%org-frozen-runs' turns it into a
-paragraph's runs, and `%org-frozen-drawn' concatenates the strings to answer how
-wide the result will be. A table's column arithmetic needs the second, and
-getting it by scanning twice would be two chances to disagree about what a cell
-says.
-
 TEXT must already be characters. See `%org-frozen-line'."
   (let ((out nil) (i from) (n (length text)))
     (dolist (s (%org-modern-inline text from))
@@ -764,20 +734,6 @@ the same number."
                   (image-run (getf (cdr m) :id))
                   (apply #'run (car m) (cdr m)))
               out)))))
-
-(defun %org-frozen-drawn (pieces)
-  "What PIECES put on the page, as one string — the markers already off.
-
-An equation answers its own *source*, which is a guess and the only one
-available: this is what a table column's width is computed from, and how wide
-`$\\lambda$' comes out is a question about a bitmap this file cannot see. Seven
-characters for a Greek letter is too many, so a column with maths in it is wider
-than it needs to be rather than too narrow to hold it — which is the error worth
-making, since nothing clips and a cell too narrow wraps."
-  (format nil "~{~a~}"
-          (mapcar (lambda (p)
-                    (if (eq (car p) :image) (getf (cdr p) :source) (car p)))
-                  pieces)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Mathematics
@@ -859,7 +815,7 @@ machine with no TeX should show you the equation you wrote, which is readable,
 instead of a hole where one was."
   (let ((id (%org-frozen-latex-image source)))
     (if id
-        (cons :image (list :id id :source source))
+        (cons :image (list :id id))
         (cons source (list :face "code" :family :mono)))))
 
 (defun %org-frozen-latex-map (v)
@@ -1338,7 +1294,9 @@ it announces, and the emphasis inside a heading is drawn instead of skipped."
            ;; with an equation in it. It costs nothing: the same function reads
            ;; the same line, from the stars to the tags.
            (head (apply #'text
-                        (cons (run (concatenate 'string bullet " ")
+                        ;; In a narrow window, smaller before a word of it is broken.
+                        :fit t
+                        (cons (run (format nil "~a~c" bullet (code-char 160)) ; not to be left behind
                                    :size (max 1 (round (* size 0.75)))
                                    :family :mono
                                    :face "markup")
@@ -1371,10 +1329,7 @@ it announces, and the emphasis inside a heading is drawn instead of skipped."
 ;;; other paragraph, and the padding is *layout* rather than spaces.
 ;;;
 ;;; ponytail: a `|' inside a cell splits it. Org escapes an embedded bar as
-;;; `\\vert' and nothing here reads that. Unchanged from the grid version, and
-;;; the other half of that note — that a column's width is measured in
-;;; *characters*, so a column of CJK asks for less room than it needs — is now
-;;; `*org-frozen-table-pad*''s, where the whole approximation lives.
+;;; `\\vert' and nothing here reads that. Unchanged from the grid version.
 
 (defun %org-frozen-cells (line)
   "The `|'-delimited cells of a table row, with their padding already trimmed
@@ -1406,76 +1361,39 @@ drawn as a rule."
 (defun %org-frozen-table-node (v from to)
   "Lines FROM..TO of V, which are consecutive `|' rows, as one table.
 
-A `Block' of row `Block's, each cell a box of a **stated width**, and every row
-stating the *same* widths — which is the whole of what `docs/gui.org' says about
-tables: a column's width is a constraint across siblings, no per-child `Length'
-can express it, and `:auto' would size each cell to its own content so column
-one would be as wide as `Name' in one row and `Wolfgang' in the next.
-
-The widths are **percentages**, computed here once from the widest cell of each
-column — the same arithmetic the grid version did in characters, answered as a
-share of the measure rather than as a pixel count, because a pixel count is a
-guess about a font and this is not. See `*org-frozen-table-pad*'. And measured
-on what the cell *draws* rather than on what it says, which is new: a cell
-reading `*bold*' is four characters wide on the page and six in the file.
+A `block' with `:table', whose rows are blocks of one cell to a column. How wide a
+column is is a constraint across its rows, and layout is what can measure them: each
+is as wide as the widest thing in it, and where that is more than the measure the short
+columns keep what they need and the long ones share the rest. It was a share of the
+measure by the number of characters in it, from here, which gave a column of keys a
+fifth of the page and broke every one of them over two lines.
 
 The rule row is a `rect', not a run of `─'. The header is everything above the
 first rule, and only when there is one: a table with no rule has no header, it
 has rows — and the header is *weight*, not colour, because the rule under it
 already says where it ends."
   (let* ((rows (loop for i from from to to collect (first (aref v i))))
-         (cellsets (mapcar (lambda (r) (mapcar #'%org-frozen-pieces
-                                               (%org-frozen-cells r)))
-                           rows))
+         (cellsets (mapcar (lambda (r) (mapcar #'%org-frozen-pieces (%org-frozen-cells r))) rows))
          (rules (mapcar #'%org-frozen-rule-row-p rows))
          (ncols (reduce #'max (mapcar #'length cellsets) :initial-value 0))
-         (chars (make-list ncols :initial-element 0))
          (header (position t rules)))
     (when (plusp ncols)
-      ;; Widths come from the rows that carry content. A rule row's cells are
-      ;; runs of dashes as long as the author felt like making them, and letting
-      ;; one set a column's width would make the table as wide as its own
-      ;; punctuation.
-      (loop for cs in cellsets for rule in rules
-            unless rule
-              do (loop for c in cs for j from 0
-                       do (setf (nth j chars)
-                                (max (nth j chars)
-                                     (length (%org-frozen-drawn c))))))
-      (let* ((total (reduce #'+ chars
-                            :key (lambda (c) (+ c *org-frozen-table-pad*))
-                            :initial-value 0))
-             ;; The last column takes whatever the rounding left over, so the
-             ;; shares sum to exactly 100 and the table ends where the measure
-             ;; does rather than a pixel or two short of it.
-             (shares (let ((out (loop for c in chars
-                                      collect (max 1 (round (* 100 (+ c *org-frozen-table-pad*))
-                                                            (max 1 total))))))
-                       (setf (nth (1- ncols) out)
-                             (max 1 (- 100 (reduce #'+ (butlast out) :initial-value 0))))
-                       out)))
-        (list
-         (apply #'block
-                :dir :column :gap (%org-frozen-px *org-frozen-table-row-gap*)
-                :width (pct 100)
-                (loop for cs in cellsets
-                      for rule in rules
-                      for i from 0
-                      collect
-                      (if rule
-                          (rect :width (pct 100) :height (%org-frozen-px 1)
-                                :fill "markup")
-                          (apply #'block
-                                 :dir :row :width (pct 100)
-                                 (loop for j from 0 below ncols
-                                       collect
-                                       (let ((runs (%org-frozen-runs
-                                                    (nth j cs)
-                                                    (when (and header (< i header))
-                                                      (list :bold t)))))
-                                         (block :width (pct (nth j shares))
-                                                (when runs
-                                                  (apply #'text runs))))))))))))))
+      (list
+       (apply #'block
+              :table t :dir :column :gap (%org-frozen-px *org-frozen-table-row-gap*) :width (pct 100)
+              (loop for cs in cellsets
+                    for rule in rules
+                    for i from 0
+                    collect
+                    (if rule
+                        (rect :width (pct 100) :height (%org-frozen-px 1) :fill "markup")
+                        (apply #'block
+                               :dir :row :gap (%org-frozen-px *org-frozen-table-gutter*) :width (pct 100)
+                               (loop for j from 0 below ncols
+                                     collect
+                                     (let ((runs (%org-frozen-runs (nth j cs)
+                                                                   (when (and header (< i header)) (list :bold t)))))
+                                       (if runs (block (apply #'text runs)) (block))))))))))))
 
 (defun %org-frozen-uncomma (line)
   "LINE with org's escaping comma taken off, if it has one.

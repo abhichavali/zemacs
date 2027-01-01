@@ -206,7 +206,7 @@ impl Default for Settings {
             tab_width: 4,
             indent_openers: Vec::new(),
             completion_style: CompletionStyle::default(),
-            modeline_relief: 2,
+            modeline_relief: 0,
             modeline_pad: 8,
             line_spacing: 100,
             ligatures: true,

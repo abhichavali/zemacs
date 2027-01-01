@@ -57,7 +57,7 @@ pub use under::{under, Under};
 
 pub use diff::{FileDiff, Side};
 pub use exec::{Desk, Ran, Step};
-pub use gutter::{blame_line, changes, indexed, locate, stage_change, Change, Tracked};
+pub use gutter::{blame_line, branch, changes, indexed, locate, stage_change, Change, Tracked};
 pub use hunk::Hunk;
 pub use pages::{Loaded, Page};
 pub use tree::{Band, Body, Cell, Face, Line, Node, Open, Tree};

@@ -254,6 +254,12 @@ pub enum Row {
         key: char,
         label: String,
         hint: String,
+        /// A recent file, whose hint is the directory it is in and not the keys
+        /// that reach it.
+        file: bool,
+        /// Which of [`Dashboard::entries`] it is, for a renderer that has not room
+        /// for all of them.
+        nth: usize,
         selected: bool,
     },
     /// Where the config lives, and what is running. The one genuinely secondary
@@ -261,12 +267,11 @@ pub enum Row {
     Footer(String),
 }
 
-/// Above the recent files. Uppercase because these are labels for the eye to
-/// skip past on the way to the rows, and a run of small capitals reads as
-/// structure at a glance where title case reads as another sentence.
-const RECENT: &str = "RECENT";
+/// Above the recent files. Not in capitals: that it is a label and not a row is
+/// said by its size and how faint it is.
+const RECENT: &str = "Recent";
 /// Above the configured items.
-const START: &str = "START";
+const START: &str = "Start";
 
 #[derive(Clone)]
 pub struct Dashboard {
@@ -291,6 +296,8 @@ pub struct Dashboard {
     /// Configured rows. Owned by Lisp.
     pub items: Vec<Item>,
     pub selected: usize,
+    /// The row under the pointer, counted as [`Dashboard::selected`] is.
+    pub hover: Option<usize>,
     /// Shown under the rows — set by the app once it knows where config lives.
     pub footer: String,
 }
@@ -311,6 +318,7 @@ impl Default for Dashboard {
                 item('q', "Quit", "quit", "SPC q q"),
             ],
             selected: 0,
+            hover: None,
             footer: String::new(),
         }
     }
@@ -442,6 +450,8 @@ impl Dashboard {
                     key: it.key,
                     label: it.label.clone(),
                     hint: it.hint.clone(),
+                    file: heading == RECENT,
+                    nth: row,
                     selected: row == self.selected,
                 });
                 row += 1;

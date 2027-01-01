@@ -336,7 +336,7 @@ impl Renderer {
             if hover.is_some() || (on && !tab.unsaved) {
                 let px = self.pt(8);
                 let strong = if hover.is_some_and(|(_, close)| close) { 1.0 } else { 0.5 };
-                self.sign(Sign::Cross, c.x + (cross - px) / 2, c.y + (cross - px) / 2, px, rgb(mix(base, fg, strong)));
+                self.chrome_sign(Sign::Cross, c.x + (cross - px) / 2, c.y + (cross - px) / 2, px, rgb(mix(base, fg, strong)));
             } else if tab.unsaved {
                 let d = self.pt(6);
                 self.draw_dot(c.x + (cross - d) / 2, a, rgb(mix(base, hue, 0.9)));

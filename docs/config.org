@@ -74,7 +74,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Smooth scrolling     | =(set-scroll-animation 100)=           | =(scroll-animation)=        | Milliseconds the view slides for when a key moves it, 0–2000, default =100=. 0 jumps. The wheel and the trackpad are not affected. |
 | Held keys            | =(set-key-repeat 40)=                  | =(key-repeat)=              | Milliseconds between steps of an arrow, =h=, =j=, =k= or =l= held down, 0–1000, default =40=. Smaller is faster. How long before it starts is the Mac's setting. 0 leaves the rate to the Mac too; a Mac set to repeat faster than this keeps its own rate. |
 | Prompt style         | =(set-completion-style "center")=      | =(completion-style)=        | ="center"= (a panel near the top of the window, with a preview beside file, buffer, line and grep pickers), ="bottom"= (the same list docked above the status line), ="minibuffer"=; default ="bottom"=. |
-| Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =2=. 0 is flat, positive raised, negative sunk. |
+| Modeline bevel       | =(set-modeline-relief 0)=              | =(modeline-relief)=         | Pixels, -16–16, default =0=, which leaves it to the modeline style. Positive is raised, negative sunk. |
 | Modeline padding     | =(set-modeline-pad 12)=                | =(modeline-pad)=            | Pixels, 0–64, default =8=. Makes the bar taller. |
 | Git marks            | =(set-git-gutter t)=                   | =(git-gutter-p)=            | Bars beside lines git's index does not have, unsaved edits included; default =t=. |
 | Inline blame         | =(set-inline-blame t)=                 | =(inline-blame-p)=          | Who last changed the cursor's line, after its end; default =nil=. =SPC g b= toggles it. |
@@ -228,14 +228,38 @@ new =*arcade-skill*= counts from the next match, new keys at once:
 (clear-modeline)
 (modeline-segment :left  " %m " :face :mode :bold t :filled t)
 (modeline-segment :left  "  %b" :bold t)
-(modeline-segment :right "%l:%c" :bold t)
+(modeline-segment :right "%B  ")
+(modeline-segment :right "%l:%c")
 #+end_src
 
 =:face= is a face name, or =:mode= for the colour of the current modal state;
-=:filled= paints the segment as a block. Codes: =%m= state, =%b= buffer, =%f= path,
+=:filled= puts it on a chip tinted with that colour; =:bold= is for the part that
+matters, and the rest is a shade quieter. Codes: =%m= state, =%b= the buffer as its tab names it, =%f= path,
 =%+= modified, =%r= read-only, =%s= last message, =%k= pending keys, =%P= permissions,
-=%M= major mode, =%n= minor modes, =%l= line, =%c= column, =%p= position. A segment
-whose codes are all empty is dropped. =(default-modeline)= restores the shipped one.
+=%M= major mode, =%n= minor modes, =%N= a mode's note, =%B= git branch, =%l= line,
+=%c= column, =%p= position. A segment whose codes are all empty is dropped, and in a
+narrow window so are the least useful ones. =(default-modeline)= restores the shipped
+one.
+
+The strip is in the editor's own font and measured, so the blanks at the ends of a
+template say how far apart two segments are: one makes them one thing, a word apart
+(a file's name and its unsaved dot), two or more make them two.
+
+Every style draws the same segments and is a different thing:
+
+| Style      | What it is                                                                  |
+|------------+-----------------------------------------------------------------------------|
+| ="flat"=   | A slim bar in the =modeline= face, the mode a small tinted chip.              |
+| ="line"=   | A hairline on the page, a stretch of it in the mode's colour over the mode.  |
+| ="bevel"=  | A raised bar with each part in a well of its own, as Motif had it.           |
+| ="pills"=  | No bar: each part is a rounded block on the page.                            |
+| ="island"= | A rounded bar with a shadow, clear of the window's edges.                    |
+| ="slant"=  | Blocks that lean on each other, the mode in its colour whole.                |
+| ="bare"=   | The words, on the page.                                                      |
+
+=(modeline-relief)= raises or sinks whichever of them has an edge, on top of that; at
+0 the style decides, so ="bevel"= still has its lip. =(modeline-pad)= is height added to
+the bar in all seven.
 
 * Keys
 
@@ -432,6 +456,9 @@ Lisp as you. See "The control server" in reference.org.
 (clear-dashboard-items)
 (dashboard-item #\f "Find file" "find-file")     ; key, label, command
 #+end_src
+
+A banner of words is set in the editor's own font; one drawn with characters keeps to
+the coding font's grid. Recent files are a section of their own, and are not items.
 
 * What a config cannot do
 

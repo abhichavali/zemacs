@@ -101,7 +101,7 @@ impl Renderer {
         let area = area_rect(area_of(self.content_area()));
         let frame = editor.frames.get(frame_index)?;
         let p = frame.pane_at(area, x, y)?;
-        let rect = modeline_rect(area_of(p.rect), modeline_h(self.line_h, &editor.settings));
+        let rect = modeline_rect(area_of(p.rect), self.status_h(&editor.settings));
         (y >= rect.y && y < rect.y + rect.h).then_some((frame.window(p.window)?, rect))
     }
 
@@ -115,14 +115,6 @@ impl Renderer {
     /// the only stable name for "the unsaved-changes segment" is `" %+"` itself.
     /// Same division of labour as [`Renderer::click_target`] and the scene's hit
     /// test — the gesture is the renderer's, what it *means* is the image's.
-    ///
-    /// The geometry is [`Renderer::draw_modeline`]'s, spelled a second time, and
-    /// the two must not drift: the strip is laid out in cells from `inset`, the
-    /// right-hand group is placed from the far edge inwards and dropped whole
-    /// when the pane is too narrow to hold it beside the left one. What is
-    /// deliberately *not* repeated is the truncation — a segment cut short still
-    /// belongs to its template, and clipping it here would make the last
-    /// segment on a narrow pane unclickable rather than short.
     ///
     /// `None` while a prompt is open: it replaces the whole strip, so there are
     /// no segments under the pointer to name.
@@ -140,13 +132,10 @@ impl Renderer {
             return None;
         }
 
-        let inset = bevel_width(rect, relief(&editor.settings)) + PAD;
-        let cols = ((rect.w - 2 * inset).max(0) / self.cell_w) as usize;
-        let (left, right) = zemacs_core::modeline::drawn(editor, buf, active);
-        // Which cell of the strip, counting from the first drawable column.
-        let col = ((x - rect.x - inset) / self.cell_w.max(1)).max(0) as usize;
-        let (template, text) = modeline_segment_at(&left, &right, cols, col)?;
-        Some((win.id, template.to_string(), text))
+        // Laid out again as it was drawn, by the same code: what was cut or left out
+        // for want of room there is cut or left out here.
+        let (template, text) = self.strip_part_at(editor, buf, rect, active, x)?;
+        Some((win.id, template, text))
     }
 
     /// The gutter row under the pointer: which pane's, and which **visual row**
@@ -462,47 +451,4 @@ pub(crate) fn offset_at(
         _ => cells.last().map_or(0, |&(_, i)| i + 1),
     };
     buf.line_start(line) + src
-}
-
-/// The segment of an expanded modeline covering cell `col`, as (template, text).
-///
-/// The picking half of [`Renderer::modeline_click`], split out because it is the
-/// half with an off-by-one in it and the half that needs no window open. Its
-/// arithmetic is [`Renderer::draw_segments`]' twice over, so the two are read
-/// side by side: the left group runs from column zero with whatever the right
-/// group left it, the right group is placed from the far edge inwards, and both
-/// stop when their budget runs out.
-///
-/// What a narrow pane leaves out of the right group is [`right_kept`]'s to say, to
-/// the draw loop and here, so nothing that was not drawn can be clicked.
-#[allow(clippy::type_complexity)]
-pub(crate) fn modeline_segment_at<'a>(
-    left: &[(&'a str, modeline::Segment)],
-    right: &[(&'a str, modeline::Segment)],
-    cols: usize,
-    col: usize,
-) -> Option<(&'a str, String)> {
-    let pick = |group: &[&(&'a str, modeline::Segment)], start: usize, budget: usize| {
-        let mut at = start;
-        let mut room = budget;
-        for (template, seg) in group {
-            // `min` and not the raw width, because a segment running off the end
-            // of its budget is *truncated* on screen and only the part actually
-            // drawn is clickable.
-            let w = str_cells(&seg.text).min(room);
-            if w == 0 {
-                continue;
-            }
-            if (at..at + w).contains(&col) {
-                return Some((*template, seg.text.clone()));
-            }
-            at += w;
-            room -= w;
-        }
-        None
-    };
-    let right = right_kept(right, cols, |(_, s)| &s.text);
-    let right_cols: usize = right.iter().map(|(_, s)| str_cells(&s.text)).sum();
-    let left: Vec<_> = left.iter().collect();
-    pick(&left, 0, cols.saturating_sub(right_cols + 1)).or_else(|| pick(&right, cols - right_cols, right_cols))
 }

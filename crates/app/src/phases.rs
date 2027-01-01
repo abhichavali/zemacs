@@ -478,7 +478,7 @@ impl App {
         // ...or at once, when the watcher says a file changed: an agent's edit
         // should be on screen within a frame, not within a tick.
         if sweep {
-            self.revert_watch.also = self.gutter.indexes();
+            self.revert_watch.also = self.gutter.watched();
             self.revert_watch.also.extend(self.dired.watched());
             self.revert_watch.also.extend(self.magit.watched());
             self.revert_watch.poll(editor);

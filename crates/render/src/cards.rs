@@ -48,7 +48,7 @@ enum Under {
 
 impl Renderer {
     /// The picture of a button, `side` pixels each way.
-    pub(crate) fn sign(&mut self, sign: Sign, x: i32, y: i32, side: i32, color: Color) {
+    pub(crate) fn chrome_sign(&mut self, sign: Sign, x: i32, y: i32, side: i32, color: Color) {
         let s = side as f32;
         // A pixel and a little, and twice that on a display with twice as many.
         let line = (s / 9.0).max(1.0);
@@ -274,7 +274,7 @@ impl Renderer {
                 Button::Full => Sign::Window,
                 Button::Dock => Sign::Docked,
             };
-            self.sign(picture, x + (side - px) / 2, y + (side - px) / 2, px, ink);
+            self.chrome_sign(picture, x + (side - px) / 2, y + (side - px) / 2, px, ink);
         }
     }
 

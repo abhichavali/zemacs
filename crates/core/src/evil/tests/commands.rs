@@ -133,6 +133,20 @@ fn refreshing_the_status_buffer_reuses_it_and_holds_the_line() {
     );
 }
 
+/// What a click on a row does is what Enter on it does, and leaves the highlight there.
+#[test]
+fn picking_a_dashboard_row_chooses_it_and_does_what_it_is_for() {
+    let mut ed = Editor::new();
+    let quit = ed.dashboard.entries().iter().position(|i| i.action == "quit").expect("a way out");
+    let clicked = ed.dashboard_pick(quit);
+    assert_eq!(ed.dashboard.selected, quit);
+    assert_eq!(clicked, ed.handle_key(Key::Enter));
+    assert!(!clicked.is_empty());
+    // One that is not there, a menu having changed since it was drawn.
+    assert!(ed.dashboard_pick(99).is_empty());
+    assert_eq!(ed.dashboard.selected, quit);
+}
+
 #[test]
 fn dashboard_is_a_buffer_you_can_switch_to() {
     let mut ed = Editor::new();

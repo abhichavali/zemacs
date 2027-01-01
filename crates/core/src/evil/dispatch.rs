@@ -404,6 +404,14 @@ impl Editor {
 
     // --- dashboard -------------------------------------------------------
 
+    /// Do what a row of the dashboard is for: Enter on it, or a click.
+    pub fn dashboard_pick(&mut self, row: usize) -> Vec<EditorCommand> {
+        let action = self.dashboard.entries().get(row).map(|i| i.action.clone());
+        let Some(action) = action else { return vec![] };
+        self.dashboard.selected = row;
+        self.run_action(&action)
+    }
+
     fn dashboard_key(&mut self, key: Key) -> Vec<EditorCommand> {
         // Mid-sequence a key belongs to the sequence: the `f` of `SPC f f` is not
         // the "Find file" item, nor the `l` of `C-w l` the one that opens a row.
@@ -444,14 +452,7 @@ impl Editor {
                 self.dashboard.selected = (self.dashboard.selected + n - 1) % n;
                 vec![]
             }
-            Key::Enter | Key::Char('l') => {
-                let action = self
-                    .dashboard
-                    .entries()
-                    .get(self.dashboard.selected)
-                    .map(|i| i.action.clone());
-                action.map(|a| self.run_action(&a)).unwrap_or_default()
-            }
+            Key::Enter | Key::Char('l') => self.dashboard_pick(self.dashboard.selected),
             // An item hotkey.
             Key::Char(c) if self.dashboard.entries().iter().any(|i| i.key == c) => {
                 let action = self

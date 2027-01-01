@@ -46,8 +46,12 @@ impl Tones {
     /// `lift` is how much lighter than the theme's panel this one is, for a panel
     /// that stands on another.
     pub(crate) fn of(editor: &Editor, lift: f32) -> Self {
+        Self::on(editor, popup_bg(editor, lift))
+    }
+
+    /// The same on a ground that is no panel's: the modeline's, a chosen row's.
+    pub(crate) fn on(editor: &Editor, ground: [f32; 3]) -> Self {
         let fg = editor.settings.foreground;
-        let ground = popup_bg(editor, lift);
         let at = |t: f32| rgb(mix(ground, fg, t));
         let accent = accent(editor);
         Tones {

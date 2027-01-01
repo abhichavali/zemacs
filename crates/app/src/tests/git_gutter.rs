@@ -95,6 +95,26 @@ fn a_settled_buffer_asks_git_nothing_and_sets_no_timer() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The branch on the modeline, and that one made and switched to in one go, which
+/// leaves the index as it was, is noticed.
+#[test]
+fn a_file_knows_the_branch_it_is_on() {
+    let (dir, mut ed) = repo("gutter_branch", "one\n");
+    git(&dir, &["checkout", "-qb", "first/one"]);
+    let mut gutter = Gutter::default();
+    let on = |name: &'static str| move |ed: &Editor| ed.buffer.git.branch.as_deref() == Some(name);
+    turn(&mut gutter, &mut ed, "the branch", on("first/one"));
+    std::thread::sleep(Duration::from_millis(20)); // a file's time is its version
+    git(&dir, &["checkout", "-qb", "second"]);
+    gutter.check_indexes();
+    turn(&mut gutter, &mut ed, "the other one", on("second"));
+    git(&dir, &["checkout", "-q", "--detach"]);
+    gutter.check_indexes();
+    let commit = git(&dir, &["rev-parse", "HEAD"])[..7].to_string();
+    turn(&mut gutter, &mut ed, "no branch at all", move |ed| ed.buffer.git.branch.as_deref() == Some(&*commit));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn staging_the_hunk_at_point_puts_that_one_in_the_index_and_takes_its_mark() {
     let (dir, mut ed) = repo("gutter_stage", "one\ntwo\nthree\nfour\nfive\nsix\n");
@@ -142,7 +162,7 @@ fn a_file_outside_a_repository_or_on_another_host_is_left_alone() {
     insert(&mut ed, 0, "x");
     gutter.stage(&mut ed);
     turn(&mut gutter, &mut ed, "an answer", |ed| ed.status.contains("not in a repository"));
-    assert!(marks(&ed).is_empty() && gutter.indexes().is_empty());
+    assert!(marks(&ed).is_empty() && gutter.watched().is_empty() && ed.buffer.git.branch.is_none());
 
     ed.buffer.path = Some("/ssh:host:/tmp/a.txt".into());
     gutter.stage(&mut ed);

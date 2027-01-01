@@ -71,19 +71,43 @@ pub(crate) fn key_row(row: &str) -> (&str, &str, bool) {
     }
 }
 
+/// The air over and under the rows, in points.
+const PAD_V: i32 = 12;
+
 impl Renderer {
+    /// The most rows the panel can have in a window `h` tall, and 0 when it is not
+    /// drawn: for want of keys, or of room, or because a prompt is open. The modeline
+    /// asks as well, since it repeats the keys where there is no panel to say them.
+    pub(crate) fn which_key_rows(&self, editor: &Editor, h: i32, status_h: i32) -> usize {
+        if editor.which_key.is_empty() || editor.prompt.is_some() {
+            return 0;
+        }
+        // Never more than half of the window: it is over what you were reading.
+        let room_h = (h - status_h) / 2 - 2 * self.air(PAD_V) - self.which_key_head_h(&editor.typed_keys());
+        (room_h / self.which_key_row_h()).clamp(0, 12) as usize
+    }
+
+    fn which_key_row_h(&self) -> i32 {
+        self.cap_h().max(self.ui_h(Ui::body())) + self.air(5)
+    }
+
+    fn which_key_head_h(&self, typed: &str) -> i32 {
+        if typed.is_empty() { 0 } else { self.cap_h() + self.air(10) }
+    }
+
     /// The panel, over the foot of the window. It yields to an open prompt, which is
     /// the answer to the key that was pressed.
     pub(crate) fn draw_which_key(&mut self, editor: &Editor, w: i32, h: i32, status_h: i32) {
         let items = &editor.which_key;
-        if items.is_empty() || editor.prompt.is_some() {
+        let most = self.which_key_rows(editor, h, status_h);
+        if most == 0 {
             return;
         }
         let tones = Tones::of(editor, 0.0);
         let (ui, small) = (Ui::body(), Ui::small());
         let u = self.ui_h(ui);
-        let row_h = self.cap_h().max(u) + self.air(5);
-        let (px, py, margin) = (self.air(16), self.air(12), self.pt(12));
+        let row_h = self.which_key_row_h();
+        let (px, py, margin) = (self.air(16), self.air(PAD_V), self.pt(12));
         let (gap, after_key) = (self.air(24), self.air(8));
         let typed = editor.typed_keys();
 
@@ -99,14 +123,8 @@ impl Renderer {
             .iter()
             .map(|(k, l, group)| (self.keys_w(k) + after_key, self.ui_w(l, ui) + if *group { chevron } else { 0 }))
             .collect();
-        let head_h = if typed.is_empty() { 0 } else { self.cap_h() + self.air(10) };
+        let head_h = self.which_key_head_h(&typed);
         let room_w = (w - 2 * margin - 2 * px).min(u * 76).max(1);
-        // Never more than half of the window: it is over what you were reading.
-        let room_h = (h - status_h) / 2 - 2 * py - head_h;
-        let most = (room_h / row_h).clamp(0, 12) as usize;
-        if most == 0 {
-            return;
-        }
         let all = pages(&widths, gap, room_w, most);
         let at = editor.which_key_page % all.len();
         let page = &all[at];

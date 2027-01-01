@@ -1440,7 +1440,8 @@ bindings; a menu built first prints a column of blanks."
 ;;; The codes, which `crates/core/src/modeline.rs' documents in full:
 ;;;
 ;;;   %m  the modal state, active pane only    %M  the major mode, as a word
-;;;   %b  the buffer's name                    %n  the minor modes
+;;;   %b  the buffer, named as its tab is      %n  the minor modes
+;;;   %B  its git branch                       %N  a mode's standing note
 ;;;   %f  its path                             %l  the line, %c the column
 ;;;   %+  ● when there are unsaved changes     %p  Top / Bot / All / a percentage
 ;;;   %r  ◈ when it is read-only               %P  unix permissions
@@ -1475,15 +1476,16 @@ an overlay takes."
   "Add TEMPLATE to the modeline's SIDE — `:left' or `:right'.
 
 FACE is a name from `face-list', `:mode', or NIL for the strip's own colour.
-BOLD stacks with whatever weight the theme gave that face rather than replacing
-it: the flag is the modeline's *structural* emphasis — the buffer name is bold
-because it is the buffer name — while the theme's is a claim about the face, and
-both are true at once.
+BOLD is for the part that matters, and without a face it is darker as well: the
+buffer name is bold because it is the buffer name. The weight a theme gave FACE is
+not used here, since that is a claim about code.
 
-FILLED paints the face as a block behind the text and knocks the text out to the
-strip's colour. It is what makes the mode indicator a shape rather than a word:
-a colour chosen to be legible *on* the bar is by construction not legible *as*
-the bar, so the ink has to swap to the ground it is now sitting on."
+FILLED puts the text on a chip tinted with the face, or whatever the look has
+instead of a chip (see `set-modeline-style'). It is what makes the mode indicator a
+shape rather than a word.
+
+The blanks at TEMPLATE's ends say how far it is from its neighbours: one is a
+word's gap and makes the two one thing, two or more set them apart."
   (%do "modeline-segment" (string template)
        (logior (if (eq side :right) 1 0)
                (if bold 2 0)
@@ -1526,44 +1528,46 @@ editor keeps for a headless session. Your init runs after this and may
 `clear-modeline' and say something else entirely; that is the whole point."
   (clear-modeline)
 
+  ;; Blanks between two segments are how far apart they are, and nothing else: the
+  ;; strip is measured, so one is a word's gap and makes them one thing, and two or
+  ;; more make them two. What a pill or a slanted block goes round is a run of the
+  ;; first kind.
+  ;;
   ;; Left: what you are doing, and to what.
   ;;
-  ;; The pill first, in the colour of the state, because modal editing's one
+  ;; The mode first, in the colour of the state, because modal editing's one
   ;; recurring cost is losing track of which mode you are in and the thing that
   ;; fixes it is a shape at the left edge that is a different colour in each —
-  ;; recognisable at the edge of vision, which coloured text on a dark strip is
-  ;; not. The spaces are its padding: the strip is a character grid, so a pill is
-  ;; as wide as its label and the label carries its own margin.
+  ;; recognisable at the edge of vision, which a word is not.
   (modeline-segment :left " %m " :face :mode :bold t :filled t)
   (modeline-segment :left "  %b" :bold t)
-  ;; `warning' rather than bold for the dot. Bold is a near-white in most themes
-  ;; — the same near-white the buffer name beside it is already set in — so the
-  ;; one mark on the strip meaning "you have work that is not on disk" was drawn
-  ;; in the colour of everything around it.
+  ;; `warning' for the dot, which is the one mark on the strip meaning "you have
+  ;; work that is not on disk", and so the only thing on it with a colour that
+  ;; is there because something is wrong.
   (modeline-segment :left " %+" :face "warning")
-  (modeline-segment :left " %r" :face "comment")
+  (modeline-segment :left " %r")
   ;; The message and the half-typed key sequence, both transient, both on the
   ;; left after the file — pushing the position around as they come and go is
   ;; exactly what the right-hand group avoids.
-  (modeline-segment :left "  %s" :face "comment")
-  (modeline-segment :left "  %k" :face "constant" :bold t)
+  (modeline-segment :left "  %k")
+  (modeline-segment :left "  %s")
 
-  ;; Right: what this buffer is, and where in it you are.
-  ;; A mode's standing note, before the buffer's own facts: it is the only thing
+  ;; Right: what this buffer is, and where in it you are, all of it in the strip's
+  ;; own quiet ink. None of it is news.
+  ;;
+  ;; A mode's standing note comes first and keeps a colour: it is the only thing
   ;; on the right that is *transient*, and a segment that comes and goes is less
   ;; disturbing at the edge of the group than in the middle of it. Empty almost
   ;; always, and an empty `%N' drops the whole segment.
+  ;;
+  ;; Not here, and one line in a config: the permissions (`%P') and the minor
+  ;; modes (`%n'), which are the same all day. A click on the major mode says
+  ;; what the minor ones are.
   (modeline-segment :right "%N  " :face "accent")
-  (modeline-segment :right "%P  " :face "comment")
-  (modeline-segment :right "%M  " :face "type")
-  (modeline-segment :right "%n" :face "comment")
-  (modeline-segment :right "%l:%c" :bold t)
-  ;; The other bookend. Where you are in the file is the one fact on the right
-  ;; that is about *reading* rather than about the buffer's identity, and a block
-  ;; at the far edge gives the strip two ends instead of one — the mode at the
-  ;; left, the position at the right, and everything that is merely information
-  ;; laid out flat between them.
-  (modeline-segment :right "  %p " :face "accent" :bold t :filled t)
+  (modeline-segment :right "%B  ")
+  (modeline-segment :right "%M  ")
+  (modeline-segment :right "%l:%c  ")
+  (modeline-segment :right "%p")
   nil)
 
 (default-modeline)
@@ -1618,7 +1622,9 @@ better taken from what was drawn."
     ((#\b #\f) (message (or (buffer-file-name) (buffer-name))))
     ;; The last message, clicked, is a request to see the ones before it.
     (#\s (messages-buffer))
-    ;; The mode pill, and the two mode segments beside the position.
+    ;; The branch is the way to what is on it.
+    (#\B (call-command "magit-status"))
+    ;; The mode chip, and the two mode segments beside the position.
     (#\m (message (format nil "~:(~a~) state — Esc for normal, `i' to insert"
                           (evil-state))))
     ((#\M #\n)

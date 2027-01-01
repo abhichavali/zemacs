@@ -212,7 +212,7 @@ see `ui-keys'."
   (let* ((*doc-follow* #'%help-follow)
          (keys (%help-keys))
          (*doc-code* (lambda (words)
-                       (when (%help-key-p words)
+                       (when (doc-key-p words)
                          (let ((command (gethash words keys)))
                            (list* :ground :key :bold t
                                   (when command
@@ -264,19 +264,6 @@ see `ui-keys'."
                    ;; A document that is not help, for somebody working on the editor.
                    (t (let ((path (ignore-errors (probe-file (runtime-file (concatenate 'string "../docs/" file))))))
                         (when path (lambda () (find-file (namestring path))))))))))))
-
-(defun %help-key-p (words)
-  "Whether WORDS, written as code, are the name of a key: `SPC f f', `C-x s', `<tab>', `g'."
-  (and (string/= words "")
-       (every (lambda (key)
-                (or (= (length key) 1)
-                    (member key '("SPC" "RET" "TAB" "S-TAB" "ESC" "Esc" "DEL" "Enter" "Backspace") :test #'string=)
-                    (and (char= (char key 0) #\<) (char= (char key (1- (length key))) #\>))
-                    ;; A modifier and a key: `M-x', `C-<up>'.
-                    (and (> (length key) 2) (find (char key 0) "CMSA") (char= (char key 1) #\-)
-                         (%help-key-p (subseq key 2)))
-                    (char= (char key 0) (code-char #x2318))))
-              (remove "" (split-string words #\Space) :test #'string=))))
 
 (defun %help-keys ()
   "What each key of Normal runs, by the way help writes it."

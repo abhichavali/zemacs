@@ -65,7 +65,7 @@ WHY = "It says:\n\n```python\nreturn 2\n```"
 
 # The question -> the model's replies to it, in order, one per request.
 TURNS = {
-    "before signing in": [fails(401, "authentication_error", "invalid x-api-key")],
+    "before signing in": [fails(401, "authentication_error", "invalid x-api-key")] * 2,
     "switch to rose pine and keep it": [
         [thinking(), tool(1, "eval_lisp", {"code": '(load-theme "rose-pine") (+ 1 2)'}),
          tool(2, "read_file", {"path": CONFIG}),
@@ -91,6 +91,10 @@ TURNS = {
     "go on for ever": [[text("On and on. " * 100, delay=0.1)]],
     "attempt a stale edit": [
         [tool(11, "edit_source", {"old": "value = 1", "new": "value = 3"})],
+        [text(STALE)],
+    ],
+    "another stale edit": [
+        [tool(13, "edit_source", {"old": "value = 1", "new": "value = 3"})],
         [text(STALE)],
     ],
 }
@@ -158,6 +162,12 @@ def confirm(z, answer):
     return up
 
 
+def page(z, *words, timeout=10):
+    """Whether the live window's page comes to say all of WORDS."""
+    return until(z, "(let ((page (or (scene-words) \"\"))) (and %s t))"
+                 % " ".join("(search %s page)" % json.dumps(w, ensure_ascii=False) for w in words), timeout=timeout)
+
+
 def answered(z, text, timeout=60):
     return z.wait_for_message(lambda t: t == "claude: " + text or t.startswith("claude: error"),
                               timeout=timeout)["text"]
@@ -174,10 +184,10 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         check("no `ant'" in said and "claude-setup" in said and ask(z, "*claude-conn*") == "NIL",
               "a missing ant says so and names M-x claude-setup: %r" % said)
         z.eval('(let ((*claude-ant* "no-such-ant")) (claude-setup))')
-        check(until(z, '(and (string= (buffer-name) "*claude-setup*") (search "install/ant.sh" (buffer-string)) t)', timeout=10),
+        check(until(z, '(and (string= (buffer-name) "*claude-setup*") (search "install/ant.sh" (scene-words)) t)', timeout=10),
               "claude-setup without ant says how to install it")
         z.eval("(claude-setup)")
-        check(until(z, '(and (search "ant version" (buffer-string)) (search "ANTHROPIC_API_KEY" (buffer-string)) t)', timeout=10),
+        check(until(z, '(and (search "ant version" (scene-words)) (search "ANTHROPIC_API_KEY" (scene-words)) t)', timeout=10),
               "with it, claude-setup shows its version and what it is signed in with")
         shot(z, "setup.png")
         z.eval('(let ((*claude-ant* "%s")) (claude-login))' % STUB)
@@ -275,54 +285,89 @@ with Zemacs(binary=BINARY, timeout=20) as z:
         z.keys("M-<ret>")
         check(until(z, '(and (window-floating-p) (string= (buffer-name) *claude-buffer-name*))', timeout=10),
               "⌘⏎ opens the conversation in a floating window")
-        # Each foot there has been: a tool that takes a moment is not caught by looking.
-        z.eval("(progn (defvar *feet* nil) (let ((draw #'%claude-draw)) "
-               "(defun %claude-draw () (push (%claude-foot) *feet*) (funcall draw))))")
+        check(page(z, "switch to rose pine and keep it", STALE), "with the whole of it on the page")
+        # Every state there has been: a tool that takes a moment is not caught by looking.
+        z.eval("(progn (defvar *doing* nil) (let ((progress #'%claude-progress)) "
+               "(defun %claude-progress (text) (push text *doing*) (funcall progress text))))")
         z.keys("a n d SPC w h y")
-        until(z, '(and (search "❯ and why" (buffer-string)) t)', timeout=10)
+        check(until(z, '(string= (buffer-string) "and why")', timeout=10), "the buffer is what you write, and only that")
         z.keys("M-<ret>")
-        # What it is doing stands over the line you write on, which stays yours.
-        check(until(z, '(and (search "⋯ claude-opus-5-6 · thinking…" (buffer-string)) t)', timeout=10),
-              "the window names the model and says it is thinking")
+        check(page(z, "claude-opus-5-6", "and why", "thinking…"), "the window names the model and says it is thinking")
         z.keys("n e x t")
         shot(z, "working.png")
-        check(until(z, '(and (find-if (lambda (foot) (search "· searching for defun claude-new" foot)) *feet*) t)', timeout=20),
+        check(until(z, '(and (find "searching for defun claude-new" *doing* :test #\'string=) t)', timeout=20),
               "and which tool is running")
         z.keys("SPC o n e")
-        check(until(z, '(and (not *claude-busy*) (search "return 2" (buffer-string)) t)'),
+        check(until(z, '(and (not *claude-busy*) (search "return 2" (scene-words)) t)'),
               "a question sent from the window is answered in it")
-        window = z.eval_value("(buffer-string)")
-        check("⋯ claude-opus-5-6\n\n❯ next one" in window,
-              "the progress is gone, and what was typed meanwhile is all there: %r" % window[-60:])
+        check(ask(z, '(list (buffer-string) (evil-state) (search "thinking…" (scene-words)))') == '("next one" "insert" NIL)',
+              "the progress is gone, and what was typed meanwhile is all there")
         check(any("runtime/modes/claude.lisp" in t for _, t in results("toolu_12")), "the grep reached the model")
-        check(until(z, "(and *claude-bands* t)", timeout=10), "the questions have a band behind them")
-        z.eval('(let ((text (buffer-string))) (replace-region (%claude-draft-start text) (length text) "❯ "))')
-        window = z.eval_value("(buffer-string)")
-        check(STALE in window and WHY in window, "the whole conversation is there")
-        check(window.rstrip('"').endswith("❯ "), "with a line for the next question")
+        check(page(z, "grep defun claude-new") and "answered" not in z.eval_value("(scene-words)"),
+              "a tool is one line")
+        z.keys("<esc> SPC m t")
+        check(page(z, "answered", "runtime/modes/claude.lisp"), "which SPC m t opens, on what it answered")
+        z.keys("SPC m t SPC m z")
+        check(until(z, '(and (search "return 2" (buffer-string)) (search "❯ and why" (buffer-string)) (null (scene-words)) t)', timeout=10),
+              "SPC m z shows the conversation as text")
+        z.keys("SPC m z")
+        check(until(z, '(and (string= (buffer-string) "next one") (scene-words) t)', timeout=10), "and the page again")
+        z.keys("<esc> c c")  # to be written again
         check(ask(z, "(notice-shown-p)") == "NIL", "the panel stays down while the window is up")
         sent = json.dumps(requests[-1]["messages"]).rpartition("reply shown in: window")
         check(sent[1] and "buffer: example.py" in sent[2],
               "the model is told of the window, and of the buffer it was opened over")
+
+        # An edit is asked about on the page when the page is there to ask.
+        z.eval('(claude-send "another stale edit")')
+        check(page(z, "Claude wants to change example.py", "- value = 1", "+ value = 3"), "an edit is put to you on the page")
+        check(ask(z, '(list (notice-shown-p) (buffer-name) (evil-state))') == '(NIL "*ask-claude*" "insert")',
+              "and nothing takes the keyboard from what you were writing")
+        shot(z, "confirm-window.png")
+        z.keys("C-c C-k")
+        check(answered(z, STALE) == "claude: " + STALE and any(e and "declined" in t for e, t in results("toolu_13")),
+              "C-c C-k declines it, from Insert")
+        check(page(z, "declined"), "which its line says")
 
         # Another model, for the rest of the conversation.
         z.keys("<esc> SPC m m")
         check(until(z, "(plusp (hash-table-count *prompt-continuations*))", timeout=10), "SPC m m lists the models")
         shot(z, "models.png")
         z.keys("o p u s - 5 - 5 <ret>")
-        check(until(z, '(and (search "⋯ claude-opus-5-5" (buffer-string)) t)', timeout=10),
-              "the window names the model picked")
+        check(page(z, "claude-opus-5-5"), "the window names the model picked")
         z.eval('(progn (goto-char (point-max)) (set-evil-state "insert"))')
         until(z, '(string= (evil-state) "insert")', timeout=10)  # or the letters are commands
         z.keys("g o SPC o n SPC f o r SPC e v e r <esc> <ret>")
-        check(until(z, '(and (search "On and on. On" (buffer-string)) t)', timeout=10), "RET in Normal sends too")
+        check(page(z, "On and on. On"), "RET in Normal sends too")
         check(requests[-1]["model"] == "claude-opus-5-5" and len(requests[-1]["messages"]) > 10,
               "the conversation goes on with it")
+        # It stays at its end while more arrives, until you go up.
+        at = lambda: int(ask(z, "(scene-scroll)"))
+        end = at()
+        check(until(z, "(> (scene-scroll) %d)" % end, timeout=10), "the page follows what is arriving")
+        z.keys("C-u")
+        time.sleep(0.6)
+        up, said = at(), len(z.eval_value("*claude-said*"))
+        until(z, "(> (length *claude-said*) %d)" % (said + 60), timeout=20)
+        check(at() == up and up < end, "but not once you have gone up to read")
         shot(z, "streaming-window.png")
-        z.keys("<esc> SPC m s")
-        check(until(z, '(and (not *claude-busy*) (search "Stopped." (cdr (first *claude-chat*))) '
-                       '(search (cdr (first *claude-chat*)) (buffer-string)) t)', timeout=10), "SPC m s stops it")
+        z.keys("SPC m s")
+        check(until(z, '(and (not *claude-busy*) (search "Stopped." (%turn-answer (first *claude-chat*))) t)', timeout=10)
+              and page(z, "Stopped."), "SPC m s stops it")
         shot(z, "window.png")
+
+        # What went wrong is said where the answer would be, with what to do.
+        z.eval('(claude-send "before signing in")')
+        check(page(z, "ANTHROPIC_API_KEY was refused", "invalid x-api-key"), "a refused key is a page of its own")
+        z.keys("SPC m l")
+        check(page(z, "What Claude did", "eval", "edit"), "SPC m l is the log")
+        z.keys("SPC m z")
+        check(until(z, '(and (search "(load-theme \\"rose-pine\\") (+ 1 2)" (buffer-string)) (search "=> 3" (buffer-string)) t)', timeout=10),
+              "which has every form that was evaluated, and its value")
+        z.keys("SPC m z q")
+        check(until(z, '(string= (buffer-name) *claude-buffer-name*)', timeout=10), "q goes back to the conversation")
+        z.keys("SPC m n")
+        check(page(z, "Ask Claude") and ask(z, "*claude-chat*") == "NIL", "SPC m n starts again")
 
         # AI reformat: a call of its own, with no tools and none of the conversation.
         z.eval('(progn (claude-new) (claude-window-close) (create-buffer "list") (insert (format nil " milk,~%    eggs~%")))')

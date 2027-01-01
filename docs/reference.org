@@ -1651,6 +1651,12 @@ exactly matching global binding does not fire. =C-c= is bound everywhere to
 prefix in Lisp buffers and nowhere else. Without it the global binding would
 fire on the first key and the sequence could never be reached.
 
+In Insert state only the =insert= map is asked, since a mode's =RET= or =q= is for
+reading and not for typing. The exception is a *minor* mode's =C-c= sequences, which come
+first there too: a mode somebody switched on for this buffer, and the prefix Emacs keeps
+for it, so =C-c C-c= in the box a question to Claude is typed in does what the button
+says.
+
 While a sequence is pending the editor calls =(which-key-pressed KEYS)= in the
 image, if something has defined it — that is the whole hook
 =runtime/modes/which-key.lisp= hangs from, and a config that does not define it

@@ -525,6 +525,18 @@ is a hook on a buffer's end, which nothing else has needed."
     (remhash tag *scene-tags*))
   (setf (gethash buffer *scene-tags-of*) (shiftf *scene-tags-new* nil)))
 
+(defun scene-keep (build)
+  "What the function BUILD answers, a node or a list of them, to be shown on one page
+after another: (NODES . TAGS). What a click in it does is not forgotten with the page it
+was first on, as it is for the rest of one, so a long page of which only the end changes
+builds only its end. Call `scene-forget' on it when it is done with."
+  (let* ((*scene-tags-new* nil) (nodes (funcall build)))
+    (cons nodes *scene-tags-new*)))
+
+(defun scene-forget (kept)
+  "KEPT, from `scene-keep', will not be shown again. Answers NIL."
+  (dolist (tag (cdr kept)) (remhash tag *scene-tags*)))
+
 (defun %scene-click (tag &optional value)
   "Called by the editor when a click lands on a scene. TAG is the integer of the
 nearest tagged node, or NIL for a click that landed on nothing tagged. VALUE is the
@@ -900,6 +912,14 @@ accent, and CHOICES as `ui-tabs' has them."
                                 :tag tag :help (or help "")
                                 words)))))
 
+(defun ui-input (&rest args)
+  "The box that the buffer's own text is typed in, with ARGS beside it: `text-area' has
+the keywords. It is as tall as what is in it."
+  (multiple-value-bind (keys nodes) (%ui-split args)
+    (block :dir :row :gap 8 :pad '(7 10) :width :fill :corners :control :background "sunken" :border "line"
+           (block :width :fill (apply #'text-area keys))
+           nodes)))
+
 (defun ui-field (&rest args)
   "The page's filter, which `/' goes into: a box with what is typed. The page has to be
 given a `:placeholder'."
@@ -1026,6 +1046,27 @@ does, a function, or NIL."
                                                            :face (if (eql n mark) "error" "tertiary")))))
                                        (block :width :fill (apply #'text runs))))))))
 
+(defun ui-diff (old new &key lines)
+  "What a change takes away and what it puts there, with the lines of both that stay the
+same once. LINES is the most to show of each, for a question that has to fit: how many
+more there are is said."
+  (let* ((old (split-string old #\Newline)) (new (split-string new #\Newline))
+         (most (min (length old) (length new)))
+         (head (or (mismatch old new :test #'string=) most))
+         (tail (let ((back (mismatch (reverse old) (reverse new) :test #'string=)))
+                 (min (or back most) (- most head)))))
+    (flet ((side (mark face from)
+             (let* ((n (length from)) (cut (if (and lines (> n lines)) lines n)))
+               (append (loop for line in from repeat cut
+                             collect (text (run (format nil "~a ~a" mark line) :family :mono :size 94 :face face)))
+                       (when (< cut n)
+                         (list (ui-label (format nil "  and ~d more" (- n cut)) :size 88 :face "tertiary")))))))
+      (block :width :fill :corners :card :background "sunken" :border "line" :pad '(10 14) :gap 2
+             (side " " "secondary" (subseq old 0 head))
+             (side "-" "git-removed" (subseq old head (- (length old) tail)))
+             (side "+" "git-added" (subseq new head (- (length new) tail)))
+             (side " " "secondary" (last old tail))))))
+
 ;;; --- the page itself -------------------------------------------------------------
 
 (defun ui-bar (&rest args)
@@ -1042,12 +1083,13 @@ not. For `scene-set'.
 `:header' and `:footer' are what stays: a `ui-bar', or a list of them. `:aside' is nodes
 for a column at the left, a list of contents, with a scroll of its own and there only when
 there is room for it beside the rest. `:width' is how wide the main column may be, 760
-points unless it is said, and `:fill' for a list. `:pad' is the air round it. The rest,
-`:placeholder', `:select' and so on, is `page''s."
+points unless it is said, and `:fill' for a list. `:pad' is the air round it. `:scroll
+:end' is for one that more is added to, and stays at its end. The rest, `:placeholder',
+`:select' and so on, is `page''s."
   (multiple-value-bind (keys body) (%ui-split args)
     (let ((header (getf keys :header)) (footer (getf keys :footer)) (aside (getf keys :aside))
-          (width (getf keys :width 760)) (pad (getf keys :pad '(20 24 40 24))) (gap (getf keys :gap 14)))
-      (dolist (k '(:header :footer :aside :width :pad :gap)) (remf keys k))
+          (width (getf keys :width 760)) (scroll (getf keys :scroll t)) (pad (getf keys :pad '(20 24 40 24))) (gap (getf keys :gap 14)))
+      (dolist (k '(:header :footer :aside :width :scroll :pad :gap)) (remf keys k))
       (apply #'page
              (append keys
                      (list (block :width :fill :height :fill
@@ -1056,7 +1098,7 @@ points unless it is said, and `:fill' for a list. `:pad' is the air round it. Th
                                   ;; The other way round, for the page is what the keys
                                   ;; scroll and that is the first thing that does.
                                   (block :dir :row :reverse t :width :fill :height :fill :align :stretch
-                                         (block :scroll t :width :fill :height :fill :align :center
+                                         (block :scroll scroll :width :fill :height :fill :align :center
                                                 (apply #'block :width :fill :max-width (if (eq width :fill) 0 width)
                                                        :pad pad :gap gap body))
                                          (when aside (block :width 1 :height :fill :above *ui-aside* :background "line"))
@@ -1078,5 +1120,5 @@ points unless it is said, and `:fill' for a list. `:pad' is the air round it. Th
   (dolist (n '("text-area" "scene-words" "block" "text" "run" "rect" "page" "field-run" "tally-run" "scene-scroll" "window-pixel-size"
                "scene-text" "scene-next" "scene-previous" "scene-down" "scene-up" "scene-top"
                "scene-bottom" "scene-activate" "scene-search" "ui-row" "ui-column" "ui-text" "ui-card"
-               "ui-item" "ui-divider" "ui-field" "ui-spinner" "ui-page" "ui-bar" "ui-chips"))
+               "ui-item" "ui-divider" "ui-field" "ui-input" "ui-spinner" "ui-page" "ui-bar" "ui-chips"))
     (pushnew n *hidden-commands* :test #'string=)))

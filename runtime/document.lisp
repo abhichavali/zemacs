@@ -374,6 +374,19 @@ function to call when it is clicked, or NIL for a link that is only words.")
   "How words written as code look: a function of them that answers a plist of a `run''s
 keywords, or NIL for the ordinary way. What is a key and not code is for the page to say.")
 
+(defun doc-key-p (words)
+  "Whether WORDS, written as code, are the name of a key: `SPC f f', `C-x s', `<tab>', `g'."
+  (and (string/= words "")
+       (every (lambda (key)
+                (or (= (length key) 1)
+                    (member key '("SPC" "RET" "TAB" "S-TAB" "ESC" "Esc" "DEL" "Enter" "Backspace") :test #'string=)
+                    (and (char= (char key 0) #\<) (char= (char key (1- (length key))) #\>))
+                    ;; A modifier and a key: `M-x', `C-<up>'.
+                    (and (> (length key) 2) (find (char key 0) "CMSA") (char= (char key 1) #\-)
+                         (doc-key-p (subseq key 2)))
+                    (char= (char key 0) (code-char #x2318))))
+              (remove "" (split-string words #\Space) :test #'string=))))
+
 (defun doc-runs (inlines &rest style)
   "INLINES as `run's in STYLE, a plist of a `run''s keywords."
   (let ((out nil))

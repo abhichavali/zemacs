@@ -352,6 +352,10 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         }),
         // How many items it has.
         "scene-items" => buf.scene.as_ref().map_or(0, |s| s.count()).to_string(),
+        // Every word on the page.
+        // ponytail: in the order of the arena, in which a row that is reversed is as it
+        // was written.
+        "scene-words" => buf.scene.as_ref().map_or("nil".into(), |s| string(&crate::scene::words(s))),
         // What is typed in the page's field.
         "scene-text" => buf.scene.as_ref().and_then(|s| s.field()).map_or("nil".into(), |f| string(&f.text)),
         // How many rows the page's lists show.

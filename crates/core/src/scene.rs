@@ -150,6 +150,42 @@ impl Editor {
     }
 }
 
+/// Every word `scene` has on it, a paragraph to a line and in the order they are written:
+/// what a page says, for whoever would read it or test it without looking. The rows of a
+/// list are theirs, cells apart.
+pub(crate) fn words(scene: &Scene) -> String {
+    let mut out = String::new();
+    for node in (0..scene.len()).filter_map(|id| scene.node(id)) {
+        match node {
+            Node::Text { runs, .. } => {
+                let start = out.len();
+                for run in runs {
+                    match run {
+                        Run::Text { text, .. } => out.push_str(text),
+                        Run::Field { .. } => out.push_str(scene.field().map_or("", |f| &f.text)),
+                        Run::Tally { .. } => out.push_str(&scene.tally().to_string()),
+                        _ => {}
+                    }
+                }
+                if out.len() > start {
+                    out.push('\n');
+                }
+            }
+            Node::List(list) => {
+                for &row in list.shown.iter() {
+                    for col in 0..list.rows.columns() {
+                        out.push_str(if col > 0 { "\t" } else { "" });
+                        out.push_str(list.rows.cell(row as usize, col));
+                    }
+                    out.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 impl HlKind {
     /// The number a scene names this face by.
     ///
@@ -237,6 +273,8 @@ pub enum SceneEdit {
     Focus(bool),
     /// What is typed in it.
     Type(String),
+    /// Bring the part of the page by this name to the top.
+    Go(String, i32),
 }
 
 /// The verbs [`Editor::scene_action`] has, which are nothing where there is no page.
@@ -260,6 +298,7 @@ impl Editor {
             }),
             SceneEdit::Focus(on) => scene.focus_field(on),
             SceneEdit::Type(text) => scene.type_in(|f| (f.caret, f.text) = (text.len(), text)),
+            SceneEdit::Go(name, above) => scene.go.push((name.into(), above)),
         }
     }
 
@@ -426,6 +465,7 @@ mod tests {
             align: Align::Start,
             lines: 0,
             leading: 0,
+            fit: false,
         });
         // A block and a spacer name no image and must not invent one.
         scene.push(Node::Block(zemacs_gui::Block::default()));
@@ -454,6 +494,7 @@ mod tests {
             align: zemacs_gui::Align::Start,
             lines: 0,
             leading: 0,
+            fit: false,
         });
         scene.set_root(node);
         scene
@@ -568,6 +609,7 @@ mod tests {
             align: zemacs_gui::Align::Start,
             lines: 0,
             leading: 0,
+            fit: false,
         });
         // A figure somebody scaled on purpose keeps the number they chose.
         let scaled = scene.push(zemacs_gui::Node::Image {
@@ -726,6 +768,13 @@ mod tests {
         ed.run_action("scene-search");
         ed.handle_key(Key::Esc);
         assert_eq!((ed.typing_in_scene(), ed.buffer.scene.as_ref().unwrap().tally()), (false, 2));
+        let drawn = ed.buffer.scene.as_ref().unwrap().built();
+        // More rows for the table while the page of it is up, and the same words typed.
+        let more = format!("{PAGE}\ntwo\ttwo\ttwo");
+        ed.apply(EditorCommand::SceneTable(7, std::sync::Arc::new(zemacs_gui::Rows::new(more))));
+        let scene = ed.buffer.scene.as_ref().unwrap();
+        assert_eq!(scene.tally(), 3);
+        assert_ne!(scene.built(), drawn, "and what was drawn of the old ones is not kept");
     }
 
     #[test]

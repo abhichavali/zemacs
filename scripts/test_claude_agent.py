@@ -46,6 +46,7 @@ class Child:
         self.file("runtime/library.lisp", "(defun one () 1)\n(defun two () 2)\n")
         self.answers = dict({"load-config": "ok", "confirm-edit": "yes"}, **answers)
         self.asked, self.status, self.said, self.waiting = [], [], [], {}
+        self.parts, self.states = {}, []  # the page of the answer, as an editor keeps it
         self.heard = queue.Queue()
         self.next = 0
         self.process = subprocess.Popen(
@@ -94,6 +95,10 @@ class Child:
                 self.status.append(m["params"]["text"])
             elif method == "say":
                 self.said.append(m["params"]["text"])
+                self.parts[m["params"]["part"]] = m["params"]
+            elif method == "tool":
+                self.states.append((m["params"]["part"], m["params"]["name"], m["params"]["state"]))
+                self.parts[m["params"]["part"]] = m["params"]
             else:
                 self.asked.append((method, m["params"]))
                 answer = self.answers.get(method, "ERROR: no such thing")
@@ -111,6 +116,10 @@ class Child:
     def ask(self, prompt, wait=True, model=MODEL):
         answer = self.start("ask", prompt=prompt, context="buffer: x", model=model)
         return answer.result(20)["result"]["text"] if wait else answer
+
+    def page(self):
+        """What a page of the last answer has on it, in order."""
+        return [(p["name"], p["state"]) if "name" in p else p["text"] for _, p in sorted(self.parts.items())]
 
     def until(self, there, what):
         end = time.time() + 15
@@ -216,6 +225,59 @@ def test_tools_run_and_their_results_go_back():
         among("Now I will change it.", c.said)
         same(c.ask("again"), "Still here.")
         same(api.wrong, [])  # the fake checks that the history only grew, thoughts and all
+
+
+def test_a_turn_is_parts_in_order():
+    """What a page of the conversation is made of: each part told by its number, so that
+    the same one again is the same one further on."""
+    turns = {"do it": [[thinking("First I look."), text("Looking."), tool(1, "eval_lisp", {"code": "(x)"}),
+                        tool(2, "grep", {"pattern": "no such words"})],
+                       [text("It is done. All of it.")]],
+             "too long": [stops("max_tokens", text("Once upon"))]}
+    with FakeClaude(turns) as api, Child(api, eval="ERROR: no x") as c:
+        answer = c.ask("do it", wait=False).result(20)["result"]
+        same(answer, {"text": "It is done. All of it.", "trouble": None})
+        same(c.page(), ["First I look.", "Looking.", ("eval_lisp", "error"), ("grep", "ok"), "It is done. All of it."])
+        same([c.parts[0]["note"], c.parts[1]["note"]], [True, False])
+        same(c.parts[2]["input"], {"code": "(x)"})
+        same(c.parts[2]["answer"], "ERROR: no x")
+        same([s for p, _, s in c.states if p == 3], ["writing", "running", "ok"])
+        c.parts.clear()
+        said = c.ask("too long")
+        among("Cut off", said)
+        same(c.page(), [said])  # with what was added to it
+
+
+def test_what_it_would_ask_with():
+    with FakeClaude({}) as api, Child(api) as c:
+        about = c.start("about").result(20)["result"]
+        among("ant version", about["version"])
+        same([about["signed_in"], about["by_key"]], [True, True])
+    with FakeClaude({}) as api:
+        env = {k: v for k, v in api.env.items() if k != "ANTHROPIC_API_KEY"}
+        with Child(api, env=env) as c:
+            about = c.start("about").result(20)["result"]
+            same([about["signed_in"], about["by_key"]], [False, False])
+
+
+def test_trouble_has_a_kind():
+    """Which a page needs to say what to do about it."""
+    def kind(answer):
+        return answer.result(60)["result"]["trouble"]
+    turns = {"q": [fails(401, "authentication_error", "invalid x-api-key")],
+             "r": [fails(404, "not_found_error", "no such model")],
+             "slow": [[text("Once", hang=60)]]}
+    with FakeClaude(turns) as api, Child(api) as c:
+        same(kind(c.ask("q", wait=False)), "key")
+        same(kind(c.ask("r", wait=False)), "model")
+        slow = c.ask("slow", wait=False)
+        c.until(lambda: c.said, "text")
+        c.send(method="interrupt")
+        same(kind(slow), "stopped")
+    with FakeClaude({}) as api, Child(api, env=dict(api.env, ANTHROPIC_BASE_URL="http://127.0.0.1:9")) as c:
+        same(kind(c.ask("anyone", wait=False)), "network")
+    with FakeClaude({}) as api, Child(api, ant="/bin/echo") as c:
+        same(kind(c.ask("anyone", wait=False)), "ant")
 
 
 def test_a_call_that_is_wrong_is_not_run():

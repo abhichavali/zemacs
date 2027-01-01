@@ -32,6 +32,9 @@ pub(crate) struct LaidFor {
     stamp: u64,
     viewport: zemacs_core::Rect,
     point_size: u16,
+    /// How tall the text in its text area is. That changes with a letter that begins a
+    /// line and not with every one, and the page is laid out again only then.
+    area: i32,
 }
 
 /// The sizes of an application's words, in percent of the editor's own: closed for
@@ -171,6 +174,26 @@ impl Measure for Renderer {
     fn air(&self, n: i32) -> i32 {
         Renderer::air(self, n)
     }
+
+    /// Counted before the page is laid out: see [`Renderer::page_layout`].
+    fn area(&self, _: u16) -> i32 {
+        self.scenes.area_h
+    }
+}
+
+/// How many rows the text of `buf` takes, `width` pixels wide, if that is no more than
+/// `most`, and `most` if it is. The empty line after a last newline is one of them, since
+/// that is where the next letter goes.
+fn text_rows(m: Metrics, buf: &Buffer, set: &Settings, width: i32, most: usize) -> usize {
+    let wrap = zemacs_core::wraps(buf, set);
+    let mut rows = 0;
+    for line in 0..buf.len_lines() {
+        rows += line_rows(m, buf, line, width, wrap, set.tab_width);
+        if rows >= most {
+            return most;
+        }
+    }
+    rows
 }
 
 impl Renderer {
@@ -194,9 +217,10 @@ impl Renderer {
         // `contains` is cheaper than a set.
         let mut want: Vec<FaceKey> = Vec::new();
         for id in 0..scene.len() {
-            let Some(Node::Text { runs, .. }) = scene.node(id) else {
+            let Some(Node::Text { runs, fit, .. }) = scene.node(id) else {
                 continue;
             };
+            let smaller = if *fit { &zemacs_gui::FITS[..] } else { &[] };
             // What a value of a cell is drawn as is a run like any other.
             let cases = runs.iter().flat_map(|r| match r {
                 Run::Cell { when, .. } => when.as_slice(),
@@ -204,7 +228,8 @@ impl Renderer {
             });
             for r in runs.iter().chain(cases.map(|(_, r)| r)) {
                 let Some(style) = r.style() else { continue };
-                let key = self.cut_key(self.page_cut(style));
+                let sizes = std::iter::once(style).chain(smaller.iter().map(|&pct| style.smaller(pct)));
+                let keys = sizes.map(|style| self.cut_key(self.page_cut(style)));
                 // The named face *and* the one [`substituted`] can send a
                 // character to, because a face that is not open measures on the
                 // grid metric: a `□` substituted into a mono face nobody had
@@ -217,7 +242,7 @@ impl Renderer {
                 // the same closed `MAX_FACES` bound. `mono()` of a mono key is
                 // itself, and the body cuts are fields rather than entries, so
                 // for the common page this adds nothing at all.
-                for k in [key, key.mono()] {
+                for k in keys.flat_map(|key| [key, key.mono()]) {
                     if self.face_font(k).is_none() && !want.contains(&k) {
                         want.push(k);
                     }
@@ -260,18 +285,85 @@ impl Renderer {
     pub fn scene_layout(&mut self, editor: &Editor, frame_index: usize) -> Option<std::rc::Rc<Layout>> {
         let scene = editor.buffer.scene.as_ref()?;
         let viewport = self.scene_viewport(editor, frame_index, scene)?;
-        Some(self.take_scene_layout(scene, viewport))
+        let zoom = editor.frames.get(frame_index).and_then(|f| f.window(f.current)).map_or(100, |w| w.zoom);
+        Some(self.page_layout(editor, &editor.buffer, scene, zoom, viewport))
+    }
+
+    /// The layout of `scene`, which `buf` shows, in `viewport`.
+    ///
+    /// The height of a text area is how many rows the text has in it, and how many it
+    /// has goes by how wide the page makes it, which takes a layout to know. So they are
+    /// counted for the width it had last, and again in the rare case that it has another.
+    pub(crate) fn page_layout(
+        &mut self,
+        editor: &Editor,
+        buf: &Buffer,
+        scene: &Scene,
+        zoom: u16,
+        viewport: zemacs_core::Rect,
+    ) -> std::rc::Rc<Layout> {
+        let Some(Node::TextArea { least, most, .. }) = scene.area().and_then(|id| scene.node(id)) else {
+            return self.take_scene_layout(scene, viewport, 0);
+        };
+        let zoom = zoom.max(100);
+        let m = Metrics { editor, cell_w: scaled(self.cell_w, zoom), line_h: scaled(self.line_h, zoom), ascent: self.ascent };
+        let key = (buf.id, viewport.w);
+        let lay = |r: &mut Self, wide: i32| {
+            let rows = text_rows(m, buf, &editor.settings, wide, usize::from(*most)).max(usize::from(*least));
+            r.take_scene_layout(scene, viewport, rows as i32 * m.line_h)
+        };
+        let was = *self.scenes.wide.get(&key).unwrap_or(&viewport.w);
+        let laid = lay(self, was);
+        let now = laid.area(scene).map_or(was, |r| r.w);
+        if now == was {
+            return laid;
+        }
+        if self.scenes.wide.len() > 64 {
+            self.scenes.wide.clear(); // windows of sizes long gone
+        }
+        self.scenes.wide.insert(key, now);
+        lay(self, now)
+    }
+
+    /// Where the text of a window's buffer is, if that is part of a page, and the
+    /// furthest down it can be scrolled: until its last row is the last in the box.
+    pub(crate) fn text_box(
+        &mut self,
+        editor: &Editor,
+        frame_index: usize,
+        window: zemacs_core::frame::WindowId,
+        pane: Area,
+        rim: Rim,
+    ) -> Option<(Area, (usize, usize))> {
+        self.scenes.holes.remove(&window);
+        let win = editor.frames.get(frame_index)?.window(window)?;
+        let buf = editor.buffer_by_id(win.buffer).filter(|b| b.in_page())?;
+        let scene = buf.scene.as_ref()?;
+        let viewport = area_rect(scene_paint::scene_area(pane, rim, scene));
+        let r = self.page_layout(editor, buf, scene, win.zoom, viewport).area(scene)?;
+        let hole = Area { x: r.x, y: r.y, w: r.w, h: r.h };
+        let (set, zoom) = (&editor.settings, win.zoom.max(100));
+        let m = Metrics { editor, cell_w: scaled(self.cell_w, zoom), line_h: scaled(self.line_h, zoom), ascent: self.ascent };
+        let wrap = zemacs_core::wraps(buf, set);
+        let rows_of = |l| line_rows(m, buf, l, hole.w, wrap, set.tab_width);
+        let last = buf.len_lines() - 1;
+        let end = (last, rows_of(last).saturating_sub(1));
+        let fits = (hole.h / m.line_h.max(1)) as usize;
+        let top = zemacs_core::rows::rows_back(rows_of, end, fits.saturating_sub(1));
+        self.scenes.holes.insert(window, (hole, top != (0, 0)));
+        Some((hole, top))
     }
 
     /// The layout of `scene` in `viewport`: the one kept, if nothing has changed.
     ///
     /// A handful are, which is one for each window that shows a page, so that two
     /// side by side do not take turns throwing the other's out.
-    pub(crate) fn take_scene_layout(&mut self, scene: &Scene, viewport: zemacs_core::Rect) -> std::rc::Rc<Layout> {
-        let key = LaidFor { stamp: scene.stamp(), viewport, point_size: self.point_size };
+    fn take_scene_layout(&mut self, scene: &Scene, viewport: zemacs_core::Rect, area: i32) -> std::rc::Rc<Layout> {
+        let key = LaidFor { stamp: scene.stamp(), viewport, point_size: self.point_size, area };
         if let Some((_, laid)) = self.scenes.laid.iter().find(|(k, _)| *k == key) {
             return laid.clone();
         }
+        self.scenes.area_h = area;
         let laid = std::rc::Rc::new(self.layout_scene(scene, viewport));
         if self.scenes.laid.len() >= 6 {
             self.scenes.laid.remove(0);

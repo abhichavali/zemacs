@@ -6,6 +6,7 @@ cases and [[file:recipes.org][recipes.org]] has worked examples. It is also what
 you ask it to change the editor (=SPC a c=), so a setting that is not on this page
 is a setting it has to go looking for — keep it complete.
 
+# Group: Configuring
 * Where configuration lives
 
 | What                    | Where                              | Notes                                   |

@@ -4,12 +4,15 @@
 The agent behind `SPC a c`. One pipe to the editor (JSON-RPC 2.0,
 `Content-Length` framed, on this process's own stdin and stdout):
 
-    editor -> here   ask {prompt, context, model} -> {text}  (the final answer)
+    editor -> here   ask {prompt, context, model} -> {text, trouble}  (the final
+                                               answer; `trouble` is null, or which
+                                               kind of thing went wrong: `Failed`)
                      interrupt              (notification: stop the turn)
                      reformat {text, mode, width, model} -> {text}  (the same
                                                text laid out better; a call of its
                                                own, no part of the conversation)
                      models {}              -> {models}  (the ids to choose from)
+                     about {}               -> {version, signed_in, by_key, status}
     here -> editor   eval {code}            -> printed value, or "ERROR: ..."
                      load-config {}         -> "ok", or "ERROR: ..." with the
                                                line that failed
@@ -19,13 +22,19 @@ The agent behind `SPC a c`. One pipe to the editor (JSON-RPC 2.0,
                      read-source {offset}   -> a page of the originating buffer
                      edit-source {old, new} -> an in-buffer edit or an error
                      status {text}          (notification: one line of progress)
-                     say {text}             (notification: the answer so far,
+                     say {text, part, note} (notification: the answer so far,
                                                whole, as it streams)
+                     tool {part, name, input, state, answer}
+                                            (notification: a tool that is
+                                               `writing`, `running`, `ok` or `error`)
+
+A turn is several requests, and what is said and done in it is its parts in order:
+`part` is the place of one, and the same number again is the same part, further on.
 
 `load-config` is `%load-file-checked` in runtime/library.lisp: the file is read
 whole before any of it runs, so a syntax error applies nothing. The editor
-decides how to show `status` and `say` (the status line, a panel, the chat
-window); this file only says what is happening.
+decides how to show what it is told (the status line, a panel, the page of the
+conversation); this file only says what is happening.
 
 `ant` is the whole of the connection to Anthropic: it holds the sign-in
 (`ant auth login`), so no key passes through here, and it retries what is worth
@@ -74,6 +83,7 @@ CONFIG = os.path.realpath(CONFIG) if CONFIG else None
 
 MAX_TOKENS = 64_000  # thinking counts, so this is room and not a length to aim at
 MAX_RESULT = 20_000  # characters of one tool result sent back to the model
+MAX_SHOWN = 4_000    # and of those, the ones the editor is sent to show
 MAX_STEPS = 100      # requests in one turn: a loop nobody is watching ends
 MAX_CUTS = 3         # and of those, the ones cut off before they said anything whole
 
@@ -172,7 +182,14 @@ class Stopped(Exception):
 
 
 class Failed(Exception):
-    """A request that came to nothing, as the line the user reads."""
+    """A request that came to nothing, as the line the user reads, and which KIND of
+    trouble it is for a page that can say what to do: `ant` (there is none, or it is
+    another program), `sign-in`, `key` (the one in the environment is refused),
+    `network`, `busy`, `model`, or `error` for the rest."""
+
+    def __init__(self, text, kind="error"):
+        super().__init__(text)
+        self.kind = kind
 
 
 # --- the pipe to the editor -------------------------------------------------
@@ -228,8 +245,15 @@ def status(text):
     send({"jsonrpc": "2.0", "method": "status", "params": {"text": " ".join(text.split())[:200]}})
 
 
-def say(text):
-    send({"jsonrpc": "2.0", "method": "say", "params": {"text": text}})
+def say(text, part, note=False):
+    send({"jsonrpc": "2.0", "method": "say", "params": {"text": text, "part": part, "note": note}})
+
+
+def doing(turn, call, state, answer=None):
+    """Say how far the tool call CALL is. The editor is sent the top of a long answer."""
+    send({"jsonrpc": "2.0", "method": "tool", "params": {
+        "part": turn.places.get(call["id"]), "name": call["name"], "input": call.get("input") or {},
+        "state": state, "answer": answer and answer[:MAX_SHOWN]}})
 
 
 class Turn:
@@ -238,6 +262,8 @@ class Turn:
 
     def __init__(self):
         self.lock, self.stopped, self.child, self.answer = threading.Lock(), False, None, None
+        self.parts = 0     # how many parts of it are of requests that are over
+        self.places = {}   # the id of a tool call -> which part it is
 
     def stop(self):
         with self.lock:
@@ -306,13 +332,13 @@ def ant(turn, args, each, body=None):
         try:
             child = turn.spawn([ANT] + args, stdin=given, stdout=subprocess.PIPE, stderr=complaints)
         except OSError as e:
-            raise Failed("could not run ant: %s" % e)
+            raise Failed("could not run ant: %s" % e, "ant")
         try:
             for line in child.stdout:
                 each(json.loads(line))
             code = child.wait()
         except ValueError:
-            raise Failed("%s did not answer as Anthropic's ant does (M-x claude-setup)" % ANT)
+            raise Failed("%s did not answer as Anthropic's ant does (M-x claude-setup)" % ANT, "ant")
         finally:
             if child.poll() is None:
                 child.kill()
@@ -324,12 +350,13 @@ def ant(turn, args, each, body=None):
             raise Stopped()
         if code:
             complaints.seek(0)
-            raise Failed(complaint(complaints.read().decode("utf-8", "replace")))
+            raise Failed(*complaint(complaints.read().decode("utf-8", "replace")))
 
 
 def complaint(said):
-    """What went wrong, in a line, from what `ant` wrote on stderr: either
-    `POST "...": 429 Too Many Requests` and then the API's JSON, or a sentence."""
+    """What went wrong, in a line, and which kind of trouble that is, from what `ant`
+    wrote on stderr: either `POST "...": 429 Too Many Requests` and then the API's JSON,
+    or a sentence."""
     found = re.search(r'^[A-Z]+ "[^"]*": *(\d{3})?', said, re.M)
     code = int(found.group(1) or 0) if found else 0
     lines = [l for l in said.splitlines() if l.strip() and not l.startswith("Note:")]
@@ -341,14 +368,16 @@ def complaint(said):
         except (ValueError, KeyError, TypeError):
             text = said[found.end():].strip().splitlines()[0] if said[found.end():].strip() else "error %d" % code
     if code == 401 or (not found and re.search("auth login|credential|sign in|log in", said)):
-        hint = " -- not signed in: M-x claude-login"
+        kind, hint = "sign-in", " -- not signed in: M-x claude-login"
         if "ANTHROPIC_API_KEY" in os.environ:
-            hint = " -- ANTHROPIC_API_KEY is set, which ant uses instead of your sign-in"
+            kind, hint = "key", " -- ANTHROPIC_API_KEY is set, which ant uses instead of your sign-in"
+    elif not found and re.search("connection to .* failed|dial tcp|no such host|timeout", said):
+        kind, hint = "network", " -- is there a network?"
     else:
-        hint = {404: " -- M-x claude-model picks another model",
-                429: " -- rate limited, try again shortly",
-                529: " -- overloaded, try again shortly"}.get(code, "")
-    return text[:300] + hint
+        kind, hint = {404: ("model", " -- M-x claude-model picks another model"),
+                      429: ("busy", " -- rate limited, try again shortly"),
+                      529: ("busy", " -- overloaded, try again shortly")}.get(code, ("error", ""))
+    return text[:300] + hint, kind
 
 
 _checked = False
@@ -360,14 +389,14 @@ def check_ant():
     if _checked:
         return
     if not ANT:
-        raise Failed("no ant to run (M-x claude-setup)")
+        raise Failed("no ant to run (M-x claude-setup)", "ant")
     try:
         said = subprocess.run([ANT, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=10).stdout
     except (OSError, subprocess.SubprocessError) as e:
-        raise Failed("could not run ant: %s" % e)
+        raise Failed("could not run ant: %s" % e, "ant")
     if not said.startswith(b"ant version"):
-        raise Failed("%s is another program called ant, not Anthropic's (M-x claude-setup)" % ANT)
+        raise Failed("%s is another program called ant, not Anthropic's (M-x claude-setup)" % ANT, "ant")
     _checked = True
 
 
@@ -487,7 +516,7 @@ def request(turn, reply, model, system, messages, tools=None, seen=lambda event:
     args = ["beta:messages", "create", "--stream", "--format", "jsonl"]
     ant(turn, args + [a for b in BETAS for a in ("--beta", b)], each, body)
     if not reply.ended:  # `ant` ends well when the connection does not
-        raise Failed("the connection was lost in the middle of the answer")
+        raise Failed("the connection was lost in the middle of the answer", "network")
 
 
 # --- tools ------------------------------------------------------------------
@@ -745,7 +774,8 @@ class Conversation:
             self.messages.append({"role": "user", "content": list(blocks)})
 
     def ask(self, turn, params):
-        """One question, start to finish. Answers the final text."""
+        """One question, start to finish. Answers the final text, and the kind of trouble
+        there was, or None."""
         before = [dict(m, content=list(m["content"])) for m in self.messages]
         self.hear({"type": "text", "text": "<editor-state>\n%s\n</editor-state>\n\n%s"
                    % (params.get("context", ""), params.get("prompt", ""))})
@@ -753,16 +783,21 @@ class Conversation:
         answered = False  # has any request of this turn come back
         try:
             check_ant()
-            said, cuts = "", 0
+            said, cuts, shown, place = "", 0, "", 0
             for _ in range(MAX_STEPS):
                 status("thinking…")
                 reply = Reply()
-                request(turn, reply, params["model"], self.system, self.messages, TOOLS, Shown(reply))
+                seen = Shown(reply, turn)
+                request(turn, reply, params["model"], self.system, self.messages, TOOLS, seen)
+                turn.parts = seen.end()
+                if reply.text():
+                    shown, place = reply.text(), seen.place
                 if reply.stop == "refusal":
                     # The question goes too: asked again as it stands, with the
                     # next one after it, it would be declined again.
                     self.messages = before
-                    return declined(reply.details or {})
+                    say(declined(reply.details or {}), turn.parts)
+                    return declined(reply.details or {}), None
                 content = reply.content()
                 if content:
                     self.messages.append({"role": "assistant", "content": content})
@@ -772,8 +807,11 @@ class Conversation:
                 if reply.stop == "tool_use" and calls:
                     self.run(turn, calls)
                 elif calls:  # cut off in the middle of asking: what there is may parse, and be half of it
-                    self.hear(*[result(c, "Not run: the reply stopped (%s) before this call was whole. "
-                                          "Make it again, in smaller pieces." % reply.stop, True) for c in calls])
+                    why = ("Not run: the reply stopped (%s) before this call was whole. "
+                           "Make it again, in smaller pieces." % reply.stop)
+                    self.hear(*[result(c, why, True) for c in calls])
+                    for c in calls:
+                        doing(turn, c, "error", why)
                     cuts += 1
                     if reply.stop != "max_tokens" or cuts == MAX_CUTS:
                         break
@@ -787,21 +825,24 @@ class Conversation:
                 said += "\n\n(Cut off at the longest a reply may be. Say \"go on\" for the rest.)"
             elif reply.stop == "model_context_window_exceeded":
                 said += "\n\n(The conversation is full. M-x claude-new starts another.)"
-            return said.strip() or "Done."
+            said = said.strip() or "Done."
+            if said != shown:  # what was added to it here, which nobody has been told
+                say(said, place if shown else turn.parts)
+            return said, None
         except Stopped:
             words = reply.text()
             if not reply.ended and reply.cut():
                 self.messages.append({"role": "assistant", "content": reply.cut()})
             self.settle("[The user stopped you here.]")
-            return (words + "\n\nStopped.").strip()
+            return (words + "\n\nStopped.").strip(), "stopped"
         except Exception as e:
             if answered:
                 self.settle("[The next request failed here, so this was not finished.]")
             else:
                 self.messages = before
             if isinstance(e, Failed):
-                return "claude: %s" % e
-            return "claude: %s: %s" % (type(e).__name__, str(e)[:300])
+                return "claude: %s" % e, e.kind
+            return "claude: %s: %s" % (type(e).__name__, str(e)[:300]), "error"
 
     def run(self, turn, calls):
         """Run CALLS in order and hear every result, the ones a stop kept from
@@ -809,10 +850,13 @@ class Conversation:
         results = []
         try:
             for call in calls:
+                doing(turn, call, "running")
                 results.append(run(turn, call))
+                doing(turn, call, "error" if results[-1].get("is_error") else "ok", results[-1]["content"])
         finally:
-            results += [result(c, "The user stopped this. It may have taken effect if it had begun.", True)
-                        for c in calls[len(results):]]
+            for c in calls[len(results):]:
+                results.append(result(c, "The user stopped this. It may have taken effect if it had begun.", True))
+                doing(turn, c, "error", "Stopped.")
             self.hear(*results)
 
     def settle(self, note):
@@ -831,8 +875,13 @@ def declined(details):
 class Shown:
     """What the editor is told of a reply while it streams."""
 
-    def __init__(self, reply):
-        self.reply, self.said, self.doing = reply, 0.0, "thinking…"
+    def __init__(self, reply, turn):
+        self.reply, self.turn, self.said, self.doing = reply, turn, 0.0, "thinking…"
+        self.place = None  # the part its text is, all of it: where the first of it came
+
+    def end(self):
+        """How many parts the turn has with this reply's."""
+        return self.turn.parts + 1 + max(self.reply.blocks, default=-1)
 
     def do(self, what):
         if what != self.doing:
@@ -850,23 +899,27 @@ class Shown:
                     (block.get(end) or {}).get("model", "?") for end in ("from", "to")))
             elif block["type"] == "tool_use":
                 self.do("writing an edit…" if block["name"].startswith("edit_") else "choosing what to do…")
+                self.turn.places[block["id"]] = self.turn.parts + event["index"]
+                doing(self.turn, block, "writing")
             elif block["type"] == "text":
                 self.do("answering…")
+                if self.place is None:
+                    self.place = self.turn.parts + event["index"]
             elif self.doing != "thinking…" and block["type"] in ("thinking", "redacted_thinking"):
                 self.do("thinking…")
         elif kind == "content_block_delta" and block["type"] == "text":
             # The whole text each time, because the editor redraws from it in one
             # step; ten a second is smooth enough and keeps a long answer from
-            # being sent once per token.
-            if time.monotonic() - self.said > 0.1:
+            # being sent once per token. Fewer as it gets long, for the same reason.
+            if time.monotonic() - self.said > 0.1 + len(block["text"]) / 100_000:
                 self.said = time.monotonic()
-                say(self.reply.text())
+                say(self.reply.text(), self.place)
         elif kind == "content_block_stop" and block["type"] == "text":
-            say(self.reply.text())  # what follows may be a tool, and a long wait
+            say(self.reply.text(), self.place)  # what follows may be a tool, and a long wait
         elif kind == "content_block_stop" and block["type"] == "thinking" and block["thinking"].strip():
             # Text in one is a note to the user about what comes next. Said and not
             # a status, which the tool it announces would take down at once.
-            say(block["thinking"].strip())
+            say(block["thinking"].strip(), self.turn.parts + event["index"], True)
 
 
 # --- reformat, and the models -----------------------------------------------
@@ -902,6 +955,20 @@ def models(turn, params):
     return {"models": found}
 
 
+def about(turn, params):
+    """Which `ant` this is, and what it would ask with. Neither question leaves the
+    machine; a sign-in that has run out looks like one that has not."""
+    def said(*args):
+        return subprocess.run([ANT] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=10).stdout.decode("utf-8", "replace").strip()
+    status = said("auth", "status")
+    # Its list of where a credential may come from, with a mark on the one in use.
+    credentials = re.search(r"^Credentials\n((?:[ \t].*\n?)*)", status, re.M)
+    used = re.search(r"\(active\).*", credentials.group(1)) if credentials else None
+    return {"version": said("--version"), "status": status, "signed_in": bool(used),
+            "by_key": bool(used and "ANTHROPIC_API_KEY" in used.group())}
+
+
 # --- the loop ---------------------------------------------------------------
 
 def main():
@@ -922,9 +989,9 @@ def main():
         talk = Conversation()
         while True:
             turn, message = asks.get()
-            text = talk.ask(turn, message.get("params") or {})
+            text, trouble = talk.ask(turn, message.get("params") or {})
             turns.discard(turn)
-            send({"jsonrpc": "2.0", "id": message["id"], "result": {"text": text}})
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"text": text, "trouble": trouble}})
 
     threading.Thread(target=questions, daemon=True).start()
     while True:
@@ -946,10 +1013,10 @@ def main():
             asked = Turn()
             turns.add(asked)
             asks.put((asked, message))
-        elif method in ("reformat", "models"):
+        elif method in ("reformat", "models", "about"):
             turn = Turn()
             turns.add(turn)
-            threading.Thread(target=do, args=({"reformat": reformat, "models": models}[method], turn, message),
+            threading.Thread(target=do, args=({"reformat": reformat, "models": models, "about": about}[method], turn, message),
                              daemon=True).start()
         else:
             send({"jsonrpc": "2.0", "id": message["id"],

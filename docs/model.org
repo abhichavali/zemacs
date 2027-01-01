@@ -85,7 +85,7 @@ of writing the buffer's; a revert reads the file as usual and asks =(CODEC :load
 ID "PATH")= to render it again. The codec stays when the mode is left, because
 the text is still a rendering. Autosave skips such a buffer, and auto-revert
 ignores a file whose stamp is the buffer's own last save. The verbs are in
-"notebook-mode" in [[file:reference.org][reference.org]].
+"Notebooks, and the kernels under them" in [[file:reference.org][reference.org]].
 
 * Window
 

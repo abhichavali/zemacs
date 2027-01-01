@@ -262,7 +262,7 @@ impl Renderer {
             // The mark on the line the cursor is on, round all of its rows. A band a
             // config asked for by name has the line instead, and so has a selection,
             // which says better where you are.
-            if style.background.is_none() && style.panel.is_none() && line == cur_line && set.current_line && selection.is_empty() {
+            if style.background.is_none() && style.panel.is_none() && line == cur_line && set.current_line && !buf.in_page() && selection.is_empty() {
                 let from = y_of(laid.head + skip * lb.tall);
                 self.draw_line_mark(editor, pane, doc, from, (shown_rows * lb.tall) as i32 * line_h);
             }

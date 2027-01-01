@@ -682,11 +682,11 @@ impl App {
     /// names which segment; the text is what it said this frame.
     fn modeline_clicked(&mut self, editor: &mut Editor, i: usize, (x, y): (i32, i32)) {
         let clicked = self.renderers.get(i).and_then(|r| r.modeline_click(editor, i, x, y));
-        if let Some((_, template, text)) = clicked {
-            self.call_lisp(
-                "%MODELINE-CLICK",
-                &format!("{} {}", zemacs_rpc::lisp::string(&template), zemacs_rpc::lisp::string(&text)),
-            );
+        if let Some(hit) = clicked {
+            let said = [&hit.template, &hit.text, &hit.command].map(|s| zemacs_rpc::lisp::string(s));
+            // No command is no argument, for a handler in a config from before there was one.
+            let n = if hit.command.is_empty() { 2 } else { 3 };
+            self.call_lisp("%MODELINE-CLICK", &said[..n].join(" "));
         }
     }
 
@@ -994,6 +994,15 @@ impl App {
                     self.call_lisp("BROWSE-URL", &zemacs_rpc::lisp::string(&url));
                     return ControlFlow::Continue(());
                 }
+                // A modeline that is in no pane: the frame's, and the head over each. The
+                // line between two rows is under the second one's head, and comes first.
+                let apart = self.renderers[i].modeline_of(editor, i, x, y);
+                let apart = apart.filter(|_| editor.frames[i].window_at(area, x, y).is_none() && editor.frames[i].divider_at(area, x, y).is_none());
+                if let Some(window) = apart {
+                    self.dispatch(editor, EditorCommand::FocusWindow(window));
+                    self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
+                    return ControlFlow::Continue(());
+                }
                 let pressed = self.mouse.press(&editor.frames[i], i, area, x, y);
                 if let Some(window) = pressed {
                     self.dispatch(editor, EditorCommand::FocusWindow(window));
@@ -1008,7 +1017,7 @@ impl App {
                     // It is what a window is held by, so whether this is a click
                     // on a segment or the start of a drag is known only when the
                     // pointer moves or the button comes up: see `modeline_clicked`.
-                    if self.renderers[i].on_modeline(editor, i, x, y) {
+                    if self.renderers[i].modeline_of(editor, i, x, y).is_some() {
                         self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
                         return ControlFlow::Continue(());
                     }

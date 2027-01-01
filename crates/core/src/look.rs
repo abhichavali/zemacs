@@ -88,14 +88,19 @@ words! {
         Line = "line",
         /// Lit along the top and dark along the bottom, as in Emacs and Motif.
         Bevel = "bevel",
-        /// Each part of it in a rounded block of its own.
-        Pills = "pills",
-        /// A rounded bar floating clear of the window's edges.
-        Island = "island",
-        /// Parts that meet at a slant.
+        /// A bar whose two blocks end at a slant.
         Slant = "slant",
-        /// Only the words, on the page.
-        Bare = "bare",
+    }
+}
+
+words! {
+    /// What has a modeline.
+    ModelineScope {
+        /// Every window, as in Emacs.
+        Window = "window",
+        /// The frame, for the window with the keyboard. Where there are several each
+        /// has its name over it.
+        Frame = "frame",
     }
 }
 
@@ -221,6 +226,7 @@ pub struct Look {
     pub tab_bar: TabBar,
     pub tab_style: TabStyle,
     pub modeline: ModelineStyle,
+    pub modeline_scope: ModelineScope,
     pub dashboard: DashboardStyle,
     pub cursor: CursorStyle,
     pub cursor_ms: u32,
@@ -252,6 +258,7 @@ impl Default for Look {
             tab_bar: TabBar::Always,
             tab_style: TabStyle::Flat,
             modeline: ModelineStyle::Flat,
+            modeline_scope: ModelineScope::Window,
             dashboard: DashboardStyle::Text,
             cursor: CursorStyle::Block,
             // Two or three frames: enough to be seen going, too short to be

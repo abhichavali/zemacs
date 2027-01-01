@@ -245,11 +245,13 @@ buffers.
 
 ** Moving windows
 
-The bar along the bottom of a window, its *modeline*, says what mode you are in, which
-file this is (a dot beside it means it is not saved), the last message, and on the
-right the git branch, the language and where you are. Clicking a part of it asks about
-that part. What it is made of is =(set-modeline-style "island")= and six others, in
-[[file:config.org][config.org]].
+The bar along the bottom of a window, its *modeline*, has the mode you are in on a block
+of its colour, then the file's name (a dot beside it means it is not saved) and the last
+message; and on the right the permissions, the language, the line and column, and on a
+block how far down the file you are. A listing says there how much is in it, and a PDF
+which page it is on. Point at a part to be told what it is, and click it to ask about
+it. =(set-modeline-style "bevel")= raises the bar, and =(set-modeline-scope "frame")=
+makes it one for all the windows: [[file:config.org][config.org]].
 
 Every window can be picked up. Drag it by its *modeline*, the bar along its bottom,
 and it comes out of its place and floats over the others; a click there is still only
@@ -939,7 +941,7 @@ run starts a Jupyter server and the notebook's own kernel, which needs =jupyter=
 - =:w= writes the file as Jupyter would have, so =git diff= shows the cells you changed.
 
 What there is to set is in [[file:config.org][config.org]], and everything about kernels, servers and remote
-machines in the [[file:reference.org][reference]], under Notebooks.
+machines in the [[file:reference.org][reference]], under Notebooks, and the kernels under them.
 
 * Writing Lisp
 

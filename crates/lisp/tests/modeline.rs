@@ -113,16 +113,20 @@ fn the_image_builds_the_strip_and_the_editor_only_expands_it() {
     // ...and the position bookends the right edge.
     let last = format.right.last().expect("a right group");
     assert!(last.template.contains("%p"), "{last:?}");
-    // Quietly: the mode is the one part of the strip on a chip, or none is.
-    assert!(!last.filled && !last.bold, "{last:?}");
-    assert!(format.right.iter().any(|s| s.template.contains("%B")), "the branch: {:#?}", format.right);
+    assert_eq!(last.face, Face::Named(HlKind::Accent));
+    assert!(last.filled);
+    // All of it, in order. People know this strip by where things are on it, and one
+    // that was tidied into something else was asked to be put back.
+    let templates = |side: &[modeline::Spec]| side.iter().map(|s| s.template.clone()).collect::<Vec<_>>();
+    assert_eq!(templates(&format.left), [" %m ", "  %b", " %+", " %r", "  %s", "  %k"]);
+    assert_eq!(templates(&format.right), ["%N  ", "%i  ", "%P  ", "%M  ", "%n", "%l:%c ", "  %p "]);
 
     // A face name from `face-list` survived the trip as the face it names —
     // which is the thing the integer packing in `command_for` could get wrong
     // without any test noticing, since a wrong face is still a colour.
     assert!(
-        format.right.iter().any(|s| s.template == "%N  " && s.face == Face::Named(HlKind::Accent)),
-        "a mode's note should be drawn in `accent`: {:#?}",
+        format.right.iter().any(|s| s.face == Face::Named(HlKind::Type)),
+        "the major mode should be drawn in `type`: {:#?}",
         format.right
     );
 
@@ -151,16 +155,44 @@ fn the_image_builds_the_strip_and_the_editor_only_expands_it() {
     assert!(!idle.contains("saved"), "{idle}");
     drop(ed);
 
+    // --- a page has something to say for itself -------------------------------
+    //
+    // Under a name, so that saying it again changes it where it stands, with what a
+    // pointer resting on it is told and what a click calls; and `:where' takes the
+    // percentage's place. A tab in the text is not the next argument.
+    lisp.eval(
+        "(progn (modeline-fact :files \"41 files\" :help \"12 of them\thidden\" :command \"dired-filter\")
+                (modeline-fact :size \"3 MB\" :face \"type\")
+                (modeline-fact :where \"3/40\")
+                (modeline-fact :files \"42 files\" :help \"12 of them\thidden\" :command \"dired-filter\"))"
+            .into(),
+    );
+    wait(&shared, "the facts", |ed| strip(ed, true).contains("42 files").then_some(()));
+    {
+        let ed = shared.lock().unwrap();
+        let (_, right) = modeline::segments(&ed, &ed.buffer, true);
+        let said: Vec<_> = right.iter().map(|s| (s.text.trim(), s.face, s.fact)).collect();
+        assert_eq!(said[0], ("42 files", Some(HlKind::Comment), Some(0)));
+        assert_eq!(said[1], ("3 MB", Some(HlKind::Type), Some(1)));
+        assert_eq!(said.last(), Some(&("3/40", Some(HlKind::Accent), Some(2))));
+        let fact = &ed.buffer.facts[0];
+        assert_eq!((&*fact.help, &*fact.command), ("12 of them hidden", "dired-filter"));
+    }
+    lisp.eval("(modeline-fact :files nil)".into());
+    wait(&shared, "one of them taken down", |ed| (!strip(ed, true).contains("files")).then_some(()));
+
     // --- and that a config can replace the lot -------------------------------
     //
     // The whole point of the migration: this is one line in an init file, and it
     // used to be a rebuild.
-    lisp.eval("(progn (clear-modeline) (modeline-segment :left \"[%b]\"))".into());
+    lisp.eval("(progn (clear-modeline) (modeline-segment :left \"[%b]\" :help \"This is %b\"))".into());
     wait(&shared, "the replaced strip", |ed| {
         (ed.modeline.left.len() == 1 && ed.modeline.right.is_empty()).then_some(())
     });
     let ed = shared.lock().unwrap();
-    assert_eq!(strip(&ed, true), format!("[{}]", ed.tab(&ed.buffer).label));
+    let name = ed.buffer.name();
+    assert_eq!(strip(&ed, true), format!("[{name}]"));
+    assert_eq!(modeline::help(&ed, &ed.buffer, true, "[%b]", None), Some(format!("This is {name}")));
     drop(ed);
 
     let _ = std::fs::remove_file(&init);

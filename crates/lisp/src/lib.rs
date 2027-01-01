@@ -960,6 +960,11 @@ pub extern "C" fn rs_page_dress(id: c_long) -> c_int {
 /// Where your init file is, and so your `icons/`.
 static INIT_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// The face Lisp means by a number, `(face-list)`'s order.
+fn face_number(i: i64) -> Option<HlKind> {
+    usize::try_from(i).ok().and_then(|i| HlKind::ALL.get(i).copied())
+}
+
 /// The file an icon's name stands for: your own `icons/NAME.svg` beside your
 /// init file, else the shipped one. A name with a separator in it is a path.
 pub fn icon_file(name: &str) -> Option<std::sync::Arc<str>> {
@@ -1777,22 +1782,33 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // know whether a segment exists.
         "modeline-note" => EditorCommand::SetModelineNote(arg),
         "modeline-clear" => EditorCommand::Modeline(None),
-        "modeline-segment" => EditorCommand::Modeline(Some((
-            a & 1 != 0,
-            zemacs_core::modeline::Spec {
-                template: arg,
-                face: match b {
-                    -2 => zemacs_core::modeline::Face::Mode,
-                    i if i >= 0 => match HlKind::ALL.get(i as usize) {
-                        Some(&k) => zemacs_core::modeline::Face::Named(k),
-                        None => zemacs_core::modeline::Face::Default,
-                    },
-                    _ => zemacs_core::modeline::Face::Default,
-                },
+        // `TEMPLATE HELP`, a tab between.
+        "modeline-segment" => {
+            let (template, help) = arg.split_once('\t').unwrap_or((&arg, ""));
+            let face = match b {
+                -2 => zemacs_core::modeline::Face::Mode,
+                _ => face_number(b).map_or_else(Default::default, zemacs_core::modeline::Face::Named),
+            };
+            let spec = zemacs_core::modeline::Spec {
+                template: template.into(),
+                face,
                 bold: a & 2 != 0,
                 filled: a & 4 != 0,
-            },
-        ))),
+                help: help.into(),
+            };
+            EditorCommand::Modeline(Some((a & 1 != 0, spec)))
+        }
+        // `KEY TEXT ICON HELP COMMAND`, in face `b`, about buffer `a`. With no text and
+        // no icon there is nothing to show, which is how one is taken down.
+        "modeline-fact" => {
+            use zemacs_core::modeline::Fact;
+            let mut f = arg.splitn(5, '\t');
+            let mut next = || f.next().unwrap_or("").to_string();
+            let (key, text, icon, help, command) = (next(), next(), icon_file(&next()), next(), next());
+            let some = !text.is_empty() || icon.is_some();
+            let fact = Fact { text, icon, face: face_number(b), help, command, ..Fact::default() };
+            EditorCommand::Fact { buffer: n, key, fact: some.then_some(fact) }
+        }
 
         // One row of the which-key panel, empty string to clear it — the same
         // one-string-at-a-time shape `prompt-item` has, and for the same reason.

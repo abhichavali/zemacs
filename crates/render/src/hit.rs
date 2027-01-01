@@ -97,29 +97,37 @@ impl Renderer {
         seen().unwrap_or_default()
     }
 
-    /// Whether the pointer is on a modeline, which is what a window is held by.
-    pub fn on_modeline(&self, editor: &Editor, frame_index: usize, x: i32, y: i32) -> bool {
-        self.modeline_at(editor, frame_index, x, y).is_some()
+    /// The window whose modeline is under the pointer, which is what it is held by.
+    pub fn modeline_of(&self, editor: &Editor, frame_index: usize, x: i32, y: i32) -> Option<zemacs_core::frame::WindowId> {
+        self.modeline_at(editor, frame_index, x, y).map(|(win, ..)| win.id)
     }
 
-    /// The window whose modeline is under the pointer, and the strip.
+    /// The window whose modeline is under the pointer, the strip, and whether it is the
+    /// head over the pane. The frame's own, where there is one, is about the window with
+    /// the keyboard.
     fn modeline_at<'a>(
         &self,
         editor: &'a Editor,
         frame_index: usize,
         x: i32,
         y: i32,
-    ) -> Option<(&'a zemacs_core::Window, Area)> {
-        let area = area_rect(area_of(self.content_area()));
+    ) -> Option<(&'a zemacs_core::Window, Area, bool)> {
+        let area = self.content_area();
         let frame = editor.frames.get(frame_index)?;
+        if let Some(rect) = self.foot_area().filter(|r| y >= r.y) {
+            return Some((frame.window(frame.current)?, rect, false));
+        }
+        if let Some(head) = frame.head_at(area, x, y) {
+            return Some((frame.window(head.window)?, area_of(head.rect), true));
+        }
         let p = frame.pane_at(area, x, y)?;
         let rect = modeline_rect(area_of(p.rect), self.status_h(&editor.settings));
-        (y >= rect.y && y < rect.y + rect.h).then_some((frame.window(p.window)?, rect))
+        (y >= rect.y && y < rect.y + rect.h).then_some((frame.window(p.window)?, rect, false))
     }
 
     /// The modeline segment under the pointer: which pane's, the template it was
-    /// drawn from, and the text it expanded to. `None` when the pointer is not
-    /// on a modeline, or is on a bare stretch of one.
+    /// drawn from, the text it expanded to, and the command of a mode's fact. `None`
+    /// when the pointer is not on a modeline, or is on a bare stretch of one.
     ///
     /// The template is the identity and the text is the payload, which is what
     /// makes this answerable in Lisp at all: `●` and `◈` are two glyphs a config
@@ -136,18 +144,18 @@ impl Renderer {
         frame_index: usize,
         x: i32,
         y: i32,
-    ) -> Option<(zemacs_core::frame::WindowId, String, String)> {
-        let (win, rect) = self.modeline_at(editor, frame_index, x, y)?;
+    ) -> Option<StripHit> {
+        let (win, rect, head) = self.modeline_at(editor, frame_index, x, y)?;
         let buf = editor.buffer_by_id(win.buffer)?;
         let active = frame_index == editor.focus_frame && win.id == editor.frames[frame_index].current;
-        if active && editor.prompt.is_some() {
+        if active && !head && editor.prompt.is_some() {
             return None;
         }
 
         // Laid out again as it was drawn, by the same code: what was cut or left out
         // for want of room there is cut or left out here.
-        let (template, text) = self.strip_part_at(editor, buf, rect, active, x)?;
-        Some((win.id, template, text))
+        let hit = self.strip_part_at(editor, buf, rect, active, head, x)?;
+        Some(StripHit { window: win.id, ..hit })
     }
 
     /// The gutter row under the pointer: which pane's, and which **visual row**

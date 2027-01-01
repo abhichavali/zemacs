@@ -12,11 +12,12 @@ use super::App;
 
 impl App {
     /// Whether the pointer is over something of a page to press, which is what a hand
-    /// says. A page made of a scene has its own, and so has the dashboard.
+    /// says. A page made of a scene has its own, and so have the dashboard and a modeline.
     pub(crate) fn over_button(&mut self, editor: &Editor, i: usize, x: i32, y: i32) -> bool {
         let renderer = &mut self.renderers[i];
         renderer.page_hit(editor, i, x, y).is_some_and(|hit| hit.click.is_some())
             || renderer.scene_hit(editor, i, x, y).is_some_and(|(_, hit)| hit.tag.is_some())
+            || renderer.modeline_click(editor, i, x, y).is_some_and(|hit| hit.clicks)
             || self.dashboard_row(editor, i, x, y).is_some()
     }
 

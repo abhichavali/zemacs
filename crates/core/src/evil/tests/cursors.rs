@@ -513,6 +513,7 @@ fn the_view_follows_the_lead_and_the_mode_line_counts_them() {
         face: modeline::Face::Mode,
         bold: true,
         filled: true,
+        ..Default::default()
     };
     ed.modeline.push(false, mode);
     let strip = |ed: &Editor| -> String {

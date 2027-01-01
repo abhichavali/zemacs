@@ -127,24 +127,6 @@ impl Renderer {
         w
     }
 
-    /// [`Renderer::ui_text`] for a number that counts, a character at a time, from
-    /// `x`. A word is a texture made once and kept, and `1204:17` would be a new one
-    /// at every step of the cursor.
-    pub(crate) fn ui_count(&mut self, s: &str, x: i32, y: i32, color: Color, ui: Ui) {
-        let (mut pen, mut buf) = (x as f32, [0u8; 4]);
-        for c in s.chars() {
-            let c = c.encode_utf8(&mut buf);
-            self.ui_text(c, pen.round() as i32, y, color, ui);
-            pen += self.ui_advance(c, ui);
-        }
-    }
-
-    /// How wide that is.
-    pub(crate) fn ui_count_w(&self, s: &str, ui: Ui) -> i32 {
-        let mut buf = [0u8; 4];
-        s.chars().map(|c| self.ui_advance(c.encode_utf8(&mut buf), ui)).sum::<f32>().ceil() as i32
-    }
-
     /// `s` in the editor's own face, its line's top at `y`. Answers the x after it.
     pub(crate) fn ui_text(&mut self, s: &str, x: i32, y: i32, color: Color, ui: Ui) -> i32 {
         let key = self.ui_key(ui);
@@ -195,29 +177,6 @@ impl Renderer {
             if fits(mid) { lo = mid } else { hi = mid }
         }
         if lo == 0 { String::new() } else { format!("{}…", s[..ends[lo]].trim_end()) }
-    }
-
-    // --- what somebody typed, and keys ------------------------------------
-
-    /// The coding font at a size of the editor's own words, for what somebody has
-    /// typed into a piece of chrome. Its cell, its row, and [`Renderer::code_text`],
-    /// which keeps to them.
-    pub(crate) fn code_cell(&self, ui: Ui) -> i32 {
-        advance_in(self.face(self.ui_key(ui).mono()), false, self.cell_w, "0", 100) as i32
-    }
-
-    pub(crate) fn code_h(&self, ui: Ui) -> i32 {
-        self.face_font(self.ui_key(ui).mono()).map_or_else(|| self.ui_h(ui), |f| f.line_spacing().max(1))
-    }
-
-    pub(crate) fn code_text(&mut self, s: &str, x: i32, y: i32, color: Color, ui: Ui) -> i32 {
-        let (key, cell) = (self.ui_key(ui).mono(), self.code_cell(ui));
-        let mut x = x;
-        for c in s.chars() {
-            self.draw_glyph_in(c, x, y, color, key);
-            x += char_cells(c) as i32 * cell;
-        }
-        x
     }
 
     // --- surfaces ---------------------------------------------------------
@@ -420,8 +379,6 @@ pub(crate) enum Moving {
     PageRow(usize, u8),
     /// Something under the pointer.
     Hover(&'static str, u64),
-    /// A message on the modeline, by what it says.
-    Message(u64),
 }
 
 type Curve = fn(f32) -> f32;

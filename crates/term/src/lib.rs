@@ -483,6 +483,8 @@ pub struct Terminal {
     /// What was spawned, so a session can be restarted with the same command.
     /// `None` is `$SHELL`.
     command: Option<Command>,
+    /// This end of the PTY, to ask the system who has the other.
+    line: Option<std::fs::File>,
 }
 
 /// A program to run on the PTY instead of `$SHELL` — how a coding-agent CLI
@@ -601,6 +603,7 @@ impl Terminal {
             env: child_env(),
         };
         let pty = tty::new(&options, window_size(cols, rows), 0)?;
+        let line = pty.file().try_clone().ok();
 
         let (tx, events) = channel();
         // True to begin with: the first screenful goes up without waiting for
@@ -640,6 +643,7 @@ impl Terminal {
             dirty,
             status: None,
             command,
+            line,
         })
     }
 
@@ -817,6 +821,11 @@ impl Terminal {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    /// This end of the PTY, for a caller who wants to know what runs at the other.
+    pub fn line(&self) -> Option<&std::fs::File> {
+        self.line.as_ref()
     }
 
     /// True once the shell has exited, so the app can retire the buffer.

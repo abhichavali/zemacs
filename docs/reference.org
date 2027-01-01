@@ -2091,7 +2091,7 @@ theme may say besides its colours.
 | =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="mono"=. Tabs, panels, pages like LeetCode's, the strip under a window. ="mono"= is the font of the text; ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
 | =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
-| =(theme-look &rest look)=               | =*theme-look*=                | For a theme's file: a setting's name as a keyword and its value, and =:font=, =:prose-font=, =:ui-font=. |
+| =(theme-look &rest look)=               | =*theme-look*=                | For a theme's file: a setting's name as a keyword and its value, =:font=, =:prose-font= and =:ui-font=, and =:bold-code nil= to leave =*bold-constructs*= alone. |
 | =(setf *theme-looks* nil)=              | =*theme-looks*=               | Themes change colours and nothing else. Set it before =load-theme=. |
 | =(setf *theme-fonts* alist)=            | =*theme-fonts*=               | A row for each font in =runtime/fonts/=: the name a theme calls it by, its file, and its =font-scale=. |
 

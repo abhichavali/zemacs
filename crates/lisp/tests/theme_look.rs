@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use zemacs_core::{Editor, EditorCommand, Shared};
+use zemacs_core::{Editor, EditorCommand, HlKind, Shared};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -126,6 +126,15 @@ fn a_theme_changes_the_look_and_never_what_the_config_set() {
     }
     lisp.eval("(set-font nil)".into());
     wait(&shared, "the theme's font again, as large as it said", |ed| (ed.settings.look.font_scale == 150).then_some(()));
+
+    // Code is bold in every theme but one that says its letters have no room for it.
+    let keyword = |ed: &Editor| ed.theme.style(HlKind::Keyword).bold;
+    lisp.eval("(progn (wear :bold-code nil) (set-face-style \"keyword\" nil nil) (%apply-bold-constructs) (message \"light\"))".into());
+    wait(&shared, "the theme in one weight", |ed| ed.messages.iter().any(|m| m == "light").then_some(()));
+    assert!(!keyword(&shared.lock().unwrap()));
+    lisp.eval("(progn (wear :pane-gap 5) (%apply-bold-constructs) (message \"heavy\"))".into());
+    wait(&shared, "the theme after it", |ed| ed.messages.iter().any(|m| m == "heavy").then_some(()));
+    assert!(keyword(&shared.lock().unwrap()));
 
     // Colours only, for whoever wants that.
     lisp.eval("(progn (setf *theme-looks* nil) (wear :pane-gap 12 :font \"JetBrains Mono\"))".into());

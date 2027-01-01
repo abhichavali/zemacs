@@ -82,7 +82,7 @@ the ranges and defaults are the editor's. Out of range is clamped, not refused.
 | Video volume         | =(set-video-volume 60)=                | =(video-volume)=            | Percent of the system's volume, 0–100, default =100=. For every film; =j= and =k= in one change it. |
 | Videos muted         | =(set-video-muted t)=                  | =(video-muted-p)=           | On or off; default =nil=. =m= in a film toggles it. |
 | Video time and bar   | =(set-video-controls "always")=        | =(video-controls)=          | Over the picture ="auto"= (while it stands still, and for two seconds after a key), ="always"= or ="never"=; default ="auto"=. |
-| Bold code            | =(setf *bold-constructs* nil)=         | =*bold-constructs*=         | Face names made bold on top of any theme; set it *before* =load-theme=. =NIL= is the theme as published. |
+| Bold code            | =(setf *bold-constructs* nil)=         | =*bold-constructs*=         | Face names made bold on top of any theme; set it *before* =load-theme=. =NIL= is the theme as published. =phosphor= and =amber=, in the dots of an old terminal, have no bold code either way. |
 | Background, text     | =(set-background r g b)= =(set-foreground r g b)= | =(background)= =(foreground)= | Floats 0–1. A theme sets both. |
 
 ** Look

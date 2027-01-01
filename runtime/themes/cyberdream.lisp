@@ -194,3 +194,9 @@
           (art-put c (+ 26 (mod (- (floor (* 26 (art-rand i 7))) (floor (* f 26) 30)) 26)) (+ 1 (mod (* i 3) 5)) (char "*+01*" (mod i 5))))
         (let ((y (+ 2 (round (* 1.2 (art-wave f 60 :laps 2))))) (x (+ 33 (round (* 3 (art-wave f 60))))))
           (art-sprite c x y (art-step (mod f 6) 6 '(("^^\\[o_o]/^^") ("  /[o_o]\\" "vv       vv")))))))))
+
+;;; A robot at full brightness: thin neon outlines, a faint grid, no waiting.
+(theme-look :shadow-strength 85 :shadow-style "glow" :density "compact" :tab-style "box"
+            :cursor-animation 30 :motion "quick" :current-line-style "outline"
+            :indent-guides "dots" :backdrop "grid" :backdrop-strength 15
+            :font "Geist Mono")

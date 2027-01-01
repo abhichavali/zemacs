@@ -69,6 +69,10 @@ pub struct LineStyle<'a> {
     /// nothing claimed a size, and reads as 100 everywhere below.
     pub scale: u16,
     pub background: Option<HlKind>,
+    /// A hairline over the line: see [`Overlay::line_rule`].
+    pub rule: bool,
+    /// A bar beside all of its rows: see [`Overlay::line_bar`].
+    pub bar: Option<HlKind>,
     /// The prefix and the colour to draw it in — one overlay carries both, so a
     /// quote bar is `(overlay-put ov 'line-prefix "▎ ")` beside that overlay's
     /// own `face` rather than a second colour property nothing else would use.
@@ -184,6 +188,8 @@ pub fn line_style<'a>(
             style.scale = style.scale.max(scale_step(s));
         }
         style.background = o.line_background.or(style.background);
+        style.rule |= o.line_rule && o.start >= start;
+        style.bar = o.line_bar.or(style.bar);
         if let Some(p) = &o.line_prefix {
             style.prefix = Some((p.as_str(), o.face));
         }

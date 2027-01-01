@@ -34,9 +34,15 @@
 ;;;; *Markdown cells are org*: written in org and drawn as org — faces,
 ;;;; org-modern's glyphs, LaTeX — see "Markdown cells are org" below.
 ;;;;
+;;;; *A cell says how it stands* beside its number: queued, running and for how
+;;;; long, how long it took, or that it failed. A traceback has the line of each
+;;;; frame marked, and so has the cell itself. A table of pandas' is laid out from
+;;;; its cells, and an output of more than `*notebook-output-lines*' shows its
+;;;; first ones until `TAB' asks for the rest.
+;;;;
 ;;;; ponytail: outputs are text in the buffer, so they can be typed over; the
 ;;;; next run or reload puts them back, and the file always gets the outputs the
-;;;; kernel sent. HTML and widget outputs show their MIME types only. The
+;;;; kernel sent. Widgets, and HTML that is no table, show their MIME types only. The
 ;;;; upgrade for both is outputs as a scene below each cell rather than as text
 ;;;; in it. Sources are percent format: a source line starting `# %% [' splits
 ;;;; its cell. A kernel and its tunnel live as long as the bridge, not the
@@ -61,11 +67,19 @@ PATH in interactive shells (conda's `init' block in `.bashrc').")
 (defparameter *notebook-image-width* 50
   "The widest a plot is drawn, in ems.")
 
-(defparameter *notebook-code-band* "popup"
-  "The face whose colour is the band behind a code cell.")
+(defparameter *notebook-code-band* nil
+  "The face whose colour is the band behind a code cell, or NIL for none.")
 
-(defparameter *notebook-header-band* "current-line"
-  "The face whose colour is the band behind a cell's header.")
+(defparameter *notebook-header-band* nil
+  "The face whose colour is the band behind a cell's header, or NIL for none.")
+
+(defparameter *notebook-output-lines* 20
+  "How many lines of a cell's output are shown before the rest of a longer one is
+folded away under \"80 more lines\". NIL to show every output whole.")
+
+(defparameter *notebook-table-width* 90
+  "The widest a table of pandas' is drawn, in characters. Columns are left out of the
+middle of a wider one.")
 
 (defparameter *jupyter-servers-file* (zemacs-file "jupyter-servers.lisp")
   "Where the servers `SPC m k' connected to are remembered, newest first.")
@@ -80,6 +94,8 @@ PATH in interactive shells (conda's `init' block in `.bashrc').")
   rendered           ; T once the buffer holds cells rather than the file's JSON
   stale              ; T when it changed while not on screen: redraw on arrival
   url token kernel   ; the server and kernel it is attached to
+  name               ; what the kernel is called, which outlives it
+  mark               ; the overlay down the cell point is in
   connecting         ; T while a kernel is being found
   queue              ; closures waiting for one
   running            ; ids of cells the kernel has not finished
@@ -90,7 +106,12 @@ PATH in interactive shells (conda's `init' block in `.bashrc').")
 (defstruct nbcell
   pairs              ; (KEY . JSON) for every key Lisp does not own
   count              ; execution_count
-  display)           ; ((KIND TEXT-OR-PATH) ...) — what the bridge says to show
+  display            ; ((KIND TEXT-OR-PATH MORE) ...) — what the bridge says to show
+  items              ; (DISPLAY . ITEMS): `%nb-items' of it, worked out once
+  state took         ; how its run stands: see `%nb-standing'
+  code               ; the source that was run
+  clock              ; the overlay that says so, while it runs
+  whole)             ; T when all of a long output is to be seen
 
 (defvar *notebooks* (make-hash-table)
   "Buffer id -> its `notebook'. DEFVAR so a config reload keeps every kernel.")
@@ -108,12 +129,24 @@ starts, so two notebooks run at once share one server rather than racing to two.
 (defun %nb-notify (conn method params)
   (declare (ignore conn))
   (cond ((string= method "jupyter/output") (%nb-output params))
+        ((string= method "jupyter/tick") (%nb-tick params))
         ((string= method "jupyter/closed")
-         (let ((nb (gethash (parse-integer (jget params "key") :junk-allowed t) *notebooks*)))
+         (let ((nb (%nb-of params)))
            (when nb
-             (setf (notebook-kernel nb) nil (notebook-running nb) nil)
+             (setf (notebook-kernel nb) nil)
+             (%nb-none-running nb)
              (%nb-redecorate nb)
              (message "jupyter: the kernel connection closed — C-c C-c reconnects"))))))
+
+(defun %nb-of (params)
+  "The notebook a note from the bridge is about."
+  (gethash (parse-integer (jget params "key") :junk-allowed t) *notebooks*))
+
+(defun %nb-none-running (nb)
+  "Nothing NB's kernel was running, or had yet to, will be finished."
+  (dolist (id (notebook-running nb))
+    (setf (nbcell-state (%nb-cell nb id)) :stopped))
+  (setf (notebook-running nb) nil))
 
 (defun %nb-bridge-gone (conn report)
   "The bridge died, and every kernel, server and tunnel it held with it."
@@ -121,7 +154,8 @@ starts, so two notebooks run at once share one server rather than racing to two.
   (setf *nb-bridge* nil *nb-local-server* nil *nb-local-waiters* nil)
   (maphash (lambda (k nb) (declare (ignore k))
              (setf (notebook-kernel nb) nil (notebook-connecting nb) nil
-                   (notebook-queue nb) nil (notebook-running nb) nil)
+                   (notebook-queue nb) nil)
+             (%nb-none-running nb)
              (%nb-redecorate nb))
            *notebooks*)
   (message (format nil "jupyter: the bridge stopped — ~a" report)))
@@ -204,22 +238,100 @@ back from the buffer, so the space costs nothing."
              (write-string line out)
              (when more (write-char #\Newline out)))))
 
-(defun %nb-out-items (display)
-  "DISPLAY as the lines it occupies: (KIND TEXT-IN-BUFFER PAYLOAD) per item."
-  (mapcar (lambda (item)
-            (if (string= (first item) "image")
-                (list "image" "[image]" (second item))
-                (list (first item) (%nb-defuse (second item)) nil)))
-          display))
+;;; A table
 
-(defun %nb-out-text (id display)
+(defun %nb-number-p (text)
+  "True of what belongs at the right of its column: 12, -0.5, 1.2e+05, 3,400, 7%."
+  (and (some #'digit-char-p text)
+       (every (lambda (c) (or (digit-char-p c) (find c "+-.,eE%"))) text)
+       (find (char text 0) "0123456789+-.")))
+
+(defun %nb-fit (text width right)
+  "TEXT in exactly WIDTH characters, against the right of them when RIGHT."
+  (let* ((text (if (> (length text) width) (concatenate 'string (subseq text 0 (1- width)) "…") text))
+         (air (make-string (- width (length text)) :initial-element #\Space)))
+    (if right (concatenate 'string air text) (concatenate 'string text air))))
+
+(defun %nb-narrower (rows widths)
+  "ROWS and WIDTHS with columns left out of the middle, and one of ellipses for them,
+until what is left fits `*notebook-table-width*'."
+  (let ((n (length widths)) (left '()) (right '()) (room (- *notebook-table-width* 3)))
+    (if (<= (+ (reduce #'+ widths) (* 2 (1- n))) *notebook-table-width*)
+        (values rows widths)
+        ;; From both ends in turn, as pandas does it.
+        (let ((cols (loop for i below (floor (1+ n) 2)
+                          collect i unless (= i (- n i 1)) collect (- n i 1))))
+          (loop for c in cols
+                while (>= (decf room (+ 2 (nth c widths))) 0)
+                do (if (< c (/ n 2)) (push c left) (push c right)))
+          (setf left (nreverse left))
+          (flet ((pick (list gap) (append (loop for c in left collect (nth c list)) (list gap)
+                                          (loop for c in right collect (nth c list)))))
+            (values (loop for r in rows collect (pick r "…")) (pick widths 1)))))))
+
+(defun %nb-table (table)
+  "TABLE, the bridge's reading of a data frame, as text in columns: its titles, a rule
+under them, its rows. Second, the places in that text that are not its plain words:
+(START END WHAT), WHAT being :head, :rule, :index or :foot."
+  (let* ((heads (length (jget table "head"))) (spots '())
+         (all (mapcar (lambda (r) (mapcar (lambda (c) (substitute #\Space #\Newline c)) r))
+                      (append (jget table "head") (jget table "rows"))))
+         (widths (apply #'mapcar (lambda (&rest col) (min 40 (reduce #'max col :key #'length))) all)))
+    (multiple-value-bind (rows widths) (%nb-narrower all widths)
+      (let ((right (apply #'mapcar
+                          (lambda (&rest col)
+                            (let ((col (remove-if (lambda (c) (member c '("" "NaN" "None" "…") :test #'string=)) col)))
+                              (and col (every #'%nb-number-p col))))
+                          (or (nthcdr heads rows) rows))))
+        (values
+         (with-output-to-string (out)
+           (let ((at 0))
+             (flet ((line (text what &optional end)
+                      (when what (push (list at (+ at (or end (length text))) what) spots))
+                      (write-string text out)
+                      (incf at (length text))))
+               (loop for row in rows for i from 0
+                     do (when (= i heads)
+                          (when (plusp heads)
+                            (line (make-string (+ (reduce #'+ widths) (* 2 (1- (length widths))))
+                                               :initial-element #\─)
+                                  :rule)
+                            (line (string #\Newline) nil)))
+                        (line (format nil "~{~a~^  ~}" (mapcar #'%nb-fit row widths right))
+                              (if (< i heads) :head :index)
+                              (if (< i heads) nil (first widths)))
+                        (unless (= i (1- (length rows))) (line (string #\Newline) nil)))
+               (when (string/= (jget table "foot") "")
+                 (line (string #\Newline) nil)
+                 (line (jget table "foot") :foot)))))
+         (nreverse spots))))))
+
+(defun %nb-items (cell)
+  "What CELL shows, as the lines it takes up: (KIND TEXT-IN-BUFFER PAYLOAD) for each.
+Asked several times for one redraw, and a table is some work, so it is kept for as long
+as what the bridge said is the same."
+  (let ((display (nbcell-display cell)))
+    (unless (and (nbcell-items cell) (eq (car (nbcell-items cell)) display))
+      (setf (nbcell-items cell)
+            (cons display
+                  (loop for (kind text more) in display
+                        collect (cond ((string= kind "image") (list kind "[image]" text))
+                                      ((string= kind "table")
+                                       (multiple-value-bind (shown spots) (%nb-table more)
+                                         (list kind (%nb-defuse shown) spots)))
+                                      (t (list kind (%nb-defuse text) more)))))))
+    (cdr (nbcell-items cell))))
+
+(defun %nb-out-text (nb id)
   "The text of a code cell's outputs, header included; empty for none."
-  (if (null display)
-      ""
-      (with-output-to-string (s)
-        (write-string (%nb-header "out" id) s)
-        (dolist (item (%nb-out-items display))
-          (format s "~a~%" (second item))))))
+  (let ((cell (gethash id (notebook-cells nb))))
+    (if (or (null cell) (null (nbcell-display cell)))
+        ""
+        (with-output-to-string (s)
+          (write-string (%nb-header "out" id) s)
+          (dolist (item (%nb-items cell))
+            (write-string (second item) s)
+            (terpri s))))))
 
 (defun %nb-render (nb cells)
   "The whole buffer for CELLS, the bridge's parse."
@@ -229,7 +341,7 @@ back from the buffer, so the space costs nothing."
         (write-string (%nb-header kind id) s)
         (format s "~a~%" (or (jget c "source") ""))
         (when (string= kind "code")
-          (write-string (%nb-out-text id (nbcell-display (%nb-cell nb id))) s))))))
+          (write-string (%nb-out-text nb id) s))))))
 
 (defun %nb-cell (nb id)
   (or (gethash id (notebook-cells nb))
@@ -287,6 +399,38 @@ edit. T once applied (or not needed), NIL if the buffer is gone."
           ((string= kind "markdown") "Markdown")
           (t (string-capitalize kind)))))
 
+(defun %nb-time (seconds)
+  "SECONDS as somebody would say them: 30 ms, 1.2 s, 34 s, 2 min 5 s."
+  (cond ((< seconds 1) (format nil "~d ms" (round (* 1000 seconds))))
+        ((< seconds 10) (format nil (if (integerp seconds) "~d s" "~,1f s") seconds))
+        ((< seconds 60) (format nil "~d s" (floor seconds)))
+        (t (multiple-value-bind (min sec) (floor (floor seconds) 60) (format nil "~d min ~d s" min sec)))))
+
+(defun %nb-standing (cell)
+  "How CELL's run stands, in words, and the face that says it; NIL for a cell that has
+not been run since the notebook was opened."
+  (let ((took (nbcell-took cell)))
+    (ecase (nbcell-state cell)
+      ((nil) nil)
+      (:queued (values "queued" "comment"))
+      (:running (values (format nil "running~@[ ~a~]" (and took (>= took 1) (%nb-time (floor took)))) "warning"))
+      (:done (values (%nb-time (or took 0)) "comment"))
+      (:failed (values (format nil "failed~@[ after ~a~]" (and took (%nb-time took))) "error"))
+      (:skipped (values "not run: one before it failed" "warning"))
+      (:stopped (values "stopped" "warning")))))
+
+(defun %nb-say-kernel (nb)
+  "The kernel and what it is doing, beside the mode's name on the modeline."
+  (let ((todo (length (notebook-running nb))))
+    (mode-line-process
+     (cond ((notebook-connecting nb) "starting a kernel")
+           ((null (notebook-name nb)) nil)
+           ((null (notebook-kernel nb)) (format nil "~a is gone" (notebook-name nb)))
+           ((zerop todo) (notebook-name nb))
+           ((= todo 1) (format nil "~a, busy" (notebook-name nb)))
+           (t (format nil "~a, ~d to run" (notebook-name nb) todo)))
+     (notebook-buffer nb))))
+
 (defun %nb-overlay (nb beg end &rest props)
   (let ((ov (and (< beg end) (make-overlay beg end))))
     (when ov
@@ -312,6 +456,7 @@ and `%nb-org-change' redraws that cell. Output streams in through here ten times
 a second, and a notebook of prose is most of the cost of a full redraw."
   (mapc #'delete-overlay (notebook-overlays nb))
   (setf (notebook-overlays nb) nil)
+  (%nb-say-kernel nb)
   (let* ((text (buffer-string)) (secs (%nb-sections text)) (at (point))
          (org (or org (not (equal (%nb-shape secs) (notebook-shape nb))))))
     (when org
@@ -321,16 +466,53 @@ a second, and a notebook of prose is most of the cost of a full redraw."
             (notebook-shape nb) (%nb-shape secs)))
     (dolist (sec secs)
       (destructuring-bind (kind id start body end) sec
-        (when (< start body)
-          (%nb-overlay nb start (if (char= (char text (1- body)) #\Newline) (1- body) body)
-                       'display (%nb-label nb kind id) 'face "accent" 'weight 'bold
-                       'line-background *notebook-header-band*))
+        (when (< start body) (%nb-draw-header nb text sec))
         (when (< body end)
           (let ((last (max (1+ body) (1- end))))
-            (cond ((string= kind "code") (%nb-overlay nb body last 'line-background *notebook-code-band*))
+            (cond ((string= kind "code")
+                   (%nb-overlay nb body last 'line-background *notebook-code-band*)
+                   (%nb-mark-failed nb text sec))
                   ((string= kind "out") (%nb-decorate-out nb text id body end))
                   ((string= kind "markdown") (when org (%nb-draw-org nb text body end at)))
-                  (t (%nb-overlay nb body last 'face "default")))))))))
+                  (t (%nb-overlay nb body last 'face "default")))))))
+    (%nb-mark-cell nb (%nb-section-at secs at) secs)))
+
+(defun %nb-label-face (kind)
+  "What is asked in green and what is answered in red, as Jupyter's own terminal has
+them, and the word over prose out of the way."
+  (cond ((string= kind "code") "git-added") ((string= kind "out") "git-removed") (t "comment")))
+
+(defun %nb-draw-header (nb text sec)
+  "The header of SEC: what the cell is, and beside that how its run stands. The words
+take the place of the id, which is of use to nobody but the file."
+  (destructuring-bind (kind id start body end) sec
+    (declare (ignore end))
+    (let* ((cell (and (string= kind "code") (gethash id (notebook-cells nb))))
+           (eol (if (char= (char text (1- body)) #\Newline) (1- body) body))
+           (split (and cell (nbcell-state cell) (string/= id "") (position #\Space text :start (+ start 5) :end eol))))
+      (%nb-overlay nb start (or split eol)
+                   'display (%nb-label nb kind id) 'face (%nb-label-face kind) 'weight 'bold 'slant 'normal
+                   'line-background *notebook-header-band* 'line-rule (string/= kind "out"))
+      (when split
+        (multiple-value-bind (words face) (%nb-standing cell)
+          (setf (nbcell-clock cell)
+                (%nb-overlay nb split eol 'display (format nil "  ~a" words) 'face face 'slant 'normal)))))))
+
+;;; ---------------------------------------------------------------------------
+;;; The cell point is in
+
+(defun %nb-mark-cell (nb sec secs)
+  "Mark SEC, one of SECS, as the cell point is in: a bar down the side of it, its
+outputs too. Nothing is done when it is marked already, which is what most keys find."
+  (let* ((beg (and sec (third sec)))
+         (end (and sec (max (1+ beg) (1- (%nb-cell-end secs sec)))))
+         (at (and (notebook-mark nb) (overlay-position (notebook-mark nb)))))
+    (unless (or (null sec) (and at (= (car at) beg) (= (cdr at) end)))
+      (when (notebook-mark nb) (delete-overlay (notebook-mark nb)))
+      (let ((ov (make-overlay beg end)))
+        (when ov
+          (overlay-put ov 'line-bar "accent"))
+        (setf (notebook-mark nb) ov)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Markdown cells are org
@@ -406,33 +588,142 @@ beside the files org-modern redraws a line at a time for."
 
 (add-hook '*after-change-functions* '%nb-org-change)
 
+;;; ---------------------------------------------------------------------------
+;;; Drawing what came out
+
 (defun %nb-decorate-out (nb text id body end)
   (let* ((cell (gethash id (notebook-cells nb)))
-         (display (and cell (nbcell-display cell)))
-         (expected (%nb-out-text id display))
+         (expected (%nb-out-text nb id))
          (header (length (%nb-header "out" id))))
-    (if (or (null display)
+    (if (or (string= expected "")
             (/= (- end body) (- (length expected) header))
             (< body header)
             (string/= expected (subseq text (- body header) end)))
         ;; Typed over: still an output, but no longer the one described.
         (%nb-overlay nb body (max (1+ body) (1- end)) 'face "comment")
         (let ((pos body))
-          (dolist (item (%nb-out-items display))
-            (destructuring-bind (kind shown payload) item
-              (let ((len (length shown)))
-                (cond ((string= kind "image")
-                       (let ((img (image-file payload *notebook-image-width*)))
-                         (when img (%nb-overlay nb pos (+ pos len) 'image img))))
-                      ((string= kind "error") (%nb-overlay nb pos (+ pos len) 'face "error"))
-                      (t (%nb-overlay nb pos (+ pos len) 'face "comment")))
-                (incf pos (1+ len)))))))))
+          (loop for (kind shown payload) in (%nb-items cell)
+                for to = (+ pos (length shown))
+                do (cond ((string= kind "image")
+                          (let ((img (image-file payload *notebook-image-width*)))
+                            (when img (%nb-overlay nb pos to 'image img))))
+                         ((string= kind "traceback") (%nb-draw-traceback nb pos shown payload))
+                         ((string= kind "table")
+                          (%nb-overlay nb pos to 'face "default")
+                          (loop for (a b what) in payload
+                                do (%nb-overlay nb (+ pos a) (+ pos b) 'face (if (eq what :head) "default" "comment")
+                                                'weight (if (eq what :head) 'bold 'normal))))
+                         ((string= kind "error") (%nb-overlay nb pos to 'face "warning"))
+                         (t (%nb-overlay nb pos to 'face "default")))
+                   (unless (or (nbcell-whole cell) (member kind '("image" "traceback") :test #'string=))
+                     (%nb-fold-rest nb pos shown))
+                   (setf pos (1+ to)))))))
+
+(defun %nb-long-p (shown)
+  "Where in SHOWN, an output, the part of it to fold away starts, and how many lines
+that is; NIL when it is not long. A few lines too many are no reason to hide them."
+  (when *notebook-output-lines*
+    (let ((at 0) (lines (count #\Newline shown)))
+      (when (> lines (+ *notebook-output-lines* 3))
+        (loop repeat *notebook-output-lines* do (setf at (1+ (position #\Newline shown :start at))))
+        ;; The line that stays is drawn as what is folded under it, and an empty one
+        ;; has nothing to draw in the place of.
+        (loop for left from (- lines *notebook-output-lines* -1) downto 2
+              for eol = (position #\Newline shown :start at)
+              do (if (eql eol at) (incf at) (return (values at left eol))))))))
+
+(defun %nb-fold-rest (nb pos shown)
+  "Fold what is past the first lines of SHOWN, which is at POS, under a line that says
+how much that is."
+  (multiple-value-bind (at left eol) (%nb-long-p shown)
+    (when at
+      ;; The fold puts an ellipsis after it.
+      (%nb-overlay nb (+ pos at) (+ pos eol) 'face "link"
+                   'display (format nil "~:d more line~:p, TAB shows all" left))
+      (%nb-overlay nb (+ pos at) (+ pos (length shown)) 'fold t))))
+
+(defun %nb-code-line (line)
+  "Of a LINE of a traceback that has one of the program's in it, where that starts and
+whether it is the one the frame is at: `----> 5     return x / 0'."
+  (let* ((arrow (and (char= (char line 0) #\-) (search "> " line)))
+         (digit (position-if #'digit-char-p line))
+         (past (and digit (position-if-not #'digit-char-p line :start digit))))
+    (when (and digit
+               (every (lambda (c) (or (char= c #\Space) (and arrow (find c "->")))) (subseq line 0 digit))
+               (or arrow (> digit 1))
+               (or (null past) (char= (char line past) #\Space)))
+      (values (min (length line) (1+ (or past (length line)))) (and arrow t)))))
+
+(defun %nb-draw-traceback (nb pos shown name)
+  "The traceback SHOWN at POS, of an exception called NAME: the program's lines in their
+colours, the one each frame is at on a ground of its own, and the last word in red."
+  (let ((code '()) (size 0) (at 0))
+    (dolist (line (split-string shown #\Newline))
+      (let ((beg (+ pos at)) (end (+ pos at (length line))))
+        (when (plusp (length line))
+          (multiple-value-bind (from here) (%nb-code-line line)
+            (cond (from
+                   (%nb-overlay nb beg (+ beg from) 'face (if here "error" "comment") 'weight (if here 'bold 'normal))
+                   (when here (%nb-overlay nb beg end 'line-background "region"))
+                   (push (list size (+ beg from) (subseq line from)) code)
+                   (incf size (1+ (- (length line) from))))
+                  ((%nb-prefixp name line)
+                   (%nb-overlay nb beg end 'face "error")
+                   (%nb-overlay nb beg (+ beg (length name)) 'weight 'bold)
+                   ;; Set against the 75th column, which a narrow window wraps.
+                   (let ((rest (search "Traceback (" line)))
+                     (when rest
+                       (%nb-overlay nb (+ beg (length name)) (+ beg rest) 'display "  ")
+                       (%nb-overlay nb (+ beg rest) end 'face "comment"))))
+                  ;; IPython's own rule across the top, where the cell has one.
+                  ((every (lambda (c) (char= c #\-)) line)
+                   (%nb-overlay nb beg end 'hide t))
+                  ((or (%nb-prefixp "File " line) (search "In[" line) (search "In [" line))
+                   (%nb-overlay nb beg end 'face "function"))
+                  (t (%nb-overlay nb beg end 'face "comment")))))
+        (incf at (1+ (length line)))))
+    (setf code (nreverse code))
+    ;; All of the program's lines at once: a frame's few are coloured as the text they
+    ;; are, and asking for each by itself would read a string's second line as code.
+    (when (and code (< size 20000))
+      (loop for (a b face) in (highlight (or (notebook-language nb) "python")
+                                         (format nil "~{~a~^~%~}" (mapcar #'third code)))
+            do (loop for (from buffer text) in code
+                     for lo = (max a from) for hi = (min b (+ from (length text)))
+                     when (< lo hi)
+                       do (%nb-overlay nb (+ buffer (- lo from)) (+ buffer (- hi from)) 'face face))))))
+
+(defun %nb-failed-line (cell)
+  "The line of CELL's own source that its run failed at, counted from 1, or NIL: the
+last frame of the traceback that is in this cell, by the number it was run under."
+  (let ((trace (and (eq (nbcell-state cell) :failed)
+                    (second (find "traceback" (nbcell-display cell) :key #'first :test #'string=)))))
+    (when (and trace (nbcell-count cell))
+      (let* ((name (format nil "In[~a], line " (nbcell-count cell)))
+             (at (search name trace :from-end t)))
+        (and at (parse-integer trace :start (+ at (length name)) :junk-allowed t))))))
+
+(defun %nb-mark-failed (nb text sec)
+  "Mark the line of SEC, a code cell, that its last run failed at, until what is there is
+not what was run."
+  (destructuring-bind (kind id start body end) sec
+    (declare (ignore kind start))
+    (let* ((cell (gethash id (notebook-cells nb)))
+           (line (and cell (%nb-failed-line cell))))
+      (when (and line (equal (nbcell-code cell) (%nb-body text sec)))
+        (let ((at body))
+          (loop repeat (1- line)
+                do (let ((eol (position #\Newline text :start at :end end)))
+                     (if eol (setf at (1+ eol)) (return))))
+          (let ((eol (or (position #\Newline text :start at :end end) end)))
+            (%nb-overlay nb at eol 'line-background "region" 'gutter "▶" 'gutter-face "error")))))))
 
 (defun %nb-redecorate (nb)
   "Redraw NB now if it is on screen, or when it next is."
   (if (%nb-live-p nb)
       (%nb-decorate nb)
-      (setf (notebook-stale nb) t)))
+      (progn (%nb-say-kernel nb)
+             (setf (notebook-stale nb) t))))
 
 (defun %nb-show (nb)
   "NB's language and drawing, now or when it is next on screen."
@@ -598,11 +889,15 @@ it belongs to, and a point above every cell is in the first."
         (fifth sec))))
 
 (defun %nb-output (params)
-  (let* ((nb (gethash (parse-integer (jget params "key") :junk-allowed t) *notebooks*))
-         (id (jget params "cell")))
+  (let* ((nb (%nb-of params)) (id (jget params "cell")))
     (when nb
       (let ((cell (%nb-cell nb id)))
-        (setf (nbcell-count cell) (jget params "count")
+        (setf (nbcell-state cell) (cdr (assoc (jget params "state")
+                                              '(("running" . :running) ("done" . :done)
+                                                ("failed" . :failed) ("skipped" . :skipped))
+                                              :test #'equal))
+              (nbcell-took cell) (jget params "took")
+              (nbcell-count cell) (jget params "count")
               (nbcell-display cell) (jget params "display"))
         (dolist (p (%nb-pairs (jget params "pairs")))
           (let ((old (assoc (car p) (nbcell-pairs cell) :test #'string=)))
@@ -611,21 +906,28 @@ it belongs to, and a point above every cell is in the first."
         (setf (notebook-running nb) (remove id (notebook-running nb) :test #'string=)))
       (%nb-show-output nb id))))
 
+(defun %nb-tick (params)
+  "A cell has been running for another second. Only the words that say so are drawn."
+  (let* ((nb (%nb-of params)) (cell (and nb (gethash (jget params "cell") (notebook-cells nb)))))
+    (when (and cell (eq (nbcell-state cell) :running))
+      (setf (nbcell-took cell) (jget params "took"))
+      (when (nbcell-clock cell)
+        (overlay-put (nbcell-clock cell) 'display (format nil "  ~a" (%nb-standing cell)))))))
+
 (defun %nb-show-output (nb id)
   "Rewrite cell ID's outputs in NB's buffer, on screen or not."
-  (let ((display (nbcell-display (%nb-cell nb id))))
-    (%nb-edit (notebook-buffer nb)
-      (lambda (text)
-        (let* ((secs (%nb-sections text))
-               (code (%nb-find secs "code" id)))
-          (when code
-            (let* ((beg (fifth code))
-                   (end (%nb-cell-end secs code))
-                   (new (%nb-out-text id display)))
-              (when (and (= beg end) (string/= new ""))
-                (setf new (%nb-after-newline text beg new)))
-              (unless (string= new (subseq text beg end))
-                (list beg end new))))))))
+  (%nb-edit (notebook-buffer nb)
+    (lambda (text)
+      (let* ((secs (%nb-sections text))
+             (code (%nb-find secs "code" id)))
+        (when code
+          (let* ((beg (fifth code))
+                 (end (%nb-cell-end secs code))
+                 (new (%nb-out-text nb id)))
+            (when (and (= beg end) (string/= new ""))
+              (setf new (%nb-after-newline text beg new)))
+            (unless (string= new (subseq text beg end))
+              (list beg end new)))))))
   (%nb-redecorate nb))
 
 (defun %nb-with-kernel (nb then)
@@ -634,18 +936,21 @@ notebook's own kernelspec, if it has none and nobody has picked one."
   (cond ((notebook-kernel nb) (funcall then))
         ((notebook-connecting nb) (setf (notebook-queue nb) (append (notebook-queue nb) (list then))))
         (t (setf (notebook-connecting nb) t (notebook-queue nb) (list then))
+           (%nb-say-kernel nb)
            (%nb-local-server nb
              (lambda (url token) (%nb-attach nb url token (jobj "spec" (notebook-spec nb))))))))
 
 (defun %nb-unwind (nb)
   "A kernel could not be had: forget what was waiting for one."
-  (setf (notebook-connecting nb) nil (notebook-queue nb) nil (notebook-running nb) nil)
+  (setf (notebook-connecting nb) nil (notebook-queue nb) nil)
+  (%nb-none-running nb)
   (%nb-redecorate nb))
 
 (defun %nb-attach (nb url token how)
   "Attach NB to a kernel on URL — HOW is (\"kernel\" . ID) or (\"spec\" . NAME).
 The kernel it had stays until the new one is attached."
   (setf (notebook-connecting nb) t)
+  (%nb-say-kernel nb)
   (message "jupyter: connecting…")
   (let ((file (or (notebook-path nb) "notebook.ipynb")))
     (%nb-call "attach"
@@ -660,7 +965,9 @@ The kernel it had stays until the new one is attached."
                       how)
       (lambda (r)
         (setf (notebook-url nb) url (notebook-token nb) token
-              (notebook-kernel nb) (jget r "kernel") (notebook-connecting nb) nil)
+              (notebook-kernel nb) (jget r "kernel") (notebook-connecting nb) nil
+              (notebook-name nb) (or (jget r "name") "kernel"))
+        (%nb-say-kernel nb)
         (message (format nil "jupyter: ~a kernel on ~a" (jget r "name") url))
         (let ((queue (notebook-queue nb)))
           (setf (notebook-queue nb) nil)
@@ -696,14 +1003,19 @@ The kernel it had stays until the new one is attached."
                (dolist (w waiting) (%nb-unwind (car w)))))))))
 
 (defun %nb-execute (nb id code)
+  "Send cell ID's CODE to the kernel. It is not drawn as queued until the caller has sent
+all it has to."
+  (let ((cell (%nb-cell nb id)))
+    (setf (nbcell-state cell) :queued (nbcell-took cell) nil (nbcell-code cell) code
+          (nbcell-whole cell) nil))
   (push id (notebook-running nb))
-  (%nb-redecorate nb)
   (%nb-with-kernel nb
     (lambda ()
       (%nb-call "execute" (jobj "key" (princ-to-string (notebook-buffer nb)) "cell" id "code" code)
                 (lambda (r) (declare (ignore r)))
                 (lambda ()
-                  (setf (notebook-running nb) (remove id (notebook-running nb) :test #'string=))
+                  (setf (notebook-running nb) (remove id (notebook-running nb) :test #'string=)
+                        (nbcell-state (%nb-cell nb id)) :stopped)
                   (%nb-redecorate nb))))))
 
 (defun %nb-run (nb text sec)
@@ -718,7 +1030,8 @@ The kernel it had stays until the new one is attached."
                               (%nb-sections now))))
               (and s (list (third s) (fourth s)
                            (%nb-after-newline now (third s) (%nb-header "code" id))))))))
-      (%nb-execute nb id (%nb-body text sec)))))
+      (%nb-execute nb id (%nb-body text sec))
+      (%nb-redecorate nb))))
 
 (defun %nb-at-point ()
   "(NOTEBOOK TEXT SECTIONS SECTION) for point, or NIL having said why."
@@ -750,15 +1063,28 @@ The kernel it had stays until the new one is attached."
       (%nb-redecorate nb)))
   nil)
 
+(defun %nb-run-those (which)
+  "Run the code cells WHICH is true of, top to bottom. It is asked about the section and
+the one point is in."
+  (destructuring-bind (&optional nb text secs here) (%nb-at-point)
+    (when nb
+      (loop for sec in secs
+            when (and (string= (first sec) "code") (string/= (second sec) "") (funcall which sec here))
+              do (%nb-execute nb (second sec) (%nb-body text sec)))
+      (%nb-redecorate nb)))
+  nil)
+
 (defun notebook-run-all ()
   "Run every code cell, top to bottom."
-  (let ((nb (%nb-here)))
-    (when nb
-      (let ((text (%nb-text (notebook-buffer nb))))
-        (dolist (sec (%nb-sections text))
-          (when (and (string= (first sec) "code") (string/= (second sec) ""))
-            (%nb-execute nb (second sec) (%nb-body text sec)))))))
-  nil)
+  (%nb-run-those (constantly t)))
+
+(defun notebook-run-above ()
+  "Run every code cell above the one point is in."
+  (%nb-run-those (lambda (sec here) (< (third sec) (third here)))))
+
+(defun notebook-run-below ()
+  "Run the cell point is in and every code cell under it."
+  (%nb-run-those (lambda (sec here) (>= (third sec) (third here)))))
 
 (defun notebook-interrupt ()
   "Interrupt the kernel — KeyboardInterrupt in whatever is running."
@@ -774,7 +1100,7 @@ The kernel it had stays until the new one is attached."
     (when (and nb (notebook-kernel nb))
       (%nb-call "restart" (jobj "key" (princ-to-string (notebook-buffer nb)))
                 (lambda (r) (declare (ignore r))
-                  (setf (notebook-running nb) nil)
+                  (%nb-none-running nb)
                   (%nb-redecorate nb)
                   (message "jupyter: kernel restarted")))))
   nil)
@@ -847,6 +1173,67 @@ in between cannot aim the edit at another cell."
   (%nb-rewrite-cell (lambda (sec text) (declare (ignore sec text)) ""))
   nil)
 
+(defun %nb-move-cell (down)
+  "Change places with the next cell or the one before, outputs and all, point going with
+the cell it is in."
+  (destructuring-bind (&optional nb text secs sec) (%nb-at-point)
+    (declare (ignore text secs))
+    (when sec
+      (let ((anchor (list (first sec) (second sec) (third sec))) (within (- (point) (third sec))) (to nil))
+        (%nb-edit (notebook-buffer nb)
+          (lambda (now)
+            (let* ((secs (%nb-sections now))
+                   (cells (remove "out" secs :key #'first :test #'string=))
+                   (i (position-if (lambda (s) (equal (list (first s) (second s) (third s)) anchor)) cells))
+                   (j (and i (if down (1+ i) (1- i)))))
+              (setf to nil)
+              (when (and j (< -1 j (length cells)))
+                (let* ((a (nth (min i j) cells)) (b (nth (max i j) cells))
+                       (beg (third a)) (end (%nb-cell-end secs b)))
+                  (flet ((whole (s)
+                           ;; Code above the first header has none, and would be part of
+                           ;; whatever it was put under. The last line may have no newline.
+                           (let ((it (subseq now (third s) (%nb-cell-end secs s))))
+                             (format nil "~@[~a~]~a~:[~%~;~]"
+                                     (and (= (third s) (fourth s)) (%nb-header "code" (%nb-new-id)))
+                                     it (and (plusp (length it)) (char= (char it (1- (length it))) #\Newline))))))
+                    (let ((first (whole b)) (second (whole a)))
+                      (setf to (+ beg within (if down (length first) 0)))
+                      (list beg end (concatenate 'string first second)))))))))
+        (if to
+            (progn (goto-char to) (%nb-decorate nb))
+            (message (if down "this is the last cell" "this is the first cell"))))))
+  nil)
+
+(defun notebook-move-cell-down ()
+  "Move the cell point is in past the next one, outputs and all."
+  (%nb-move-cell t))
+
+(defun notebook-move-cell-up ()
+  "Move the cell point is in before the one above it, outputs and all."
+  (%nb-move-cell nil))
+
+(defun notebook-toggle-output ()
+  "Show all of a long output, or its first lines only. Away from one, fold or unfold what
+is under point, as `TAB' does anywhere."
+  (let* ((nb (gethash (first (%query "buffer-text-info" 0 0)) *notebooks*))
+         (secs (and nb (notebook-rendered nb) (%nb-sections (buffer-string))))
+         (sec (find-if (lambda (s) (and (<= (third s) (point)) (< (point) (fifth s)))) secs))
+         (cell (and sec (string= (first sec) "out") (gethash (second sec) (notebook-cells nb)))))
+    (cond ((and cell (some (lambda (item) (and (not (member (first item) '("image" "traceback") :test #'string=))
+                                               (%nb-long-p (second item))))
+                           (%nb-items cell)))
+           (setf (nbcell-whole cell) (not (nbcell-whole cell)))
+           ;; What is folded away is no place for the cursor.
+           (unless (nbcell-whole cell) (goto-char (third sec)))
+           (%nb-decorate nb))
+          ((fboundp 'fold-dwim) (funcall 'fold-dwim))))
+  nil)
+
+(defun notebook-help ()
+  "The guide's page on notebooks."
+  (help "Notebooks"))
+
 (defun notebook-toggle-cell-type ()
   "Code to markdown, or anything else to code. A markdown cell keeps no outputs."
   (%nb-rewrite-cell
@@ -863,6 +1250,7 @@ in between cannot aim the edit at another cell."
     (when nb
       (maphash (lambda (id cell) (declare (ignore id))
                  (setf (nbcell-display cell) nil (nbcell-count cell) nil)
+                 (unless (member (nbcell-state cell) '(:queued :running)) (setf (nbcell-state cell) nil))
                  (dolist (p (nbcell-pairs cell))
                    (cond ((string= (car p) "outputs") (setf (cdr p) "[]"))
                          ((string= (car p) "execution_count") (setf (cdr p) "null")))))
@@ -1047,7 +1435,10 @@ server, or start a new kernel from one of its kernelspecs."
         "SPC m i" "notebook-interrupt"       "SPC m 0" "notebook-restart"
         "SPC m o" "notebook-insert-cell-below" "SPC m O" "notebook-insert-cell-above"
         "SPC m d" "notebook-delete-cell"     "SPC m m" "notebook-toggle-cell-type"
-        "SPC m x" "notebook-clear-outputs"
+        "SPC m x" "notebook-clear-outputs"   "SPC m ?" "notebook-help"
+        "SPC m A" "notebook-run-above"       "SPC m B" "notebook-run-below"
+        "M-j" "notebook-move-cell-down"      "M-k" "notebook-move-cell-up"
+        "<tab>" "notebook-toggle-output"     "z a" "notebook-toggle-output"
         "] ]" "notebook-next-cell"           "[ [" "notebook-previous-cell")
       by #'cddr
       do (define-mode-key 'notebook-mode keys command))
@@ -1071,7 +1462,8 @@ server, or start a new kernel from one of its kernelspecs."
 
 (defparameter *notebook-cell-keys*
   '("C-c C-c" "S-<ret>" "SPC m n" "SPC m a" "SPC m k" "SPC m 0" "SPC m o"
-    "SPC m O" "SPC m d" "SPC m m" "SPC m x" "] ]" "[ [")
+    "SPC m O" "SPC m d" "SPC m m" "SPC m x" "SPC m A" "SPC m B" "SPC m ?" "M-j" "M-k"
+    "] ]" "[ [")
   "Keys that stay the notebook's inside a markdown cell, where org's otherwise
 win: the cell's own commands. `SPC m c' and `SPC m i' are not here, so in prose
 they are org's code and italic; in a code cell they still run and interrupt.")
@@ -1082,9 +1474,9 @@ by the notebook as point crosses cells; `*notebook-cell-keys*' stay the
 notebook's.")
 
 (defvar *nb-org-keys* nil "The org-mode bindings last copied to `notebook-prose'.")
-(defvar *nb-prose-cache* nil
-  "((BUFFER-ID CHANGES) . RANGES): `%nb-prose' as of one buffer's one revision,
-so moving point costs no scan of the text.")
+(defvar *nb-sections-cache* nil
+  "((BUFFER-ID CHANGES) . SECTIONS): the cells as of one buffer's one revision, so
+moving point costs no scan of the text.")
 
 (defun %nb-copy-org-keys ()
   (let ((rows (loop for (mode keys command) in (key-bindings)
@@ -1095,24 +1487,33 @@ so moving point costs no scan of the text.")
       (dolist (r rows) (define-key "notebook-prose" (car r) (cdr r)))
       (setf *nb-org-keys* rows))))
 
-(defun %nb-in-prose-p ()
-  "True when point is in a markdown cell's text."
+(defun %nb-sections-now ()
+  "`%nb-sections' of the live buffer, scanned once for each of its revisions."
   (let* ((info (%query "buffer-text-info" 0 0))
          (key (and info (list (first info) (second info)))))
-    (unless (equal key (car *nb-prose-cache*))
-      (setf *nb-prose-cache* (cons key (%nb-prose))))
-    (let ((p (point)))
-      (some (lambda (r)
-              (or (< (car r) p (cdr r)) (= (car r) p)
-                  ;; The last cell's end is the buffer's, and point can sit there.
-                  (and (= p (cdr r)) (= p (point-max)))))
-            (cdr *nb-prose-cache*)))))
+    (unless (equal key (car *nb-sections-cache*))
+      (setf *nb-sections-cache* (cons key (%nb-sections (buffer-string)))))
+    (cdr *nb-sections-cache*)))
+
+(defun %nb-in-prose-p (secs)
+  "True when point is in the text of a markdown cell, one of SECS."
+  (let ((p (point)))
+    (loop for (kind nil nil body end) in secs
+            thereis (and (string= kind "markdown")
+                         (or (< body p end) (= body p)
+                             ;; The last cell's end is the buffer's, and point can sit there.
+                             (and (= p end) (= p (point-max))))))))
 
 (defun %nb-org-keys-follow ()
-  "Org's keys on in a markdown cell and off everywhere else. On `point-moved-hook'."
+  "The cell point has come to marked, and org's keys on in a markdown one and off
+everywhere else. On `point-moved-hook'."
   (when (equal *major-mode* "notebook-mode")
-    (let ((in (%nb-in-prose-p))
-          (on (minor-mode-p "notebook-prose")))
+    (let* ((secs (%nb-sections-now))
+           (in (%nb-in-prose-p secs))
+           (on (minor-mode-p "notebook-prose"))
+           (nb (gethash (first (%query "buffer-text-info" 0 0)) *notebooks*)))
+      (when (and nb (notebook-rendered nb))
+        (%nb-mark-cell nb (%nb-section-at secs (point)) secs))
       (cond ((and in (not on)) (%nb-copy-org-keys) (%set-minor-mode "notebook-prose" t))
             ((and on (not in)) (%set-minor-mode "notebook-prose" nil)))))
   nil)

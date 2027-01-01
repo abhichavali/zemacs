@@ -98,3 +98,10 @@
             (dotimes (i 3)
               (let ((k (+ (mod (floor f 2) 3) (* 2 i))))
                 (when (< (* 2 k) (- f 38)) (art-put c (- x 1 (mod k 2)) (- 3 (floor k 2)) #\~))))))))))
+
+;;; A typed statement under one lamp: a typewriter, a carriage that jumps, and dark
+;;; round the edges.
+(theme-look :page-margin 20 :cursor-style "underline" :cursor-animation 0
+            :motion "quick" :current-line-style "edge" :scroll-bar "never"
+            :backdrop "vignette" :backdrop-strength 45 :font "Courier Prime"
+            :prose-font "/System/Library/Fonts/Supplemental/AmericanTypewriter.ttc")

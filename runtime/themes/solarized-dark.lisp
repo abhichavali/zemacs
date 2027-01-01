@@ -111,3 +111,8 @@
               for up = (< (abs (- moon (- (* 4 (art-rand i)) 2))) 2.4)
               do (art-text c (1- x) 6 (if up "\\o/" " o "))
                  (art-text c (1- x) 7 (if up " | " "/|\\")))))))
+
+;;; An instrument that was measured, not styled: even steps, plain edges, and
+;;; letters that cannot be mistaken at low contrast.
+(theme-look :cursor-animation 40 :motion "quick" :indent-guides "dots"
+            :font "Atkinson Hyperlegible Mono")

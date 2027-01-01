@@ -168,3 +168,7 @@
                                  (if (> k 38)
                                      '("  _.-'-._" " (_______)" "     |")
                                      (art-step (mod k 16) 16 '(("  _.-._" " (_____)" "    |") ("  .-." " (   >---" "  `-'") ("    |" " (-----)" "  `-.-'") ("      .-." " ---<   )" "      `-'")))))))))))))
+
+;;; The same street under cloud: the neon is off.
+(theme-look :tab-style "underline" :current-line-style "edge" :indent-guides "dots"
+            :backdrop "gradient" :backdrop-strength 20)

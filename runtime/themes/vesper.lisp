@@ -175,3 +175,8 @@
               (cond ((or (< off 0) (>= home 6)) (art-text c perch 6 "v"))
                     ((< off 14) (art-text c (+ perch (* off (- i 1) 0.4)) (- 6 (* off 0.5)) wings))
                     ((>= home 0) (art-text c perch home wings))))))))))
+
+;;; The restraint is the design: no tabs until there are two, no bar, a wide margin,
+;;; and one candle.
+(theme-look :density "roomy" :page-margin 32 :tab-bar "auto" :cursor-animation 80
+            :current-line-style "edge" :scroll-bar "never" :font "Geist Mono")

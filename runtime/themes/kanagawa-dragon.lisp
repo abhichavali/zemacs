@@ -189,3 +189,10 @@
           (when (< 26 f 40) (art-text c (+ head 10) (+ 1 (y-at head)) (art-step (mod f 4) 4 '("* *" " * *"))))))
       ;; And a near one, in front.
       (art-drift c f 96 5 '("      .---.   .--." "   .-(     )-(    )-." "  (________________)") :laps -1 :from 52))))
+
+;;; The same print in ash and charcoal: cloud closes in at the edges, and the cursor
+;;; is what blinked.
+(theme-look :page-margin 20 :tab-style "underline" :cursor-animation 90
+            :cursor-blink "fade" :backdrop "vignette" :backdrop-strength 30
+            :font "Maple Mono"
+            :prose-font "/System/Library/Fonts/Supplemental/Iowan Old Style.ttc")

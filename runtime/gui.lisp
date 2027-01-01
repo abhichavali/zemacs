@@ -699,6 +699,14 @@ is a `run''s, and `:align'."
   "A paragraph of RUNS, its lines as far apart as text to be read wants them."
   (apply #'text :leading 38 runs))
 
+(defun ui-mono (words &rest style)
+  "WORDS of a program on one line, as `ui-label' has any others: a name, a value, a line."
+  (apply #'ui-label words :family :mono style))
+
+(defun ui-aside (words &rest style)
+  "WORDS that say a little more about what is beside or over them: a place, a type, a time."
+  (apply #'ui-label words :size 88 (if (getf style :face) style (list* :face "tertiary" style))))
+
 (defun ui-heading (words &optional (level 1))
   "WORDS as the title of a page (LEVEL 1), of a part of it (2) or of a group (3), which
 is a small one in a quieter colour."
@@ -785,14 +793,53 @@ what that does."
                   (when title (text (run title :bold t)))
                   body))))
 
+(defun ui-state (icon tone title &key words said busy)
+  "How a thing stands, for the top of its page: TITLE beside ICON in TONE's colour, WORDS
+under it, and SAID under both, in a box of its colour, what it has to say for itself, as
+a program said it. BUSY turns a wheel in the place of ICON."
+  (let ((face (%ui-tone tone)))
+    (block :width :fill :gap 10
+           (block :dir :row :align :center :gap 10 :width :fill
+                  (text (icon (if busy "spinner" icon) :spin busy :size 120 :face (or face "secondary")))
+                  (block :width :fill :gap 2
+                         (ui-label title :bold t :face (or face "text"))
+                         (when words (ui-aside words))))
+           (when said
+             (block :width :fill :corners :card :pad '(7 11) :background "card" :border (or face "line")
+                    (text (run said :family :mono)))))))
+
 (defun ui-section (title open toggle &rest body)
   "BODY under TITLE, which shows and hides it. OPEN is whether it is shown, and TOGGLE a
-function that changes that and draws the page again."
-  (block :width :fill :gap 8
-         (block :dir :row :align :center :gap 6 :width :fill :pad '(6 8) :corners :control :item t :tag toggle
-                (text (icon (if open "chevron-down" "chevron-right") :face "tertiary"))
-                (text :lines 1 (run title :bold t)))
-         (when open (apply #'block :width :fill :pad '(0 0 4 24) :gap 8 body))))
+function that changes that and draws the page again. `:count' is how many things are in
+it, said as (3), `:actions' what is at the far end of the title, and `:inset' how far BODY is set in,
+24 points unless it is said."
+  (multiple-value-bind (keys body) (%ui-split body)
+    (let ((count (getf keys :count)) (inset (getf keys :inset 24)))
+      (block :width :fill :gap (if (zerop inset) 2 8)
+             (block :dir :row :align :center :gap 6 :width :fill :pad '(6 8) :corners :control :item t :tag toggle
+                    (text (icon (if open "chevron-down" "chevron-right") :face "tertiary"))
+                    (text :lines 1 (run title :bold t :face "heading-2")
+                          (when count (run (format nil " (~a)" count) :face "secondary")))
+                    (when (getf keys :actions) (list (ui-space) (getf keys :actions))))
+             (when open
+               (apply #'block :width :fill :pad (list 0 0 (if (zerop inset) 0 4) inset)
+                      :gap (if (zerop inset) 0 8) body))))))
+
+(defun ui-branch (depth open tag &rest contents)
+  "A row of a tree, DEPTH deep: CONTENTS after an arrow which says whether it is OPEN, T
+or NIL, or after the room for one where there is nothing in it, `:leaf'. A line comes down
+from each row it is under. TAG is what `RET' and a click do. Put the rows of a tree one
+after another with no gap between them."
+  (block :dir :row :align :stretch :width :fill :pad '(0 8) :corners :control :item t :tag tag
+         (loop repeat depth
+               collect (block :width 16 :align :center :shrink nil
+                              (rect :width 1 :height :fill :fill "line")))
+         (block :dir :row :align :center :gap 8 :width :fill :pad '(3 0)
+                (block :width 14 :align :center
+                       (if (eq open :leaf)
+                           (rect :width 14 :height 1)
+                           (text (icon (if open "chevron-down" "chevron-right") :size 80 :face "tertiary"))))
+                contents)))
 
 (defun ui-notice (icon title words &rest nodes)
   "Something to say in the middle of a page: an ICON, TITLE, WORDS, and NODES under them."
@@ -814,21 +861,58 @@ buttons that would put it there."
 
 ;;; --- controls ---------------------------------------------------------------
 
-(defun ui-button (words &key tag icon key (kind :secondary) help busy)
+(defun ui-button (words &key tag icon key (kind :secondary) help busy disabled)
   "A button that does TAG. KIND is `:primary', for the one thing a page is for,
 `:secondary', or `:quiet', which is only words until it is pointed at. KEY is the key
 that does the same. WORDS may be NIL, with an ICON and a HELP that says what it does.
-BUSY is while it is doing it: a wheel turns in the place of the icon."
-  (let ((face (ecase kind (:primary "on-accent") (:secondary "text") (:quiet "secondary"))))
+BUSY is while it is doing it: a wheel turns in the place of the icon. DISABLED is while
+there is nothing for it to do, when it is grey and does nothing."
+  (let ((face (cond (disabled "tertiary") ((eq kind :primary) "on-accent")
+                    ((eq kind :secondary) "text") (t "secondary"))))
     (block :dir :row :align :center :gap 7 :corners :control
            :pad (if words '(6 12) '(6 7))
-           :background (ecase kind (:primary "accent") (:secondary "control") (:quiet nil))
+           :background (cond ((eq kind :quiet) nil) ((and (eq kind :primary) (not disabled)) "accent") (t "control"))
            :border (unless (eq kind :quiet) "line")
-           :tag (unless busy tag) :help (or help "")
+           :tag (unless (or busy disabled) tag) :help (or help "")
            (cond (busy (text (icon "spinner" :spin t :face face)))
                  (icon (text (icon icon :face face))))
            (when words (text (run words :bold (eq kind :primary) :face face)))
            (when key (ui-key key)))))
+
+(defun ui-act (icon tag help)
+  "A small quiet button among other things on a row, no higher than their words: ICON, and
+HELP, which says what it does."
+  (block :pad '(1 4) :corners :control :tag tag :help help
+         (text (icon icon :size 90 :face "secondary"))))
+
+(defun ui-tools (&rest tools)
+  "What can be done to one thing, as buttons side by side: a debugger's stepping. Each of
+TOOLS is (ICON TAG &key HELP KEY TONE DISABLED BUSY), or NIL for a little room between two
+groups. HELP is what its tooltip says, KEY, the key that does the same, is written after
+its shape, and TONE is the shape's colour. One that is DISABLED stays where it was, grey:
+buttons that come and go cannot be learned. Where there is no room they go on below."
+  (apply #'block :dir :row :wrap t :gap 3 :align :center :width :fill
+         (loop for tool in tools
+               collect (if (null tool)
+                           (rect :width 3 :height 1)
+                           (destructuring-bind (icon tag &key help key tone disabled busy) tool
+                             (block :dir :row :align :center :gap 5 :corners :control :pad '(4 6)
+                                    :background "control" :border "line"
+                                    :tag (unless (or disabled busy) tag) :help (or help "")
+                                    (text (icon (if busy "spinner" icon) :spin busy
+                                                :face (cond (disabled "tertiary") (tone (%ui-tone tone)) (t "text"))))
+                                    (cond ((null key) nil)
+                                          ;; The colour of a key is for one that would do something.
+                                          (disabled (text :lines 1 (run key :size 88 :bold t :face "tertiary")))
+                                          (t (ui-key key)))))))))
+
+(defun ui-switch (on tag &key help)
+  "Whether something is on, `[x]' or `[ ]' as org and a transient have it, and TAG to change
+it. HELP says what it is."
+  (block :corners :control :pad '(1 2) :tag tag :help (or help "")
+         (text :lines 1 (run "[" :face "secondary")
+               (run (if on "x" (string (code-char 160))) :bold t :face "accent")
+               (run "]" :face "secondary"))))
 
 (defun %ui-choice (choice current face)
   "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON TONE COUNT KEY HELP).

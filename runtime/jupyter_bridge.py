@@ -19,8 +19,12 @@ Two jobs, and the line between them is what makes saving safe:
   empty `{}' in someone's metadata survives the round trip — the editor's JSON
   decoder maps both to NIL and could not.
 - *Kernels.* `attach' starts or joins a kernel on a server, `execute' runs a
-  cell and streams `jupyter/output' notifications: what to show (`display') and
-  the new `outputs' / `execution_count' pairs for the file.
+  cell and streams `jupyter/output' notifications: what to show (`display'), the
+  new `outputs' / `execution_count' pairs for the file, and how the run stands:
+  `state' is "running" from when the kernel takes the cell up, for it may have
+  others to do first, then "done", "failed", or "skipped" for one it was asked to
+  run and did not, an earlier one having failed. `took' is its seconds, and while
+  it goes on `jupyter/tick' says them once a second.
 
 Requests run on threads of their own, because several of them (starting a
 server, an ssh round trip) take seconds and the editor should not queue behind
@@ -31,6 +35,7 @@ Replies and notifications share one locked stdout.
 
 import base64
 import hashlib
+import html.parser
 import json
 import os
 import re
@@ -195,8 +200,72 @@ def image(data, ext):
     return path
 
 
+class Frame(html.parser.HTMLParser):
+    """The one table in what pandas calls HTML, or nothing: HTML of any other kind
+    is a page, and its text/plain is shown."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self.heads, self.row, self.cell, self.inside, self.foot = [], 0, None, None, 0, ""
+        self.words, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.inside += 1
+        elif tag in ("style", "script"):
+            self.skip += 1
+        elif tag == "tr":
+            self.row = []
+        elif tag in ("td", "th"):
+            a = dict(attrs)
+            self.cell, self.wide = [], min(int(a.get("colspan") or 1), 50)
+        elif tag == "p":
+            self.words = []
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.cell is not None:
+            self.cell.append(data)
+        else:
+            self.words.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script"):
+            self.skip -= 1
+        elif tag in ("td", "th") and self.row is not None and self.cell is not None:
+            self.row += [" ".join("".join(self.cell).split())] + [""] * (self.wide - 1)
+            self.cell = None
+        elif tag == "tr" and self.row is not None:
+            self.rows.append(self.row)
+            self.row = None
+        elif tag == "thead":
+            self.heads = len(self.rows)
+        elif tag == "p":
+            self.foot = " ".join("".join(self.words).split())
+
+
+def table(markup):
+    """{"head": [ROW...], "rows": [ROW...], "foot": TEXT} for a DataFrame's HTML, a ROW
+    being the text of its cells, or None for anything else."""
+    if 'class="dataframe"' not in markup:
+        return None
+    frame = Frame()
+    try:
+        frame.feed(markup)
+    except (AssertionError, ValueError):
+        return None
+    wide = max(map(len, frame.rows), default=0)
+    if not wide or frame.inside != 1:
+        return None
+    rows = [row + [""] * (wide - len(row)) for row in frame.rows]
+    return {"head": rows[:frame.heads], "rows": rows[frame.heads:], "foot": frame.foot}
+
+
 def render_outputs(outputs):
-    """[[KIND, TEXT-OR-PATH], ...]: "text", "error" or "image" items, in order."""
+    """[[KIND, TEXT-OR-PATH, MORE?], ...], in order. KIND is "text"; "error" for what
+    went to stderr; "traceback", with the exception's name for MORE; "image"; or
+    "table", with its `table' for MORE and the text it is where nothing draws one."""
     items = []
     for out in outputs:
         kind = out.get("output_type")
@@ -204,8 +273,8 @@ def render_outputs(outputs):
             items.append(["error" if out.get("name") == "stderr" else "text",
                           terminal_text(out.get("text", ""))])
         elif kind == "error":
-            items.append(["error", terminal_text("\n".join(out.get("traceback") or [
-                f"{out.get('ename')}: {out.get('evalue')}"]))])
+            items.append(["traceback", terminal_text("\n".join(out.get("traceback") or [
+                f"{out.get('ename')}: {out.get('evalue')}"])), out.get("ename") or ""])
         elif kind in ("execute_result", "display_data"):
             data = out.get("data", {})
             if "image/png" in data:
@@ -213,13 +282,15 @@ def render_outputs(outputs):
             elif "image/svg+xml" in data:
                 items.append(["image", image(joined(data["image/svg+xml"]), "svg")])
             elif "text/plain" in data:
-                items.append(["text", terminal_text(data["text/plain"])])
+                frame = table(joined(data.get("text/html")))
+                items.append((["table", terminal_text(data["text/plain"]), frame] if frame else
+                              ["text", terminal_text(data["text/plain"])]))
             elif "text/markdown" in data:
                 items.append(["text", joined(data["text/markdown"])])
             elif data:
                 items.append(["text", "[" + ", ".join(sorted(data)) + "]"])
     # One trailing newline per item is the cell's business, not the output's.
-    return [[k, v.rstrip("\n")] if k != "image" else [k, v] for k, v in items]
+    return [[k, v.rstrip("\n") if k != "image" else v, *more] for k, v, *more in items]
 
 
 # --- a Jupyter server, over HTTP ---------------------------------------------
@@ -335,8 +406,11 @@ def guarded(argv, cwd=None, env=None):
 
     Its stderr goes to an unlinked temporary file, not a pipe: nobody reads a
     pipe once the server is up, and a full one (64 KB of logs) blocks it."""
+    # Asked again, and then not asked: a Jupyter server whose first stop fails on a
+    # kernel it cannot clean up after goes on as if nothing had been said.
     script = ('exec 3<&0; "$@" </dev/null & pid=$!; '
-              '(read _ <&3; kill $pid 2>/dev/null) & wait $pid')
+              '(read _ <&3; for s in TERM TERM KILL; do kill -$s $pid 2>/dev/null || exit; sleep 10; done) & '
+              'wait $pid')
     # ponytail: the log grows for the server's life; rotate it if that matters.
     log = tempfile.TemporaryFile()
     child = subprocess.Popen(["/bin/sh", "-c", script, "sh"] + argv, stdin=subprocess.PIPE, cwd=cwd,
@@ -536,7 +610,7 @@ class Kernel:
         # beat the return from send, and an unclaimed idle would leave the cell
         # marked running for good.
         msg_id = uuid.uuid4().hex
-        self.runs[msg_id] = {"cell": cell, "outputs": [], "count": None,
+        self.runs[msg_id] = {"cell": cell, "outputs": [], "count": None, "began": None,
                              "clear": False, "sent": 0.0, "timer": None, "done": False}
         try:
             self.message(msg_id, "execute_request", {
@@ -570,8 +644,11 @@ class Kernel:
             if _kernels.get(self.key) is not self:
                 return  # detached or replaced: the notebook has another kernel now
             outs = run["outputs"]
+            failed = any(o["output_type"] == "error" for o in outs)
+            state = ("skipped" if run["began"] is None else "failed" if failed else "done") if done else "running"
             notify("jupyter/output", {
-                "key": self.key, "cell": run["cell"], "done": done,
+                "key": self.key, "cell": run["cell"], "done": done, "state": state,
+                "took": run["began"] and round(now - run["began"], 3),
                 "display": render_outputs(outs), "count": run["count"],
                 "pairs": [["execution_count", dump(run["count"], 3)],
                           ["outputs", dump([split_output(o) for o in outs], 3)]]})
@@ -580,6 +657,26 @@ class Kernel:
         with self.lock:
             run["timer"] = None
             self.report(run, False)
+
+    def tick(self, run):
+        """Say how long RUN has been going, once a second while it is."""
+        with self.lock:
+            if run["done"] or _kernels.get(self.key) is not self:
+                return
+            took = time.monotonic() - run["began"]
+            if took >= 1:
+                notify("jupyter/tick", {"key": self.key, "cell": run["cell"], "took": round(took, 3)})
+            clock = threading.Timer(1 - took % 1 + 0.01, self.tick, (run,))
+            clock.daemon = True
+            clock.start()
+
+    def forget(self):
+        """The kernel was started over, and will say nothing more about what it was
+        running or had yet to."""
+        with self.lock:
+            for run in self.runs.values():
+                run["done"] = True
+            self.runs.clear()
 
     def listen(self):
         while True:
@@ -609,7 +706,8 @@ class Kernel:
             outs.clear()
             run["clear"] = False
         if kind == "execute_input":
-            run["count"] = c.get("execution_count")
+            run["count"], run["began"] = c.get("execution_count"), time.monotonic()
+            self.tick(run)
         elif kind == "stream":
             # Consecutive writes to one stream are one output in the file,
             # as Jupyter stores them.
@@ -687,6 +785,7 @@ def interrupt(params):
 def restart(params):
     k = kernel(params)
     http(k.base, k.token, "POST", f"api/kernels/{k.id}/restart", timeout=60)
+    k.forget()
     return True
 
 

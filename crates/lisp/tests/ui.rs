@@ -168,6 +168,12 @@ fn a_page_of_widgets_is_filtered_walked_and_clicked() {
                (ui-code (format nil "def f():~%~%    return 1") :language "python" :title "f.py" :numbers 7 :mark 9
                         :on-line (lambda (n) (when (= n 9) (lambda () (message (format nil "LINE ~d" n)))))
                         :actions (ui-button nil :icon "copy" :help "Copy" :busy t))
+               (ui-state "pause" :warn "Stopped" :words "line 3" :said "division by zero")
+               (ui-section "Counted" t (lambda ()) :count 41 :actions (list (ui-switch t (lambda ()) :help "on") (ui-act "cross" (lambda ()) "Away")) :inset 0 (ui-aside "beside" :face "warning"))
+               (ui-branch 2 t (lambda ()) (ui-mono "xs") (ui-aside "list")) (ui-branch 0 :leaf nil (ui-mono "leaf"))
+               (ui-tools (list "play" (lambda ()) :help "Go" :key "F5" :tone :good) nil
+                         (list "stop" (lambda ()) :help "Stop" :disabled t) (list "refresh" (lambda ()) :help "Over" :busy t))
+               (ui-button "Greyed" :tag (lambda ()) :help "Greyed" :disabled t)
                (ui-empty "offline" "Nothing" "Nobody home." (ui-button "Again" :icon "refresh"))))"#
             .into(),
     );
@@ -176,10 +182,20 @@ fn a_page_of_widgets_is_filtered_walked_and_clicked() {
         let line = blocks(scene).filter(|b| b.skin.as_ref().is_some_and(|s| s.tint == 14 && s.background == Some(28))).find_map(|b| b.tag);
         words(scene).contains("Nobody home.").then(|| (words(scene), line))
     });
-    for there in ["One", "Two", "Easy", "Running", "Title", "the gap", "When", "return", "7", "9", "Again"] {
+    for there in ["One", "Two", "Easy", "Running", "Title", "the gap", "When", "return", "7", "9", "Again", "Stopped", "division by zero", "41", "beside", "leaf", "F5"] {
         assert!(page.contains(there), "no {there:?} in {page}");
     }
     assert!(!page.contains("hidden"), "a section that is shut");
+    // What cannot be used is there, and is not a button.
+    {
+        let ed = shared.lock().unwrap();
+        let can = |help: &str| {
+            let it = blocks(ed.buffer.scene.as_ref().unwrap()).find(|b| b.help.as_deref() == Some(help));
+            it.map(|b| b.tag.is_some())
+        };
+        let want = [("Go", true), ("Stop", false), ("Over", false), ("Greyed", false), ("on", true), ("Away", true)];
+        assert_eq!(want.map(|(help, _)| can(help)), want.map(|(_, is)| Some(is)));
+    }
     lisp.eval(format!("(%scene-click {})", line.expect("the marked line can be clicked")));
     said("LINE 9");
     let ed = shared.lock().unwrap();

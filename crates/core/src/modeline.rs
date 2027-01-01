@@ -30,7 +30,7 @@
 //! | `%i` | What a page's mode says about it, a [`Fact`] each: `41 items`, `zsh`. |
 //! | `%P` | Unix permissions, when there is a file behind it.   |
 //! | `%B` | The git branch the file is on, once git has said.   |
-//! | `%M` | The major mode, as a word: `Rust`.                  |
+//! | `%M` | The major mode, as a word: `Rust`; and what the mode says of itself, if it does: `Notebook: Python 3, busy`. |
 //! | `%n` | The minor modes, `+each` in turn.                   |
 //! | `%l` | The line number, 1-based. Nothing on a page that is drawn. |
 //! | `%c` | The column, 1-based. Nothing on a page that is drawn. |
@@ -332,7 +332,10 @@ impl<'a> Fields<'a> {
             '+' | 'r' => String::new(),
             'P' => self.buf.file_mode.map(permissions).unwrap_or_default(),
             'B' => self.buf.git.branch.clone().unwrap_or_default(),
-            'M' => self.editor.mode_label(self.buf),
+            'M' => match self.editor.mode_label(self.buf) {
+                mode if self.buf.mode_process.is_empty() => mode,
+                mode => format!("{mode}: {}", self.buf.mode_process),
+            },
             'n' => self.buf.minor_modes.iter().map(|m| format!("+{m} ")).collect(),
             'l' => (self.line + 1).to_string(),
             'c' => (self.col + 1).to_string(),
@@ -608,6 +611,19 @@ mod tests {
         ed.show_named(BufferKind::Text, Some("*help: Magit*"), "");
         ed.buffer.modified = true;
         assert_eq!(["%b", "%+"].map(|code| only(&ed, code)), [Some("*help: Magit*".into()), None]);
+    }
+
+    /// What a mode says of itself is beside its name, in its own window, and goes with
+    /// the mode.
+    #[test]
+    fn what_a_mode_is_doing_is_beside_its_name() {
+        let mut ed = Editor::new();
+        ed.load("all:", Some("/src/Makefile".into()), None);
+        ed.buffer.major_mode = "Makefile-mode".into();
+        ed.apply(EditorCommand::SetModeProcess { buffer: None, text: "busy".into() });
+        assert_eq!(only(&ed, "%M").as_deref(), Some("Makefile: busy"));
+        ed.apply(EditorCommand::SetMajorMode("rust-mode".into()));
+        assert_eq!(only(&ed, "%M").as_deref(), Some("Rust"));
     }
 
     /// The mode's colour is the one face a format cannot name, because it is a

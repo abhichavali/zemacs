@@ -115,3 +115,7 @@
               (dotimes (i 3)
                 (art-put c (+ 23 (* 10 (art-rand (+ i (* 7 (floor f 2))))))
                          (- pan (mod (+ f i) 3)) #\.))))))))
+
+;;; The same on a white plate.
+(theme-look :tab-style "underline" :cursor-style "soft" :cursor-animation 40
+            :motion "quick" :font "Geist Mono")

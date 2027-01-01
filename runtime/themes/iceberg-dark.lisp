@@ -107,3 +107,7 @@
         (when (< 31 f 44) (art-text c (+ x 12) 0 "!")))
       ;; Something small lives down there and is not worried.
       (art-drift c f 80 6 (if (evenp (floor f 4)) "=o" "-o") :from 4))))
+
+;;; The small part: almost no chrome, and the rest of it going down out of sight.
+(theme-look :page-margin 20 :tab-bar "auto" :cursor-animation 110 :backdrop "gradient"
+            :backdrop-strength 25 :font "Geist Mono")

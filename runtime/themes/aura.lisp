@@ -103,3 +103,8 @@
       (art-text c 24 7 (if (plusp (art-wave f 64 :laps 2)) "~~~~~~~~" " ~~~~~~"))
       (art-sprite c 43 (+ 4.5 (* 0.6 (art-wave f 64 :laps 2 :offset 0.3)))
                   '(" /\\_/\\" "( -.- )" " (u_u)~")))))
+
+;;; Breathe in, breathe out: the cursor does, slowly, and a little light comes up
+;;; from below.
+(theme-look :cursor-animation 130 :cursor-blink "fade" :backdrop "glow"
+            :backdrop-strength 25 :font "Maple Mono")

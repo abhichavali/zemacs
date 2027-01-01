@@ -111,3 +111,7 @@
         (art-sprite c snail 5 (if (evenp (floor f 3))
                                   '("v   _" " \\_(@)_")
                                   '(" v  _" "  \\(@)")))))))
+
+;;; The same instrument in the shade of a tree, on paper.
+(theme-look :cursor-animation 40 :motion "quick" :indent-guides "dots" :backdrop "paper"
+            :backdrop-strength 20 :font "Atkinson Hyperlegible Mono")

@@ -127,6 +127,58 @@ fn no_theme_names_a_ui_face_twice() {
     }
 }
 
+/// A theme's `(theme-look ...)`: each keyword and its value, without the quotes.
+fn look_of(src: &str) -> Vec<(String, String)> {
+    let form = src.split("\n(theme-look ").nth(1).expect("a (theme-look ...)");
+    // Values are numbers, `nil` and strings, and no string here has a colon or a
+    // parenthesis in it, so a keyword starts where a colon does.
+    let form = form.split(')').next().unwrap();
+    form.split(':')
+        .skip(1)
+        .map(|pair| {
+            let (key, value) = pair.trim().split_once(char::is_whitespace).expect("a keyword and its value");
+            (key.to_string(), value.trim().trim_matches('"').to_string())
+        })
+        .collect()
+}
+
+/// A theme is more than colours: it says how the editor is shaped and how it moves.
+/// A misspelt keyword there is silent, as is a font that is not shipped, and two themes
+/// with the same words feel like one.
+#[test]
+fn every_theme_has_a_look_of_its_own_that_the_editor_understands() {
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/library.lisp");
+    let fonts = std::fs::read_to_string(fonts).unwrap();
+    let mut worn: Vec<(Vec<(String, String)>, String)> = Vec::new();
+    for path in themes() {
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let mut look = look_of(&std::fs::read_to_string(&path).unwrap());
+        assert!(!look.is_empty(), "{name}: an empty look");
+        for (key, value) in &look {
+            match key.as_str() {
+                "bold-code" => assert_eq!(value, "nil", "{name}"),
+                "font" | "prose-font" | "ui-font" => assert!(
+                    value.starts_with("/System/Library/Fonts/") || fonts.contains(&format!("(\"{value}\" \"")),
+                    "{name}: {key} {value:?} is not in `*theme-fonts*'"
+                ),
+                _ => {
+                    let mut settings = zemacs_core::Settings::default();
+                    let before = zemacs_core::settings::describe_all(&settings);
+                    zemacs_core::settings::set(&mut settings, key, value).unwrap_or_else(|e| panic!("{name}: {key}: {e}"));
+                    let after = zemacs_core::settings::describe_all(&settings);
+                    assert_ne!(before, after, "{name}: {key} {value} is the default, and need not be said");
+                    assert!(key != "backdrop-strength" || value.parse::<u32>().unwrap() <= 45, "{name}: {key} {value} is over the text");
+                }
+            }
+        }
+        look.sort();
+        if let Some((_, twin)) = worn.iter().find(|(other, _)| *other == look) {
+            panic!("{name} looks like {twin}");
+        }
+        worn.push((look, name));
+    }
+}
+
 /// Every palette line carries its own answer key.
 ///
 /// A theme binds `(bg '(0.102 0.106 0.149))  ; #1a1b26`, and the hex is not

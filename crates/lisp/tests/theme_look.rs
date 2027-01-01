@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use zemacs_core::{Editor, EditorCommand, Shared};
+use zemacs_core::{Editor, EditorCommand, HlKind, Shared};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -78,12 +78,13 @@ fn a_theme_changes_the_look_and_never_what_the_config_set() {
         ed.messages.iter().any(|m| m == "theme look test init loaded").then_some(())
     });
 
-    lisp.eval("(wear :corner-radius 20 :shadow-strength 90 :pane-gap 12 :tab-style \"pill\" :font-scale 130 :ui-font \"Inter\")".into());
+    lisp.eval("(wear :corner-radius 20 :shadow-strength 90 :pane-gap 12 :tab-style \"pill\" :dashboard-style \"card\" :font-scale 130 :ui-font \"Inter\")".into());
     wait(&shared, "the theme's gap", |ed| (ed.settings.look.pane_gap == 12).then_some(()));
     {
         let ed = shared.lock().unwrap();
         let look = ed.settings.look;
         assert_eq!(look.tab_style.name(), "pill");
+        assert_eq!(look.dashboard.name(), "card");
         assert_eq!(look.radius, 3, "the config set it after the modes loaded");
         assert_eq!(look.shadow, 10, "and this one before");
         assert_eq!(look.font_scale, 100, "a scale is for the font it came with, and there was none");
@@ -104,6 +105,7 @@ fn a_theme_changes_the_look_and_never_what_the_config_set() {
         let ed = shared.lock().unwrap();
         assert_eq!(ed.settings.look.pane_gap, 0, "nothing of the last theme is left");
         assert_eq!(ed.settings.look.tab_style.name(), "flat");
+        assert_eq!(ed.settings.look.dashboard.name(), "text");
         assert_eq!(ed.settings.ui_path, None);
         assert!(ed.settings.font_path.as_deref().is_some_and(|p| p.ends_with("JetBrainsMono-Regular.ttf")));
     }
@@ -126,6 +128,15 @@ fn a_theme_changes_the_look_and_never_what_the_config_set() {
     }
     lisp.eval("(set-font nil)".into());
     wait(&shared, "the theme's font again, as large as it said", |ed| (ed.settings.look.font_scale == 150).then_some(()));
+
+    // Code is bold in every theme but one that says its letters have no room for it.
+    let keyword = |ed: &Editor| ed.theme.style(HlKind::Keyword).bold;
+    lisp.eval("(progn (wear :bold-code nil) (set-face-style \"keyword\" nil nil) (%apply-bold-constructs) (message \"light\"))".into());
+    wait(&shared, "the theme in one weight", |ed| ed.messages.iter().any(|m| m == "light").then_some(()));
+    assert!(!keyword(&shared.lock().unwrap()));
+    lisp.eval("(progn (wear :pane-gap 5) (%apply-bold-constructs) (message \"heavy\"))".into());
+    wait(&shared, "the theme after it", |ed| ed.messages.iter().any(|m| m == "heavy").then_some(()));
+    assert!(keyword(&shared.lock().unwrap()));
 
     // Colours only, for whoever wants that.
     lisp.eval("(progn (setf *theme-looks* nil) (wear :pane-gap 12 :font \"JetBrains Mono\"))".into());

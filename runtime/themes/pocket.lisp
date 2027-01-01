@@ -97,3 +97,11 @@
           (art-text c 1 0 (format nil "$ ~2,'0d" (count-if (lambda (at) (>= f at)) coins)))
           (when (or (< f 80) (evenp (floor f 2)))
             (art-sprite c 47 0 (list (elt '("[||||]=" "[||| ]=" "[||  ]=" "[|   ]=" "[    ]=") (floor f 20))))))))))
+
+;;; A handheld: a small screen in a thick shell, a dot matrix you can see, a hard
+;;; shadow because there was no other kind, and nothing between two frames.
+(theme-look :border-width 3 :shadow-strength 45 :shadow-style "hard" :density "compact"
+            :page-margin 12 :pane-gap 12 :tab-style "box" :cursor-animation 0
+            :cursor-blink "blink" :motion "none" :indent-guides "dots"
+            :scroll-bar "never" :backdrop "dots" :backdrop-strength 30 :ui-size 100
+            :font "Departure Mono")

@@ -117,8 +117,8 @@ impl Renderer {
         // should still let you tell one from the selection at a glance.
         let hit_bg = rgb(editor.theme.color(HlKind::Match, mix(bg, accent(editor), 0.38)));
         let cursor_c = rgb(editor.theme.color(HlKind::Cursor, mix(bg, fg, 0.85)));
-        let num_c = rgb(editor.theme.color(HlKind::LineNumber, mix(bg, fg, 0.35)));
-        let num_cur_c = rgb(editor.theme.color(HlKind::LineNumberCurrent, mix(bg, fg, 0.7)));
+        let num_c = editor.theme.color(HlKind::LineNumber, mix(bg, fg, 0.35));
+        let num_cur_c = editor.theme.color(HlKind::LineNumberCurrent, mix(bg, fg, 0.7));
         // The truncation marker is chrome, not a character in the file, so it
         // gets the accent hue rather than a shade of the text colour — dimmed,
         // so it does not out-shout the line it is annotating.
@@ -323,9 +323,15 @@ impl Renderer {
                 // other way is a stripe as ragged as its own text. It replaces
                 // the current-line mark rather than sitting under it — both are
                 // backgrounds, and the one a config asked for by name wins.
-                if let (Some(k), None) = (style.background, style.panel) {
-                    let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
-                    self.fill(pane.x, y, pane.w, row_h, c);
+                let band = style
+                    .background
+                    .filter(|_| style.panel.is_none())
+                    .map(|k| crate::git_marks::face_color(&editor.theme, k, fg));
+                if let Some(c) = band {
+                    self.fill(pane.x, y, pane.w, row_h, rgb(c));
+                }
+                if style.rule && r + skip == 0 {
+                    self.fill(pane.x, y, pane.w, self.pt(1), rgb(divider_shade(editor)));
                 }
                 if let (Some(g), true) = (&guides, r + skip == 0) {
                     self.draw_guides(g, line, (y, row_h), at, bg, fg);
@@ -340,7 +346,8 @@ impl Renderer {
                         let w = at(b) - x;
                         // A little past the letters, into the blanks on either side.
                         let (x, w) = (x - lb.cw / 4, w + lb.cw / 4 * 2);
-                        self.fill_rounded(x, ty + inset, w, h - 2 * inset, h / 4, rgb(mix(bg, accent, 0.18)));
+                        let corner = (h / 4).min(self.radius());
+                        self.fill_rounded(x, ty + inset, w, h - 2 * inset, corner, rgb(mix(bg, accent, 0.18)));
                     }
                 }
                 // Overlay backgrounds go under the selection and the cursor: a
@@ -402,7 +409,7 @@ impl Renderer {
                     // overlay overrides, the way `line_prefix` takes its colour.
                     let c = match face {
                         Some(k) => rgb(crate::git_marks::face_color(&editor.theme, k, fg)),
-                        None => num_cur_c,
+                        None => rgb(num_cur_c),
                     };
                     // Clamped to the one column there is. A longer mark would
                     // paint over the first characters of the line, which is
@@ -419,6 +426,9 @@ impl Renderer {
 
                 if numbered && r == 0 {
                     let c = if line == cur_line { num_cur_c } else { num_c };
+                    // A gutter as quiet as a theme's is chosen on its page, and on a band
+                    // it can be the band's own colour: two to one, as on the page.
+                    let c = rgb(band.map_or(c, |band| legible(c, band, 2.0)));
                     let n = gutter_number(line, cur_line, set.relative_line_numbers);
                     // The *pane's* size, not the line's: the gutter is chrome
                     // and belongs to the window rather than to the heading it
@@ -582,6 +592,11 @@ impl Renderer {
                 let ys = (at(top), at(top + (hidden + need) as i32), at(rows as i32));
                 self.draw_git_marks(editor, buf, (start, end), (pane.x, x0), ys);
             }
+            if let Some(k) = style.bar {
+                let (top, bottom) = (y_of(0).max(doc.y), y_of(laid.rows()).min(doc.y + doc.h));
+                let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
+                self.fill(pane.x, top, self.pt(3), (bottom - top).max(0), c);
+            }
             row += fits;
             line += 1;
         }
@@ -631,7 +646,8 @@ impl Renderer {
         let accent = crate::git_marks::face_color(&editor.theme, panel.face, set.foreground);
         // A box with a bar has the bar to be known by; one without has only this.
         let ground = mix(set.background, accent, if panel.bar { 0.09 } else { 0.07 });
-        let radius = line_h / 4;
+        // As round as the theme's own panels, and no rounder than suits a line of text.
+        let radius = (line_h / 4).min(self.radius());
         self.fill_round_ends(area.x, area.y, area.w, area.h, radius, rgb(ground), (first, last));
         if panel.bar {
             let w = (line_h / 8).max(2);

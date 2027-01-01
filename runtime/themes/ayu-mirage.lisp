@@ -174,3 +174,9 @@
         (art-sprite c x 2 '("     __     __" "   _/  \\   /o'>" "  /     \\_/ /" " '(  %%%  _/"))
         (art-text c (+ x 2) 6 (if (evenp (floor f 3)) " /|   /|" " |\\   |\\"))
         (when (< 31 x 41) (art-text c (+ x 14) 1 "?"))))))
+
+;;; The same with the heat haze: a shimmer down the page, and a cursor that is only
+;;; an outline until you look.
+(theme-look :tab-style "underline" :cursor-style "outline" :cursor-animation 90
+            :motion "quick" :backdrop "gradient" :backdrop-strength 20
+            :font "Geist Mono")

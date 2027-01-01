@@ -113,3 +113,8 @@
         (when blink (art-put c 21 (+ 5 (floor y)) #\+)))
       ;; Something much smaller, making better time.
       (art-drift c f 72 (+ 1 (art-wave f 72 :laps 4)) (if (evenp f) "~ ~ (:" "~ ~ ):") :laps 2))))
+
+;;; A window seat with the lamp on: the corners of the window, and a dark cabin.
+(theme-look :corner-radius 6 :tab-style "underline" :cursor-animation 130
+            :indent-guides "dots" :backdrop "vignette" :backdrop-strength 35
+            :font "Geist Mono")

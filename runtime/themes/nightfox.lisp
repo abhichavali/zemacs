@@ -112,3 +112,6 @@
                 (cond (still "       ||     ||||")
                       ((evenp (floor f 3)) "       |\\     |\\ \\")
                       (t "       /|     /|/"))))))))
+
+;;; A quiet navy night with a fox in it: the plain editor, with quick feet.
+(theme-look :cursor-animation 30 :motion "quick" :indent-guides "dots")

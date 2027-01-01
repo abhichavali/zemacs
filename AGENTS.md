@@ -62,7 +62,8 @@ below. It is kept true by the rule in
   `fake_claude.py`, a stand-in API, `test_magit.py` (magit's keys
   in the real editor, on repositories it makes), `test_leetcode.py` (the LeetCode child against
   `fake_leetcode.py`, a stand-in server), `test_debugger.py` (the debugger's child
-  against the real `debugpy` and `lldb-dap`), `make_test_clip.m` (draws the films
+  against the real `debugpy` and `lldb-dap`), `test_notebook.py` (the notebooks' child against
+  `fake_jupyter.py`, a stand-in Jupyter server), `make_test_clip.m` (draws the films
   `crates/video/tests/` plays; how to run it is at its top).
 - `.github/workflows/macos.yml` — builds, bundles and runs every test on GitHub, on
   macOS 15 and 26, for each push to `main` and each pull request.
@@ -193,6 +194,8 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
 - The debugger's child against the real adapters and `ps`: `python3
   scripts/test_debugger.py` (half a minute; skips Python without `debugpy`, and C++
   under lldb where macOS would ask for a password)
+- The notebooks' child against a stand-in Jupyter server: `python3 scripts/test_notebook.py`
+  (seconds; no Jupyter needed)
 - The video player, muted: `cargo test -p zemacs-video`
 - Where the time goes, without a window (start, opening, typing, hooks):
   `cargo run --release -p zemacs-lisp --example perf`

@@ -118,3 +118,9 @@
                 (glass (+ lens x) y (char "o*+=" (mod i 4))))))
           (loop for y from 1 to 3
                 do (dotimes (i 4) (glass (+ i (- (floor (* 2.4 f)) 20 (* 2 y))) y #\%))))))))
+
+;;; Sunglasses indoors: big square stickers with a hard shadow, and a strut in the
+;;; step.
+(theme-look :border-width 2 :shadow-strength 70 :shadow-style "hard" :tab-style "box"
+            :cursor-animation 80 :motion "springy" :indent-guides "dots"
+            :font "Maple Mono" :dashboard-style "card")

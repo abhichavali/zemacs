@@ -627,10 +627,10 @@ them in the place of those it named."
   "Put the keyboard on item N of the live buffer's page, counted from 0."
   (%do "scene-select" "" n 0) nil)
 
-(defun scene-goto (name)
+(defun scene-goto (name &optional (above 0))
   "Bring the part of the live buffer's page that is called NAME, a `block''s `:name', to
-the top of the window."
-  (%do "scene-goto" name 0 0) nil)
+the top of the window, under ABOVE lines of what is before it."
+  (%do "scene-goto" name above 0) nil)
 
 (defun scene-words ()
   "Every word on the live buffer's page, a paragraph to a line, or NIL when it shows
@@ -958,17 +958,21 @@ make the row an item that does it, or NIL. COLUMNS as for `ui-list', with no con
                               :corners :control :item (and tag t) :tag tag
                               (%ui-columns columns contents)))))
 
-(defun ui-cells (rows &key head)
+(defun ui-cells (rows &key head mark)
   "A table to be read: ROWS, each a list of cells and a cell a list of `run's, in columns as
 wide as what is in them. Where there is no room for that a short column still has what it
-needs and the long ones share the rest. HEAD is the rows of titles, if it has any."
-  (flet ((lines (rows)
+needs and the long ones share the rest. HEAD is the rows of titles, if it has any. MARK is
+a row to light up, counted from 0, and the part called \"mark\" that `scene-goto' goes to."
+  (flet ((lines (rows &optional mark)
            (loop for cells in rows
+                 for n from 0
                  collect (apply #'block :dir :row :gap 24 :width (pct 100) :pad '(5 2)
+                                :name (when (eql n mark) "mark")
+                                :background (when (eql n mark) "accent") :tint 14
                                 (loop for runs in cells
                                       collect (block (if runs (apply #'text :leading 20 runs) (rect :height 1)))))
                  collect (ui-divider))))
-    (apply #'block :table t :width :fill (append (lines head) (butlast (lines rows))))))
+    (apply #'block :table t :width :fill (append (lines head) (butlast (lines rows mark))))))
 
 ;;; --- code ----------------------------------------------------------------------
 
@@ -1024,25 +1028,37 @@ does, a function, or NIL."
   "A strip across the top of a page or its foot: ARGS in a row."
   (apply #'block :dir :row :align :center :gap 8 :pad '(10 16) :width :fill args))
 
+(defparameter *ui-aside* 680
+  "How wide a window has to be, in points, for a page to have its `:aside' beside it.")
+
 (defun ui-page (&rest args)
   "A page of an application: ARGS down a column that scrolls, under a header that does
 not. For `scene-set'.
 
-`:header' and `:footer' are what stays: a `ui-bar', or a list of them. `:width' is how
-wide the column may be, 760 points unless it is said, and `:fill' for a list. `:pad' is
-the air round it. The rest, `:placeholder', `:select' and so on, is `page''s."
+`:header' and `:footer' are what stays: a `ui-bar', or a list of them. `:aside' is nodes
+for a column at the left, a list of contents, with a scroll of its own and there only when
+there is room for it beside the rest. `:width' is how wide the main column may be, 760
+points unless it is said, and `:fill' for a list. `:pad' is the air round it. The rest,
+`:placeholder', `:select' and so on, is `page''s."
   (multiple-value-bind (keys body) (%ui-split args)
-    (let ((header (getf keys :header)) (footer (getf keys :footer))
+    (let ((header (getf keys :header)) (footer (getf keys :footer)) (aside (getf keys :aside))
           (width (getf keys :width 760)) (pad (getf keys :pad '(20 24 40 24))) (gap (getf keys :gap 14)))
-      (dolist (k '(:header :footer :width :pad :gap)) (remf keys k))
+      (dolist (k '(:header :footer :aside :width :pad :gap)) (remf keys k))
       (apply #'page
              (append keys
                      (list (block :width :fill :height :fill
                                   header
                                   (when header (ui-divider))
-                                  (block :scroll t :width :fill :height :fill :align :center
-                                         (apply #'block :width :fill :max-width (if (eq width :fill) 0 width)
-                                                :pad pad :gap gap body))
+                                  ;; The other way round, for the page is what the keys
+                                  ;; scroll and that is the first thing that does.
+                                  (block :dir :row :reverse t :width :fill :height :fill :align :stretch
+                                         (block :scroll t :width :fill :height :fill :align :center
+                                                (apply #'block :width :fill :max-width (if (eq width :fill) 0 width)
+                                                       :pad pad :gap gap body))
+                                         (when aside (block :width 1 :height :fill :above *ui-aside* :background "line"))
+                                         (when aside
+                                           (apply #'block :scroll t :width 224 :height :fill :above *ui-aside*
+                                                  :pad '(12 8 24 8) :gap 1 aside)))
                                   (when footer (ui-divider))
                                   footer)))))))
 

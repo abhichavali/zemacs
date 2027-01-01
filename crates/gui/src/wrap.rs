@@ -143,9 +143,10 @@ fn joint(c: char) -> bool {
 /// The part of `text` about the first of the `words` in it, put in `out`: from a word or
 /// two before that one, with every one of them in the colour `mark`.
 pub(crate) fn excerpt(text: &str, words: &str, style: Style, mark: FaceId, out: &mut Vec<Run>) {
-    // How much of a text comes before the word it is shown for, and how much is set at
-    // all: more than fits on the lines a cell has.
-    const BEFORE: usize = 48;
+    // How much of a text comes before the word it is shown for, which a narrow column has
+    // to have room for and the word too; and how much is set at all, more than fits on
+    // the lines a cell has.
+    const BEFORE: usize = 20;
     const MOST: usize = 480;
     let plain = |text: &str| Run::Text { text: text.to_string(), style, tag: None };
     let words: Vec<Vec<char>> = words.split_whitespace().map(|w| w.chars().flat_map(char::to_lowercase).collect()).collect();

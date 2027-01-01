@@ -1137,6 +1137,30 @@ fn a_part_of_a_page_has_a_name_to_go_to_it_by() {
     assert_eq!([0, 150, 170, 480].map(&mut read), ["one", "one", "two", "three"]);
 }
 
+/// A list of contents beside an article has the one it is of in sight, and is otherwise
+/// left where the reader has it.
+#[test]
+fn a_part_of_a_list_beside_the_page_is_only_brought_into_sight() {
+    let mut s = Scene::default();
+    let article = s.push(rect(Px(10), Px(500)));
+    let article = s.push(Node::Block(Block { scroll: true, height: Fill, children: vec![article], ..Block::default() }));
+    let topics: Vec<_> = (0..20)
+        .map(|n| {
+            let words = s.push(rect(Px(10), Px(20)));
+            s.push(Node::Block(Block { name: Some(format!("topic {n}").into()), children: vec![words], ..Block::default() }))
+        })
+        .collect();
+    let list = s.push(Node::Block(Block { scroll: true, height: Fill, children: topics, ..Block::default() }));
+    let root = s.push(Node::Block(Block { dir: Dir::Row, height: Fill, children: vec![article, list], ..Block::default() }));
+    s.set_root(root);
+    let out = layout(&s, Rect { x: 0, y: 0, w: 100, h: 100 }, &Fake);
+    assert_eq!(out.bring(&s, "topic 3", 5), Some((1, 0)), "it is in sight");
+    assert_eq!(out.bring(&s, "topic 9", 5), Some((1, 105)), "the last that can be");
+    s.scroll_to(1, 300);
+    assert_eq!(out.bring(&s, "topic 9", 5), Some((1, 175)), "the first");
+    assert_eq!(out.reading(&s), None, "nor is it what is being read");
+}
+
 /// In a row the other way round the first child, which is the first region and so the
 /// one the keys scroll, is at the right.
 #[test]

@@ -1134,63 +1134,6 @@ key binding or a dashboard item."
 
 (interactive rename-buffer ("Call this buffer: " (list (buffer-name))))
 
-;;; `M-x help' reads docs/guide.org and docs/reference.org rather than copies
-;;; of them, so the help a user sees is the documentation the code is held to
-;;; and cannot drift from it. The guide comes first: it is the user's half (one
-;;; heading per feature, its keys), and the reference after it is the Lisp
-;;; author's. The runtime is read from the checkout (see `*runtime-dir*'), and
-;;; docs/ sits beside it there.
-(defun %reference-sections ()
-  "docs/guide.org then docs/reference.org as (HEADING . TEXT) pairs, one per
-top-level heading, in order; NIL when neither file can be found."
-  (let (sections)
-    (dolist (name '("../docs/guide.org" "../docs/reference.org"))
-      (let ((path (ignore-errors (probe-file (runtime-file name)))))
-        (when path
-          (with-open-file (in path :external-format :utf-8)
-            ;; A file's preamble (before its first heading) is not a section,
-            ;; and must not run on into the previous file's last one.
-            (let ((mine nil))
-              (loop for line = (read-line in nil) while line
-                    do (if (and (> (length line) 2) (string= "* " line :end2 2))
-                           (progn (push (list (subseq line 2) line) sections)
-                                  (setf mine t))
-                           (when mine (push line (cdr (first sections)))))))))))
-    (mapcar (lambda (s) (cons (first s) (format nil "~{~a~%~}" (reverse (rest s)))))
-            (nreverse sections))))
-
-(defun help (topic)
-  "Show one section of the user guide or the Lisp reference as a rendered page
-in a split to the right, reusing the help split if one is open. It asks,
-completing on every heading, the guide's first: `SPC h h', RET is Start here,
-the map of the rest; `SPC h h', type org, RET for org.
-A word that is not a whole heading picks the first heading containing it.
-j/k, C-d/C-u, gg/G scroll; SPC m z shows the text, to search or copy."
-  (let* ((secs (%reference-sections))
-         (hit (or (assoc topic secs :test #'string-equal)
-                  (find-if (lambda (s) (search topic (car s) :test #'char-equal))
-                           secs))))
-    (cond ((null secs) (message "help: cannot find docs/guide.org or docs/reference.org"))
-          ((null hit) (message (format nil "help: no section matches ~a" topic)))
-          (t ;; Beside what you were reading, as Emacs' *Help* is: a help window
-             ;; already open is reused, so asking again does not keep splitting.
-             (let ((shown (find-if (lambda (w) (eql 0 (search "*help: " (second w))))
-                                   (window-list))))
-               (if shown (select-window (first shown)) (split-window-right)))
-             (create-buffer (format nil "*help: ~a*" (car hit)))
-             ;; A second `M-x help' on the same topic lands in the page the first
-             ;; one froze, and a page refuses every edit: thaw it to write.
-             (when (derived-mode-p 'org-frozen-mode) (org-mode))
-             (set-buffer-read-only nil)
-             (replace-region 0 (point-max) (cdr hit))
-             (goto-char 0)
-             ;; Drawn as a page — tables as tables, no =markup= — because the
-             ;; reference's wide tables wrap into noise as text. `SPC m z' shows
-             ;; the text, for `/' and copying.
-             (org-frozen-mode)))))
-
-(interactive help ("Help on: " (mapcar #'car (%reference-sections))))
-
 (defun yank-buffer-file-name ()
   "Put this buffer's path in the register, and say what it copied.
 
@@ -2415,6 +2358,8 @@ buffer."
     ;; ...and the agenda after the table, because it is a scanner over
     ;; `xref-show' and reads `*org-todo-keywords*' out of `org-modern.lisp'.
     "modes/org-agenda.lisp" "modes/org-frozen.lisp" "modes/org-export.lisp"
+    ;; Help is org, read with `org-modern.lisp's eyes, and its text is an org buffer.
+    "modes/help.lisp"
     ;; After every org file: a notebook's markdown cells are org, drawn by
     ;; `org-modern.lisp' and typeset by `org-latex.lisp''s `*org-hosts*'.
     "modes/notebook.lisp"

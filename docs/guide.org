@@ -5,6 +5,7 @@ What the editor does and the keys that do it, one feature per top-level heading.
 beside what you are reading: =SPC h h=, type a word, =RET=. Keys are the shipped
 defaults; a binding in your own =~/.zemacs.d/init.lisp= wins over them.
 
+# Group: Getting started
 * Start here
 
 zemacs is a vim-style editor whose configuration and most features are a live
@@ -55,6 +56,7 @@ Python and C++ · Debugging · Writing Lisp · Coding agents and Claude · Ask C
 zoom · The arcade · Configuring · Learning: the tutor and curricula. The rest of =M-x help='s list is the Lisp
 reference, for writing commands of your own.
 
+# Group: Editing
 * Editing like vim
 
 Normal mode is vim's grammar, =[count] operator motion=: =d2w=, =3j=, =c$=, =dfx=,
@@ -171,6 +173,7 @@ from the popup is put in at every cursor that has typed the same word.
 =r= replaces a string across every file in it, =q= puts it away. =<esc>= clears
 the search highlight, and =n= brings it back.
 
+# Group: Files and windows
 * Files and saving
 
 | Keys                   | Does                                                        |
@@ -341,6 +344,7 @@ A project is the nearest directory above the file you are in holding =.git=,
 | =SPC p r=       | Where the root is, and what identified it                |
 | =SPC p F=       | Forget the cached file list (after big changes on disk)  |
 
+# Group: Writing
 * Org
 
 =.org= files are drawn as the document they are, and you type into that. A title is
@@ -428,6 +432,7 @@ reads. =SPC n m= transcribes a photographed page of handwriting into LaTeX (see
 If you would rather see every =#+= line all the time, put =(setf *org-document* nil)= in
 your config.
 
+# Group: Code
 * Git with magit
 
 =SPC g g= opens the status of the repository you are in: what is changed, staged,
@@ -572,6 +577,7 @@ marks where lines are gone. Unsaved edits count.
 
 =(set-git-gutter nil)= turns the marks off, =(set-inline-blame t)= keeps the blame on.
 
+# Group: Files and windows
 * Dired
 
 The files in a directory. =SPC f d= opens the one your file is in, =SPC p d= the
@@ -652,6 +658,7 @@ top and the whole page can be too. Ask Claude (=SPC a c=) for the look you want,
 =docs/config.org=, "Configuring dired", for every setting and =docs/recipes.org=, "Dired,
 your way", for examples to copy.
 
+# Group: Writing
 * Videos
 
 An =.mp4=, =.mov= or =.m4v= opens as a film, playing, wherever you open it from: dired's
@@ -720,6 +727,7 @@ one it has its own size.
 - =(setf *video-inline* nil)= in your config leaves every document as its text. The
   printed page (=SPC m z=) does not show videos.
 
+# Group: Code
 * Terminals
 
 A terminal is a buffer running a shell or any program, as many as you like.
@@ -866,6 +874,7 @@ of it in the running editor.
 A value is echoed in the status line. =M-x help=, Evaluating and the topics
 after it are the reference for writing commands.
 
+# Group: Claude and agents
 * Coding agents and Claude
 
 Claude Code, Codex, Cursor and opencode run as terminal buffers. =SPC a c= is a
@@ -925,6 +934,7 @@ You can write the next question while an answer is still arriving. Follow-ups ar
 about the file you were last in. In org text =⌘⏎= makes a heading or item as before,
 unless an answer is up.
 
+# Group: Learning
 * LeetCode problems
 
 Solve problems from your own LeetCode server without leaving the editor. =SPC L L= lists
@@ -1008,6 +1018,7 @@ Files go in =~/leetcode/=. The first line, =# leetcode: two-sum= (=//= in C and 
 the editor knows which problem a file answers, so rename or move files as you like and keep
 that line. To use another folder or server, see Configuring, or ask =SPC a c=.
 
+# Group: Configuring
 * Themes, fonts and zoom
 
 | Keys                 | Does                                          |
@@ -1118,6 +1129,7 @@ replaces them. =(where-is "magit-status")= finds a command's keys, and
 =(key-bindings)= lists all of them. [[file:config.org][config.org]] is every knob;
 [[file:recipes.org][recipes.org]] has worked examples.
 
+# Group: Learning
 * Learning: the tutor and curricula
 
 =SPC h t= is the tutorial: a lesson on the left, your answer on the right,

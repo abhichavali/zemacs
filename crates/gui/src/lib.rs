@@ -705,8 +705,9 @@ pub struct Scene {
     /// into view, which takes a laid-out page and so a renderer.
     pub selected: Option<usize>,
     pub follow: bool,
-    /// The named part that is yet to be brought to the top, for the same reason.
-    pub go: Option<Arc<str>>,
+    /// The named parts that are yet to be brought to the top, for the same reason, and how
+    /// many lines of what is before each are to stay above it.
+    pub go: Vec<(Arc<str>, i32)>,
     /// Where each region was when it was last seen at its end, or -1 when it was not.
     /// One that has not been moved since is there still: see [`Layout::scrolled`].
     rests: Vec<i32>,
@@ -838,7 +839,7 @@ impl Scene {
         self.scrolls = old.scrolls;
         self.rests = old.rests;
         self.follow = old.follow;
-        self.go = self.go.take().or(old.go);
+        self.go.splice(0..0, old.go);
         if self.selected.is_none() {
             self.selected = old.selected;
         }

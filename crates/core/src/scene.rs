@@ -274,7 +274,7 @@ pub enum SceneEdit {
     /// What is typed in it.
     Type(String),
     /// Bring the part of the page by this name to the top.
-    Go(String),
+    Go(String, i32),
 }
 
 /// The verbs [`Editor::scene_action`] has, which are nothing where there is no page.
@@ -298,7 +298,7 @@ impl Editor {
             }),
             SceneEdit::Focus(on) => scene.focus_field(on),
             SceneEdit::Type(text) => scene.type_in(|f| (f.caret, f.text) = (text.len(), text)),
-            SceneEdit::Go(name) => scene.go = Some(name.into()),
+            SceneEdit::Go(name, above) => scene.go.push((name.into(), above)),
         }
     }
 

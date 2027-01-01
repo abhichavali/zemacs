@@ -349,12 +349,30 @@ that is never closed goes on to the end, which is what one that is still arrivin
             (push (cons marker (%doc-read (nreverse mine) org)) items)))))
     (values (nreverse items) lines)))
 
+(defun %doc-plain (blocks)
+  "The words in BLOCKS, on one line."
+  (format nil "~{~a~^ ~}"
+          (loop for block in blocks
+                append (ecase (first block)
+                         (:heading (list (doc-words (third block))))
+                         (:para (list (doc-words (second block))))
+                         (:code (list (third block)))
+                         (:quote (list (%doc-plain (second block))))
+                         (:list (mapcar (lambda (item) (%doc-plain (rest item))) (second block)))
+                         (:table (loop for row in (append (second block) (third block))
+                                       append (mapcar #'doc-words row)))
+                         (:rule nil)))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; On the page
 
 (defvar *doc-follow* nil
   "What a link does while `doc-nodes' draws: a function of its target that answers a
 function to call when it is clicked, or NIL for a link that is only words.")
+
+(defvar *doc-press* nil
+  "The same for words in the coding font: a function of them, for a key a click can say
+something about.")
 
 (defun doc-runs (inlines &rest style)
   "INLINES as `run's in STYLE, a plist of a `run''s keywords."
@@ -366,7 +384,11 @@ function to call when it is clicked, or NIL for a link that is only words.")
                (if (stringp x)
                    (push (apply #'run x style) out)
                    (case (first x)
-                     (:code (push (apply #'run (second x) (with style :family :mono :ground :code)) out))
+                     (:code (let ((does (and *doc-press* (funcall *doc-press* (second x)))))
+                              (push (apply #'run (second x)
+                                           (apply #'with style :family :mono :ground :code
+                                                  (when does (list :tag (scene-tag does)))))
+                                    out)))
                      (:bold (dolist (y (rest x)) (walk y (with style :bold t))))
                      (:italic (dolist (y (rest x)) (walk y (with style :italic t))))
                      (:link (let ((does (and *doc-follow* (funcall *doc-follow* (second x)))))
@@ -393,15 +415,18 @@ function to call when it is clicked, or NIL for a link that is only words.")
     (ui-code code :language (unless (string= language "") language) :title language
                   :actions (ui-button "Copy" :kind :quiet :tag (lambda () (doc-copy code))))))
 
-(defun doc-nodes (blocks &key (name #'identity))
+(defun doc-nodes (blocks &key mark)
   "BLOCKS as a list of nodes, for a page. `*doc-follow*' says what its links do. A heading
-is a part of the page by NAME of its words: see `scene-goto'."
+is a part of the page by its words: see `scene-goto'. So is, called \"mark\", the block of
+the number MARK or, MARK being (BLOCK . N), the Nth row of a table or item of a list."
   (loop for block in blocks
-        collect
+        for n from 0
+        for inside = (and (consp mark) (eql n (car mark)) (cdr mark))
+        for node =
         (ecase (first block)
           (:heading
            (destructuring-bind (level inlines) (rest block)
-             (block :name (funcall name (doc-words inlines)) :width :fill :pad (list (if (<= level 2) 8 4) 0 0 0)
+             (block :name (doc-words inlines) :width :fill :pad (list (if (<= level 2) 8 4) 0 0 0)
                     (apply #'text :fit t
                            (doc-runs inlines :bold t :size (case level (1 180) (2 120) (t 108)))))))
           (:para (apply #'ui-text (doc-runs (second block))))
@@ -409,16 +434,20 @@ is a part of the page by NAME of its words: see `scene-goto'."
           (:rule (ui-divider))
           (:quote (block :dir :row :gap 12 :width :fill :align :stretch
                          (block :width 2 :background "line")
-                         (apply #'ui-column (doc-nodes (second block) :name name))))
+                         (apply #'ui-column (doc-nodes (second block)))))
           (:list (apply #'block :width :fill :gap 5
-                        (loop for (marker . inside) in (second block)
+                        (loop for (marker . words) in (second block)
+                              for i from 0
                               collect (block :dir :row :gap 9 :width :fill
+                                             :name (when (eql i inside) "mark")
                                              (ui-text (run marker :face "tertiary"))
-                                             (apply #'block :width :fill :gap 5 (doc-nodes inside :name name))))))
+                                             (apply #'block :width :fill :gap 5 (doc-nodes words))))))
           (:table (destructuring-bind (head rows) (rest block)
                     (flet ((cells (row &rest style) (mapcar (lambda (c) (apply #'doc-runs c style)) row)))
                       (ui-cells (mapcar #'cells rows)
-                                :head (mapcar (lambda (row) (cells row :bold t :face "secondary")) head))))))))
+                                :mark inside
+                                :head (mapcar (lambda (row) (cells row :bold t :face "secondary")) head))))))
+        collect (if (eql n mark) (block :name "mark" :width :fill node) node)))
 
 (when (boundp '*hidden-commands*)
   (dolist (n '("doc-runs" "doc-nodes"))

@@ -1530,7 +1530,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "scene-select" => EditorCommand::SceneEdit(SceneEdit::Select(a)),
         "scene-move" => EditorCommand::SceneEdit(SceneEdit::Move(a)),
         "scene-type" => EditorCommand::SceneEdit(SceneEdit::Type(arg)),
-        "scene-goto" => EditorCommand::SceneEdit(SceneEdit::Go(arg)),
+        "scene-goto" => EditorCommand::SceneEdit(SceneEdit::Go(arg, a.max(0) as i32)),
         "scene-focus" => EditorCommand::SceneEdit(SceneEdit::Focus(a != 0)),
         // Rows for pages' lists: a line to a row, a tab between cells.
         "scene-table" => EditorCommand::SceneTable(a, std::sync::Arc::new(zemacs_gui::Rows::new(arg))),

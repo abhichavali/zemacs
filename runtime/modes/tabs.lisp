@@ -35,7 +35,8 @@ as a file does; with PASSING it has one only while a window shows it."
         ("magit-process-mode"          "Git output"  "git"      t)
         ("leetcode-page-mode"          "LeetCode"    "puzzle")
         ("leetcode-list-mode"          "Problems"    "list")
-        ("org-frozen-mode"             nil           "help")
+        ("help-mode"                   nil           "help")
+        ("help-text-mode"              nil           "help")
         ("lsp-help-mode"               "Docs"        "help"     t)
         ("xref-mode"                   "References"  "link"     t)
         ;; And so is a directory on the way to a file.

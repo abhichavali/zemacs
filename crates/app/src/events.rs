@@ -1160,7 +1160,7 @@ impl App {
                     if let Some((_, zemacs_gui::Hit { tag: Some(tag), row, .. })) = clicked {
                         // To another part of the page, which takes nobody but the page.
                         if let Some(name) = editor.buffer.scene.as_ref().and_then(|s| s.goes(tag)) {
-                            let cmd = EditorCommand::SceneEdit(SceneEdit::Go(name.to_string()));
+                            let cmd = EditorCommand::SceneEdit(SceneEdit::Go(name.to_string(), 0));
                             self.dispatch(editor, cmd);
                             return ControlFlow::Continue(());
                         }
@@ -1441,8 +1441,10 @@ pub(crate) fn settle_scene(editor: &mut Editor, renderer: &mut Renderer, frame_i
     let Some(scene) = editor.buffer.scene.as_mut() else { return };
     // What goes to a part of it is a jump made in full; what moves the reader by rows is
     // kept as short as it can be.
-    if let Some((region, to)) = scene.go.take().and_then(|name| layout.bring(scene, &name, air)) {
-        scene.scroll_to(region, to);
+    for (name, above) in std::mem::take(&mut scene.go) {
+        if let Some((region, to)) = layout.bring(scene, &name, air + above * 2 * air) {
+            scene.scroll_to(region, to);
+        }
     }
     if std::mem::take(&mut scene.follow) {
         if let Some((region, to)) = layout.reveal(scene, air) {

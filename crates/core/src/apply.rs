@@ -200,7 +200,11 @@ impl Editor {
                 self.buffer.major_mode = name.clone();
                 self.buffer.line_numbers = Some(self.gutter_for_mode(&name));
                 self.pending_hooks.push(format!("{name}-hook"));
-                self.status = format!("major mode: {name}");
+                // For a file put in another mode. A page that a command has just made
+                // is in the one it is for, and saying so is over what it has to say.
+                if self.buffer.path.is_some() {
+                    self.status = format!("major mode: {name}");
+                }
             }
             // Set the policy, then re-decide for every buffer that already
             // exists — a config reload must not leave the buffers you opened

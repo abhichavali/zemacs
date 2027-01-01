@@ -11,6 +11,7 @@ A few names below come from the shipped config rather than from the host:
 =add-auto-mode=, =derived-mode-p= (=runtime/modes/modes.lisp=). They are ordinary
 Lisp and yours to replace; the host API is [[file:reference.org][reference.org]].
 
+# Group: Recipes
 * A command bound to a key
 
 A command is a zero-argument function in the =ZEMACS= package. That is the entire

@@ -134,31 +134,37 @@ impl Layout {
         Some(Rect { y: f.rect.y - self.offset(f.region, &|n| self.scrolled(scene, n)), ..f.rect })
     }
 
-    /// The named parts of the page, each with the region it scrolls with and its top.
-    fn names<'s>(&'s self, scene: &'s Scene) -> impl Iterator<Item = (&'s Arc<str>, Option<usize>, i32)> + 's {
+    /// The named parts of the page, each with the region it scrolls with and its place.
+    fn names<'s>(&'s self, scene: &'s Scene) -> impl Iterator<Item = (&'s Arc<str>, Option<usize>, Rect)> + 's {
         self.frames.iter().filter_map(|f| match scene.node(f.node)? {
-            Node::Block(Block { name: Some(name), .. }) => Some((name, f.region, f.rect.y)),
+            Node::Block(Block { name: Some(name), .. }) => Some((name, f.region, f.rect)),
             _ => None,
         })
     }
 
     /// How far the region of the part called `name` has to have scrolled for that part
-    /// to be at the top of it, `air` from the edge.
+    /// to be at the top of it, `air` from the edge. In a region beside the one the keys
+    /// scroll, a list of contents, it is only as far as brings it into sight.
     pub fn bring(&self, scene: &Scene, name: &str, air: i32) -> Option<(usize, i32)> {
-        let (_, region, y) = self.names(scene).find(|(n, ..)| ***n == *name)?;
+        let (_, region, rect) = self.names(scene).find(|(n, ..)| ***n == *name)?;
         let n = region?;
-        Some((n, (y - air - self.regions.get(n)?.view.y).clamp(0, self.furthest(n))))
+        let view = self.regions.get(n)?.view;
+        let top = rect.y - air - view.y;
+        let to = match n {
+            0 => top,
+            n => self.scrolled(scene, n).max(rect.y + rect.h + air - view.y - view.h).min(top),
+        };
+        Some((n, to.clamp(0, self.furthest(n))))
     }
 
     /// The named part that is being read: the last to have begun in the upper third of
     /// what is seen of the page, or the last of all once the page is at its end.
     pub fn reading<'s>(&'s self, scene: &'s Scene) -> Option<&'s Arc<str>> {
+        let (view, at) = (self.regions.first()?.view, self.scrolled(scene, 0));
+        let line = if at > 0 && at == self.furthest(0) { view.h } else { view.h / 3 };
         let mut out = None;
-        for (name, region, y) in self.names(scene) {
-            let Some((n, r)) = region.and_then(|n| Some((n, self.regions.get(n)?))) else { continue };
-            let at = self.scrolled(scene, n);
-            let line = if at > 0 && at == self.furthest(n) { r.view.h } else { r.view.h / 3 };
-            if out.is_none() || y - at - r.view.y <= line {
+        for (name, _, rect) in self.names(scene).filter(|(_, region, _)| *region == Some(0)) {
+            if out.is_none() || rect.y - at - view.y <= line {
                 out = Some(name);
             }
         }

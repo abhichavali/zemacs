@@ -10,6 +10,7 @@ The =%= prefix means "internal": =%query=, =%do=, =%save-file= and =%make-marker
 reachable unqualified from inside =ZEMACS= (or as =zemacs::%do=), but they are not
 exported and =refresh-commands= deliberately keeps them out of =M-x=.
 
+# Group: Lisp: text
 * Conventions
 
 - *Offsets are characters*, counted from 0, never bytes and never lines. The one
@@ -497,6 +498,7 @@ positive key. A line break inside a cell is shown as =�=, so
 rows and lines never part. Text that is the same is not replaced, so a page can be drawn
 as often as you like. =runtime/modes/dired.lisp= is the example.
 
+# Group: Lisp: pages and pictures
 * LaTeX previews
 
 | Form                    |   | Answers                                                    |
@@ -534,6 +536,7 @@ loading =amsmath= is paid for once and not in every run.
 =latex-preview= runs LaTeX for one fragment and *waits*, which holds up the image and not
 the editor. It is for a scene, or a mode that wants the handle itself.
 
+# Group: Lisp: text
 * Highlighting a string
 
 | Form                    |   | Answers                                              |
@@ -633,6 +636,7 @@ new image is ready; another org buffer catches up when it next comes on screen
 
 | =(org-latex-refresh)= | H | Re-typeset every preview in the buffer at the current size, in place. =M-x org-latex-refresh=. |
 
+# Group: Lisp: pages and pictures
 * Figures
 
 | Form                        |   | Answers                                                |
@@ -776,6 +780,7 @@ place of the lines that ask, one overlay each. The guide has what that looks lik
 - *A document is untrusted.* Its paths are strings all the way to the player, which opens
   only a regular file that begins as a film does, and lets a film name no other file.
 
+# Group: Lisp: the modes
 * leetcode-mode
 
 =runtime/modes/leetcode.lisp=: problems from a LeetCode server of your own, as
@@ -1029,6 +1034,7 @@ starting =# %% [= splits the cell in two. A header with an invalid or repeated
 id is written with a fresh one. A notebook's kernel (and its tunnel) lives as
 long as the bridge, not the buffer.
 
+# Group: Lisp: text
 * Following a link
 
 | Form                   |   | Does                                                     |
@@ -1045,6 +1051,7 @@ a file if one is there and a search if it is not.
 Adding =doi:= or =roam:= is a line in that table and a function. Nothing in Rust
 knows what a link is.
 
+# Group: Lisp: the modes
 * An org file as the document it is
 
 =org-document= is the minor mode that draws an org buffer as what it says, on by itself
@@ -1236,6 +1243,7 @@ well as atomic.
 *Nothing here decides a status.* =:ZEMACS_STATUS:= is =todo= or =done= and the
 learner sets it; there is no checker and no answer key anywhere in the format.
 
+# Group: Lisp: text
 * The region
 
 | Form                 |   | Answers                                                  |
@@ -1289,6 +1297,7 @@ macros, the jump list and the clipboard.
 =cursors-lines= and =cursors-clear= are built-in verbs, on =M-d=, =M-n=, =M-D=, =M-j=,
 =M-k=, =M-L= and =<esc>= unless you bind those keys to something else.
 
+# Group: Lisp: the editor
 * Buffers
 
 | Form                                  |   | Answers                                           |
@@ -2266,6 +2275,7 @@ Two things about =save-file= that are Emacs' rules rather than vim's:
   that file: the fork would have nowhere to land and the open buffer would go
   stale against a disk that moved under it.
 
+# Group: Lisp: the modes
 * Git, dired and the terminal
 
 Core has no git, no filesystem and no processes in it. These hand a verb to the
@@ -2721,6 +2731,7 @@ another prompt replaces it (the label says who is asking, and only =yes=
 applies), and a turn stopped while it is up leaves it on screen, already
 answered =no=.
 
+# Group: Lisp: text
 * Undo, the register and the clipboard
 
 | Form                                      |   | Effect                                |
@@ -2753,6 +2764,7 @@ Named registers (=""ayy"=) are vim-side only and are *not* mirrored; the =+= and
 =*= registers do not exist as separate registers, because with this setting they
 would be aliases for the one that already is the clipboard.
 
+# Group: Lisp: the editor
 * Messages and control
 
 | Form              |   | Effect                                                   |
@@ -2921,6 +2933,7 @@ can evaluate any Lisp as you.*
 Both readers answer a frame after =server-start= or =server-stop=, like any
 app-bound command. A second editor that wants a server needs its own name.
 
+# Group: Lisp: programs
 * Subprocesses and JSON-RPC
 
 A long-lived child, spoken to in JSON-RPC 2.0 over its stdin and stdout. Rust
@@ -3150,6 +3163,7 @@ that decides whether to do any. A buffer rescan here is felt. It carries no
 has to remember it, which is what =org-latex-maybe-preview= in =modes/org-latex.lisp= does
 with one integer.
 
+# Group: Lisp: the modes
 * The Python and C++ modes
 
 Three layers, and only the last is Lisp you would edit.
@@ -3240,6 +3254,7 @@ the session.
 =exceptions= and =stop=, each documented on the method of =Session= it calls. It is run
 against the real adapters by =scripts/test_debugger.py=.
 
+# Group: Lisp: programs
 * Links
 
 =(link-at-point)= is the address in the text point is on, or =NIL=: =https=, =http=,

@@ -701,6 +701,7 @@ fn every_piece_of_a_wrapped_paragraph_starts_and_ends_on_a_character_boundary() 
         align: Align::Start,
         lines: 0,
         leading: 0,
+        fit: false,
     });
     let root = scene.push(Node::Block(Block {
         children: vec![text],

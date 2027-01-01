@@ -10,7 +10,7 @@
   (block :background "control" :bevel :sunken :pad (points 8)
     (text (run "Pressed" :family :mono)))
   (block :background "accent" :bevel :raised :pad (points 8)
-    (text (run " OK " :family :mono :face "on-accent"))))
+    (text (run "Accept" :family :mono :face "on-accent"))))
 
 ;;; Dithering -- two colours and nothing between, in squares or in dots
 (canvas :width (points 320) :units '(320 104)

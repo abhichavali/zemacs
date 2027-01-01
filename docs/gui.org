@@ -377,7 +377,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 
 | Widget                                        | What it is                               |
 |-----------------------------------------------+------------------------------------------|
-| =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar= or a list of them, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
+| =(ui-page :header :footer :aside :width :scroll :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar= or a list of them, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. =:aside= is a list for a column down the left, with a scroll of its own, where there is room beside the rest (=*ui-aside*=). =:scroll :end= is for a page that more is added to: it stays at its end until the reader goes up. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
 | =(ui-bar ...)=                                  | A strip for a header or a footer: its children in a row |
 | =(ui-row ...)= =(ui-column ...)= =(ui-space)=     | Side by side with their middles in line; down the page; all the room there is, to push what follows to the far end |
 | =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a group: in the theme's =heading-1=, =-2= and =-3= |
@@ -392,6 +392,7 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-switch on tag :help)=                      | Whether something is on, =[x]= or =[ ]=, and what changes it |
 | =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key :help)=, and =WORDS= may be =NIL= with an icon, for a narrow window. The mark glides when =CURRENT= changes, and is what =tab-style= says |
 | =(ui-field ...)=                                | The page's filter, for =/=                 |
+| =(ui-input :rows :most :placeholder ...)=        | The box the buffer's own text is typed in, as tall as the text: see [[* A page that is written in][below]] |
 | =(ui-card ...)= =(ui-divider)=                    | A panel; a hairline                      |
 | =(ui-item ... :tag f)=                          | A row the keyboard goes to               |
 | =(ui-callout tone title ...)=                   | Something not to go past                 |
@@ -401,7 +402,10 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-progress done total :tone)= =(ui-spinner words)= | A bar; a wheel, while something runs and only then |
 | =(ui-list table columns :tag :search :keep)= =(ui-headings columns)= | Any number of rows, and their titles |
 | =(ui-table columns rows)=                       | A few rows, each cell a node             |
+| =(ui-cells rows :head :mark)=                   | A table to be read: columns as wide as what is in them and, where there is no room for that, a short one still with what it needs |
 | =(ui-code code :language :title :numbers :mark :on-line :actions)= | Code in its colours, with a header. =:mark= is the number of a line to tint, and =:on-line= a function of a line's number that answers what clicking it does, or =NIL= |
+| =(ui-diff old new :lines)=                      | What a change takes away and what it puts there |
+| =(doc-nodes (doc-blocks text :markdown))=       | Written text, Markdown or =:org=, as nodes: headings, lists, tables, code with a button that copies it. =runtime/document.lisp=; =*doc-follow*= says what a link does |
 | =(ui-empty icon title words button ...)=        | A designed "nothing here"                |
 | =(ui-notice icon title words node ...)=         | The same with anything under the words   |
 
@@ -459,6 +463,39 @@ like. A cell with several values, =Array, Hash Table=, is kept by any of them; a
 with =:when-empty t= is only there while the filter leaves nothing, to say so.
 The rows are strings all the way: nothing in one is ever read as Lisp.
 
+** A page with parts that are gone to
+
+A =block= with a =:name= is a part of the page, and =:goto "NAME"= on another makes that one
+a link to it. Rust does the going, so no Lisp runs, and while a part is the one being read the
+block that goes to it is marked: that is the contents list of help. =(scene-goto "NAME" 3)=
+is the same from Lisp, with three lines of what is before it still in sight. Asked of a page
+that is about to go up, it waits for it.
+
+The keys scroll the first block with =:scroll= in the page. So a contents list drawn at the
+left of what is read is written after it, in a row with =:reverse t=, which is what =ui-page='s
+=:aside= does.
+
+** A page that is written in
+
+=(ui-input :rows 1 :most 8 :placeholder "Ask")= has the buffer's own text in it. A page has
+one or none; a buffer showing one is not read-only, as it is behind any other page. So every
+key and every state the buffer has are there, and its undo, and what is being written is
+=buffer-string= and no business of the page. The box grows with the text up to =:most= rows
+and then scrolls. Replacing the page touches nothing in it, which is what lets an answer
+arrive above while the next question is typed (=runtime/modes/claude.lisp=).
+
+** A page that is built again and again
+
+A page is printed whole and read whole, which at a few thousand words is some ten
+milliseconds of Lisp. Two things keep that from mattering where it happens ten times a second:
+
+- *Keep what has not changed.* =(scene-keep (lambda () NODES))= answers =(NODES . TAGS)=: the
+  printed nodes, for one page after another, and what their clicks do, which would otherwise be
+  forgotten with the page they were first on. =(scene-forget KEPT)= when they will not be
+  shown again. Claude's window keeps each block of an answer, so a word more builds a paragraph.
+- *Keep the page short.* What is off the top of it is laid out too. The same window has the
+  last twelve thousand characters and a button for what is before them.
+
 ** Two languages, and the difference matters
 
 The form above is *not* what reaches Rust, and an earlier draft of this file
@@ -480,22 +517,24 @@ The wire grammar, which is the actual contract:
 #+begin_example
 scene     := node | "(" "page" (":select" i64 | ":placeholder" string | ":typed" string
                                 | ":typing" bool | ":on-type" tag | node)* ")"
-node      := "(" "block" blockarg* ")" | "(" "text" textarg* ")"
+node      := "(" "block" blockarg* ")" | "(" "text" textarg* ")" | "(" "text-area" areaarg* ")"
            | "(" "image" imgarg*  ")" | "(" "rect" rectarg* ")" | "(" "rows" rowsarg* ")"
 blockarg  := ":pad" edges | ":gap" i32 | ":dir" ("row"|"column") | ":wrap" bool
            | ":width" length | ":height" length | (":min-"|":max-")("width"|"height") i32
            | ":align" (align | "stretch") | ":justify" (align | "between")
            | ":grow" 0..=1000 | ":shrink" bool | ":place" "(" (i32 | "nil")*4 ")"
-           | ":above" i32 | ":below" i32 | ":when-empty" bool | ":scroll" bool
+           | ":above" i32 | ":below" i32 | ":when-empty" bool | ":scroll" (bool | "end")
+           | ":reverse" bool | ":table" bool | ":name" string | ":goto" string
            | ":background" face | ":tint" 0..=100 | ":border" face
            | ":corners" ("nil"|"card"|"control"|"pill") | ":lift" 0..=64
            | ":bevel" ("raised"|"sunken")
            | ":strip" "(" ("tabs"|"segments") u16 ")"
            | ":item" bool | ":help" string | ":tag" tag | node
 edges     := i32 | "(" i32 i32 ")" | "(" i32 i32 i32 i32 ")"
-textarg   := ":align" align | ":lines" u16 | ":leading" 0..=400 | run
+textarg   := ":align" align | ":lines" u16 | ":leading" 0..=400 | ":fit" bool | run
+areaarg   := ":rows" u16 | ":most" u16 | ":placeholder" string
 run       := "(" "run" (string | style)* ")" | "(" "icon" (string | ":spin" bool | style)* ")"
-           | "(" "cell" (column | "(" "when" string run ")" | style)* ")"
+           | "(" "cell" (column | "(" "when" string run ")" | ":around" face | style)* ")"
            | "(" "typed" style* ")" | "(" "tally" style* ")"
            | "(" "image-run" (imageid | ":width" u32 | ":height" u32
                              | ":depth" u32 | ":tag" tag)* ")"
@@ -564,8 +603,11 @@ a keystroke. =leetcode-mode= is the user.
   arrows. A second would need to say which of them has the keyboard.
 - *A list's rows are all one height*, that of a line of the editor's words and =:height=
   round it, which is what lets the ten thousandth be found without the others.
-- *No columns from their content.* Column width is a constraint /across siblings/. A table's
-  columns say their widths (=ui-list=, =ui-table=): points, or =:fill= for the rest.
+- *A list's columns say their widths* (=ui-list=, =ui-table=): points, or =:fill= for the
+  rest. Columns as wide as what is in them are for a table whose rows are all there to be
+  measured, =ui-cells=, which is a =block= with =:table=.
+- *One text area to a page*, since it is the buffer's text that is in it. The caret is the
+  buffer's too, so the letters typed are the size of the editor's text and not of the page's.
 - *A code block is one =Text= node per line*, not one node with newlines in it.
   There are no hard breaks: every whitespace is a break opportunity and nothing
   forces one, because a paragraph is a flow. Per line is what a listing wants

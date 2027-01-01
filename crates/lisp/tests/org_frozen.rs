@@ -397,7 +397,7 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         assert_eq!(deeper.size, 125, "a level-2 heading is 1.25x");
 
         // The bullet is its own run inside the same paragraph, at its own size.
-        let bullet = style_of(scene, "\u{25cf} ");
+        let bullet = style_of(scene, "\u{25cf}\u{a0}");
         assert!(
             bullet.size < heading.size,
             "the bullet is smaller than the heading: {bullet:?} vs {heading:?}"
@@ -536,43 +536,28 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         assert!(style_of(scene, "Dimension").bold);
         assert!(!style_of(scene, "R^2").bold, "only the header is bold");
 
-        // Columns line up because every row states the **same** width, which is
-        // the one thing `docs/gui.org` insists on about tables: a column's width
-        // is a constraint across siblings and no per-child `Length` says it, so
-        // `Auto` would size each cell to its own content and column one would be
-        // as wide as `Space` in one row and `R^2` in the next.
-        let cells: Vec<Vec<Length>> = blocks(scene)
+        // Columns line up because layout makes them: the rows are of a block that is a
+        // table, and a cell states no width. How wide each is then is
+        // `crates/gui/src/tests.rs`.
+        let tables: Vec<_> = blocks(scene).into_iter().filter(|(_, b)| b.table).collect();
+        let cells: Vec<Vec<Length>> = tables[0]
+            .1
+            .children
             .iter()
-            .filter(|(_, b)| b.dir == zemacs_gui::Dir::Row && b.children.len() == 2)
-            .map(|(_, b)| {
-                b.children
-                    .iter()
-                    .filter_map(|&c| match scene.node(c) {
-                        Some(Node::Block(cell)) => Some(cell.width),
-                        _ => None,
-                    })
-                    .collect()
+            .filter_map(|&row| match scene.node(row) {
+                Some(Node::Block(row)) => Some(row),
+                _ => None,
             })
-            .filter(|row: &Vec<Length>| row.len() == 2)
-            .filter(|row| matches!(row[0], Length::Pct(_)) && matches!(row[1], Length::Pct(_)))
+            .map(|row| {
+                let width = |&c: &usize| match scene.node(c) {
+                    Some(Node::Block(cell)) => cell.width,
+                    other => panic!("a cell is {other:?}"),
+                };
+                row.children.iter().map(width).collect()
+            })
             .collect();
         assert!(cells.len() >= 3, "three content rows of two cells: {cells:?}");
-        assert!(
-            cells.iter().all(|r| r == &cells[0]),
-            "every row must state the same column widths: {cells:?}"
-        );
-        // A *percentage*, not a pixel count. Lisp cannot measure a font — that
-        // is the Rust column of the boundary — so a pixel width would be a
-        // character count times a guess, and a guess that came out low would
-        // wrap every cell in the table. A share of the measure needs no guess.
-        assert_eq!(
-            cells[0].iter().filter_map(|l| match l {
-                Length::Pct(p) => Some(*p as u32),
-                _ => None,
-            }).sum::<u32>(),
-            100,
-            "the columns share the measure exactly: {cells:?}"
-        );
+        assert!(cells.iter().all(|r| *r == [Length::Auto, Length::Auto]), "{cells:?}");
     }
 
     // --- a wrapped list item hangs under its own text -------------------------
@@ -1229,10 +1214,7 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
     // There was a decoder here — `utf8-text`, in `runtime/modes/modes.lisp` —
     // and a rule that every string this mode took out of a buffer went through
     // it. `crates/lisp/tests/utf8.rs` now pins the boundary that replaced it.
-    // What stays here is the fact *this* mode depends on: a table column is
-    // measured in the characters a cell spells, and a cell holding an em dash is
-    // one character wide, so the column stated for it lines up. Three would have
-    // pulled every row after it.
+    // What stays here is that a cell of a table is the characters it spells.
     //
     // The em dash is written as a literal on purpose, and it is the assertion
     // that would have been a lie before: this form is *evaluated from Rust*, so
@@ -1247,9 +1229,6 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         "1",
     );
     says(&shared, &lisp, r#"(length (%org-frozen-cells "| a | bb |"))"#, "2");
-    // A column's width is what its cells *draw*, not what they say — which is
-    // the arithmetic the emphasis-in-a-cell gain depends on.
-    says(&shared, &lisp, r#"(%org-frozen-drawn (%org-frozen-pieces "a *bold* c"))"#, "a bold c");
     // A paragraph is one flow across its source lines, and two lines set the
     // same way come out as **one run**, joined by the space that joined them.
     //
@@ -1280,11 +1259,5 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         &lisp,
         r#"(%org-frozen-paragraph (list (%org-frozen-pieces "a *b* c")))"#,
         r#"(text (run "a ") (run "b" :bold t :face 17) (run " c"))"#,
-    );
-    says(
-        &shared,
-        &lisp,
-        r#"(%org-frozen-drawn (%org-frozen-pieces "see [[id:u][the unit]]"))"#,
-        "see the unit",
     );
 }

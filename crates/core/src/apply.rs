@@ -201,7 +201,11 @@ impl Editor {
                 self.buffer.major_mode = name.clone();
                 self.buffer.line_numbers = Some(self.gutter_for_mode(&name));
                 self.pending_hooks.push(format!("{name}-hook"));
-                self.status = format!("major mode: {name}");
+                // For a file put in another mode. A page that a command has just made
+                // is in the one it is for, and saying so is over what it has to say.
+                if self.buffer.path.is_some() {
+                    self.status = format!("major mode: {name}");
+                }
             }
             // Set the policy, then re-decide for every buffer that already
             // exists — a config reload must not leave the buffers you opened
@@ -390,6 +394,7 @@ impl Editor {
 
             // --- lisp-api ----------------------------------------------------
             EditorCommand::CreateBuffer(name) => self.create_buffer(name),
+            EditorCommand::RenameBuffer(name) => self.rename_buffer(name),
             EditorCommand::KillBuffer(index) => self.kill_buffer(index),
             EditorCommand::SetLanguage(lang) => {
                 self.buffer.language = lang;
@@ -457,6 +462,10 @@ impl Editor {
             }
             EditorCommand::SceneEdit(edit) => self.edit_scene(edit),
             EditorCommand::SceneTable(id, rows) => {
+                // A page that is up has them too: one may go up with the little that is
+                // known at once and be given the rest when that has been read.
+                let buffers = std::iter::once(&mut self.buffer).chain(self.others.iter_mut());
+                buffers.filter_map(|b| b.scene.as_mut()).for_each(|s| s.set_rows(id, &rows));
                 self.tables.insert(id, rows);
             }
             EditorCommand::ReadFromMinibuffer {

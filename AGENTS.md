@@ -39,9 +39,11 @@ below. It is kept true by the rule in
   calls; holds `*runtime-modules*`), `theme-art.lisp` (the kit
   a theme's dashboard animation is drawn with), `arcade-fight.lisp` (the rules and
   the opponent of the game on the `arcade` theme's dashboard, loaded when it is first
-  played), `gui.lisp`, `graphics.lisp` (drawings; its examples are `graphics-gallery.lisp`,
-  which no config loads), `shaders/` (the backdrops the graphics card draws, one `.metal`
-  file each; a user's own are in `~/.zemacs.d/shaders/`), `rpc.lisp`, `lsp.lisp`,
+  played), `gui.lisp`, `document.lisp` (Markdown and org text as
+  nodes of a page, which help and Claude's answers are drawn with), `graphics.lisp`
+  (drawings; its examples are `graphics-gallery.lisp`, which no config loads), `shaders/`
+  (the backdrops the graphics card draws, one `.metal` file each; a user's own are in
+  `~/.zemacs.d/shaders/`), `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
   `~/.zemacs.d/icons/`), `fonts/` (JetBrains Mono, which the editor is set in unless a
   theme, a config or `ZEMACS_FONT` says otherwise; Inter, for its own words; and nine more a
@@ -285,7 +287,9 @@ with Zemacs(binary='target/debug/zemacs') as z:   # waits for `ready`
   (what it is for, how to start, a table of its keys), which `SPC h h` then
   offers; its name in that file's "Topics" line; and a `SPC m ?` binding in the
   mode to a command that opens the section with `(help "HEADING")`.
-  `leetcode-help` in `runtime/modes/leetcode.lisp` is the example. A variant of a
+  `leetcode-help` in `runtime/modes/leetcode.lisp` is the example. The section goes
+  under the `# Group: NAME` line of the group it belongs to, which is where the contents
+  list of help puts it. A variant of a
   mode that has a section (a page view of it, say) extends that section.
 - **`ponytail:`** marks a deliberate simplification, naming its ceiling and
   upgrade path at the site (e.g. above `spawn_worker` in

@@ -190,6 +190,7 @@ pub use hit::LineOnScreen;
 pub use lines::gutter_on;
 pub use mode_line::panel_colors;
 pub use popup::Spot;
+pub use scene_paint::TEXT_BAR;
 pub use scroll_bar::BarId;
 use boxes::*;
 use cards::*;

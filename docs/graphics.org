@@ -22,9 +22,9 @@ theme's =theme-look=:
 | =(set-screen-vignette 30)=  | the corners, darker |
 
 Around 25 is a screen one works at all day, and 100 is a photograph of one. They cost
-nothing while nothing changes, and a millisecond of a graphics card's time when something
-does. Without a card the processor does it, and a large window is then slow to scroll:
-leave them at 0 there.
+nothing while nothing changes, and when something does, one millisecond of a graphics
+card's time for the rows or the corners and three for all four. A window without a card
+goes without them; a picture taken by =--control= has them either way.
 
 Three more things belong with it. =(set-border-style "bevel")= gives every panel and
 button the light edge and the dark one of an old workstation, which change places while

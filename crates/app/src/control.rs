@@ -594,9 +594,9 @@ impl Control {
                 let x = at("x").ok_or("no \"x\"")?;
                 let y = at("y").ok_or("no \"y\"")?;
                 let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
-                if app.renderers.get(i).is_none() {
-                    return Err("no window to point at".into());
-                }
+                let r = app.renderers.get(i).ok_or("no window to point at")?;
+                // Where a screenshot shows it, as `drag` takes it.
+                let (x, y) = r.behind_glass((x, y));
                 if !app.rest_on_spot(editor, i, x, y) {
                     app.hover(editor, i, x, y);
                 }
@@ -644,7 +644,7 @@ impl Control {
                 let (&first, &last) = points.first().zip(points.last()).ok_or("no \"points\"")?;
                 let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
                 let r = app.renderers.get(i).ok_or("no window to point at")?;
-                let (window_id, px) = (r.window_id(), r.to_pixels(1000, 0).0 as f32 / 1000.0);
+                let (window_id, px) = (r.window_id(), r.pixels_per_point());
                 let keyboard = app.sdl.keyboard();
                 let mods = keyboard.mod_state();
                 let asked = |k: &str| req.get(k).and_then(Value::as_bool) == Some(true);
@@ -695,7 +695,7 @@ impl Control {
                 let paths = req.get("paths").and_then(Value::as_array).ok_or("no \"paths\"")?;
                 let i = editor.focus_frame.min(app.renderers.len().saturating_sub(1));
                 let r = app.renderers.get(i).ok_or("no window to drop on")?;
-                let (window, px) = (r.window_id(), r.to_pixels(1000, 0).0 as f32 / 1000.0);
+                let (window, px) = (r.window_id(), r.pixels_per_point());
                 let (x, y) = ((x / px) as i32, (y / px) as i32);
                 for path in paths.iter().filter_map(Value::as_str) {
                     let event = crate::events::InputEvent::FileDrop { window, x, y, path: Some(path.into()) };
@@ -713,7 +713,7 @@ impl Control {
                 let r = app.renderers.get(i).ok_or("no window to scroll")?;
                 let a = r.content_area();
                 let at = |k: usize| req.get("at").and_then(|p| p.get(k)?.as_f64()).map(|v| v as f32);
-                let (px, x, y) = (r.to_pixels(1000, 0).0 as f32 / 1000.0, at(0), at(1));
+                let (px, x, y) = (r.pixels_per_point(), at(0), at(1));
                 let event = Event::MouseWheel {
                     timestamp: 0,
                     window_id: r.window_id(),

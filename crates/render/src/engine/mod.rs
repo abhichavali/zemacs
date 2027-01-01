@@ -192,6 +192,13 @@ impl WindowCanvas {
         self.card.is_some()
     }
 
+    /// Whether the window can be behind the glass of a [`Tube`]. With a card it can, and
+    /// for a picture taken without one. A window somebody is typing in without one is
+    /// not: it would be most of a tenth of a second behind every key.
+    pub(crate) fn has_glass(&self) -> bool {
+        self.card.is_some() || self.window.subsystem().current_video_driver() == "dummy"
+    }
+
     pub(crate) fn raw(&self) -> *mut r::SDL_Renderer {
         self.raw
     }

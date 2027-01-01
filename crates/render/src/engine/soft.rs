@@ -552,9 +552,11 @@ fn sharp(px: &Pixels, s: [f32; 2]) -> V4 {
 /// The finished frame behind the glass of a tube: `screen` in the shader, whose light
 /// falls off by `spill` pixels.
 ///
-/// ponytail: all of the window on every frame, 30 ms and more of a large one, where a
-/// card has it done in one. It is here so that a picture taken without a window is of
-/// what the theme looks like; somebody who works without a card turns the dials down.
+/// ponytail: all of the window on every frame. Of one 2200 by 1520, a debug build takes
+/// 28 ms for the rows and 138 with all four dials, where a card takes one and three. So
+/// it is for pictures taken without a window, to be of what the theme looks like, and a
+/// window without a card goes without (`WindowCanvas::has_glass`). The way up is to do
+/// the parts that changed, which the glow makes larger by as far as it reaches.
 pub(super) fn screen(to: &mut Pixels, r: &[V4], spill: f32) {
     let ([scan, glow, k, dim], [w, h, period, _], page) = (r[0], r[1], r[2]);
     let lit = (glow > 0.0).then(|| {

@@ -269,13 +269,28 @@ impl Renderer {
     ///
     /// And where the window has the curved glass of an old screen, the pixel of the
     /// flat picture that is seen there.
+    ///
+    /// Not a way to ask how large a point is: behind a curved glass a place is
+    /// somewhere else as well. That is [`Renderer::pixels_per_point`].
     pub fn to_pixels(&self, x: i32, y: i32) -> (i32, i32) {
-        let at = scale_point(dpi_scale(&self.canvas), x, y);
+        self.behind_glass(scale_point(dpi_scale(&self.canvas), x, y))
+    }
+
+    /// The pixel of the flat picture that is seen at this pixel of the window, or of a
+    /// screenshot of it. The same one, unless the glass is curved.
+    pub fn behind_glass(&self, at: (i32, i32)) -> (i32, i32) {
         self.tube().behind(at, self.canvas.window().size_in_pixels())
+    }
+
+    pub fn pixels_per_point(&self) -> f32 {
+        dpi_scale(&self.canvas)
     }
 
     /// The look's glass in front of the window.
     fn tube(&self) -> engine::Tube {
+        if !self.canvas.has_glass() {
+            return engine::Tube::default();
+        }
         let share = |n: i32| n as f32 / 100.0;
         let l = &self.look;
         engine::Tube {

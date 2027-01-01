@@ -130,7 +130,7 @@ of which ="dither"= and ="halftone"= get thicker down the window.
 
 The four screen settings are not behind the text but in front of all there is, the tabs
 and the menus too: the window as the glass of an old terminal shows it. Around 25 they can
-be worked with all day. On a machine without a graphics card they slow a large window down.
+be worked with all day. On a machine without a graphics card they do nothing.
 
 ="crt"=, ="grain"=, ="haze"=, ="stars"=, ="aurora"= and ="water"= are drawn by the
 graphics card, and all but ="grain"= move, slowly, while you are at the keyboard; with

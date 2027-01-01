@@ -230,3 +230,39 @@ fn a_bevel_is_lit_above_when_it_stands_out_and_below_when_it_is_pressed_in() {
     }
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A window behind a curved glass is pressed where a thing is seen, and not where it
+/// would be if the glass were flat.
+#[test]
+fn what_is_pressed_behind_a_curved_glass_is_what_is_seen_there() {
+    let home: PathBuf = std::env::temp_dir().join(format!("zbent-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let mut z = Zemacs::start(&home, None);
+    z.ask("eval", serde_json::json!({ "form": "(progn (create-buffer \"*drawing*\") (set-motion \"none\") (defvar *pressed* 0))" }));
+    let form = r##"(canvas :width 400 :height 400 (list 'rect 0 0 60 60 :fill "#ff0000" :tag (lambda () (incf *pressed*))))"##;
+    let red = |p: &Picture, x: usize, y: usize| matches!(p.at(x, y), [200..=255, 0..=40, 0..=40]);
+    let mut told = 0;
+    for curve in [0, 80] {
+        z.ask("eval", serde_json::json!({ "form": format!("(set-screen-curve {curve})") }));
+        let p = z.picture(form, &home.join("bent.png"));
+        // Its first red pixel and its last, going down the picture at a slant.
+        let seen: Vec<(usize, usize)> = (60..400).map(|i| (i, i + 40)).filter(|&(x, y)| red(&p, x, y)).collect();
+        let (first, last) = (seen[0], seen[seen.len() - 1]);
+        let (inside, outside) = ([(first.0 + 3, first.1 + 3), (last.0 - 3, last.1 - 3)], [(first.0 - 3, first.1 - 3), (last.0 + 3, last.1 + 3)]);
+        for (at, more) in inside.map(|p| (p, 1)).into_iter().chain(outside.map(|p| (p, 0))) {
+            z.ask("drag", serde_json::json!({ "points": [[at.0, at.1]] }));
+            told += more;
+            let tag = format!("AT {} {curve} {told}", z.id);
+            z.ask("eval", serde_json::json!({ "form": format!("(message (format nil \"AT {} {curve} ~a\" *pressed*))", z.id) }));
+            let start = format!("AT {} ", z.id - 1);
+            z.until(&start, |f| match f["text"].as_str() {
+                Some(t) if t.starts_with(&start) => {
+                    assert_eq!(t, tag, "pressed at {at:?}");
+                    true
+                }
+                _ => false,
+            });
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}

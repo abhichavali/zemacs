@@ -255,13 +255,11 @@ impl Renderer {
         // The left is not asked to go below its least, nor below half of the row when
         // it has that much to say.
         let need = pieces.iter().filter(|p| !p.right).map(least).sum::<i32>().max(left.min(w / 2));
-        let right = |pieces: &[CellRun]| pieces.iter().filter(|p| p.right).map(|p| p.w).sum::<i32>();
-        while right(pieces) > 0 && need + gap + right(pieces) > w {
-            let rank = |p: &CellRun| p.look.map_or(0, |l| l.right);
-            let Some(out) = pieces.iter().filter(|p| p.right && p.w > 0).map(rank).min() else { break };
-            pieces.iter_mut().filter(|p| p.right && rank(p) == out).for_each(|p| (p.w, p.shown) = (0, (p.from, p.from)));
-        }
-        let taken = right(pieces);
+        let rank = |p: &CellRun| p.look.map_or(0, |l| l.right);
+        let right: Vec<_> = pieces.iter().filter(|p| p.right).map(|p| (rank(p), p.w, p.look.is_some_and(|l| l.wide > 0))).collect();
+        let out = least_kept(&right, need, gap, w);
+        pieces.iter_mut().filter(|p| p.right && rank(p) < out).for_each(|p| (p.w, p.shown) = (0, (p.from, p.from)));
+        let taken = pieces.iter().filter(|p| p.right).map(|p| p.w).sum::<i32>();
         let room = w - if taken > 0 { taken + gap } else { 0 };
 
         let mut over = left - room;
@@ -275,9 +273,10 @@ impl Renderer {
             }
         }
         let (mut x, mut edge) = (0, w - taken);
-        // Of a row of buttons the ones that fit, each with all of its label.
+        // Of a row of buttons the ones that fit, each with all of its label. A word that
+        // may be cut is no button, though a click on it does something.
         let ends = |pieces: &[CellRun], i: usize| -> i32 {
-            let click = pieces[i].look.and_then(|l| l.click.as_ref());
+            let click = pieces[i].look.filter(|l| l.cut.is_none()).and_then(|l| l.click.as_ref());
             let of = pieces[i..].iter().take_while(|p| p.look.and_then(|l| l.click.as_ref()) == click);
             if click.is_some() { of.map(|p| p.w).sum() } else { 0 }
         };
@@ -450,9 +449,40 @@ pub(crate) fn sheet_extent(buf: &Buffer, at: f32, shown: usize, rows_of: impl Fn
     (most > 0.0).then_some(Extent { at, most, shown: (last + 1) as f32 - most })
 }
 
+/// Which of the cells at the right edge of a row `w` wide there is room for beside
+/// `need` of what is on its left: those whose rank is this or more. Each of `right` is its
+/// rank, its width and whether it is one of a column.
+///
+/// A column is measured against half of the row and not against what this row happens to
+/// say. It is there on every row of a page or on none: an author on the one commit whose
+/// subject is short is not a column.
+fn least_kept(right: &[(u8, i32, bool)], need: i32, gap: i32, w: i32) -> u8 {
+    let mut ranks: Vec<u8> = right.iter().map(|r| r.0).collect();
+    ranks.sort_unstable();
+    ranks.dedup();
+    let fits = |&rank: &u8| {
+        let kept = || right.iter().filter(move |r| r.0 >= rank);
+        let need = if kept().any(|r| r.0 == rank && r.2) { need.max(w / 2) } else { need };
+        need + gap + kept().map(|r| r.1).sum::<i32>() <= w
+    };
+    ranks.into_iter().find(fits).unwrap_or(u8::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Who and when on a log's line, in pixels of a letter: 18 and 10 wide.
+    #[test]
+    fn a_column_is_on_every_row_of_a_page_or_on_none() {
+        let margin = [(5, 20, true), (9, 12, true)];
+        let kept = |w: i32| [10, 30, w / 2].map(|need| least_kept(&margin, need, 2, w));
+        assert_eq!(kept(100), [5; 3], "who and when");
+        assert_eq!(kept(60), [9; 3], "only when, and not who on the row that says little");
+        // What is no column has the room the row leaves it: the path beside a short title.
+        assert_eq!([7, 30].map(|need| least_kept(&[(1, 27, false)], need, 2, 52)), [1, u8::MAX]);
+        assert_eq!(least_kept(&[], 10, 2, 60), u8::MAX);
+    }
 
     #[test]
     fn a_thumb_is_as_long_as_what_the_last_window_of_a_sheet_holds() {

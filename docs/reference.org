@@ -583,8 +583,8 @@ Everything those stand for can be said by itself too, and after an =:as= it wins
 | =:letters 10=       | A column with room for this many of its own letters, in whatever face =:as= has set it; after that |
 | =:wide 8=           | As wide as this many characters of the coding font, whatever it says        |
 | =:place "right"=    | Where in that it is; or ="center"=                                          |
-| =:right 3=          | Against the right edge. Where there is no room for all of a row, the cells with the least go first |
-| =:cut "back"=       | What gives way when a row is too long, with an ellipsis; ="front"= for the directories of a path, which go first |
+| =:right 3=          | Against the right edge. Where there is no room for all of a row, the cells with the least go first. One with =:letters= or =:wide= is a column, which goes when half the row and it do not fit, so that it is on every row or none |
+| =:cut "back"=       | What gives way when a row is too long, with an ellipsis; ="front"= for the directories of a path, which go first. Something with a =:click= is left out whole when it does not fit, unless it says this |
 | =:click "my-command"= | What a click does: a command's name, or a form as a string. The pointer is a hand over it |
 
 These go beside =:face=, =:weight=, =:icon=, =:display= and the rest, and =overlay-put=

@@ -119,7 +119,7 @@ impl<'a> Pen<'a> {
             ("process", _) => listed(line, Row::Code),
             ("sequence" | "bisect", 0) => listed(line, Row::Heading),
             ("sequence" | "bisect", _) => advice(line),
-            _ if is_field(line) => field(view, line),
+            _ if is_field(line) => field(view.kind(), line, self.cols),
             _ if view.kind() == "diff" && line.depth == 0 => heading(view, line, Row::Title),
             _ if line.cells.first().is_some_and(|c| c.face == Face::Heading) => heading(view, line, Row::Heading),
             ("stash", _) if view.kind() == "stash" => self.title(line),
@@ -380,18 +380,21 @@ fn is_field(line: &Line) -> bool {
     line.cells.first().is_some_and(|c| c.face == Face::Dim && c.text.trim_end().ends_with(':'))
 }
 
-fn field(view: &View, line: &Line) -> PageRow {
-    let page = view.kind();
+/// For a page `cols` wide, where what does not fit goes in the order it matters.
+fn field(page: &str, line: &Line, cols: usize) -> PageRow {
     let mut cells = vec![blank()];
+    let long = line.cells.iter().map(|c| c.text.chars().count()).sum::<usize>() + 2 * MARGIN >= cols;
     for (i, c) in line.cells.iter().enumerate() {
         match c.face {
             Face::Dim if i == 0 => cells.push(PageCell::of(Is::Label, format!("{:<8}", c.text))),
-            Face::Hash if page == "revision" && c.text.len() == 40 => cells.push(word(c).click("magit-copy-buffer-revision")),
+            Face::Hash if page == "revision" && c.text.len() == 40 => cells.push(word(c).cut(Trim::Back).click("magit-copy-buffer-revision")),
             Face::Current if page == "status" => cells.extend(words(c).map(|w| w.click("magit-branch"))),
             Face::Author => {
                 let at = c.text.find(" <").unwrap_or(c.text.len());
                 cells.push(PageCell::of(Is::Text, &c.text[..at]));
-                cells.extend((at < c.text.len()).then(|| PageCell::of(Is::Quiet, &c.text[at..]).cut(Trim::Back)));
+                // A name and a date say more than an address and half of a date.
+                let address = (at < c.text.len()).then(|| PageCell::of(Is::Quiet, &c.text[at..]).cut(Trim::Back));
+                cells.extend(address.map(|a| if long { a.shown("") } else { a }));
             }
             Face::Plain | Face::Dim if !c.text.trim().is_empty() => cells.push(word(c).cut(Trim::Back)),
             _ => cells.extend(words(c)),

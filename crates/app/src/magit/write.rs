@@ -211,7 +211,9 @@ impl Magit {
             return;
         }
         w.seen = Some(b.change_count());
-        let marks = marks(&b.text.to_string());
+        let text = b.text.to_string();
+        let marks = marks(&text);
+        editor.dress_page(w.buffer, super::look::message(&text));
         for id in std::mem::take(&mut w.marks) {
             editor.apply(EditorCommand::Overlay(OverlayEdit::Delete(id)));
         }
@@ -296,8 +298,8 @@ fn message_in(text: &str) -> String {
     kept.join("\n").trim().to_string()
 }
 
-/// What to colour in a message, in characters: git's lines as comments, a
-/// subject past where it is cut, and a second line that ought to be empty.
+/// What to colour in a message, in characters: a subject past where it is cut, and a
+/// second line that ought to be empty.
 fn marks(text: &str) -> Vec<(usize, usize, HlKind)> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -305,7 +307,7 @@ fn marks(text: &str) -> Vec<(usize, usize, HlKind)> {
     for (n, line) in text.split('\n').enumerate() {
         let len = line.chars().count();
         if line.starts_with('#') {
-            out.push((at, at + len, HlKind::Comment));
+            // git's own, which `look::message` draws.
         } else if subject.is_none() && len > 0 {
             subject = Some(n);
             if len > GOOD {
@@ -333,8 +335,7 @@ mod tests {
         assert_eq!(m[0], (50, 72, HlKind::Warning));
         assert_eq!(m[1], (72, 80, HlKind::Error));
         assert_eq!(m[2], (81, 87, HlKind::Warning), "the line under a subject is meant to be empty");
-        assert_eq!(m[3].2, HlKind::Comment);
-        assert_eq!(m.len(), 4);
+        assert_eq!(m.len(), 3, "git's own lines are drawn as a page and not marked");
     }
 
     #[test]

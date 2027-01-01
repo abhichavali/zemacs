@@ -79,6 +79,8 @@ pub(crate) struct Placed {
     /// The run of the thumb, and the thumb: from, how long.
     track: (i32, i32),
     thumb: (i32, i32),
+    /// [`Extent::most`], which is how far a drag to the end of the track goes.
+    most: f32,
 }
 
 /// The scroll bars of one frame.
@@ -137,10 +139,12 @@ impl Renderer {
         Some((p.bar, grip(p.thumb, y)))
     }
 
-    /// How far down what it scrolls a bar's thumb is dragged to, from 0 to 1.
-    pub fn bar_fraction(&self, bar: BarId, grip: i32, y: i32) -> Option<f32> {
+    /// How far down what it scrolls a bar's thumb is dragged to: from 0 to 1, and in
+    /// the lines (or the pixels of a page) that the thumb was drawn by.
+    pub fn bar_fraction(&self, bar: BarId, grip: i32, y: i32) -> Option<(f32, f32)> {
         let p = self.bars.placed.iter().find(|p| p.bar == bar)?;
-        Some(fraction(p.track, p.thumb.1, grip, y))
+        let part = fraction(p.track, p.thumb.1, grip, y);
+        Some((part, part * p.most))
     }
 
     /// Whose thumb the hand has, which keeps it lit wherever the pointer goes.
@@ -180,6 +184,7 @@ impl Renderer {
             zone: Area { x: right - reach, w: reach, ..page },
             track: (track.y, track.h),
             thumb: (track.y + down, long),
+            most: extent.most,
         });
 
         let now = self.motions.now();

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::diff::{refine, FileDiff};
+use crate::diff::{mark, marks, refine, FileDiff};
 
 /// What a piece of text is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,6 +37,8 @@ pub enum Face {
     Author,
     Warn,
     Error,
+    /// A key to press, in a line of advice.
+    Key,
     /// A line of a diff that is only context, and the heading of a hunk.
     Context,
     Hunk,
@@ -64,6 +66,10 @@ pub enum Band {
     Added,
     Removed,
     Hunk,
+    /// What the page is of, over everything on it, and the row of buttons under
+    /// that. Neither is of a section: the app puts them in.
+    Title,
+    Actions,
 }
 
 /// What a section holds besides other sections.
@@ -251,8 +257,9 @@ impl Tree {
                 let body = &self.diffs[*diff].hunks[*hunk].body;
                 let lines: Vec<&str> = body.lines().skip(1).collect();
                 let words = refine(&lines);
+                let marks = marks(body);
                 out.extend(lines.iter().enumerate().map(|(n, text)| {
-                    let (face, band) = match text.as_bytes().first() {
+                    let (face, band) = match mark(text, marks) {
                         Some(b'+') => (Face::Added, Band::Added),
                         Some(b'-') => (Face::Removed, Band::Removed),
                         _ => (Face::Context, Band::None),

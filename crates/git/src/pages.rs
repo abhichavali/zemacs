@@ -493,6 +493,7 @@ fn status(repo: &Path, args: &[String], sequence: impl FnOnce() -> Option<Sequen
         head.extend(rest);
         t.add(None, Node { kind, value: name.to_string(), head, ..Default::default() })
     };
+    let mut margins: Vec<(usize, Vec<Cell>)> = Vec::new();
     let plain = |text: String| vec![cell(text, Face::Plain)];
     match (&status.branch, recent.first()) {
         _ if status.unborn => {
@@ -511,12 +512,20 @@ fn status(repo: &Path, args: &[String], sequence: impl FnOnce() -> Option<Sequen
         Some((_, _, Some(n))) => plain(subject(n)),
         _ => vec![cell("not there yet", Face::Dim)],
     };
+    // How many commits each way, beside the name of where they would go.
+    let far = |side: &Option<(Vec<Node>, Vec<Node>, Option<Node>)>| -> Vec<Cell> {
+        let (ahead, behind) = side.as_ref().map_or((0, 0), |(a, b, _)| (a.len(), b.len()));
+        let one = |n: usize, arrow: char, face| (n > 0).then(|| cell(format!(" {arrow}{n}"), face));
+        [one(ahead, '↑', Face::Added), one(behind, '↓', Face::Changed)].into_iter().flatten().collect()
+    };
     if let Some(name) = &status.upstream {
         let label = if config.rebases(&branch) { "Rebase:" } else { "Merge:" };
-        header(label, "branch", name, Face::Remote, tip(&up));
+        let at = header(label, "branch", name, Face::Remote, tip(&up));
+        margins.push((at, far(&up)));
     }
     if let Some(name) = &push {
-        header("Push:", "branch", name, Face::Remote, tip(&down));
+        let at = header("Push:", "branch", name, Face::Remote, tip(&down));
+        margins.push((at, far(&down)));
     }
     let tag = tag.ok().flatten().map(|t| String::from_utf8_lossy(&t).trim().to_string());
     if let Some((name, after, _)) = tag.as_deref().and_then(|t| {
@@ -526,6 +535,9 @@ fn status(repo: &Path, args: &[String], sequence: impl FnOnce() -> Option<Sequen
     }) {
         let rest = if after == "0" { vec![] } else { vec![cell(format!("({after} since)"), Face::Dim)] };
         header("Tag:", "tag", name, Face::Tag, rest);
+    }
+    for (at, cells) in margins {
+        t.nodes[at].margin = cells;
     }
     if let Some(last) = t.nodes.last_mut() {
         last.gap = true;
@@ -672,7 +684,21 @@ fn commit(repo: &Path, name: &str, args: &[String], only: &[String]) -> Result<(
         bail!("cannot read what git says about {name}");
     };
     let mut t = Tree::default();
-    let mut first = vec![cell("Commit ", Face::Dim), cell(hash, Face::Hash), cell(" ", Face::Plain)];
+    // What it says, before who and when: that is what a page of a commit is of.
+    let mut lines: Vec<Vec<Cell>> = body.trim_end().lines().map(|l| vec![cell(l, Face::Plain)]).collect();
+    if lines.first().is_some_and(|l| !l[0].text.is_empty()) {
+        lines.insert(0, vec![cell("", Face::Plain)]);
+    }
+    t.add(None, Node {
+        kind: "message",
+        value: hash.into(),
+        head: vec![cell(subject, Face::Heading)],
+        body: if lines.is_empty() { Body::None } else { Body::Rows(lines) },
+        open: true,
+        gap: true,
+        ..Default::default()
+    });
+    let mut first = vec![cell(format!("{:<8}", "Hash:"), Face::Dim), cell(hash, Face::Hash), cell(" ", Face::Plain)];
     first.extend(decorations(names));
     let row = |label: &str, text: &str, face| vec![cell(format!("{label:<8}"), Face::Dim), cell(text, face)];
     let mut rows = vec![{
@@ -693,19 +719,6 @@ fn commit(repo: &Path, name: &str, args: &[String], only: &[String]) -> Result<(
     if let Some(last) = t.nodes.last_mut() {
         last.gap = true;
     }
-    let mut lines: Vec<Vec<Cell>> = body.trim_end().lines().map(|l| vec![cell(l, Face::Plain)]).collect();
-    if lines.first().is_some_and(|l| !l[0].text.is_empty()) {
-        lines.insert(0, vec![cell("", Face::Plain)]);
-    }
-    t.add(None, Node {
-        kind: "message",
-        value: hash.into(),
-        head: vec![cell(subject, Face::Heading)],
-        body: if lines.is_empty() { Body::None } else { Body::Rows(lines) },
-        open: true,
-        gap: true,
-        ..Default::default()
-    });
     let diffs = diff::parse(patch, Side::Settled);
     t.add(None, Node { kind: "stat", head: summary(&diffs), gap: true, ..Default::default() });
     let open = small(&diffs);

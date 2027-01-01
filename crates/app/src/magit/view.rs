@@ -1,5 +1,5 @@
 //! One magit buffer: the page it shows, what is folded in it, and that as the
-//! rows [`Editor::draw_page`] puts on screen.
+//! rows [`Editor::draw_page`] puts on screen. How each of them looks is `look.rs`.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -7,13 +7,11 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use zemacs_core::{BufferId, Editor, HlKind, OverlayEdit, PageCell, PageCursor, PageRow, Section, Sections};
-use zemacs_git::{self as git, Band, Body, Cell, Face, Line, Open, Page, Tree};
+use zemacs_core::{BufferId, Editor, HlKind, PageCursor, PageRow, Section, Sections};
+use zemacs_git::tree::cell;
+use zemacs_git::{self as git, Band, Body, Face, Line, Open, Page, Tree};
 
-/// How many columns the fold marks take, at the left of every line: a chevron,
-/// or nothing. In the text rather than in the gutter because a page is not a
-/// document with a gutter, and on every line so that a diff's columns line up.
-const MARGIN: usize = 2;
+use super::look::Pen;
 
 /// Past this many lines a hunk keeps the plain colours of a diff. Its language
 /// is not worth the parse: nobody reads two thousand generated lines for it.
@@ -61,7 +59,7 @@ pub enum Goto {
 }
 
 /// A line's runs of colour, in characters past its `+`, `-` or space.
-type Colours = Vec<(usize, usize, HlKind)>;
+pub(super) type Colours = Vec<(usize, usize, HlKind)>;
 
 impl View {
     pub fn new(buffer: BufferId, repo: PathBuf, page: Option<Page>) -> View {
@@ -163,12 +161,81 @@ impl View {
     /// Lay the lines out again after a section was opened or closed.
     pub fn refold(&mut self) {
         self.lines = self.tree.lines(&self.open);
+        self.frame();
     }
 
-    /// Whether the window it is in has a different width from the one it was
-    /// laid out for. What stands at the right edge moves with it.
+    /// Put in what is about the page and not in any section of it: a title over it,
+    /// the buttons, and that there is nothing to do, when that is so.
+    fn frame(&mut self) {
+        let of = |band: Band, cells: Vec<git::Cell>| Line { band, cells, ..Default::default() };
+        let name = |p: &std::path::Path| p.file_name().map_or(p.to_string_lossy(), |n| n.to_string_lossy()).into_owned();
+        let title = |what: &str, chip: &str| {
+            let mut cells = vec![cell(what, Face::Heading)];
+            if !chip.is_empty() {
+                cells.extend([cell("  ", Face::Plain), cell(chip, Face::Branch)]);
+            }
+            Some(cells)
+        };
+        let head = match &self.page {
+            Some(Page::Status { .. }) => title(&name(&self.repo), "").map(|mut cells| {
+                let home = std::env::var("HOME").unwrap_or_default();
+                let path = self.repo.to_string_lossy();
+                let short = path.strip_prefix(&home).filter(|_| !home.is_empty()).map(|p| format!("~{p}"));
+                cells.push(cell(format!("  {}", short.as_deref().unwrap_or(&path)), Face::Path));
+                cells
+            }),
+            Some(Page::Log { revs, files, .. }) => title("Log", "").map(|mut cells| {
+                let wide = |r: &str| matches!(r, "--all" | "--branches");
+                let many = revs.iter().any(|r| wide(r));
+                for r in revs.iter().filter(|r| !(many && *r == "HEAD")) {
+                    let name = match r.as_str() {
+                        "--all" => "all refs",
+                        "--branches" => "all branches",
+                        r => r,
+                    };
+                    cells.extend([cell("  ", Face::Plain), cell(name, Face::Branch)]);
+                }
+                cells.extend(files.iter().map(|f| cell(format!("  {f}"), Face::Dim)));
+                cells
+            }),
+            Some(Page::Reflog { of }) => title("Reflog", of),
+            Some(Page::Refs) => title("Branches and tags", ""),
+            Some(Page::Stashes) => title("Stashes", ""),
+            Some(Page::Blame { rev, file }) => title(&name(std::path::Path::new(file)), &rev.chars().take(12).collect::<String>()),
+            None => title("Commands run here", ""),
+            _ => None,
+        };
+        // Under the last line that says what the page is of.
+        let after = match self.page {
+            Some(Page::Status { .. }) => self.lines.iter().position(|l| l.node.is_none()).unwrap_or(self.lines.len()),
+            Some(Page::Commit { .. } | Page::Stash { .. }) => {
+                let stat = |l: &Line| l.node.is_some_and(|n| self.tree.nodes[n].kind == "stat");
+                self.lines.iter().position(stat).unwrap_or(0).saturating_sub(1)
+            }
+            _ => 0,
+        };
+        let is = |kinds: &[&str]| self.tree.nodes.iter().any(|n| kinds.contains(&n.kind));
+        let clean = matches!(self.page, Some(Page::Status { .. })) && !is(&["untracked", "unstaged", "staged", "sequence", "bisect"]);
+        if after > 0 {
+            let mut put = vec![of(Band::Actions, vec![cell(" ", Face::Plain)])];
+            if clean && self.shown > 0 {
+                let why = match is(&["recent"]) {
+                    true => "  Every change here is committed.",
+                    false => "  There are no files here yet.",
+                };
+                put.extend([Line::default(), of(Band::Hunk, vec![cell("Nothing to commit", Face::Heading), cell(why, Face::Dim)])]);
+            }
+            self.lines.splice(after..after, put);
+        }
+        if let Some(cells) = head {
+            self.lines.insert(0, of(Band::Title, cells));
+        }
+    }
+
+    /// Whether the window it is in is now of another width than the one it was laid
+    /// out for, by enough for that to matter: see [`Pen::differs`].
     pub fn resized(&self, editor: &Editor) -> bool {
-        self.room(editor).is_some_and(|w| w != self.width)
+        self.room(editor).is_some_and(|w| Pen::differs(self.width, w))
     }
 
     /// The columns there are for the page: of the window being typed in, or else
@@ -190,7 +257,6 @@ impl View {
             None if self.width == 0 => self.width = editor.viewport_cols,
             None => {}
         }
-        let width = self.width.max(40);
         // Found now that there are lines to look among.
         let cursor = match self.goto.take() {
             Some(to) => {
@@ -203,7 +269,12 @@ impl View {
             None => cursor,
         };
         let lines = std::mem::take(&mut self.lines);
-        let rows = lines.iter().map(|l| self.row(l, width)).collect();
+        let mut pen = Pen::new(self.width.max(20), &editor.file_kinds);
+        let mut rows: Vec<PageRow> = Vec::with_capacity(lines.len());
+        for line in &lines {
+            let colours = line.node.and_then(|node| self.colours_of(node, line));
+            rows.push(pen.row(self, line, colours));
+        }
         self.lines = lines;
         if !editor.draw_page(self.buffer, rows, cursor) {
             return;
@@ -241,38 +312,6 @@ impl View {
             nodes,
             at: self.lines.iter().map(|l| l.node).collect(),
         }
-    }
-
-    fn row(&mut self, line: &Line, width: usize) -> PageRow {
-        let Some(node) = line.node else { return PageRow::default() };
-        let mut cells = vec![fold_mark(line)];
-        let band = match line.band {
-            // A blame is a file with headings let into it, and they have to be
-            // told from the code around them.
-            Band::None if line.at == 0 && self.tree.nodes[node].kind == "chunk" => Some(HlKind::DiffHunk),
-            Band::None => None,
-            Band::Added => Some(HlKind::DiffAdded),
-            Band::Removed => Some(HlKind::DiffRemoved),
-            Band::Hunk => Some(HlKind::DiffHunk),
-        };
-        if let Some(band) = band {
-            cells[0].looks.push(OverlayEdit::LineBackground(0, Some(band)));
-        }
-        let colours = self.colours_of(node, line);
-        let first = cells.len();
-        for c in &line.cells {
-            match (&colours, c.face) {
-                (Some(runs), _) => cells.extend(code(c, runs)),
-                _ => cells.push(plain(c)),
-            }
-        }
-        if let Some(cell) = cells.get_mut(first) {
-            cell.home = true;
-        }
-        if !line.margin.is_empty() {
-            set_margin(&mut cells, &line.margin, width);
-        }
-        PageRow { key: self.key(node, line.at), cells }
     }
 
     /// The colours a line of code has in its own language: of a hunk by the
@@ -367,20 +406,21 @@ fn of_hunk(language: &str, body: &str) -> Vec<Colours> {
     if lines.len() > COLOURED {
         return out;
     }
+    let marks = git::diff::marks(body);
+    let mark = |l: &str| git::diff::mark(l, marks);
     for gone in [false, true] {
-        let on = |l: &str| match l.as_bytes().first() {
+        let on = |l: &str| match mark(l) {
             Some(b'-') => gone,
-            Some(b'+') => !gone,
-            Some(b'\\') => false,
-            _ => true,
+            Some(_) => !gone,
+            None => !l.starts_with('\\'),
         };
         let mine: Vec<usize> = (0..lines.len()).filter(|&i| on(lines[i])).collect();
-        if gone && !lines.iter().any(|l| l.starts_with('-')) {
+        if gone && !lines.iter().any(|l| mark(l) == Some(b'-')) {
             break;
         }
-        let text: String = mine.iter().map(|&i| format!("{}\n", lines[i].get(1..).unwrap_or(""))).collect();
+        let text: String = mine.iter().map(|&i| format!("{}\n", lines[i].get(marks..).unwrap_or(""))).collect();
         for (i, runs) in mine.into_iter().zip(by_line(language, &text)) {
-            if !gone || lines[i].starts_with('-') {
+            if !gone || mark(lines[i]) == Some(b'-') {
                 out[i] = runs;
             }
         }
@@ -388,143 +428,9 @@ fn of_hunk(language: &str, body: &str) -> Vec<Colours> {
     out
 }
 
-fn fold_mark(line: &Line) -> PageCell {
-    let icon = match line.open {
-        Some(true) => "chevron-down",
-        Some(false) => "chevron-right",
-        None => return PageCell { text: " ".repeat(MARGIN), ..Default::default() },
-    };
-    let mut cell = PageCell { text: " ".repeat(MARGIN), ..Default::default() };
-    match zemacs_lisp::icon_file(icon) {
-        Some(path) => cell.looks.extend([OverlayEdit::Icon(0, Some(path)), OverlayEdit::Face(0, Some(HlKind::Comment))]),
-        None => (cell.text, cell.face) = (if line.open == Some(true) { "v " } else { "> " }.into(), Some(HlKind::Comment)),
-    }
-    cell
-}
-
-/// The theme's face for what a piece of text is, and whether it is set bold.
-fn face(f: Face) -> (Option<HlKind>, bool) {
-    const COLUMNS: [HlKind; 6] =
-        [HlKind::Keyword, HlKind::String, HlKind::Number, HlKind::Function, HlKind::Type, HlKind::Constant];
-    match f {
-        Face::Plain => (None, false),
-        Face::Heading => (Some(HlKind::Heading1), true),
-        // What did not change reads like the file it is from.
-        Face::Context => (None, false),
-        Face::Dim | Face::Hash => (Some(HlKind::Comment), false),
-        Face::Path => (Some(HlKind::Variable), false),
-        Face::Changed => (Some(HlKind::GitChanged), false),
-        Face::Added => (Some(HlKind::GitAdded), false),
-        Face::Removed => (Some(HlKind::GitRemoved), false),
-        Face::Branch => (Some(HlKind::Function), false),
-        Face::Current => (Some(HlKind::Function), true),
-        Face::Remote => (Some(HlKind::String), false),
-        Face::Tag => (Some(HlKind::Number), false),
-        Face::Author => (Some(HlKind::Comment), false),
-        Face::Warn => (Some(HlKind::Warning), true),
-        Face::Error => (Some(HlKind::Error), true),
-        Face::Hunk => (Some(HlKind::Accent), false),
-        Face::Graph(n) => (Some(COLUMNS[n as usize % COLUMNS.len()]), false),
-    }
-}
-
-fn plain(c: &Cell) -> PageCell {
-    let (kind, bold) = face(c.face);
-    let mut looks = if bold { vec![OverlayEdit::Bold(0, Some(true))] } else { Vec::new() };
-    // Quiet, and not an aside: a column of hashes in a theme's comment italics
-    // is hard to run an eye down.
-    // The same for the lines of a graph, which a slant breaks at every row.
-    if matches!(c.face, Face::Graph(_)) {
-        looks.push(OverlayEdit::Bold(0, Some(false)));
-    }
-    if matches!(c.face, Face::Dim | Face::Hash | Face::Author | Face::Graph(_)) {
-        looks.push(OverlayEdit::Italic(0, Some(false)));
-    }
-    PageCell { text: c.text.clone(), face: kind, looks, home: false }
-}
-
-/// A line of code as cells: its own colours, and the words that changed on a
-/// ground of their own.
-fn code(c: &Cell, runs: &Colours) -> Vec<PageCell> {
-    let chars: Vec<char> = c.text.chars().collect();
-    // A diff's lines have their mark in front; a blame's have none.
-    let mark = matches!(c.face, Face::Added | Face::Removed | Face::Context) as usize;
-    let word = if c.face == Face::Added { HlKind::DiffAddedWord } else { HlKind::DiffRemovedWord };
-    let mut cuts: Vec<usize> = vec![0, mark, chars.len()];
-    cuts.extend(runs.iter().flat_map(|r| [r.0 + mark, r.1 + mark]));
-    cuts.extend(c.words.iter().flat_map(|w| [w.0, w.1]));
-    cuts.retain(|&at| at <= chars.len());
-    cuts.sort_unstable();
-    cuts.dedup();
-    cuts.windows(2)
-        .map(|w| {
-            let (a, b) = (w[0], w[1]);
-            let kind = if a < mark { face(c.face).0 } else { runs.iter().find(|r| r.0 + mark <= a && a < r.1 + mark).map(|r| r.2) };
-            let changed = c.words.is_some_and(|(x, y)| x <= a && a < y);
-            PageCell {
-                text: chars[a..b].iter().collect(),
-                face: kind,
-                looks: if changed { vec![OverlayEdit::Background(0, Some(word))] } else { Vec::new() },
-                home: false,
-            }
-        })
-        .collect()
-}
-
-/// Put `margin` at the right edge, cutting what is in its way short.
-fn set_margin(cells: &mut Vec<PageCell>, margin: &[Cell], width: usize) {
-    use zemacs_core::display::str_cells;
-    let edge: usize = margin.iter().map(|c| str_cells(&c.text)).sum();
-    // One column free, or the last character is under the scroll bar's edge.
-    let room = width.saturating_sub(edge + 3);
-    if room < 30 {
-        return; // a window too narrow for both keeps the text
-    }
-    let mut used = 0;
-    let mut kept = Vec::new();
-    for mut cell in cells.drain(..) {
-        let w = str_cells(&cell.text);
-        if used + w > room {
-            let mut text = String::new();
-            for c in cell.text.chars() {
-                if used + str_cells(&text) + 2 > room {
-                    break;
-                }
-                text.push(c);
-            }
-            text.push('…');
-            used += str_cells(&text);
-            cell.text = text;
-            kept.push(cell);
-            break;
-        }
-        used += w;
-        kept.push(cell);
-    }
-    kept.push(PageCell { text: " ".repeat(room + 2 - used.min(room)), ..Default::default() });
-    kept.extend(margin.iter().map(plain));
-    *cells = kept;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn text(cells: &[PageCell]) -> String {
-        cells.iter().map(|c| c.text.as_str()).collect()
-    }
-
-    #[test]
-    fn a_margin_stands_at_the_edge_and_cuts_a_long_subject_short() {
-        let margin = [git::tree::cell("Ada", Face::Author)];
-        let cell = |t: &str| vec![PageCell { text: t.into(), ..Default::default() }];
-        let (mut short, mut long) = (cell("subject"), cell(&"long ".repeat(30)));
-        set_margin(&mut short, &margin, 60);
-        set_margin(&mut long, &margin, 60);
-        assert_eq!(text(&short).chars().count(), 59);
-        assert_eq!(text(&long).chars().count(), 59);
-        assert!(text(&long).contains('…') && text(&long).ends_with("Ada"));
-    }
 
     #[test]
     fn both_sides_of_a_hunk_are_coloured_in_the_files_language() {
@@ -532,14 +438,5 @@ mod tests {
         assert!(runs[0].iter().any(|r| *r == (0, 2, HlKind::Keyword)), "{runs:?}");
         assert!(runs[2].iter().any(|r| r.2 == HlKind::String), "{runs:?}");
         assert!(!runs[3].iter().any(|r| r.2 == HlKind::String), "the string left open on the old side ran on: {runs:?}");
-    }
-
-    #[test]
-    fn the_changed_words_have_a_ground_of_their_own() {
-        let c = Cell { text: "+let b = 1;".into(), face: Face::Added, words: Some((5, 6)) };
-        let cells = code(&c, &vec![(0, 3, HlKind::Keyword)]);
-        assert_eq!(text(&cells), "+let b = 1;");
-        assert_eq!((cells[0].face, cells[1].face), (Some(HlKind::GitAdded), Some(HlKind::Keyword)));
-        assert_eq!(cells.iter().find(|c| !c.looks.is_empty()).map(|c| c.text.as_str()), Some("b"));
     }
 }

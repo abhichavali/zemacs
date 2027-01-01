@@ -50,6 +50,7 @@ const WRITES: &[(&str, &str)] = &[
     // The version is wrong on purpose: refused, and still on the safe side.
     ("%REPLACE-BUFFER-RANGE", "(%replace-buffer-range 1 0 0 1 \"y\")"),
     ("%DRAW-PAGE", "(%draw-page 9999 '((1 \"a\")) nil)"),
+    ("%DRESS-PAGE", "(%dress-page 9999 '((1 \"a\")))"),
     ("%MAKE-MARKER", "(%make-marker 1 0)"),
     ("SET-MARKER", "(set-marker 1 2)"),
     ("DELETE-MARKER", "(delete-marker 1)"),

@@ -482,6 +482,22 @@ motion has the letter. =?= shows them, and =SPC m ?= opens this page.
 | =C-RET=                    | The file as it is now, from any diff                       |
 | =q=                        | Back to where you were                                     |
 
+With the mouse: a click puts the cursor on a row and a second one opens it, the arrow
+beside a name folds it. Point at a heading or a hunk and a button comes up at its right
+(/Stage/, /Unstage all/). The keys along the top of the status page can be clicked too,
+though they are mostly there to be read.
+
+The highlighted row is the cursor, and a bar down the edge marks the hunk that =s=, =u=
+and =x= are about. The branch you are on is the name on a solid block, wherever it comes
+up; other branches, remotes and tags are words, each kind in its colour. What git is in the
+middle of, a rebase that has stopped or a merge, is in a box at the top with the keys that
+go on with it. In a narrow window what matters least goes first, the dates and the
+authors, and then the directories of a path.
+
+How the pages look comes from the theme: section names are in its colour for a heading, a
+diff is in its green and red, and what is beside the point is in its colour for a comment.
+=current-line-style=, =corner-radius= and =border-width= do here what they do everywhere.
+
 | Changes       | Does                                                                  |
 |---------------+-----------------------------------------------------------------------|
 | =s=, =u=      | Stage, unstage what the cursor is on: a hunk, a file, a whole heading |

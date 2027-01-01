@@ -1,6 +1,8 @@
 //! Faces: [`HlKind`], every one there is; [`Span`], a run of text wearing one;
 //! and [`Theme`], the colour and the weight each is drawn in.
 
+use std::sync::OnceLock;
+
 use super::*;
 
 // --- Syntax highlighting types -------------------------------------------
@@ -291,8 +293,24 @@ pub struct Theme {
     styles: HashMap<HlKind, FaceStyle>,
     /// What everything is drawn on: the `background` setting, copied here by
     /// `apply` so that a face can be derived from it.
-    pub(crate) ground: [f32; 3],
+    ground: [f32; 3],
+    /// [`Theme::derived`] of each of [`MADE`], from the first time one is asked for to
+    /// the next change of a colour. A page asks once a letter, and the answer is a search
+    /// of the theme by hue: that was half of the time it took to draw magit's status.
+    made: OnceLock<[Option<[f32; 3]>; MADE.len()]>,
 }
+
+/// The faces that are worked out of a theme's others where it does not say.
+const MADE: [HlKind; 8] = [
+    HlKind::GitAdded,
+    HlKind::GitRemoved,
+    HlKind::GitChanged,
+    HlKind::DiffAdded,
+    HlKind::DiffRemoved,
+    HlKind::DiffAddedWord,
+    HlKind::DiffRemovedWord,
+    HlKind::DiffHunk,
+];
 
 impl Default for Theme {
     fn default() -> Self {
@@ -315,13 +333,27 @@ impl Default for Theme {
             map,
             styles: HashMap::new(),
             ground: [0.0; 3],
+            made: OnceLock::new(),
         }
     }
 }
 
 impl Theme {
     pub fn color(&self, kind: HlKind, fallback: [f32; 3]) -> [f32; 3] {
-        self.map.get(&kind).copied().or_else(|| self.derived(kind)).unwrap_or(fallback)
+        let made = || {
+            let at = MADE.iter().position(|&k| k == kind)?;
+            self.made.get_or_init(|| MADE.map(|k| self.derived(k)))[at]
+        };
+        self.map.get(&kind).copied().or_else(made).unwrap_or(fallback)
+    }
+
+    /// What everything is drawn on from now on.
+    pub(crate) fn set_ground(&mut self, rgb: [f32; 3]) {
+        // Said after every command, and seldom anything new.
+        if self.ground != rgb {
+            self.ground = rgb;
+            self.made.take();
+        }
     }
 
     /// The theme's own colour nearest to a hue in degrees, or `or` where it has none
@@ -360,7 +392,17 @@ impl Theme {
             // renderer. Here they are also what a diff's own text is written in.
             HlKind::GitAdded => return Some(added),
             HlKind::GitRemoved => return Some(removed),
-            HlKind::GitChanged => return Some(self.nearest(205.0, [0.0, 0.47, 0.83])),
+            // Red and green say something that no other colour does. This one says only
+            // that it is neither, so a theme without a blue has it in its accent. Or in
+            // plain ink where the accent is the red or the green: a file that was modified
+            // would look like one that was deleted.
+            HlKind::GitChanged => {
+                let blue = [0.0, 0.47, 0.83];
+                let accent = named(HlKind::Accent, blue);
+                let taken = |by: [f32; 3]| accent.iter().zip(by).map(|(a, b)| (a - b).abs()).sum::<f32>() < 0.3;
+                let own = if taken(added) || taken(removed) { named(HlKind::Default, blue) } else { accent };
+                return Some(self.nearest(205.0, own));
+            }
             HlKind::DiffAdded => (added, 0.15),
             HlKind::DiffRemoved => (removed, 0.15),
             HlKind::DiffAddedWord => (added, 0.38),
@@ -373,6 +415,7 @@ impl Theme {
 
     pub fn set(&mut self, kind: HlKind, rgb: [f32; 3]) {
         self.map.insert(kind, clamp3(rgb));
+        self.made.take();
     }
 
     /// No fallback argument, unlike [`Theme::color`]: there is a right answer
@@ -403,6 +446,7 @@ impl Theme {
     /// twelfth theme nobody asked for showing through the gaps in the eleventh.
     pub fn reset(&mut self) {
         self.map.clear();
+        self.made.take();
         self.styles.clear();
     }
 }
@@ -428,12 +472,26 @@ mod tests {
         let (pink, mint, ice) = ([1.0, 0.435, 0.812], [0.424, 0.941, 0.541], [0.31, 0.63, 0.96]);
         theme.set(HlKind::Keyword, pink);
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), [0.18, 0.63, 0.26], "it has none");
+        theme.set(HlKind::Accent, pink);
+        assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), pink, "nor a blue, and that one need not be one");
+        let (red, ink) = ([0.77, 0.09, 0.11], [0.08, 0.08, 0.08]);
+        for (k, c) in [(HlKind::Accent, red), (HlKind::Error, red), (HlKind::Default, ink)] {
+            theme.set(k, c);
+        }
+        assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), ink, "and is not the red of what was deleted");
         theme.set(HlKind::String, mint);
         theme.set(HlKind::Type, ice);
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), mint);
         assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), ice);
         theme.set(HlKind::GitAdded, pink);
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), pink, "and what it says itself wins");
+        // A band is on the page, and is another one on another page.
+        let band = |t: &Theme| t.color(HlKind::DiffAdded, [0.0; 3]);
+        let dark = band(&theme);
+        theme.set_ground([1.0; 3]);
+        assert!(band(&theme)[1] > dark[1] + 0.5, "{:?}", band(&theme));
+        theme.reset();
+        assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), [0.18, 0.63, 0.26], "nothing is left of the last theme");
     }
 
     #[test]

@@ -787,6 +787,28 @@ fn the_scroll_bar_takes_a_file_and_a_page_where_the_hand_does() {
     // good part of the track.
     assert!((end / 2..end * 3 / 4).contains(&half), "{half} and then {end}");
 
+    // And on a page of things, the first of which are three times as high as the
+    // last: the ends of the track are the ends of the page all the same.
+    let form = "(progn (set-scroll-past-end nil) (create-buffer \"things\")
+        (%draw-page (first (%query \"buffer-text-info\" 0 0))
+          (loop for i from 1 to 200 collect
+            (list (list i :tall (if (< i 100) 300 100)) (list (format nil \"thing ~d\" i) :ui 100))) t))";
+    z.send(&serde_json::json!({"id": 6000, "op": "eval_value", "form": form}).to_string());
+    z.until("the things", |f| (f["id"] == 6000).then_some(()));
+    drag(&mut z, &[(at[0] + 40, 40)], &none());
+    let place = |state: &serde_json::Value| (first(state), state["top"][1].as_i64().unwrap());
+    let state = drag(&mut z, &[(edge, top), (edge, foot / 2)], &held);
+    assert!((60..140).contains(&first(&state)), "{}", state["top"]);
+    let end = place(&drag(&mut z, &[(edge, foot + 400)], &none()));
+    z.send(&serde_json::json!({"id": 6001, "op": "keys", "keys": "g g G"}).to_string());
+    z.until("the keys", |f| (f["id"] == 6001).then_some(()));
+    assert_eq!(place(&drag(&mut z, &[], &none())), end, "as far down as G goes");
+    // Taken hold of and let go it stays where it is, and goes back to the top.
+    let state = drag(&mut z, &[(edge, foot - 60)], &none());
+    assert_eq!(place(&state), end);
+    let state = drag(&mut z, &[(edge, foot - 60), (edge, -50)], &none());
+    assert_eq!(place(&state), (0, 0));
+
     // And on a page with a head that stays. The bar is only as long as what scrolls,
     // so a press at the edge beside the head is the head's; and with a wide margin
     // round every text, what is clicked is still what is under the pointer.
@@ -1219,6 +1241,73 @@ fn a_file_is_dragged_off_its_row_and_let_go() {
     drag(&mut z, &[sub], serde_json::json!({"clicks": 2}));
     settles(&mut z, "the listing of sub", &|t| t.contains("in.txt") && !t.contains("too.txt"));
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The mouse on a page whose lines are things. What is in the coding font would be
+/// found by dividing, so the button here is set in the other one, at the right edge,
+/// where only the renderer knows how far along it is.
+#[test]
+fn a_page_of_things_is_clicked() {
+    let mut z = Zemacs::start();
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+    let id = std::cell::Cell::new(0);
+    let req = |z: &mut Zemacs, op: &str, mut args: serde_json::Value| {
+        id.set(id.get() + 1);
+        (args["id"], args["op"]) = (id.get().into(), op.into());
+        z.send(&args.to_string());
+        z.until("a reply", |f| (f["id"] == id.get()).then(|| f["result"].clone()))
+    };
+    let none = || serde_json::json!({});
+    let form = r#"(progn
+        (defvar *pressed* nil)
+        (defun press-it () (push (line-number) *pressed*) (message (format nil "PRESSED ~s" *pressed*)))
+        (create-buffer "*things*")
+        (%draw-page (first (%query "buffer-text-info" 0 0))
+          '(((0 :tall 200 :skip t) ("Things" :ui 160 :weight "bold"))
+            ((1 :tall 150) ("  ") ("the first of them" :ui 100 :point t) ("Press" :ui 88 :shape "button" :right 2 :click "press-it"))
+            ((0 :tall 60 :skip t) "--")
+            ((2 :tall 150) ("  ") ("the second" :ui 100 :point t) ("Press" :ui 88 :shape "button" :right 2 :click "press-it")))
+          t)
+        (message "DRAWN"))"#;
+    req(&mut z, "eval", serde_json::json!({ "form": form }));
+    z.until("the page", |f| (f["event"] == "message" && f["text"] == "DRAWN").then_some(()));
+    // Drawn once, so that there is a page to point at.
+    let shot = std::env::temp_dir().join(format!("zthings-{}.png", std::process::id()));
+    req(&mut z, "screenshot", serde_json::json!({ "path": shot }));
+    let _ = std::fs::remove_file(&shot);
+    let line = |z: &mut Zemacs| req(z, "state", none())["line"].as_i64().unwrap();
+    assert_eq!(line(&mut z), 2, "a page opens on the first thing on it");
+
+    // Every place that is something to press, row by row, as the pointer finds them.
+    let mut hands: Vec<Vec<(i64, i64)>> = Vec::new();
+    let mut before = false;
+    for y in (0..400).step_by(6) {
+        let on: Vec<(i64, i64)> = (0..2400)
+            .step_by(12)
+            .filter(|x| req(&mut z, "mouse", serde_json::json!({ "x": x, "y": y }))["hand"] == true)
+            .map(|x| (x, y))
+            .collect();
+        match (on.is_empty(), before) {
+            (false, false) => hands.push(on.clone()),
+            (false, true) => hands.last_mut().unwrap().extend(&on),
+            _ => {}
+        }
+        before = !on.is_empty();
+    }
+    assert_eq!(hands.len(), 2, "two buttons: {hands:?}");
+    let second = hands[1][hands[1].len() / 2];
+    assert!(second.0 > 400, "at the right edge: {second:?}");
+
+    // One on a row is about that row, wherever the cursor was.
+    req(&mut z, "drag", serde_json::json!({ "points": [second] }));
+    z.until("the press", |f| (f["event"] == "message" && f["text"] == "PRESSED (4)").then_some(()));
+    // A click on what is no button is a click on the thing.
+    req(&mut z, "drag", serde_json::json!({ "points": [(60, hands[0][0].1)] }));
+    assert_eq!(line(&mut z), 2);
+    // And one between two things leaves the cursor where it is.
+    let between = (hands[0].last().unwrap().1 + hands[1][0].1) / 2;
+    req(&mut z, "drag", serde_json::json!({ "points": [(60, between)] }));
+    assert_ne!(line(&mut z), 3);
 }
 
 /// The floating surfaces under the pointer: what a click on each does, that it does it

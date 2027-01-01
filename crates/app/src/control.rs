@@ -597,9 +597,10 @@ impl Control {
                 let r = app.renderers.get(i).ok_or("no window to point at")?;
                 // Where a screenshot shows it, as `drag` takes it.
                 let (x, y) = r.behind_glass((x, y));
-                if !app.rest_on_spot(editor, i, x, y) {
+                let hand = !app.rest_on_spot(editor, i, x, y) && {
                     app.hover(editor, i, x, y);
-                }
+                    app.over_button(editor, i, x, y)
+                };
                 use zemacs_render::Spot;
                 let row = editor.context_menu.as_ref().and_then(|m| m.items.get(m.hover?));
                 let over = match (row, app.spot(editor, i, x, y)) {
@@ -628,6 +629,7 @@ impl Control {
                     "x": x,
                     "y": y,
                     "line": line,
+                    "hand": hand,
                     "tooltip": editor.tooltip.as_ref().map(|t| t.text.clone()),
                     "over": over,
                 }))

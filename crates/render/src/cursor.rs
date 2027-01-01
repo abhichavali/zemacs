@@ -199,6 +199,12 @@ impl Renderer {
         self.carets.noting = false;
         self.carets.moving = false;
         let (spots, ink) = (std::mem::take(&mut self.carets.spots), std::mem::take(&mut self.carets.ink));
+        // A page of things says where you are by lighting the row, and has none until
+        // point is off its beginning. Then it comes up where it is, from nowhere.
+        if spots.is_empty() {
+            (self.carets.spots, self.carets.ink, self.carets.track) = (spots, ink, None);
+            return self.begin_page();
+        }
         let set = &editor.settings;
         let color = rgb(editor.theme.color(HlKind::Cursor, mix(set.background, set.foreground, 0.85)));
         let ground = rgb(set.background);

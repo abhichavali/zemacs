@@ -52,6 +52,9 @@ impl Renderer {
             line_h: scaled(self.line_h, zoom),
             ascent: self.ascent,
         };
+        if buf.is_sheet() {
+            return self.page_hit(editor, frame_index, x, y).map(|hit| (hit.window, hit.at));
+        }
         let (pane, rim) = match buf.scene {
             None => (area_of(p.rect), rim),
             Some(_) => (self.scenes.hole(p.window)?, Rim::NONE),
@@ -85,6 +88,10 @@ impl Renderer {
                 ascent: self.ascent,
             };
             let rim = self.rim(&editor.settings);
+            if buf.is_sheet() {
+                let doc = doc_rect(area_of(p.rect), rim, measure_px(buf, &editor.settings, m.cell_w));
+                return Some(self.sheet_lines(m, buf, win, doc));
+            }
             Some(lines_in(m, buf, win, &editor.settings, area_of(p.rect), rim))
         };
         seen().unwrap_or_default()

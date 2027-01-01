@@ -617,7 +617,7 @@ impl App {
         if editor.frames.get(i).is_none_or(|f| f.current != window) {
             return;
         }
-        let Some(part) = self.renderers[i].bar_fraction(bar, grip, to.1) else { return };
+        let Some((part, top)) = self.renderers[i].bar_fraction(bar, grip, to.1) else { return };
         if editor.buffer.scene.is_some() && region != zemacs_render::TEXT_BAR {
             let Some(layout) = self.renderers[i].scene_layout(editor, i) else { return };
             let at = (part * layout.furthest(region) as f32).round() as i32;
@@ -627,13 +627,10 @@ impl App {
             // Where the hand is, and not on its way there.
             return self.renderers[i].scene_moved(window, region, at);
         }
-        // How far down the first line on screen can be, which is the same number
-        // the thumb was drawn by.
-        let lines = editor.buffer.last_line() + 1;
-        let past = editor.settings.scroll_past_end && !editor.buffer.kind.is_generated();
-        let most = lines.saturating_sub(if past { 1 } else { editor.view.viewport_lines });
-        let top = f64::from(part) * most as f64;
-        self.dispatch(editor, EditorCommand::ScrollTo(top as usize, (top.fract() * 1000.0) as u32));
+        // The end is the end, and not the thousandth of a line short of it that a
+        // fraction comes to.
+        let to = if part >= 1.0 { (usize::MAX, 0) } else { (top as usize, (top.fract() * 1000.0) as u32) };
+        self.dispatch(editor, EditorCommand::ScrollTo(to.0, to.1));
     }
 
     /// The button came up with something held.
@@ -1025,7 +1022,7 @@ impl App {
                         self.mouse.grab(&editor.frames[i], i, area, window, Grip::Move, (x, y));
                         return ControlFlow::Continue(());
                     }
-                    if self.click_video(editor, i, x, y) {
+                    if self.click_video(editor, i, x, y) || self.click_sheet(editor, i, (x, y), clicks) {
                         return ControlFlow::Continue(());
                     }
                     if let Some(row) = self.dashboard_row(editor, i, x, y) {
@@ -1247,10 +1244,7 @@ impl App {
                             return ControlFlow::Continue(());
                         }
                         let on_a_link = self.bar_under(editor, i, x, y).is_none()
-                            && (self.link_under(editor, i, x, y).is_some()
-                                || self.dashboard_row(editor, i, x, y).is_some()
-                                || self.renderers[i].modeline_click(editor, i, x, y).is_some_and(|hit| hit.clicks)
-                                || self.renderers[i].scene_hit(editor, i, x, y).is_some_and(|(_, h)| h.tag.is_some()));
+                            && (self.over_button(editor, i, x, y) || self.link_under(editor, i, x, y).is_some());
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
                                 true => SystemCursor::Hand,

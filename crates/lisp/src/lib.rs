@@ -789,6 +789,42 @@ pub extern "C" fn rs_replace_buffer_range(
     .unwrap_or(false) as c_int
 }
 
+/// What the `overlay-put` of a [`zemacs_core::CellLook`]'s property says.
+fn cell_edit(verb: &str, arg: &str, n: i64) -> Option<zemacs_core::CellEdit> {
+    use zemacs_core::page::{Ink, Shape, Trim};
+    use zemacs_core::CellEdit as E;
+    let small = n.clamp(0, 255) as u8;
+    Some(match verb {
+        "overlay-ui" => E::Ui(n.clamp(0, 400) as u16),
+        "overlay-ink" => E::Ink(match arg {
+            "quiet" => Ink::Quiet,
+            "faint" => Ink::Faint,
+            _ => Ink::Full,
+        }),
+        "overlay-shape" => E::Shape(match arg {
+            "chip" => Shape::Chip,
+            "button" => Shape::Button,
+            "graph" => Shape::Graph,
+            _ => Shape::None,
+        }),
+        "overlay-tint" => E::Tint(HlKind::from_name(arg)),
+        "overlay-wide" => E::Wide(small),
+        "overlay-place" => E::Place(match arg {
+            "center" => Some(Align::Center),
+            "right" => Some(Align::Right),
+            _ => None,
+        }),
+        "overlay-right" => E::Right(small),
+        "overlay-cut" => E::Cut(match arg {
+            "front" => Some(Trim::Front),
+            "back" => Some(Trim::Back),
+            _ => None,
+        }),
+        "overlay-click" => E::Click((!arg.is_empty()).then(|| arg.into())),
+        _ => return None,
+    })
+}
+
 // --- a page ----------------------------------------------------------------
 // `draw-page` hands over a list of rows, and C walks it a cell at a time into
 // these. Built here first and drawn at the end, so the editor is locked once,
@@ -805,7 +841,43 @@ pub extern "C" fn rs_page_begin() {
 
 #[no_mangle]
 pub extern "C" fn rs_page_row(key: c_long) {
-    PAGE.with_borrow_mut(|page| page.push(zemacs_core::PageRow { key: key as i64, cells: Vec::new() }));
+    PAGE.with_borrow_mut(|page| page.push(zemacs_core::PageRow { key: key as i64, ..Default::default() }));
+}
+
+/// One property of the row just begun, which makes the page a sheet: see
+/// [`zemacs_core::RowLook`], whose fields these are.
+#[no_mangle]
+pub extern "C" fn rs_page_row_prop(name: *const c_char, text: *const c_char, n: c_long) {
+    let name = unsafe { str_or_empty(name) }.to_ascii_lowercase();
+    let text = unsafe { str_or_empty(text) };
+    let small = u16::try_from(n).unwrap_or(0);
+    PAGE.with_borrow_mut(|page| {
+        let Some(look) = page.last_mut().map(|row| &mut row.look) else { return };
+        match name.as_str() {
+            "as" => {
+                if let Some(role) = zemacs_core::page_style::RowRole::from_name(&text) {
+                    *look = look.as_a(role);
+                }
+            }
+            "tall" => look.tall = small,
+            "above" => look.above = small,
+            "below" => look.below = small,
+            "card" => look.card = u32::try_from(n).unwrap_or(0),
+            "part" => look.part = u32::try_from(n).unwrap_or(0),
+            "ground" => look.ground = HlKind::from_name(&text),
+            "old" => look.numbers.0 = u32::try_from(n).unwrap_or(0),
+            "new" => look.numbers.1 = u32::try_from(n).unwrap_or(0),
+            "old-digits" => look.digits.0 = small.min(9) as u8,
+            "digits" => look.digits.1 = small.min(9) as u8,
+            "inset" => look.inset = small.min(60) as u8,
+            "wrap" => look.wrap = n != 0,
+            "rule" => look.rule = n != 0,
+            "head" => look.head = n != 0,
+            "tone" => look.tone = HlKind::from_name(&text),
+            "skip" => look.skip = n != 0,
+            _ => {}
+        }
+    });
 }
 
 #[no_mangle]
@@ -833,6 +905,15 @@ pub extern "C" fn rs_page_prop(name: *const c_char, text: *const c_char, n: c_lo
         match name.as_str() {
             "face" => cell.face = HlKind::from_name(&text),
             "point" => cell.home = true,
+            "as" => {
+                if let Some(role) = zemacs_core::page_style::CellRole::from_name(&text) {
+                    *cell = std::mem::take(cell).as_a(role);
+                }
+            }
+            "letters" => *cell = std::mem::take(cell).letters(n.clamp(0, 255) as usize),
+            // An empty one is nothing on the screen for text that is there, where an
+            // overlay's own would be the text again: leaving it out says that here.
+            "display" => cell.looks.push(OverlayEdit::Display(0, Some(text))),
             _ => {
                 // An icon is drawn over the cells it is given, so one that was
                 // given none gets the two that make it square.
@@ -867,6 +948,14 @@ pub extern "C" fn rs_page_draw(id: c_long, cursor: c_long) -> c_int {
         _ => zemacs_core::PageCursor::First,
     };
     with_editor(|ed| ed.draw_page(id.max(0) as usize, rows, cursor)).unwrap_or(false) as c_int
+}
+
+/// Lay what was built over the text buffer `id` already has: see
+/// [`zemacs_core::Editor::dress_page`].
+#[no_mangle]
+pub extern "C" fn rs_page_dress(id: c_long) -> c_int {
+    let rows = PAGE.with_borrow_mut(std::mem::take);
+    with_editor(|ed| ed.dress_page(id.max(0) as usize, rows)).unwrap_or(false) as c_int
 }
 
 /// Where your init file is, and so your `icons/`.
@@ -1452,6 +1541,11 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "overlay-wave" => EditorCommand::Overlay(OverlayEdit::Wave(a.max(0) as u64, HlKind::from_name(&arg))),
         "overlay-badge" => {
             EditorCommand::Overlay(OverlayEdit::Badge(a.max(0) as u64, HlKind::from_name(&arg)))
+        }
+        // How a run of a sheet's line is set: `zemacs_core::CellLook`.
+        "overlay-ui" | "overlay-ink" | "overlay-shape" | "overlay-tint" | "overlay-wide" | "overlay-place"
+        | "overlay-right" | "overlay-cut" | "overlay-click" => {
+            EditorCommand::Overlay(OverlayEdit::Cell(a.max(0) as u64, cell_edit(verb, &arg, b)?))
         }
         "overlay-hang" => EditorCommand::Overlay(OverlayEdit::Hang(
             a.max(0) as u64,

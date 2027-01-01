@@ -28,6 +28,8 @@
 //! - `events.rs` — one SDL event routed ([`App::route_event`]), the mouse and
 //!   divider drags, pointer shapes and the hover box, which frame a window
 //!   is and closing one, and which terminal cell a pixel lands on.
+//! - `sheet.rs` — the mouse on a page whose lines are things: what a click
+//!   presses, and the row under the pointer.
 //! - `drawings.rs` — the pointer on a `canvas`: what a press, a drag and a hover
 //!   tell the Lisp that asked.
 //! - `carry.rs` — files dragged out of a listing, and what a drop on each part
@@ -101,6 +103,7 @@ mod readers;
 mod remote;
 mod repeat;
 mod restart;
+mod sheet;
 mod term;
 mod video;
 mod watch;

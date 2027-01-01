@@ -24,6 +24,9 @@ impl Renderer {
         rim: Rim,
         active: bool,
     ) {
+        if buf.is_sheet() {
+            return self.draw_things(editor, buf, win, pane, rim, active);
+        }
         let set = &editor.settings;
         let (bg, fg) = (set.background, set.foreground);
         // This pane's body size — see the note in the pane loop. `scaled` is the

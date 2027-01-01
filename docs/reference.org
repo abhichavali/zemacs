@@ -501,6 +501,129 @@ positive key. A line break inside a cell is shown as =�=, so
 rows and lines never part. Text that is the same is not replaced, so a page can be drawn
 as often as you like. =runtime/modes/dired.lisp= is the example.
 
+** A page of things
+
+A page is drawn as text is, a character to a cell, until a row says how high it is or a
+cell how it is set. Then the whole page is a /sheet/: rows of any height, columns at the
+right edge, words that can be clicked, and one highlight that goes from row to row in
+place of the block cursor. It is a buffer all the same. Every motion, search,
+selection and fold works on its characters, and a key reads the row's key as before.
+Magit's pages are made of this, and it is all there for a page drawn from Lisp.
+
+A row's =KEY= may be a list, with how the row is drawn after it:
+
+#+begin_src lisp
+(%draw-page (first (%query "buffer-text-info" 0 0))
+  '(((0 :as "title" :skip t)                                 ; nothing to act on
+     ("Chores" :as "title") " " ("(3)" :as "count"))
+    ((1 :as "item")                                          ; a thing
+     ("x " :as "icon" :icon "check" :face "accent" :wide 3)
+     ("water the plants" :as "text" :point t :cut "back") " "
+     ("garden" :as "ref" :face "type")
+     ("Done" :as "button" :right 3 :click "chore-done")
+     ("2 days" :as "when" :right 1 :letters 10 :place "right"))
+    ((0 :as "gap")))
+  t)
+#+end_src
+
+*Say what a thing is, and not how it looks.* =:as= does for a row and for a cell what a
+face does for a word. How each of them is set is one table, =crates/core/src/page_style.rs=,
+so every page is of a piece with the others and changes with them. What is left for the
+page to say is where a cell goes, what a click does, and the face of a colour that means
+something. All of it is in the coding font and on its grid: what tells one thing from
+another is its colour and its weight, as in any buffer.
+
+| A row =:as=           | Is                                                                        |
+|---------------------+---------------------------------------------------------------------------|
+| ="title"= ="heading"= | What the page is of; the name of a section                                |
+| ="item"=              | One of the things the page lists                                          |
+| ="field"=             | A name and a value, a line of a legend                                    |
+| ="head"= ="part"=       | The first line of a card; the line over a part of something, as over a hunk |
+| ="code"=              | A line of code, which goes on under itself                                |
+| ="prose"= ="blank"=     | A line of what somebody wrote, and an empty one                           |
+| ="subject"=           | The first line of it, which is what it is about                           |
+| ="remark"=            | The first line of what is said about the text above it, under a line      |
+| ="actions"= ="gap"= ="notice"= ="trail"= | A row of keys, a gap, a line that says one thing about the page, a graph's lines between two rows. =j= and =k= go past these |
+
+| A cell =:as=          | Is                                                                        |
+|---------------------+---------------------------------------------------------------------------|
+| ="title"= ="heading"=   | In the rows of that name                                                  |
+| ="name"= ="text"=       | What a thing is called; what there is to read                             |
+| ="quiet"= ="faint"=     | What is said about a name, as the directory it is in; what is only looked for |
+| ="label"=             | The name in a name and a value                                            |
+| ="hash"= ="author"= ="when"= | What a commit has beside it, and anything of the kind                  |
+| ="key"= ="button"=      | A key to press; a word for the mouse                                      |
+| ="count"=             | How many there are. Write it =(3)=                                          |
+| ="ref"= ="current"=     | The name of a branch or a tag; the one you are on, on a block             |
+| ="mark"= ="stat"=       | What state a thing is in; how many lines came or went                     |
+| ="fold"= ="icon"= ="graph"= | The mark of something folded, an icon, a line of a graph                |
+
+Everything those stand for can be said by itself too, and after an =:as= it wins over it.
+
+| Of a row            | Means                                                                       |
+|---------------------+-----------------------------------------------------------------------------|
+| =:tall 150=         | How high it is, in hundredths of a line of text. 100 when left out          |
+| =:above= =:below=   | Air over and under it, in the same. The highlight leaves it out. The first line of a page and the ends of a card have some without being asked |
+| =:skip t=           | =j= and =k= go past it: a title, a gap, a row of buttons                    |
+| =:card 2=           | The rows one after another with the same number are on one card             |
+| =:part 5=           | Which part of the page it is in, as a hunk is. The one the cursor is in has a bar down its edge |
+| =:head t=           | On the ground of the bars, as the name over what is on a card               |
+| =:tone "warning"=   | The face of the line round the card, for one that is about something        |
+| =:ground "diff-added"= | The face of a ground from edge to edge of the window, or of the card     |
+| =:rule t=           | A line over it, in the middle of its =:above=                                 |
+| =:inset 2=          | Columns it starts in from the left, for something in the thing above it     |
+| =:old 12 :new 14=   | Numbers in a gutter that is no part of the text, 0 for none                 |
+| =:old-digits= =:digits= | How many digits those two columns have room for; 0 is no column         |
+| =:wrap t=           | A long line goes on under itself. Only for one all in the coding font; the others are cut |
+
+| Of a cell           | Means                                                                       |
+|---------------------+-----------------------------------------------------------------------------|
+| =:ui 100=           | In the face of the bars and panels, at this many hundredths of =ui-size=. Left out it is the coding font, on the grid |
+| =:ink "quiet"=      | In the theme's colour for a comment, and ="faint"= in less of it. For a cell with no =:face= |
+| =:shape "chip"=     | On a solid block of its colour, with the letters knocked out. For the one thing on the page to be found at once |
+| =:shape "button"=   | A button as Emacs draws a =:box=. It is there while the pointer is on its row  |
+| =:shape "graph"=    | =●│╱╲─= as lines that run on from row to row                                |
+| =:tint FACE=        | The colour of the ground, when it is not the text's own                     |
+| =:letters 10=       | A column with room for this many of its own letters, in whatever face =:as= has set it; after that |
+| =:wide 8=           | As wide as this many characters of the coding font, whatever it says        |
+| =:place "right"=    | Where in that it is; or ="center"=                                          |
+| =:right 3=          | Against the right edge. Where there is no room for all of a row, the cells with the least go first. One with =:letters= or =:wide= is a column, which goes from every row when half of one and it do not fit, and not from the rows that have much to say. It still goes from a row whose uncut words need the room, as a log's with long names on it |
+| =:cut "back"=       | What gives way when a row is too long, with an ellipsis; ="front"= for the directories of a path, which go first. Something with a =:click= is left out whole when it does not fit, unless it says this |
+| =:click "my-command"= | What a click does: a command's name, or a form as a string. The pointer is a hand over it |
+
+These go beside =:face=, =:weight=, =:icon=, =:display= and the rest, and =overlay-put=
+takes those of a cell too. =:display ""= shows nothing for text that a search still finds.
+All of it is reshaped by the look: blocks and the highlight have round corners where
+=corner-radius= is more than 0, the line round a card is =border-width=, and the highlight is
+drawn as =current-line-style= says. No colour is made here. Cards, lines and the highlight
+are in the colours the panels have, and words are made readable on what they are on.
+
+A click on a row puts the cursor on it and two are =RET=, or take a word on a row with
+=:wrap=, which is a line of code. A =:click= on a row with a key
+moves the cursor there first, so the command is about that row and can read =row-key= as
+it would from the keyboard; one on a row without a key leaves the cursor, and is about
+the page. Point rests on the =:point t= cell and is not drawn there, the row being lit
+instead. Once =l= or a search has taken it along the line it is the usual cursor.
+
+| Form                          |   | Effect / answer                                        |
+|-------------------------------+---+--------------------------------------------------------|
+| =(%dress-page buffer rows)=     | P | Draw a text somebody is writing in the same way, without touching it. =T=, or =NIL= when there is no such buffer. |
+
+=%dress-page= is for a text that is typed in: the list of an interactive rebase, a commit
+message. The cells of each row have to spell its line exactly, and a row that does not is
+given its height and no more. Call it again from =*after-change-functions*= when the text
+has changed; lines typed in between look like their neighbours until then. Rows of =()=
+undress it. =%rebase-refresh-faces= in =runtime/modes/magit.lisp= is the example.
+
+This or a [[file:gui.org][scene]]? This is for a list that is moved through, searched, selected and folded as
+text is: files, commits, results, tasks. A scene for what is not lines: columns beside one
+another, pictures, fields to type in.
+
+Two things to know. Most cells are a character to a column, and then what lines up can be
+spelled with blanks, as in any buffer; one with =:ui= is as wide as its font says, and is
+lined up with =:letters=. And the page is drawn again on a refresh and not on a resize: say with =:right= and =:cut= what gives way,
+and it does in every window by itself.
+
 # Group: Lisp: pages and pictures
 * LaTeX previews
 
@@ -2598,7 +2721,9 @@ screen. There is no hook for a new answer; read =(git-hunks)= when you need it.
 conflict, and none is reported unless you ask for a hunk. A file with a git filter
 other than a line-ending one (git-lfs, =ident=) is marked and cannot be staged by
 the hunk. The faces are =git-added=, =git-changed= and =git-removed=; a theme without
-them gets a fixed green and blue, and its =error= colour.
+them gets the green and the blue among its other faces, and its =error= colour. Without a
+green it is a fixed one; without a blue, what changed is in the =accent=, or in the colour of
+text where the accent is the red or the green.
 
 * AI mode — coding agents as buffers
 

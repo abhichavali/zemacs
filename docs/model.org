@@ -247,6 +247,15 @@ in magit and =d= flags in dired, while =M-x=, =M-o=, the leader sequences, the
 window splits, the motions and the visual modes all keep working — a listing is
 a buffer you browse, not a room with the door shut.
 
+What a generated page *looks* like is a separate matter, and changes none of this. A
+page may say of each row what it is (a heading, an item, a part) and of each word in it (a
+hash, a branch, a key, a button), as magit's do, and its rows then have heights, columns at
+the right edge and places to click. It is still a buffer: point is a character offset, =/=
+searches its text, =v= selects its lines, and what a key acts on is the row point is on.
+While point rests on a row's own place the highlighted row is the cursor; once it is
+taken along the line it is drawn as anywhere else. See "A page of things" in
+[[file:reference.org][reference.org]].
+
 The one thing that does *not* fall through is Insert. The text of a generated
 buffer is re-rendered from state, so an edit could never survive; =i= there
 reports that the buffer is not a file and stays put rather than parking you in a

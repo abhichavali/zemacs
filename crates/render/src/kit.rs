@@ -422,6 +422,8 @@ pub(crate) enum Moving {
     /// A tab's place, by its buffer, and the mark under the current one.
     Tab(u64),
     TabMark(u8),
+    /// The highlight of a window's page: how far it has come, and how high it is.
+    PageRow(usize, u8),
     /// Something under the pointer.
     Hover(&'static str, u64),
 }

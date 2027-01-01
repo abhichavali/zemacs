@@ -256,6 +256,11 @@ pub struct Overlay {
     pub wave: Option<HlKind>,
     /// The covered text on a rounded tab of this face's colour: a tag, a keyword.
     pub badge: Option<HlKind>,
+    /// How the covered text is set on a page that is a sheet, where a piece of a
+    /// line can be in the editor's own face, a chip, or against the right edge.
+    /// Boxed, as few overlays have one and there may be thousands. See
+    /// [`CellLook`](crate::CellLook).
+    pub cell: Option<Box<crate::CellLook>>,
     /// Where the lines this overlay touches sit between the margins. A fact about
     /// the line like [`Overlay::scale`], and pixels rather than spaces, so a
     /// centred title stays centred at every size.
@@ -358,6 +363,7 @@ impl Overlay {
             strike: false,
             wave: None,
             badge: None,
+            cell: None,
             align: None,
             hang: None,
             panel: None,
@@ -394,6 +400,7 @@ impl Overlay {
             OverlayEdit::Strike(_, on) => self.strike = on,
             OverlayEdit::Wave(_, k) => self.wave = k,
             OverlayEdit::Badge(_, k) => self.badge = k,
+            OverlayEdit::Cell(_, edit) => self.cell.get_or_insert_default().put(edit),
             OverlayEdit::Align(_, a) => self.align = a,
             OverlayEdit::Hang(_, n) => self.hang = n,
             OverlayEdit::Panel(_, p) => self.panel = p,
@@ -502,6 +509,8 @@ pub enum OverlayEdit {
     Strike(OverlayId, bool),
     Wave(OverlayId, Option<HlKind>),
     Badge(OverlayId, Option<HlKind>),
+    /// One thing about [`Overlay::cell`].
+    Cell(OverlayId, crate::CellEdit),
     Align(OverlayId, Option<Align>),
     Hang(OverlayId, Option<u16>),
     Panel(OverlayId, Option<Panel>),
@@ -540,6 +549,7 @@ impl OverlayEdit {
             | OverlayEdit::Strike(id, _)
             | OverlayEdit::Wave(id, _)
             | OverlayEdit::Badge(id, _)
+            | OverlayEdit::Cell(id, _)
             | OverlayEdit::Align(id, _)
             | OverlayEdit::Hang(id, _)
             | OverlayEdit::Panel(id, _)

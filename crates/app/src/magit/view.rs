@@ -11,7 +11,7 @@ use zemacs_core::{BufferId, Editor, HlKind, PageCursor, PageRow, Section, Sectio
 use zemacs_git::tree::cell;
 use zemacs_git::{self as git, Band, Body, Face, Line, Open, Page, Tree};
 
-use super::look::{part_cards, Pen};
+use super::look::Pen;
 
 /// Past this many lines a hunk keeps the plain colours of a diff. Its language
 /// is not worth the parse: nobody reads two thousand generated lines for it.
@@ -276,7 +276,6 @@ impl View {
             rows.push(pen.row(self, line, colours));
         }
         self.lines = lines;
-        part_cards(&mut rows);
         if !editor.draw_page(self.buffer, rows, cursor) {
             return;
         }

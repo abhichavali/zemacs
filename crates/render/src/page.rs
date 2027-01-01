@@ -7,12 +7,48 @@
 //! it is what [`Renderer::place`] (`sheet.rs`) says, and what is drawn is things:
 //! the grounds of the cards first, then of the rows, then where you are, then the
 //! words. The keys, the search and the selection are the text's own all the same.
+//!
+//! How the words of each kind of row and cell are set is not said here but in
+//! `crates/core/src/page_style.rs`. What is *behind* them is the block of names under
+//! this one, and the functions that paint with them, one to a shape.
 
 use super::*;
 use crate::line_marks::{veil, Chosen};
 use zemacs_core::look::LineStyle as Mark;
 use zemacs_core::page::{Shape, Trim};
 use zemacs_core::rows::{line_rows, rows_between, SHEET_PAD};
+
+// What a page is made of, in shares of the text's colour over the ground of the page
+// unless it says otherwise, and in points. What a page has in common with a panel, a
+// key and the strength of a hovered and of a chosen row, is in `popup.rs`.
+
+/// The ground of a card, of the head on one, the line round it, and a line between two
+/// of its parts.
+const CARD: f32 = 0.035;
+const CARD_HEAD: f32 = 0.065;
+const CARD_LINE: f32 = 0.12;
+const PART_LINE: f32 = 0.09;
+/// A card that is about something, in shares of that colour: its ground, its line.
+const TONED: f32 = 0.07;
+const TONED_LINE: f32 = 0.35;
+/// The bar down the part of a card the cursor is in: how much of the accent, how wide.
+const PART_BAR: f32 = 0.8;
+const PART_BAR_W: i32 = 3;
+/// How far a highlight stays from the edge of the card or of the window.
+const ROW_GAP: i32 = 4;
+/// The ground of a chip in shares of its own colour, and what either kind gets under
+/// the pointer. One with no colour is as light as a key.
+const CHIP: f32 = 0.15;
+const CHIP_HOT: f32 = 0.28;
+const COUNT_HOT: f32 = 0.16;
+/// What a button gets there, and how far that goes past its word.
+const BUTTON_HOT: f32 = 0.10;
+const BUTTON_PAD: i32 = 4;
+/// The numbers of a diff's lines, in a theme that has no colour for them.
+const NUMBER: f32 = 0.35;
+/// A graph's lines, and the dot that is a commit.
+const GRAPH_W: f32 = 1.6;
+const GRAPH_DOT: i32 = 7;
 
 /// Where a window's highlight was last, to know how far it has to go. Counted from
 /// where it began and not from the top of the page, whose height nobody knows
@@ -37,7 +73,7 @@ struct Tones {
 impl Tones {
     fn of(editor: &Editor) -> Tones {
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        Tones { bg, fg, card: mix(bg, fg, 0.035), line: mix(bg, fg, 0.12) }
+        Tones { bg, fg, card: mix(bg, fg, CARD), line: mix(bg, fg, CARD_LINE) }
     }
 
     /// `c` at `pct` of its strength on this page, 0 being all of it.
@@ -49,8 +85,8 @@ impl Tones {
 /// The colour of a chip's ground, and how much of it there is over what is behind.
 fn chip_ground(tint: Option<[f32; 3]>, hot: bool, tones: &Tones) -> ([f32; 3], f32) {
     match tint {
-        Some(c) => (c, if hot { 0.28 } else { 0.15 }),
-        None => (tones.fg, if hot { 0.16 } else { CAP }),
+        Some(c) => (c, if hot { CHIP_HOT } else { CHIP }),
+        None => (tones.fg, if hot { COUNT_HOT } else { CAP }),
     }
 }
 
@@ -107,7 +143,7 @@ impl Renderer {
             if let (Some((top, a)), Some((bottom, b))) = (of.first(), of.last()) {
                 let (y0, y1) = (top + a.above, bottom + b.above + b.body());
                 let edge = self.pt(set.look.border);
-                self.fill(doc.x + edge, y0, self.pt(3), y1 - y0, rgb(mix(tones.card, accent(editor), 0.8)));
+                self.fill(doc.x + edge, y0, self.pt(PART_BAR_W), y1 - y0, rgb(mix(tones.card, accent(editor), PART_BAR)));
             }
         }
         for (y, d) in rows {
@@ -137,9 +173,22 @@ impl Renderer {
     /// From where to where the highlight of a row goes, and how round it is: as wide as
     /// a card is, or inside of the one it is on, and never against the window's edge.
     fn row_edge(&self, d: &Placed, pane: Area, doc: Area) -> (i32, i32, i32) {
-        let gap = self.pt(4);
+        let gap = self.pt(ROW_GAP);
         let inset = if d.look.card != 0 { gap } else { (gap - (doc.x - pane.x)).max(0) };
         (doc.x + inset, doc.w - 2 * inset, self.radius_in(self.pt(3)))
+    }
+
+    /// The block behind a name or a count, over whatever it is on, which may be the
+    /// highlight of its row.
+    fn chip(&mut self, at: Area, (c, share): ([f32; 3], f32)) {
+        let c = Color { a: (255.0 * share) as u8, ..rgb(c) };
+        self.fill_rounded(at.x, at.y, at.w, at.h, self.radius().min(at.h / 2), c);
+    }
+
+    /// The same behind what the pointer is over and a click would do.
+    fn button_ground(&mut self, at: Area, tones: &Tones) {
+        let (c, r) = (Color { a: (255.0 * BUTTON_HOT) as u8, ..rgb(tones.fg) }, self.radius_in(self.pt(BUTTON_PAD)));
+        self.fill_rounded(at.x, at.y, at.w, at.h, r.min(at.h / 2), c);
     }
 
     /// The ground of the row the cursor is on, or of the one under the pointer.
@@ -280,7 +329,7 @@ impl Renderer {
             let (ground, line) = match first.1.look.tone {
                 Some(k) => {
                     let c = crate::git_marks::face_color(&editor.theme, k, tones.fg);
-                    (mix(tones.bg, c, 0.07), mix(tones.bg, c, 0.35))
+                    (mix(tones.bg, c, TONED), mix(tones.bg, c, TONED_LINE))
                 }
                 None => (tones.card, tones.line),
             };
@@ -299,7 +348,7 @@ impl Renderer {
         if look.head || look.ground.is_some() {
             let ground = match look.ground {
                 Some(k) => crate::git_marks::face_color(&editor.theme, k, tones.fg),
-                None => mix(tones.bg, tones.fg, 0.065),
+                None => mix(tones.bg, tones.fg, CARD_HEAD),
             };
             let (first, last) = (!above && look.card != 0, !below && look.card != 0);
             // Inside of the card's line, on the sides where it has one.
@@ -313,7 +362,7 @@ impl Renderer {
         if look.rule {
             let x = if look.card != 0 { inner.x } else { doc.x + d.x };
             let w = if look.card != 0 { inner.w } else { d.w };
-            self.fill(x, y, w, self.pt(1), rgb(mix(tones.bg, tones.fg, 0.09)));
+            self.fill(x, y, w, self.pt(1), rgb(mix(tones.bg, tones.fg, PART_LINE)));
         }
     }
 
@@ -365,7 +414,7 @@ impl Renderer {
         let after = if old > 0 { (old as i32 + 1) * cw } else { 0 };
         for (n, digits, x) in [(d.look.numbers.0, old, at), (d.look.numbers.1, new, at + after)] {
             if n > 0 && digits > 0 {
-                let c = theme.color(HlKind::LineNumber, mix(tones.bg, tones.fg, 0.35));
+                let c = theme.color(HlKind::LineNumber, mix(tones.bg, tones.fg, NUMBER));
                 let ty = top + (d.tall - m.line_h) / 2;
                 self.draw_run(&format!("{n:>digits$}"), x, ty, rgb(c), Cut::plain(scale_step(zoom)));
             }
@@ -398,10 +447,9 @@ impl Renderer {
                 if (py..py + d.tall).contains(&my) && (x0 + from..x0 + to).contains(&mx) {
                     lit = Some(click);
                     if p.shape() != Shape::None || of.len() > 1 {
-                        let h = (self.shape_h(p.ui, m.line_h) + self.pt(6)).min(d.tall);
-                        let pad = self.pt(4);
-                        let c = Color { a: 26, ..rgb(tones.fg) };
-                        self.fill_rounded(x0 + from - pad, mid - h / 2, to - from + 2 * pad, h, self.radius_in(pad).min(h / 2), c);
+                        let pad = self.pt(BUTTON_PAD);
+                        let h = (self.shape_h(p.ui, m.line_h) + pad + pad / 2).min(d.tall);
+                        self.button_ground(Area { x: x0 + from - pad, y: mid - h / 2, w: to - from + 2 * pad, h }, tones);
                     }
                 }
             }
@@ -437,7 +485,7 @@ impl Renderer {
                 Shape::Chip | Shape::Key => {
                     let h = self.shape_h(p.ui, m.line_h).min(d.tall);
                     let key = p.shape() == Shape::Key;
-                    let pad = self.pt(if key { 5 } else { 6 });
+                    let pad = self.shape_pad(p.shape());
                     let w = (text_w + 2 * pad).max(if key { h } else { 0 });
                     let x = x0 + p.tx - (w - text_w) / 2;
                     // About the letters and not about the row, whose line they share
@@ -448,10 +496,7 @@ impl Renderer {
                         let cap = |share| rgb(mix(tones.bg, tones.fg, share));
                         self.keycap(area, cap(if hot { 2.0 * CAP } else { CAP }), cap(CAP_EDGE));
                     } else {
-                        // Over whatever it is on, which may be the highlight.
-                        let (c, share) = chip_ground(tint, hot, tones);
-                        let c = Color { a: (255.0 * share) as u8, ..rgb(c) };
-                        self.fill_rounded(area.x, area.y, area.w, area.h, self.radius().min(h / 2), c);
+                        self.chip(area, chip_ground(tint, hot, tones));
                     }
                 }
                 Shape::None | Shape::Button => {}
@@ -613,7 +658,7 @@ impl Renderer {
         };
         let (up, down) = (line(d.line.checked_sub(1)), line(Some(d.line + 1)));
         let is = |of: &[char], at: Option<usize>, c: &[char]| at.and_then(|i| of.get(i)).is_some_and(|x| c.contains(x));
-        let w = (self.density * 1.6).max(1.0);
+        let w = (self.density * GRAPH_W).max(1.0);
         for at in p.shown.0..p.shown.1 {
             let c = at as i32;
             let i = cells[at].1.saturating_sub(from);
@@ -638,7 +683,7 @@ impl Renderer {
                     if below {
                         self.fill_curve((mid(c), mid(c)), (y + h / 2, h - h / 2), w, color);
                     }
-                    let r = self.pt(7);
+                    let r = self.pt(GRAPH_DOT);
                     self.fill_rounded(mid(c).round() as i32 - r / 2, y + (h - r) / 2, r, r, r / 2, color);
                 }
                 _ => {}

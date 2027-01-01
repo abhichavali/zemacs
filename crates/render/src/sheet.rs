@@ -102,7 +102,7 @@ impl Renderer {
     }
 
     /// Pixels between the edge of a cell's shape and the letters in it.
-    fn shape_pad(&self, shape: Shape) -> i32 {
+    pub(crate) fn shape_pad(&self, shape: Shape) -> i32 {
         match shape {
             // A button's ground comes out round it when the pointer does, and until
             // then it is a word in line with what is over and under it.

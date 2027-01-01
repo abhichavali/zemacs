@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use zemacs_core::overlay::Align;
 use zemacs_core::page::{CellLook, Shape, Trim};
+use zemacs_core::page_style::{CellRole, RowRole};
 use zemacs_core::{Editor, EditorCommand, HlKind, RowLook, Shared};
 
 fn wait<T>(shared: &Shared, what: &str, f: impl Fn(&Editor) -> Option<T>) -> T {
@@ -45,7 +46,7 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
     shared.lock().unwrap().apply(EditorCommand::CreateBuffer("*things*".into()));
     let here = shared.lock().unwrap().buffer.id;
     let rows = r#"'(((0 :tall 200 :skip t) ("Chores" :ui 160 :weight "bold"))
-        ((7 :tall 150 :above 20 :below 30 :card 2 :part 5 :head t :tone "warning" :ground "diff-added" :rule t :inset 2
+        ((7 :tall 150 :above 20 :below 40 :card 2 :part 5 :head t :tone "warning" :ground "diff-added" :rule t :inset 2
             :old 12 :new 14 :old-digits 2 :digits 3 :wrap t :colour-of-the-sky "blue")
          ("sweep" :ui 100 :dim 62 :shape "chip" :tint "type" :wide 8 :place "right" :right 3 :cut "front" :point t
             :click "chore-done")
@@ -56,11 +57,12 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
         assert!(ed.buffer.is_sheet());
         assert_eq!(ed.buffer.text.to_string(), "Chores\nsweepsgo*hidden");
         assert_eq!((ed.buffer.row_key(0), ed.buffer.row_key(1)), (0, 7));
-        assert_eq!(ed.buffer.row_look(0), Some(RowLook { tall: 200, skip: true, ..Default::default() }));
+        assert_eq!(ed.buffer.row_look(0), Some(RowLook { tall: 200, above: 30, skip: true, ..Default::default() }));
+        // It is the first line of a card, and has at least the air of one.
         let row = RowLook {
             tall: 150,
-            above: 20,
-            below: 30,
+            above: 30,
+            below: 40,
             card: 2,
             part: 5,
             ground: Some(HlKind::DiffAdded),
@@ -91,6 +93,22 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
         assert_eq!(rest, [(Shape::Key, None), (Shape::Button, Some(Trim::Back)), (Shape::Graph, None)]);
         let hidden = ed.buffer.overlays().iter().find(|o| o.display.is_some()).expect("the text that is not shown");
         assert_eq!(hidden.display.as_deref(), Some(""));
+    }
+
+    // By what it is, and by what it is but for what is said after that.
+    let named = r#"'(((1 :as "heading") ("main" :as "ref" :face "type") ("3" :as "count" :dim 10 :right 2))
+        ((2 :as "item" :tall 300 :card 1) ("x" :as "no-such-thing")))"#;
+    assert_eq!(ask("named", &format!("(%draw-page {here} {named} t)")), "T");
+    {
+        let ed = shared.lock().unwrap();
+        let (heading, item) = (RowRole::Heading.look(), RowRole::Item.look());
+        assert_eq!(ed.buffer.row_look(0), Some(RowLook { above: 30, ..heading }));
+        assert_eq!(ed.buffer.row_look(1), Some(RowLook { tall: 300, card: 1, above: 30, below: 30, ..item }));
+        let cells: Vec<CellLook> = ed.buffer.overlays().iter().filter_map(|o| o.cell.as_deref().cloned()).collect();
+        let (name, count) = (CellRole::Ref.style(), CellRole::Count.style());
+        assert_eq!(cells[0], CellLook { ui: name.ui, dim: name.dim, shape: name.shape, ..Default::default() });
+        assert_eq!(cells[1], CellLook { ui: count.ui, dim: 10, shape: count.shape, right: 2, ..Default::default() });
+        assert_eq!(cells.len(), 2, "a role nobody knows is no look");
     }
 
     // A page drawn again with nothing said is a page of text.

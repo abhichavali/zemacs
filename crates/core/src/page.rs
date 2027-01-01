@@ -395,7 +395,8 @@ impl Editor {
     /// [`Editor::draw_page`] would be told, each with the line's own text cut into
     /// cells; one whose cells are not the line's text gives it its height and its
     /// card and nothing else. What was laid over it the last time is taken off.
-    pub fn dress_page(&mut self, id: BufferId, rows: Vec<PageRow>) -> bool {
+    pub fn dress_page(&mut self, id: BufferId, mut rows: Vec<PageRow>) -> bool {
+        crate::page_style::settle(&mut rows);
         let mut next = self.next_overlay_id;
         let Some(buf) = self.buffer_by_id_mut(id) else { return false };
         for old in std::mem::take(&mut buf.dressing) {
@@ -431,7 +432,8 @@ impl Editor {
     /// Replace everything in buffer `id` with `rows`. `false`, and nothing
     /// done, when there is no such buffer or it holds a file: a page is
     /// something a mode can draw again, and a file is not.
-    pub fn draw_page(&mut self, id: BufferId, rows: Vec<PageRow>, cursor: PageCursor) -> bool {
+    pub fn draw_page(&mut self, id: BufferId, mut rows: Vec<PageRow>, cursor: PageCursor) -> bool {
+        crate::page_style::settle(&mut rows);
         let mut next = self.next_overlay_id;
         let Some(buf) = self.buffer_by_id_mut(id) else {
             return false;

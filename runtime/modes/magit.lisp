@@ -451,9 +451,10 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
          t)))
 
 ;;; What the list looks like. The text is git's file and nothing is added to it: a
-;;; line is cut into cells, and each says how it is set. So an action is a word on a
-;;; block of its colour, the hash is out of the way at the edge, a commit that is
-;;; melded into the one before it stands under it, and the legend is a list of keys.
+;;; line is cut into cells, and each says what it is (`:as', which looks like the same
+;;; thing on every other page). So an action is a mark in its own colour, the hash is out
+;;; of the way at the edge, a commit that is melded into the one before it stands under
+;;; it, and the legend is a list of keys.
 
 (defparameter *rebase-faces*
   '(("reword" . "function") ("edit" . "warning") ("squash" . "keyword") ("fixup" . "keyword")
@@ -466,8 +467,8 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
     (find-if (lambda (action) (or (string= word action) (char= (char word 0) (char action 0))))
              (if (= (length word) 1) *rebase-actions* (list word)))))
 
-(defun %rebase-step-row (line n lastp)
-  "The row for LINE, a step, the Nth line of the list, and LASTP the last."
+(defun %rebase-step-row (line n)
+  "The row for LINE, a step, the Nth line of the list."
   (let* ((action (%rebase-action line)) (word (length (%rebase-word line)))
          (face (cdr (assoc action *rebase-faces* :test #'string=)))
          (melds (member action '("squash" "fixup") :test #'string=))
@@ -478,15 +479,16 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
          (subject (if end (1+ end) at))
          ;; A newer git writes the subject as a comment.
          (mark (if (eql (search "# " (subseq line subject)) 0) 2 0)))
-    (list* (list n :tall 140 :card 1 :inset (if melds 3 0) :above (when (= n 1) 60) :below (when lastp 30))
-           (list (subseq line 0 word) :display action :ui 88 :weight "bold" :shape "chip"
-                 :tint face :face face :dim (if face nil 62) :wide 8)
+    (list* (list n :as "item" :card 1 :inset (if melds 3 0))
+           (list (subseq line 0 word) :as (if face "mark" "count") :weight "bold" :display action
+                 :face face :wide 8)
            (list (subseq line word at) :display "")
            (append
-            (when end (list (list (subseq line at end) :ui 88 :dim 42 :right 3)
+            (when end (list (list (subseq line at end) :as "hash" :right 3)
                             (list (subseq line end (+ subject mark)) :display "")))
             (list (list (subseq line (+ subject (if end mark 0)))
-                        :ui (when end 100) :cut "back" :strike gone :dim (when gone 42)))))))
+                        ;; What is run is code, and every other step says its subject.
+                        :as (when end (if gone "place" "text")) :cut "back" :strike gone))))))
 
 (defun %rebase-legend-row (line)
   "The row for LINE, which is one of git's comments."
@@ -499,27 +501,26 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
                                   (#\e . "git-rebase-edit") (#\s . "git-rebase-squash")
                                   (#\f . "git-rebase-fixup") (#\d . "git-rebase-drop")
                                   (#\x . "git-rebase-exec") (#\b . "git-rebase-break")))))))
-    (cond ((= text (length line)) (list '(0 :tall 50) (list line :display "")))
+    (cond ((= text (length line)) (list '(0 :as "blank") (list line :display "")))
           (keyp
-           (list* '(0 :tall 115)
+           (list* '(0 :as "field")
                   (list (subseq line 0 2) :display "")
-                  (list (subseq line 2 3) :ui 88 :shape "key" :click command :wide 3)
+                  (list (subseq line 2 3) :as "key" :click command :wide 3)
                   (list (subseq line 3 5) :display "")
-                  (list (subseq line 5 equals) :ui 88 :dim 80 :wide (when equals 20) :cut "back" :click command)
+                  (list (subseq line 5 equals) :as "small" :wide (when equals 20) :cut "back" :click command)
                   (when equals
                     (list (list (subseq line equals (+ equals 3)) :display "")
-                          (list (subseq line (+ equals 3)) :ui 88 :dim 62 :cut "back")))))
+                          (list (subseq line (+ equals 3)) :as "note" :cut "back")))))
           ;; What goes on from the line above goes on under what it said.
           ((> text 4)
-           (list '(0 :tall 90)
+           (list '(0 :as "prose")
                  (list (subseq line 0 text) :display " " :wide 23)
-                 (list (subseq line text) :ui 88 :dim 62 :cut "back")))
+                 (list (subseq line text) :as "note" :cut "back")))
           (t
            (let ((title (eql (search "# Rebase " line) 0)))
-             (list (if title '(0 :tall 130 :above 60) '(0 :tall 120))
+             (list (if title '(0 :as "remark") '(0 :as "field"))
                    (list (subseq line 0 text) :display "")
-                   (list (subseq line text) :ui (if title 100 88) :weight (when title "bold")
-                         :dim (if title nil 62) :cut "back")))))))
+                   (list (subseq line text) :as (if title "heading" "note") :cut "back")))))))
 
 (defun %rebase-refresh-faces ()
   "Draw the list as it now is: see `%rebase-step-row'."
@@ -529,9 +530,8 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
                      collect (cond ((and (plusp (length line)) (char= (char line 0) #\#))
                                     (%rebase-legend-row line))
                                    ((%rebase-step-p line)
-                                    (%rebase-step-row line n (not (and (< n (line-count))
-                                                                       (%rebase-step-p (line-string (1+ n)))))))
-                                   (t (list '(0 :wrap t) line))))))
+                                    (%rebase-step-row line n))
+                                   (t (list '(0 :as "code") line))))))
 
 (defun %rebase-changed ()
   "On `*after-change-functions*': what was typed, or undone, is drawn like the rest."

@@ -7,29 +7,24 @@
 //! as a letter on a chip, a count as a number at the edge, by the looks a sheet's
 //! cells have (`crates/core/src/page.rs`), so everything the keys do is the same.
 //!
-//! Three strengths of the text's own colour and no more: a name is at full strength,
-//! what says something about it is at [`QUIET`], what is there to be looked up is at
-//! [`FAINT`]. Colour is for what happened to a file and for the names of branches.
+//! Nor is it said here how big, how strong or on what ground anything is. A cell says
+//! that it is a hash, a row that it is a heading, and `crates/core/src/page_style.rs`
+//! says what those look like, for these pages and all others. What is left for this
+//! file is which is which, what goes in a column or to the edge, and the colours that
+//! mean something: what happened to a file, whose branch it is ([`ink`]).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 use zemacs_core::overlay::Align;
-use zemacs_core::page::{Shape, Trim};
+use zemacs_core::page::Trim;
+use zemacs_core::page_style::{CellRole as Is, RowRole as Row};
 use zemacs_core::{FileKinds, HlKind, OverlayEdit, PageCell, PageRow, RowLook};
 use zemacs_git::tree::TRAIL;
 use zemacs_git::{Band, Body, Cell, Face, Line};
 
 use super::view::{Colours, View};
-
-const QUIET: u8 = 62;
-const FAINT: u8 = 42;
-
-/// The size of what is said beside a name, in percent of `ui-size`.
-const SMALL: u16 = 88;
-/// And of a page's title, which is the one the pages made of scenes have.
-const TITLE: u16 = 120;
 
 /// How many columns the fold marks take, at the left of every line: a chevron, or
 /// nothing. In the text because a page is not a document with a gutter, and on
@@ -131,25 +126,25 @@ impl<'a> Pen<'a> {
             ("hunk", 0) => hunk_head(view, node, line),
             ("hunk", _) | ("chunk", 1..) => self.code(view, node, line, colours),
             ("file", _) => file(line, base.card != 0, n.path.as_deref(), self.kinds),
-            ("chunk", _) => commit(line, SMALL, RowLook { tall: 130, rule: true, ..Default::default() }),
+            ("chunk", _) => commit(line, Is::Small, Row::Part),
             ("message", 0) => self.title(line),
             ("message", _) => self.prose(line),
             ("process", 0) => process(line, base.card != 0),
-            ("process", _) => row(RowLook { wrap: true, ..Default::default() }, std::iter::once(blank()).chain(line.cells.iter().map(mono)).collect()),
+            ("process", _) => row(Row::Code, std::iter::once(blank()).chain(line.cells.iter().map(mono)).collect()),
             ("sequence" | "bisect", 0) => {
-                let heading = |c: &Cell| PageCell::new(&c.text).ui(100).bold().face(Some(HlKind::Warning)).cut(Trim::Back);
-                row(RowLook { tall: 150, above: 30, ..Default::default() }, std::iter::once(chevron(line)).chain(line.cells.iter().map(heading)).collect())
+                let heading = |c: &Cell| PageCell::of(Is::Heading, &c.text).face(Some(HlKind::Warning)).cut(Trim::Back);
+                row(Row::Title, std::iter::once(chevron(line)).chain(line.cells.iter().map(heading)).collect())
             }
             ("sequence" | "bisect", _) => advice(line),
             _ if is_field(line) => field(view, line),
-            ("stat", _) => heading(view, line, 100),
-            _ if view.kind() == "diff" && line.depth == 0 => heading(view, line, TITLE),
-            _ if line.cells.first().is_some_and(|c| c.face == Face::Heading) => heading(view, line, 100),
+            ("stat", _) => heading(view, line, Is::Heading),
+            _ if view.kind() == "diff" && line.depth == 0 => heading(view, line, Is::Title),
+            _ if line.cells.first().is_some_and(|c| c.face == Face::Heading) => heading(view, line, Is::Heading),
             ("branch" | "tag", _) if view.kind() == "refs" => branch(line),
             ("commit", _) if view.kind() == "reflog" => reflog(line),
             ("stash", _) if view.kind() == "stash" => self.title(line),
-            ("commit" | "stash" | "branch" | "tag", _) => commit(line, 100, RowLook::default()),
-            _ => row(RowLook { tall: 130, ..Default::default() }, std::iter::once(blank()).chain(line.cells.iter().map(|c| quiet(c, 100))).collect()),
+            ("commit" | "stash" | "branch" | "tag", _) => commit(line, Is::Text, Row::Item),
+            _ => row(Row::Item, std::iter::once(blank()).chain(line.cells.iter().map(|c| said(c, Is::Text))).collect()),
         };
         let l = row.look;
         row.look = RowLook { card: base.card, part: base.part, inset: base.inset, tone: base.tone, ..l };
@@ -162,59 +157,65 @@ impl<'a> Pen<'a> {
 
     /// A line that is of no section: the page's title, its buttons, a gap.
     fn apart(&self, view: &View, line: &Line) -> PageRow {
-        let skip = RowLook { skip: true, ..Default::default() };
+        let start = std::iter::once(blank());
         match line.band {
             Band::Title => {
-                let mut cells = vec![blank()];
-                cells.extend(line.cells.iter().map(|c| match c.face {
-                    Face::Heading => PageCell::new(&c.text).ui(TITLE).bold().cut(Trim::Back),
-                    Face::Path => PageCell::new(&c.text).ui(SMALL).dim(FAINT).right(1),
-                    Face::Branch => PageCell::new(&c.text).ui(SMALL).chip(Some(HlKind::Function)),
-                    _ => PageCell::new(&c.text).ui(100).dim(QUIET),
-                }));
-                row(RowLook { tall: 150, above: 30, ..skip }, cells)
+                let cell = |c: &Cell| match c.face {
+                    Face::Heading => PageCell::of(Is::Title, &c.text).cut(Trim::Back),
+                    Face::Path => PageCell::of(Is::Faint, &c.text).right(1),
+                    Face::Branch => chip(&c.text, c.face),
+                    _ => PageCell::of(Is::Quiet, &c.text),
+                };
+                let look = RowLook { skip: true, ..Row::Title.look() };
+                PageRow { key: 0, look, cells: start.chain(line.cells.iter().map(cell)).collect() }
             }
             Band::Actions => {
-                let mut cells = vec![blank()];
-                for (key, label, command) in actions(view.kind()) {
-                    cells.push(PageCell::new(*key).ui(SMALL).shape(Shape::Key).click(*command));
-                    cells.push(PageCell::new(format!(" {label}")).ui(SMALL).dim(QUIET).click(*command));
-                    cells.push(PageCell::new("   ").ui(100));
-                }
-                row(RowLook { tall: 170, above: 20, ..skip }, cells)
+                let button = |&(key, label, command): &(&str, &str, &'static str)| {
+                    let label = PageCell::of(Is::Note, format!(" {label}")).click(command);
+                    [PageCell::of(Is::Key, key).click(command), label, PageCell::of(Is::Text, "   ")]
+                };
+                row(Row::Actions, start.chain(actions(view.kind()).iter().flat_map(button)).collect())
             }
             Band::Hunk => {
-                let mut cells = vec![blank(), PageCell::new("   ").face(Some(HlKind::GitAdded)).icon(zemacs_lisp::icon_file("check"))];
-                cells.extend(line.cells.iter().map(|c| match c.face {
-                    Face::Heading => PageCell::new(&c.text).ui(100).bold(),
-                    _ => PageCell::new(&c.text).ui(100).dim(QUIET).cut(Trim::Back),
-                }));
-                row(RowLook { tall: 200, card: NOTE, ..skip }, cells)
+                let done = PageCell::new("   ").face(Some(HlKind::GitAdded)).icon(zemacs_lisp::icon_file("check"));
+                let cell = |c: &Cell| match c.face {
+                    Face::Heading => PageCell::of(Is::Heading, &c.text),
+                    _ => PageCell::of(Is::Quiet, &c.text).cut(Trim::Back),
+                };
+                let row = row(Row::Notice, start.chain([done]).chain(line.cells.iter().map(cell)).collect());
+                PageRow { look: RowLook { card: NOTE, ..row.look }, ..row }
             }
-            _ => row(RowLook { tall: 70, ..skip }, Vec::new()),
+            _ => row(Row::Gap, Vec::new()),
         }
+    }
+
+    /// Whether `many` letters of a `role` are all there on a line of this page. On the
+    /// grid they always are, as the line goes on under itself.
+    fn fits(&self, many: usize, role: Is) -> bool {
+        // A letter of the editor's own face at full size is nine tenths of a column,
+        // or a little less.
+        let ui = usize::from(role.style().ui);
+        ui == 0 || many * ui * 9 < self.cols * 1000
     }
 
     /// What a page is of, when that is a line of git's and may be long: as big as it
     /// can be and still be all there.
     fn title(&self, line: &Line) -> PageRow {
         let many = line.cells.iter().map(|c| c.text.chars().count()).sum::<usize>();
-        let (size, tall) = match many * 100 {
-            n if n * 10 < self.cols * 1000 => (TITLE, 150),
-            n if n * 8 < self.cols * 1000 => (100, 140),
-            // In the coding font, which goes on under itself.
-            _ => (0, 0),
+        let (role, is) = match () {
+            _ if self.fits(many, Is::Title) => (Some(Is::Title), Row::Title),
+            _ if self.fits(many, Is::Heading) => (Some(Is::Heading), Row::Title),
+            _ => (None, Row::Subject),
         };
-        let mut cells = vec![blank()];
-        cells.extend(line.cells.iter().map(|c| {
-            let cell = PageCell::new(&c.text).bold();
-            let cell = if size == 0 { cell } else { cell.ui(size) };
-            if c.face == Face::Hash { cell.dim(FAINT) } else { cell }
-        }));
-        if size > 0 {
-            cells.extend(edge(&line.margin, SMALL));
+        let cell = |c: &Cell| {
+            let cell = role.map_or_else(|| PageCell::new(&c.text).bold(), |role| PageCell::of(role, &c.text));
+            if c.face == Face::Hash { cell.dim(Is::Hash.style().dim) } else { cell }
+        };
+        let mut cells: Vec<_> = std::iter::once(blank()).chain(line.cells.iter().map(cell)).collect();
+        if role.is_some() {
+            cells.extend(edge(&line.margin));
         }
-        row(RowLook { tall, above: 30, wrap: size == 0, ..Default::default() }, cells)
+        row(is, cells)
     }
 
     /// A line of a commit's message. In the editor's own face when it fits, and in the
@@ -222,10 +223,12 @@ impl<'a> Pen<'a> {
     fn prose(&self, line: &Line) -> PageRow {
         let text: String = line.cells.iter().map(|c| c.text.as_str()).collect();
         let columns = text.starts_with("    ") || text.starts_with('\t') || text.trim_end().contains("   ");
-        let ui = !columns && text.chars().count() * 9 < self.cols * 10;
-        let set = |c: &Cell| if ui { PageCell::new(&c.text).ui(100).dim(80) } else { PageCell::new(&c.text).dim(80) };
-        let tall = if text.is_empty() { 60 } else { 105 };
-        row(RowLook { tall, wrap: !ui, ..Default::default() }, std::iter::once(blank()).chain(line.cells.iter().map(set)).collect())
+        let (role, is) = match () {
+            _ if text.is_empty() => (Is::Prose, Row::Blank),
+            _ if !columns && self.fits(text.chars().count(), Is::Prose) => (Is::Prose, Row::Prose),
+            _ => (Is::Written, Row::Body),
+        };
+        row(is, std::iter::once(blank()).chain(line.cells.iter().map(|c| PageCell::of(role, &c.text))).collect())
     }
 
     /// A line of code: of a hunk with its two numbers, of a blame with its one.
@@ -250,29 +253,12 @@ impl<'a> Pen<'a> {
         if view.kind() == "blame" {
             // Every line of the file is here, in order.
             self.next.1 += 1;
-            let look = RowLook { numbers: (0, self.next.1), digits: self.at.digits, wrap: true, ..Default::default() };
-            return row(look, cells);
+            let look = RowLook { numbers: (0, self.next.1), digits: self.at.digits, ..Row::Code.look() };
+            return PageRow { key: 0, cells, look };
         }
         self.next = (self.next.0 + u32::from(old > 0), self.next.1 + u32::from(new > 0));
         let numbers = if self.at.digits.0 > 0 { (old, new) } else { (0, 0) };
-        row(RowLook { ground, numbers, digits: self.at.digits, wrap: true, ..Default::default() }, cells)
-    }
-}
-
-/// Air round every card, once it is known which line is its last.
-pub(super) fn part_cards(rows: &mut [PageRow]) {
-    let card = |r: Option<&PageRow>| r.map_or(0, |r| r.look.card);
-    for i in 0..rows.len() {
-        let me = rows[i].look.card;
-        if me == 0 {
-            continue;
-        }
-        if i == 0 || card(rows.get(i - 1)) != me {
-            rows[i].look.above = rows[i].look.above.max(30);
-        }
-        if card(rows.get(i + 1)) != me {
-            rows[i].look.below = rows[i].look.below.max(30);
-        }
+        PageRow { key: 0, cells, look: RowLook { ground, numbers, digits: self.at.digits, ..Row::Code.look() } }
     }
 }
 
@@ -325,8 +311,8 @@ fn command_of(key: &str) -> Option<&'static str> {
 
 // ------------------------------------------------------------------ the rows
 
-fn row(look: RowLook, cells: Vec<PageCell>) -> PageRow {
-    PageRow { key: 0, cells, look }
+fn row(is: Row, cells: Vec<PageCell>) -> PageRow {
+    PageRow { key: 0, cells, look: is.look() }
 }
 
 fn blank() -> PageCell {
@@ -340,8 +326,8 @@ fn chevron(line: &Line) -> PageCell {
         None => return blank(),
     };
     match zemacs_lisp::icon_file(icon) {
-        Some(path) => blank().icon(Some(path)).ui(SMALL).dim(FAINT).click("magit-toggle"),
-        None => PageCell::new(if line.open == Some(true) { "v " } else { "> " }).dim(FAINT).click("magit-toggle"),
+        Some(path) => blank().as_a(Is::Fold).icon(Some(path)).click("magit-toggle"),
+        None => PageCell::of(Is::Fold, if line.open == Some(true) { "v " } else { "> " }).click("magit-toggle"),
     }
 }
 
@@ -354,15 +340,31 @@ fn mono(c: &Cell) -> PageCell {
     PageCell::new(&c.text).face(ink(c.face))
 }
 
-fn quiet(c: &Cell, size: u16) -> PageCell {
-    let cell = PageCell::new(&c.text).ui(size).face(ink(c.face)).cut(Trim::Back);
-    if c.face == Face::Dim { cell.dim(QUIET) } else { cell }
+/// What a line says, at the size of `role`, and quieter where git's page has it so.
+fn said(c: &Cell, role: Is) -> PageCell {
+    let role = match (c.face, role) {
+        (Face::Dim, Is::Small) => Is::Note,
+        (Face::Dim, _) => Is::Quiet,
+        _ => role,
+    };
+    PageCell::of(role, &c.text).face(ink(c.face)).cut(Trim::Back)
 }
 
-/// A name or a count on a block of its own colour.
+/// What happened to a thing: a letter where its text has a word, which is as wide in
+/// every row and leaves the line to the name.
+fn mark(text: impl Into<String>, letter: impl Into<String>, kind: Option<HlKind>) -> PageCell {
+    PageCell::of(if kind.is_some() { Is::Mark } else { Is::Count }, text).shown(letter).face(kind).bold().wide(3)
+}
+
+/// How many there are.
+fn tally(text: &str, shown: &str) -> PageCell {
+    PageCell::of(Is::Count, text).shown(shown)
+}
+
+/// A name on a block of its own colour.
 fn chip(text: &str, face: Face) -> PageCell {
     let shown = text.trim();
-    let cell = PageCell::new(text).ui(SMALL).chip(ink(face)).face(ink(face));
+    let cell = PageCell::of(Is::Ref, text).face(ink(face));
     let cell = if shown == text { cell } else { cell.shown(shown) };
     if face == Face::Current { cell.bold() } else { cell }
 }
@@ -386,15 +388,15 @@ pub(super) fn ink(f: Face) -> Option<HlKind> {
 }
 
 /// The author, the age: what stands at the right edge of a line about a commit.
-fn edge(margin: &[Cell], size: u16) -> impl Iterator<Item = PageCell> + '_ {
+fn edge(margin: &[Cell]) -> impl Iterator<Item = PageCell> + '_ {
     margin.iter().map(move |c| {
         // One with nothing in it, as a tag has no author, still has its column.
         let blank = c.text.trim().is_empty();
         // And one that is copied, or searched, is a word of its own.
-        let cell = PageCell::new(format!("  {}", c.text.trim())).shown(if blank { " " } else { c.text.trim() }).ui(size);
+        let cell = PageCell::new(format!("  {}", c.text.trim())).shown(if blank { " " } else { c.text.trim() });
         match c.face {
-            Face::Author => cell.dim(QUIET).wide(14).right(5),
-            _ => cell.dim(FAINT).wide(7).place(Align::Right).right(9),
+            Face::Author => cell.as_a(Is::Author).wide(14).right(5),
+            _ => cell.as_a(Is::When).wide(7).place(Align::Right).right(9),
         }
     })
 }
@@ -405,7 +407,7 @@ fn is_name(face: Face) -> bool {
 
 /// A line with a commit on it: its graph, the names on it, its subject; and at the
 /// edge the hash, who and when, of which the narrowest page keeps only when.
-fn commit(line: &Line, size: u16, look: RowLook) -> PageRow {
+fn commit(line: &Line, role: Is, is: Row) -> PageRow {
     let mut cells = vec![chevron(line)];
     let mut hashed = false;
     for c in &line.cells {
@@ -416,59 +418,59 @@ fn commit(line: &Line, size: u16, look: RowLook) -> PageRow {
                 hashed = true;
                 // A blame's are longer than a log's, and the column is as wide.
                 let short: String = c.text.trim().chars().take(7).collect();
-                PageCell::new(&c.text).shown(short).ui(SMALL).dim(FAINT).wide(6).right(3)
+                PageCell::of(Is::Hash, &c.text).shown(short).wide(6).right(3)
             }
-            Face::Graph(_) => PageCell::new(&c.text).face(ink(c.face)).shape(Shape::Graph),
+            Face::Graph(_) => PageCell::of(Is::Graph, &c.text).face(ink(c.face)),
             // What was between the hash and the rest.
             _ if blank && hashed && cells.iter().filter(|c| c.text.trim().is_empty()).count() == 1 => hidden(&c.text),
-            _ if blank => PageCell::new(&c.text).ui(100),
+            _ if blank => PageCell::of(Is::Text, &c.text),
             f if is_name(f) => chip(&c.text, f),
             Face::Changed => chip(&c.text, Face::Changed).wide(8),
-            Face::Added | Face::Removed => PageCell::new(&c.text).ui(size).bold().face(ink(c.face)).wide(2),
-            _ => quiet(c, size),
+            Face::Added | Face::Removed => PageCell::of(Is::Name, &c.text).face(ink(c.face)).wide(2),
+            _ => said(c, role),
         };
         cells.push(next);
     }
-    cells.extend(edge(&line.margin, SMALL));
-    row(RowLook { tall: if look.tall == 0 { 125 } else { look.tall }, ..look }, cells)
+    cells.extend(edge(&line.margin));
+    row(is, cells)
 }
 
 /// What a log's graph draws between two commits: the lines and no words.
 fn trail(line: &Line) -> PageRow {
     let mut cells = vec![blank()];
     cells.extend(line.cells.iter().map(|c| match c.face {
-        Face::Graph(_) => PageCell::new(&c.text).face(ink(c.face)).shape(Shape::Graph),
+        Face::Graph(_) => PageCell::of(Is::Graph, &c.text).face(ink(c.face)),
         _ => hidden(&c.text),
     }));
-    row(RowLook { tall: 55, skip: true, ..Default::default() }, cells)
+    row(Row::Trail, cells)
 }
 
 /// The name of a section, and how many things are in it.
-fn heading(view: &View, line: &Line, size: u16) -> PageRow {
-    let mut cells = vec![if size > 100 { blank() } else { chevron(line) }];
+fn heading(view: &View, line: &Line, role: Is) -> PageRow {
+    let mut cells = vec![if role == Is::Title { blank() } else { chevron(line) }];
     for c in &line.cells {
         let count = c.text.trim().strip_prefix('(').and_then(|t| t.split_once(')'));
         let next = match (c.face, count) {
-            (Face::Heading, _) => PageCell::new(&c.text).ui(size).bold().cut(Trim::Back),
+            (Face::Heading, _) => PageCell::of(role, &c.text).cut(Trim::Back),
             (Face::Dim, Some((n, rest))) if n.bytes().all(|b| b.is_ascii_digit()) => {
                 let at = c.text.find(')').map_or(c.text.len(), |i| i + 1);
-                cells.push(PageCell::new(&c.text[..1]).ui(100));
-                cells.push(PageCell::new(&c.text[1..at]).shown(n).ui(SMALL).dim(QUIET).chip(None));
+                cells.push(PageCell::of(Is::Text, &c.text[..1]));
+                cells.push(tally(&c.text[1..at], n));
                 if rest.is_empty() {
                     continue;
                 }
-                PageCell::new(&c.text[at..]).ui(SMALL).dim(FAINT).cut(Trim::Back)
+                PageCell::of(Is::Faint, &c.text[at..]).cut(Trim::Back)
             }
             (f, _) if is_name(f) => {
                 let lead = c.text.len() - c.text.trim_start().len();
                 if lead > 0 {
-                    cells.push(PageCell::new(&c.text[..lead]).ui(100));
+                    cells.push(PageCell::of(Is::Text, &c.text[..lead]));
                 }
                 chip(&c.text[lead..], f)
             }
             (Face::Added | Face::Removed, _) if matches!(c.text.trim(), "+0" | "−0") => hidden(&c.text),
-            (Face::Added | Face::Removed, _) => PageCell::new(&c.text).ui(100).face(ink(c.face)),
-            _ => PageCell::new(&c.text).ui(100).dim(QUIET),
+            (Face::Added | Face::Removed, _) => PageCell::of(Is::Text, &c.text).face(ink(c.face)),
+            _ => PageCell::of(Is::Quiet, &c.text),
         };
         cells.push(next);
     }
@@ -485,13 +487,12 @@ fn heading(view: &View, line: &Line, size: u16) -> PageRow {
             cells.push(button(label, command));
         }
     }
-    let tall = if size > 100 { 150 } else { 140 };
-    row(RowLook { tall, above: if size > 100 { 30 } else { 0 }, ..Default::default() }, cells)
+    row(if role == Is::Title { Row::Title } else { Row::Heading }, cells)
 }
 
 /// A word to click, at the right edge, that is out of the way until it is wanted.
 fn button(label: &str, command: &'static str) -> PageCell {
-    PageCell::new(label).ui(SMALL).dim(QUIET).shape(Shape::Button).right(2).click(command)
+    PageCell::of(Is::Button, label).right(2).click(command)
 }
 
 /// Whether a line is a name and a value: `Merge:  origin/main …`, `Author: …`.
@@ -506,42 +507,42 @@ fn field(view: &View, line: &Line) -> PageRow {
         let next = match c.face {
             Face::Dim if i == 0 => {
                 let label = c.text.trim_end().trim_end_matches(':');
-                PageCell::new(&c.text).shown(label).ui(SMALL).dim(FAINT).wide(6)
+                PageCell::of(Is::Label, &c.text).shown(label).wide(6)
             }
             Face::Hash => {
                 let short: String = c.text.trim().chars().take(8).collect();
-                let cell = PageCell::new(&c.text).shown(short).ui(SMALL).chip(None);
+                let cell = PageCell::of(Is::Ref, &c.text).shown(short);
                 if page == "revision" && c.text.len() == 40 { cell.click("magit-copy-buffer-revision") } else { cell }
             }
             Face::Current if page == "status" => chip(&c.text, c.face).click("magit-branch"),
             Face::Warn => {
                 let (lead, word) = c.text.split_at(c.text.len() - c.text.trim_start().len());
                 if !lead.is_empty() {
-                    cells.push(PageCell::new(lead).ui(100));
+                    cells.push(PageCell::of(Is::Text, lead));
                 }
                 cells.push(chip(word.trim_end(), c.face));
-                PageCell::new(&word[word.trim_end().len()..]).ui(100)
+                PageCell::of(Is::Text, &word[word.trim_end().len()..])
             }
             f if is_name(f) => chip(&c.text, f),
             Face::Author => {
                 let at = c.text.find(" <").unwrap_or(c.text.len());
-                cells.push(PageCell::new(&c.text[..at]).ui(100));
+                cells.push(PageCell::of(Is::Text, &c.text[..at]));
                 if at == c.text.len() {
                     continue;
                 }
-                PageCell::new(&c.text[at..]).ui(SMALL).dim(FAINT).cut(Trim::Back)
+                PageCell::of(Is::Faint, &c.text[at..]).cut(Trim::Back)
             }
             _ if c.text.trim().is_empty() => PageCell::new(&c.text).wide(1),
-            Face::Dim => PageCell::new(&c.text).ui(SMALL).dim(FAINT).cut(Trim::Back),
-            _ => PageCell::new(&c.text).ui(100).dim(QUIET).cut(Trim::Back),
+            Face::Dim => PageCell::of(Is::Faint, &c.text).cut(Trim::Back),
+            _ => PageCell::of(Is::Quiet, &c.text).cut(Trim::Back),
         };
         cells.push(next);
         // How far it is from what is here, right behind its name.
         if is_name(c.face) {
-            cells.extend(line.margin.iter().map(|m| PageCell::new(&m.text).ui(SMALL).face(ink(m.face)).bold()));
+            cells.extend(line.margin.iter().map(|m| PageCell::of(Is::Stat, &m.text).face(ink(m.face)).bold()));
         }
     }
-    row(RowLook { tall: 115, ..Default::default() }, cells)
+    row(Row::Field, cells)
 }
 
 /// What to do about something half done: its keys can be clicked, and what is said
@@ -550,26 +551,25 @@ fn advice(line: &Line) -> PageRow {
     let mut cells = vec![blank()];
     let mut last = None;
     for c in &line.cells {
-        let cell = PageCell::new(&c.text).ui(SMALL);
         let next = match c.face {
             Face::Key => {
                 last = command_of(&c.text);
-                let key = cell.shape(Shape::Key);
+                let key = PageCell::of(Is::Key, &c.text);
                 match last {
                     Some(command) => key.click(command),
                     None => key,
                 }
             }
-            Face::Dim if c.text == ", " => PageCell::new(&c.text).shown("   ").ui(100),
+            Face::Dim if c.text == ", " => PageCell::of(Is::Text, &c.text).shown("   "),
             Face::Dim => {
                 let shown = c.text.trim_end().trim_end_matches(',');
                 match last.take() {
-                    Some(command) => cell.shown(shown).dim(QUIET).click(command),
-                    None => cell.dim(QUIET),
+                    Some(command) => PageCell::of(Is::Note, &c.text).shown(shown).click(command),
+                    None => PageCell::of(Is::Note, &c.text),
                 }
             }
-            Face::Hash => cell.dim(FAINT),
-            _ => PageCell::new(&c.text).ui(100).cut(Trim::Back),
+            Face::Hash => PageCell::of(Is::Hash, &c.text),
+            _ => PageCell::of(Is::Text, &c.text).cut(Trim::Back),
         };
         cells.push(next);
         // What the comma was for.
@@ -577,7 +577,7 @@ fn advice(line: &Line) -> PageRow {
             cells.push(PageCell::new(" ").wide(2));
         }
     }
-    row(RowLook { tall: 125, ..Default::default() }, cells)
+    row(Row::Item, cells)
 }
 
 /// What happened to a file, its kind, its directory and its name, and at the edge how
@@ -586,7 +586,7 @@ fn file(line: &Line, head: bool, path: Option<&Path>, kinds: &FileKinds) -> Page
     let mut cells = vec![chevron(line)];
     let icon = |cell: PageCell| {
         let kind = kinds.of(&path.unwrap_or(Path::new("")).to_string_lossy());
-        cell.icon(kind.map(|k| k.icon.clone()).or_else(|| zemacs_lisp::icon_file("file"))).ui(76).dim(QUIET).wide(3).place(Align::Center)
+        cell.icon(kind.map(|k| k.icon.clone()).or_else(|| zemacs_lisp::icon_file("file"))).as_a(Is::Icon).wide(3).place(Align::Center)
     };
     let what = line.cells.first().filter(|c| c.face != Face::Path);
     match what {
@@ -596,13 +596,13 @@ fn file(line: &Line, head: bool, path: Option<&Path>, kinds: &FileKinds) -> Page
                 "new file" => "A".into(),
                 w => w.chars().next().map(|c| c.to_ascii_uppercase().to_string()).unwrap_or_default(),
             };
-            cells.push(PageCell::new(word).shown(kind).ui(SMALL).bold().chip(ink(c.face)).face(ink(c.face)).wide(3));
+            cells.push(mark(word, kind, ink(c.face)));
             cells.push(icon(PageCell::new(&c.text[word.len()..])));
         }
         // git's line for one says no more than its name. The word goes in, so that it
         // is found by a search and the name is in line with the others.
         None => {
-            cells.push(PageCell::new("untracked").shown("?").ui(SMALL).bold().dim(QUIET).chip(None).wide(3));
+            cells.push(mark("untracked", "?", None));
             cells.push(icon(PageCell::new("  ")));
         }
     }
@@ -611,23 +611,23 @@ fn file(line: &Line, head: bool, path: Option<&Path>, kinds: &FileKinds) -> Page
             Face::Path => {
                 let at = c.text.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
                 if at > 0 {
-                    cells.push(PageCell::new(&c.text[..at]).ui(100).dim(FAINT).cut(Trim::Front));
+                    cells.push(PageCell::of(Is::Place, &c.text[..at]).cut(Trim::Front));
                 }
-                PageCell::new(&c.text[at..]).ui(100).bold().cut(Trim::Back)
+                PageCell::of(Is::Name, &c.text[at..]).cut(Trim::Back)
             }
             // The count of what is gone has less in front of it when there is one of
             // what is new.
             Face::Added | Face::Removed => {
                 let shown = c.text.trim();
                 let wide = shown.chars().count().max(4);
-                PageCell::new(&c.text).shown(shown).ui(SMALL).face(ink(c.face)).wide(wide).place(Align::Right).right(9)
+                PageCell::of(Is::Stat, &c.text).shown(shown).face(ink(c.face)).wide(wide).place(Align::Right).right(9)
             }
-            _ if c.text.trim() == "binary" => PageCell::new(&c.text).shown("binary").ui(SMALL).dim(FAINT).right(9),
-            _ => PageCell::new(&c.text).ui(100).dim(FAINT).cut(Trim::Front),
+            _ if c.text.trim() == "binary" => PageCell::of(Is::Faint, &c.text).shown("binary").right(9),
+            _ => PageCell::of(Is::Place, &c.text).cut(Trim::Front),
         };
         cells.push(next);
     }
-    row(RowLook { tall: if head { 160 } else { 125 }, head, ..Default::default() }, cells)
+    row(if head { Row::Head } else { Row::Item }, cells)
 }
 
 /// Where a hunk is: the function it is in, and the numbers git gives it at the edge.
@@ -635,11 +635,10 @@ fn hunk_head(view: &View, node: usize, line: &Line) -> PageRow {
     let mut cells = vec![chevron(line)];
     let named = line.cells.get(1).is_some_and(|c| !c.text.trim().is_empty());
     for (i, c) in line.cells.iter().enumerate() {
-        let cell = PageCell::new(&c.text).ui(SMALL);
         let next = match i {
-            0 if named => cell.dim(FAINT).right(1),
-            0 => cell.dim(FAINT),
-            _ => cell.dim(QUIET).cut(Trim::Back),
+            0 if named => PageCell::of(Is::Faint, &c.text).right(1),
+            0 => PageCell::of(Is::Faint, &c.text),
+            _ => PageCell::of(Is::Note, &c.text).cut(Trim::Back),
         };
         cells.push(next);
     }
@@ -655,7 +654,9 @@ fn hunk_head(view: &View, node: usize, line: &Line) -> PageRow {
         _ => None,
     };
     cells.extend(does.into_iter().flat_map(|b| [PageCell::new("  ").right(1), b]));
-    row(RowLook { tall: 130, rule: !first, ..Default::default() }, cells)
+    let row = row(Row::Part, cells);
+    // The first has the head of the card over it.
+    PageRow { look: RowLook { rule: row.look.rule && !first, ..row.look }, ..row }
 }
 
 /// A branch or a tag: its name in a column, where it stands to its upstream, and what
@@ -668,22 +669,22 @@ fn branch(line: &Line) -> PageRow {
             (0, _) => PageCell::new(&c.text).face(Some(HlKind::Accent)).icon(zemacs_lisp::icon_file("check")),
             (1, f) => {
                 let wide = (c.text.chars().count() * 4 / 5).max(14);
-                let cell = PageCell::new(&c.text).shown(c.text.trim_end()).ui(100).wide(wide);
+                let cell = PageCell::of(Is::Text, &c.text).shown(c.text.trim_end()).wide(wide);
                 if f == Face::Current { cell.bold() } else { cell }
             }
-            (_, Face::Hash) => PageCell::new(&c.text).shown(c.text.trim()).ui(SMALL).dim(FAINT).wide(6).right(3),
+            (_, Face::Hash) => PageCell::of(Is::Hash, &c.text).shown(c.text.trim()).wide(6).right(3),
             (_, f) if is_name(f) => chip(&c.text, f),
             (_, Face::Error) => chip(&c.text, Face::Error),
             (_, Face::Changed) => {
                 let shown = c.text.trim().replace("ahead ", "↑").replace("behind ", "↓").replace(',', "");
-                PageCell::new(&c.text).shown(format!(" {shown}  ")).ui(SMALL).dim(QUIET).bold()
+                PageCell::of(Is::Note, &c.text).shown(format!(" {shown}  ")).bold()
             }
-            _ => PageCell::new(&c.text).ui(100).dim(QUIET).cut(Trim::Back),
+            _ => PageCell::of(Is::Quiet, &c.text).cut(Trim::Back),
         };
         cells.push(next);
     }
-    cells.extend(edge(&line.margin, SMALL));
-    row(RowLook { tall: 125, ..Default::default() }, cells)
+    cells.extend(edge(&line.margin));
+    row(Row::Item, cells)
 }
 
 fn reflog(line: &Line) -> PageRow {
@@ -691,15 +692,15 @@ fn reflog(line: &Line) -> PageRow {
     for (i, c) in line.cells.iter().enumerate() {
         let shown = c.text.trim();
         let next = match i {
-            0 => PageCell::new(&c.text).shown(shown).ui(SMALL).dim(FAINT).wide(6).right(3),
-            1 => PageCell::new(&c.text).shown(shown).ui(SMALL).dim(FAINT).wide(11),
+            0 => PageCell::of(Is::Hash, &c.text).shown(shown).wide(6).right(3),
+            1 => PageCell::of(Is::Faint, &c.text).shown(shown).wide(11),
             2 => chip(&c.text, c.face).wide(15),
-            _ => quiet(c, 100),
+            _ => said(c, Is::Text),
         };
         cells.push(next);
     }
-    cells.extend(edge(&line.margin, SMALL));
-    row(RowLook { tall: 125, ..Default::default() }, cells)
+    cells.extend(edge(&line.margin));
+    row(Row::Item, cells)
 }
 
 /// A git command that has been run: whether it worked, what it was, how long it took.
@@ -716,14 +717,14 @@ fn process(line: &Line, head: bool) -> PageRow {
             _ if c.text.trim_start().starts_with("x ") => {
                 let label = c.text.trim_start();
                 cells.push(PageCell::new("  "));
-                cells.push(PageCell::new("x").ui(SMALL).shape(Shape::Key).click("magit-discard"));
-                PageCell::new(&label[1..]).ui(SMALL).dim(QUIET).click("magit-discard")
+                cells.push(PageCell::of(Is::Key, "x").click("magit-discard"));
+                PageCell::of(Is::Note, &label[1..]).click("magit-discard")
             }
-            _ => PageCell::new(&c.text).shown(c.text.trim()).ui(SMALL).dim(FAINT).right(9),
+            _ => PageCell::of(Is::When, &c.text).shown(c.text.trim()).right(9),
         };
         cells.push(next);
     }
-    row(RowLook { tall: if head { 150 } else { 125 }, head, ..Default::default() }, cells)
+    row(if head { Row::Head } else { Row::Item }, cells)
 }
 
 // ------------------------------------------------------------- a message
@@ -740,26 +741,26 @@ pub(super) fn message(text: &str) -> Vec<PageRow> {
         if line.starts_with("# ------------------------ >8") {
             break;
         }
-        let first = RowLook { above: if n == 0 { 60 } else { 0 }, wrap: true, ..Default::default() };
         let Some(said) = line.strip_prefix('#') else {
             let is = !subject && (n == 0 || !line.is_empty());
             subject |= !line.is_empty();
             let cell = PageCell::new(line);
-            rows.push(row(RowLook { tall: if is { 140 } else { 105 }, ..first }, vec![if is { cell.bold() } else { cell }]));
+            rows.push(if is { row(Row::Subject, vec![cell.bold()]) } else { row(Row::Body, vec![cell]) });
             continue;
         };
-        let look = match std::mem::replace(&mut noted, true) {
-            true => RowLook { tall: if said.trim().is_empty() { 50 } else { 105 }, ..Default::default() },
-            false => RowLook { tall: 115, above: 60, rule: true, ..Default::default() },
+        let is = match std::mem::replace(&mut noted, true) {
+            true if said.trim().is_empty() => Row::Blank,
+            true => Row::Prose,
+            false => Row::Remark,
         };
-        rows.push(row(look, remark(said)));
+        rows.push(row(is, remark(said)));
     }
     rows
 }
 
 /// What git says in one line of its own part, after the `#`.
 fn remark(said: &str) -> Vec<PageCell> {
-    let small = |t: &str| PageCell::new(t).ui(SMALL).dim(QUIET).cut(Trim::Back);
+    let small = |t: &str| PageCell::of(Is::Note, t).cut(Trim::Back);
     if let Some(file) = said.strip_prefix('\t') {
         let (word, path) = match file.split_once(":  ") {
             Some((word, _)) => file.split_at(word.len() + 1),
@@ -777,14 +778,14 @@ fn remark(said: &str) -> Vec<PageCell> {
         };
         let (blank, name) = path.split_at(path.len() - path.trim_start().len());
         // The tab is there of every file, and a word of its own only of some.
-        let mark = PageCell::new(format!("#\t{word}")).shown(what.0).ui(SMALL).bold().chip(what.1).face(what.1).wide(3);
-        return vec![mark, hidden(blank), PageCell::new(name).ui(100).dim(80).cut(Trim::Back)];
+        let mark = mark(format!("#\t{word}"), what.0, what.1);
+        return vec![mark, hidden(blank), PageCell::of(Is::Prose, name).cut(Trim::Back)];
     }
     let rest = said.trim_start();
     let mut cells = vec![hidden("#"), hidden(&said[..said.len() - rest.len()])];
     match rest.strip_prefix("On branch ") {
         Some(name) => cells.extend([small("On branch "), chip(name, Face::Current)]),
-        None if rest.ends_with(':') && !rest.contains("  ") => cells.push(PageCell::new(rest).ui(100).bold()),
+        None if rest.ends_with(':') && !rest.contains("  ") => cells.push(PageCell::of(Is::Heading, rest)),
         None => cells.push(small(rest)),
     }
     cells

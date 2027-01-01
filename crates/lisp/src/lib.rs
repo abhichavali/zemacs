@@ -850,6 +850,11 @@ pub extern "C" fn rs_page_row_prop(name: *const c_char, text: *const c_char, n: 
     PAGE.with_borrow_mut(|page| {
         let Some(look) = page.last_mut().map(|row| &mut row.look) else { return };
         match name.as_str() {
+            "as" => {
+                if let Some(role) = zemacs_core::page_style::RowRole::from_name(&text) {
+                    *look = look.as_a(role);
+                }
+            }
             "tall" => look.tall = small,
             "above" => look.above = small,
             "below" => look.below = small,
@@ -896,6 +901,11 @@ pub extern "C" fn rs_page_prop(name: *const c_char, text: *const c_char, n: c_lo
         match name.as_str() {
             "face" => cell.face = HlKind::from_name(&text),
             "point" => cell.home = true,
+            "as" => {
+                if let Some(role) = zemacs_core::page_style::CellRole::from_name(&text) {
+                    *cell = std::mem::take(cell).as_a(role);
+                }
+            }
             // An empty one is nothing on the screen for text that is there, where an
             // overlay's own would be the text again: leaving it out says that here.
             "display" => cell.looks.push(OverlayEdit::Display(0, Some(text))),

@@ -510,23 +510,56 @@ A row's =KEY= may be a list, with how the row is drawn after it:
 
 #+begin_src lisp
 (%draw-page (first (%query "buffer-text-info" 0 0))
-  '(((0 :tall 150 :skip t)                                   ; a title: nothing to act on
-     ("Chores" :ui 120 :weight "bold") " "
-     ("3" :ui 88 :shape "chip" :dim 62))
-    ((1 :tall 150)                                           ; a thing
-     ("x " :display "  " :icon "check" :face "accent" :wide 3)
-     ("water the plants" :ui 100 :point t :cut "back") " "
-     ("garden" :ui 88 :shape "chip" :tint "type")
-     ("Done" :ui 88 :shape "button" :right 3 :click "chore-done")
-     ("2 days" :ui 88 :dim 42 :right 1 :wide 9 :place "right"))
-    ((0 :tall 50 :skip t) ""))                               ; half a line of air
+  '(((0 :as "title" :skip t)                                 ; nothing to act on
+     ("Chores" :as "title") " " ("3" :as "count"))
+    ((1 :as "item")                                          ; a thing
+     ("x " :as "icon" :icon "check" :face "accent" :wide 3)
+     ("water the plants" :as "text" :point t :cut "back") " "
+     ("garden" :as "ref" :face "type")
+     ("Done" :as "button" :right 3 :click "chore-done")
+     ("2 days" :as "when" :right 1 :wide 9 :place "right"))
+    ((0 :as "gap")))
   t)
 #+end_src
+
+*Say what a thing is, and not how it looks.* =:as= does for a row and for a cell what a
+face does for a word. How each of them is set is one table, =crates/core/src/page_style.rs=,
+so every page is of a piece with the others and changes with them. What is left for the
+page to say is where a cell goes, what a click does, and the face of a colour that means
+something.
+
+| A row =:as=           | Is                                                                        |
+|---------------------+---------------------------------------------------------------------------|
+| ="title"= ="heading"= | What the page is of; the name of a section                                |
+| ="item"=              | One of the things the page lists                                          |
+| ="field"=             | A name and a value, a line of a legend                                    |
+| ="head"= ="part"=       | The first line of a card, and of a part of one                            |
+| ="code"=              | A line in the coding font that goes on under itself                       |
+| ="prose"= ="blank"=     | A line of what somebody wrote, and an empty one                           |
+| ="subject"= ="body"=    | The same where it is being typed: the line that is the subject, the rest  |
+| ="remark"=            | The first line of what is said about the text above it                    |
+| ="actions"= ="gap"= ="notice"= ="trail"= | Keys and buttons, a gap, a card that says one thing, a graph's lines between two rows. =j= and =k= go past these |
+
+| A cell =:as=          | Is                                                                        |
+|---------------------+---------------------------------------------------------------------------|
+| ="title"= ="heading"=   | In the rows of that name                                                  |
+| ="name"= ="text"=       | What a thing is called; what there is to read                             |
+| ="prose"= ="written"=   | A paragraph, and one whose columns matter                                 |
+| ="quiet"= ="place"=     | What is said about a name, and what only places it, as a directory does   |
+| ="small"= ="note"= ="faint"= | The same three strengths, smaller than what they are beside            |
+| ="label"=             | The name in a name and a value                                            |
+| ="hash"= ="author"= ="when"= | What a commit has at the edge, and anything of the kind                |
+| ="key"= ="button"=      | A key to press, a word to click                                           |
+| ="ref"= ="mark"= ="count"= | The name of a branch or a tag; what state a thing is in; how many       |
+| ="stat"=              | How many lines came or went                                               |
+| ="fold"= ="icon"= ="graph"= | The mark of something folded, an icon, a line of a graph                |
+
+Everything those stand for can be said by itself too, and after an =:as= it wins over it.
 
 | Of a row            | Means                                                                       |
 |---------------------+-----------------------------------------------------------------------------|
 | =:tall 150=         | How high it is, in hundredths of a line of text. 100 when left out          |
-| =:above= =:below=   | Air over and under it, in the same. The highlight leaves it out             |
+| =:above= =:below=   | Air over and under it, in the same. The highlight leaves it out. The first line of a page and the ends of a card have some without being asked |
 | =:skip t=           | =j= and =k= go past it: a title, a gap, a row of buttons                    |
 | =:card 2=           | The rows one after another with the same number are on one card             |
 | =:part 5=           | Which part of the card it is in. The part the cursor is in has a bar down its edge |

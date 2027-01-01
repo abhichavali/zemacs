@@ -115,3 +115,8 @@
                                                 '("    ' : '" "   .-----.  \\_" "  (_'______--'"))))
             ((<= 59 f 62) (art-sprite c 13 5 '("\\__/" " ||")))
             ((<= 63 f 66) (art-text c 13 6 "\\__/"))))))
+
+;;; The last of the sun along the bottom of the page, and a boat going home under
+;;; it.
+(theme-look :tab-style "underline" :cursor-animation 120 :backdrop "glow"
+            :backdrop-strength 35 :font "Geist Mono")

@@ -359,3 +359,9 @@
                                                                (sin (* 3.1416 j)))) (evenp (floor f 3))))))
               (loop for y from my below (min h (+ my mh))
                     do (fill c #\Space :start (+ mx (* y line)) :end (+ right (* y line)))))))))))
+
+;;; A castle: dark in the corners, tabs like tombstones, a cursor that comes and
+;;; goes.
+(theme-look :border-width 2 :tab-style "folder" :cursor-animation 90
+            :cursor-blink "fade" :backdrop "vignette" :backdrop-strength 30
+            :prose-font "/System/Library/Fonts/Supplemental/Baskerville.ttc")

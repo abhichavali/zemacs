@@ -115,3 +115,6 @@
                  (art-text c (- 40 r) (- 7 (min 1 r)) "*") (art-text c (+ 41 r) (- 6 (mod r 2)) "'")
                  (art-text c 38 7 (if (< f 46) "~[_,~]~" "~~_,~~~")))))
         (dotimes (i edge) (art-put c i 7 #\=))))))
+
+;;; The same table, with the cup moved: windows are saucers with a gap between.
+(theme-look :corner-radius 6 :pane-gap 8 :cursor-animation 80)

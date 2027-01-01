@@ -377,3 +377,10 @@
                                                                     (* j (+ 0.15 (* 0.4 (art-rand
                                                                                           key 13)))))))
                                        (if (< j 5) #\* #\+)))))))))))))))))
+
+;;; Lights over snow: a glow along the horizon, windows with space round them, a
+;;; cursor that takes its time.
+(theme-look :shadow-strength 40 :shadow-style "glow" :density "roomy" :pane-gap 8
+            :tab-style "underline" :cursor-animation 130 :cursor-blink "fade"
+            :current-line-style "edge" :backdrop "glow" :backdrop-strength 35
+            :font "Geist Mono")

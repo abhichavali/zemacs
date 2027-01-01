@@ -107,3 +107,8 @@
                 ;; The nib is wherever the ink of this column is highest.
                 (let ((tip (or (position-if (lambda (row) (char/= #\Space (char row (mod pen 15)))) ink) 3)))
                   (art-sprite c (+ 7 pen) (+ 1 tip) '("   ##" "  ##" " ##" "V")))))))))))
+
+;;; The same sheet and a pen: the cursor is its nib, and it moves like handwriting.
+(theme-look :density "roomy" :page-margin 24 :tab-style "underline" :cursor-style "bar"
+            :cursor-animation 110 :backdrop "paper" :backdrop-strength 30
+            :font "IBM Plex Mono" :prose-font "/System/Library/Fonts/Palatino.ttc")

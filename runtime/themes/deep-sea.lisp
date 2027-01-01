@@ -296,3 +296,9 @@
                   (dotimes (i 9)
                     (art-put c (+ (- lx 2) (* (- f 77) 0.3 (- (art-rand i 30) 0.6)) (* 6 (art-rand i 31)))
                              (- (+ ly 2) (* (- f 79) (+ 0.3 (* 0.5 (art-rand i 32))))) #\o)))))))))))
+
+;;; Going down: daylight at the top of the page and none at the bottom, panels lit
+;;; by their own light, everything moving through water.
+(theme-look :shadow-strength 50 :shadow-style "glow" :page-margin 12 :pane-gap 10
+            :cursor-animation 170 :cursor-blink "fade" :indent-guides "dots"
+            :backdrop "gradient" :backdrop-strength 45)

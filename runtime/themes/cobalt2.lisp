@@ -117,3 +117,8 @@
                    (when (= swing 6) (art-text c 38 2 "*") (art-text c 39 5 "*"))
                    (when (= swing 7) (art-text c 37 1 "*") (art-text c 38 6 "*") (art-text c 41 2 "*")))
             (art-sprite c 33 1 '(" .-'-." "  /" " /")))))))
+
+;;; Loud and square-shouldered: thick yellow edges, hard shadows, a cursive italic.
+(theme-look :border-width 2 :shadow-strength 50 :shadow-style "hard"
+            :tab-style "underline" :cursor-animation 40 :motion "quick"
+            :font "Maple Mono")

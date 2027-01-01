@@ -19,6 +19,7 @@ test without it passing for the wrong reason.
 | Magit in the real editor, on scratch repositories | =python3 scripts/test_magit.py= (half a minute; a word picks the parts) |
 | The LeetCode child against a stand-in server | =python3 scripts/test_leetcode.py=                          |
 | The debugger against the real debugpy and lldb-dap | =python3 scripts/test_debugger.py=                    |
+| The notebooks' child against a stand-in Jupyter server | =python3 scripts/test_notebook.py=                |
 | Files dragged out of the window: the pasteboard, what is offered, the pictures | =cargo test -p zemacs-drag=; ~ZEMACS_DRAG_SHOTS=DIR~ keeps the pictures |
 | Everything                             | =cargo test --workspace= — 10+ minutes on an 8 GB machine; leave it to the end, or to someone with the RAM |
 
@@ -48,6 +49,7 @@ run on a machine without the tool proves nothing about that feature.
 | =scripts/test_claude.py=                     | =SPC a c= in the built editor, its agent and =ant=, against the same fake. |
 | =scripts/test_magit.py= | Every magit workflow by its keys, and then git is asked what happened: staging lines, commits, fixups, conflicts, rebases, stashes, a bare remote, bisect, worktrees, blame, the panels. Its editor has a home of its own. |
 | =scripts/test_leetcode.py=                   | =runtime/leetcode_bridge.py= against =scripts/fake_leetcode.py=, which =leetcode_mode.rs= uses too: signing in, file names, a busy judge, a track in its order, the event poll. Its C and C++ problems need =cc=. |
+| =scripts/test_notebook.py=                   | =runtime/jupyter_bridge.py= against =scripts/fake_jupyter.py=, a server on this machine whose kernels run Python in its own process: cells in order, how each stands and for how long, tracebacks, data frames, an interrupt and a restart. |
 | =scripts/test_debugger.py=                   | =runtime/dap_bridge.py= against the real =debugpy= (=~/.zemacs.d/debugpy=, or the environment of the Python =$ZEMACS_DEBUGPY= names) and =lldb-dap=, and against =ps=: that ending a session leaves nothing running and kills nothing else. It says what it skips. C++ under lldb needs =sudo DevToolsSecurity -enable= once; the rest of C++ is checked against a stand-in that says things in lldb's order. |
 | =crates/dired/tests/dir.rs=, =crates/git/tests/repo.rs=, =remote.rs=, =crates/project/tests/project.rs=, =crates/term/tests/pty.rs=, =crates/tramp/tests/live.rs= | The crate against a real filesystem, repository, PTY or host. |
 

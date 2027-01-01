@@ -97,3 +97,9 @@
               (loop for y from 4 below (- 6 (ceiling level 3)) do (art-put c (+ 26 jolt) y #\!))))
           (when (< 24 k) (art-text c (+ x 2 (mod f 2)) 3 "s s") )
           (art-text c 50 2 (make-string (if (> k 27) (1+ n) (if (and (= n 0) (< k 4)) 3 n)) :initial-element #\I)))))))
+
+;;; A café: folder tabs like order cards, the bill typed, and the pages in an old
+;;; book face.
+(theme-look :tab-style "folder" :cursor-animation 70 :indent-guides "dots"
+            :backdrop "paper" :backdrop-strength 20 :font "Courier Prime"
+            :prose-font "/System/Library/Fonts/Supplemental/Baskerville.ttc")

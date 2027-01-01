@@ -358,3 +358,9 @@
                                     f))
                             (let ((stern (surface (- x half))) (bow (surface (+ x half))))
                               (boat c x (max 2 (- (/ (+ stern bow) 2.0) 0.5)) (max -0.45 (min 0.45 (/ (- stern bow) (* 2.0 half)))) f)))))))))))))))
+
+;;; A woodblock print: hairlines, wide margins, and a brush for the italics. This
+;;; one is the wave, so the cursor swells.
+(theme-look :page-margin 20 :tab-style "underline" :cursor-animation 150
+            :backdrop "gradient" :backdrop-strength 25 :font "Maple Mono"
+            :prose-font "/System/Library/Fonts/Supplemental/Iowan Old Style.ttc")

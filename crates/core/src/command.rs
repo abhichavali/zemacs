@@ -333,6 +333,9 @@ pub enum EditorCommand {
     /// Name the Lisp function that converts the live buffer's file — see
     /// [`Buffer::codec`]. `None` hands the file back to the plain text path.
     SetCodec(Option<String>),
+    /// What a mode says after its name on the modeline, for buffer `buffer` or the
+    /// live one. See [`Buffer::mode_process`].
+    SetModeProcess { buffer: Option<BufferId>, text: String },
     /// Replace buffer `buffer`'s text as though it had just been read from
     /// its file: unmodified, with no undo history to walk back into.
     ///

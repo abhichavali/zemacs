@@ -11,7 +11,8 @@
 //! - `layout.rs` — what lines are laid out as: hidden ones, centred ones, boxes,
 //!   and pictures in, over and under the text.
 //! - `hit.rs` — clicks, the wheel, mouse coordinates and the modeline click.
-//! - `chrome.rs` — the dashboard menu, the modeline and its bevel, truncation of
+//! - `dashboard.rs` — the dashboard: what a short pane loses, and its menu as text.
+//! - `chrome.rs` — the modeline and its bevel, truncation of
 //!   chrome text.
 //! - `floating.rs` — the palette, which-key, transients, and the boxes at the caret
 //!   and the pointer: how a candidate is read, and where things go.

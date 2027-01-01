@@ -236,7 +236,8 @@ and =*art-height*= and the menu's box in =*art-menu*=:
 
 Lay it out from those three: a window can be as small as 60 by 20 (below that the
 logo's place is used for nothing and the menu stands alone) and as large as the
-screen. Keep any one frame under about ten milliseconds, since a slice is never
+screen. The menu's box is another size in each =dashboard-style=, and the form runs again
+when that changes. Keep any one frame under about ten milliseconds, since a slice is never
 less than one frame; that means sprites and falling things, not =art-field= over
 the whole canvas. =runtime/themes/arcade.lisp= is the long example.
 

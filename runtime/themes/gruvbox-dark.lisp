@@ -163,3 +163,8 @@
       (dotimes (i 2)
         (let ((age (mod (+ f (* 20 i)) 40)))
           (when (< age 30) (art-put c (+ 26 (* 3 i) (round (* 1.4 (art-wave age 20)))) (- 6 (floor age 5)) (char "dP" i))))))))
+
+;;; Hi-fi of the seventies: heavy edges, chunky slab type, hard shadows and a folder
+;;; for every record.
+(theme-look :border-width 2 :shadow-strength 45 :shadow-style "hard" :tab-style "folder"
+            :cursor-animation 50 :motion "quick" :font "IBM Plex Mono")

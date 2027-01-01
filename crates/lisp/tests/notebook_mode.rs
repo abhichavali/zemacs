@@ -11,8 +11,14 @@
 //! language server is shown the code cells line for line, and org's keys are
 //! on in a markdown cell and off in a code cell.
 //!
-//! Needs `python3` on PATH (standard library only). Running a kernel needs
-//! Jupyter and is not tested here.
+//! What a run says is drawn: queued, running and for how long, how long it took,
+//! failed and at which line, in the traceback and in the cell. A data frame is laid
+//! out from its cells, a long output is folded until `TAB`, and the cell point is in
+//! is marked. Cells move with their outputs, and the modeline has the kernel.
+//!
+//! Needs `python3` on PATH (standard library only). No kernel is run: what the bridge
+//! would say of one is said here. That it does say it is `scripts/test_notebook.py`'s,
+//! against a stand-in server.
 //!
 //! One `#[test]`: `cl_boot` initialises a process-wide image.
 
@@ -20,7 +26,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use zemacs_core::{Editor, EditorCommand, Shared};
+use zemacs_core::{Editor, EditorCommand, HlKind, Shared};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -281,6 +287,131 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
         ed.apply(EditorCommand::InsertAt(at, "\n2+2".into()));
     }
     save(&NOTEBOOK.replace("    \"1+1\"\n", "    \"1+1\\n\",\n    \"2+2\"\n"));
+
+    // --- a run, as the bridge reports one ---------------------------------------------------
+    // `%nb-call` is what would ask for a kernel. It answers nothing, so cells stay queued
+    // until they are said to have got further.
+    let text = || shared.lock().unwrap().buffer.text.to_string();
+    let drawn = |ed: &Editor| -> Vec<String> {
+        // What stands for the headers, with how the cell stands after its number.
+        let text = ed.buffer.text.to_string();
+        let mut on: Vec<_> = ed.buffer.overlays().iter().filter(|o| o.display.is_some()).collect();
+        on.sort_by_key(|o| o.start);
+        let chars: Vec<char> = text.chars().collect();
+        let mut out: Vec<String> = Vec::new();
+        for o in on {
+            let line: String = chars[..o.start].iter().rev().take_while(|c| **c != '\n').collect();
+            match (line.ends_with('#'), chars[o.start]) {
+                (false, '#') => out.push(o.display.clone().unwrap()),
+                (true, _) => *out.last_mut().unwrap() += o.display.as_deref().unwrap(),
+                _ => {}
+            }
+        }
+        out
+    };
+    let heads = |what: &str, want: &[&str]| {
+        wait(&shared, &format!("{what}: {want:?}, not {:?}", drawn(&shared.lock().unwrap())), |ed| {
+            (drawn(ed) == want).then_some(())
+        })
+    };
+    let code = |at: &str| {
+        let ed = shared.lock().unwrap();
+        let text = ed.buffer.text.to_string();
+        ed.buffer.text.byte_to_char(text.find(at).unwrap_or_else(|| panic!("{at:?} in {text}")))
+    };
+    let kernel = |want: &str| {
+        wait(&shared, &format!("the modeline to say {want:?}"), |ed| (ed.buffer.mode_process == want).then_some(()))
+    };
+    lisp.eval("(defun %nb-call (method params on-ok &optional on-fail) (declare (ignore method params on-ok on-fail)))".into());
+    lisp.eval(format!(
+        "(defun say (method &rest more) (%nb-notify nil method (apply #'jobj \"key\" \"{id}\" more)))\n\
+         (let ((nb (gethash {id} *notebooks*))) (setf (notebook-kernel nb) \"k\" (notebook-name nb) \"python3\") \
+           (%nb-redecorate nb))"
+    ));
+    kernel("python3");
+    lisp.eval(format!("(progn (goto-char {}) (notebook-run-below))", code("import sys")));
+    heads("both are queued", &["Markdown", "In [*]:  queued", "Out[*]:", "In [*]:  queued"]);
+    kernel("python3, 2 to run");
+    let output = |cell: &str, state: &str, took: &str, count: u32, display: &str| {
+        let done = if state == "running" { "nil" } else { "t" };
+        lisp.eval(format!(
+            "(say \"jupyter/output\" \"cell\" {cell:?} \"state\" {state:?} \"took\" {took} \"count\" {count} \
+               \"done\" {done} \"display\" '({display}) \
+               \"pairs\" '((\"execution_count\" \"{count}\") (\"outputs\" \"[]\")))"
+        ));
+    };
+    output("0bd715e2", "running", "0.01", 5, "(\"text\" \"hi\")");
+    heads("one runs", &["Markdown", "In [*]:  running", "Out[*]:", "In [*]:  queued"]);
+    lisp.eval("(say \"jupyter/tick\" \"cell\" \"0bd715e2\" \"took\" 2.01)".into());
+    heads("and says for how long", &["Markdown", "In [*]:  running 2 s", "Out[*]:", "In [*]:  queued"]);
+
+    // It fails at its second line, called from its last.
+    let trace = "-----\nZeroDivisionError      Traceback (most recent call last)\n\
+                 Cell In[5], line 4\n      2 print('hi')\n      3 1+1\n----> 4 2+2\n\n\
+                 Cell In[5], line 2\n      1 import sys\n----> 2 print('hi')\n\n\
+                 ZeroDivisionError: division by zero";
+    output("0bd715e2", "failed", "2.5", 5, &format!("(\"text\" \"hi\") (\"traceback\" {trace:?} \"ZeroDivisionError\")").replace("\\n", "\n"));
+    output("ba4e897d", "skipped", "nil", 0, "");
+    lisp.eval("(say \"jupyter/closed\")".into());
+    heads("one failed", &["Markdown", "In [5]:  failed after 2.5 s", "Out[5]:", "In [0]:  not run: one before it failed"]);
+    kernel("python3 is gone");
+    wait(&shared, "the line that failed marked, in the cell and in each frame", |ed| {
+        let line = |at: usize| ed.buffer.text.char_to_line(at);
+        let of = |o: &zemacs_core::Overlay| ed.buffer.text.line(line(o.start)).to_string();
+        let in_cell: Vec<_> = ed.buffer.overlays().iter().filter(|o| o.gutter.as_deref() == Some("▶")).map(of).collect();
+        let lit: Vec<_> = ed.buffer.overlays().iter()
+            .filter(|o| o.line_background == Some(HlKind::Region) && o.gutter.is_none()).map(of).collect();
+        (in_cell == ["print('hi')\n"] && lit == ["----> 4 2+2\n", "----> 2 print('hi')\n"]).then_some(())
+    });
+
+    // --- a data frame ------------------------------------------------------------------------
+    let frame = r#"("table" "raw" (("head" ("" "city" "people")) ("rows" ("0" "Oslo" "709037") ("1" "Å" "41")) ("foot" . "2 rows × 2 columns")))"#;
+    output("ba4e897d", "done", "0.5", 6, frame);
+    wait(&shared, "a table in columns, its numbers in line on the right", |ed| {
+        ed.buffer.text.to_string().ends_with(
+            "# %% [out] ba4e897d\n   city  people\n───────────────\n0  Oslo  709037\n1  Å         41\n2 rows × 2 columns\n",
+        ).then_some(())
+    });
+    heads("it took a while", &["Markdown", "In [5]:  failed after 2.5 s", "Out[5]:", "In [6]:  500 ms", "Out[6]:"]);
+
+    // --- a long output -----------------------------------------------------------------------
+    let folds = |ed: &Editor| -> Vec<String> {
+        ed.buffer.overlays().iter().filter(|o| o.display.as_deref().is_some_and(|d| d.contains(" more line")))
+            .filter_map(|o| o.display.clone()).collect()
+    };
+    let hidden = |ed: &Editor| {
+        let row = |l: &usize| ed.buffer.text.line(*l).to_string().starts_with("row ");
+        (0..ed.buffer.len_lines()).filter(|l| row(l) && ed.buffer.fold_over(*l).is_some()).count()
+    };
+    let long: String = (1..=100).map(|n| format!("row {n}\n")).collect();
+    output("ba4e897d", "done", "0.5", 7, &format!("(\"text\" {:?})", long.trim_end()).replace("\\n", "\n"));
+    wait(&shared, "the rest of a long output folded away", |ed| {
+        (folds(ed) == ["80 more lines, TAB shows all"] && hidden(ed) == 79).then_some(())
+    });
+    lisp.eval(format!("(progn (goto-char {}) (notebook-toggle-output))", code("row 7\n")));
+    wait(&shared, "all of it", |ed| (folds(ed).is_empty() && hidden(ed) == 0).then_some(()));
+    lisp.eval("(notebook-toggle-output)".into());
+    wait(&shared, "its first lines again", |ed| (hidden(ed) == 79).then_some(()));
+
+    // --- the cell point is in, and moving it ---------------------------------------------------
+    let marked = |ed: &Editor| {
+        let o = ed.buffer.overlays().iter().find(|o| o.line_bar.is_some())?;
+        Some((ed.buffer.slice_string(o.start, o.start + 15), ed.buffer.cursor))
+    };
+    lisp.eval(format!("(progn (goto-char {}) (%nb-org-keys-follow))", code("import sys") + 3));
+    wait(&shared, "its cell marked", |ed| (marked(ed)?.0 == "# %% [code] 0bd").then_some(()));
+    lisp.eval("(notebook-move-cell-up)".into());
+    wait(&shared, "it above the prose", |ed| ed.buffer.text.to_string().starts_with("# %% [code] 0bd715e2\nimport sys").then_some(()));
+    let moved = text();
+    assert!(moved.find("# %% [out] 0bd715e2").unwrap() < moved.find("# %% [markdown]").unwrap(), "its output with it: {moved}");
+    wait(&shared, "point still in the same place of it", |ed| {
+        (ed.buffer.cursor == "# %% [code] 0bd715e2\nimp".len() && marked(ed)?.0 == "# %% [code] 0bd").then_some(())
+    });
+    lisp.eval("(progn (notebook-move-cell-up) (notebook-move-cell-down) (notebook-move-cell-down) (notebook-move-cell-down))".into());
+    wait(&shared, "it is the last one", |ed| {
+        let t = ed.buffer.text.to_string();
+        (t.find("ba4e897d").unwrap() < t.find("0bd715e2").unwrap() && ed.status.contains("last cell")).then_some(())
+    });
 
     let _ = std::fs::remove_dir_all(&dir);
 }

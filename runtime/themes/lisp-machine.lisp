@@ -102,3 +102,11 @@
           (when (<= 74 f 80) (art-put c (+ 47 (- f 74)) (+ 4 (floor (- f 74) 2)) #\)))
           (when (<= 66 f 84) (art-text c 18 0 "; one too many"))
           (when (<= 85 f 94) (art-text c 25 0 "=> T")))))))
+
+;;; A bitmapped workstation: windows with two-point frames and solid shadows, raised
+;;; mode lines, a scroll bar that is always there.
+(theme-look :border-width 2 :shadow-strength 100 :shadow-style "hard" :density "compact"
+            :pane-gap 4 :tab-style "folder" :modeline-style "bevel" :cursor-animation 0
+            :cursor-blink "blink" :motion "none" :current-line-style "outline"
+            :scroll-bar "always" :ui-size 100 :font "Departure Mono"
+            :dashboard-style "card")

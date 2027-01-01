@@ -373,16 +373,22 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-row ...)= =(ui-column ...)= =(ui-space)=     | Side by side with their middles in line; down the page; all the room there is, to push what follows to the far end |
 | =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a group: in the theme's =heading-1=, =-2= and =-3= |
 | =(ui-label words ...)=                          | One line, cut with an ellipsis where there is no room. A =run='s keywords |
+| =(ui-aside words ...)= =(ui-mono words ...)=      | =ui-label= for the quieter words beside something: a place, a type, a time; and for the words of a program |
 | =(ui-text run ...)=                             | A paragraph to be read                   |
 | =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, in bold and the colour which-key has for one |
 | =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a solid block of its tone with the letters knocked out; several that wrap |
-| =(ui-button words :tag :icon :key :kind :help :busy)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help= |
+| =(ui-button words :tag :icon :key :kind :help :busy :disabled)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help=. =:disabled= is grey and does nothing |
+| =(ui-tools tool ...)=                           | What can be done to one thing, as buttons side by side, each with its key: a debugger's stepping. A tool is =(ICON TAG :help :key :tone :disabled :busy)=, or =NIL= for a little room between two groups. One that cannot be used stays where it was, grey |
+| =(ui-act icon tag help)=                        | A small quiet button among other things on a row, no higher than they are |
+| =(ui-switch on tag :help)=                      | Whether something is on, =[x]= or =[ ]=, and what changes it |
 | =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key :help)=, and =WORDS= may be =NIL= with an icon, for a narrow window. The mark glides when =CURRENT= changes, and is what =tab-style= says |
 | =(ui-field ...)=                                | The page's filter, for =/=                 |
 | =(ui-card ...)= =(ui-divider)=                    | A panel; a hairline                      |
 | =(ui-item ... :tag f)=                          | A row the keyboard goes to               |
 | =(ui-callout tone title ...)=                   | Something not to go past                 |
-| =(ui-section title open toggle ...)=            | A heading that shows and hides what is under it |
+| =(ui-state icon tone title :words :said :busy)= | How a thing stands, for the top of its page, with what a program had to say about it under =:said= |
+| =(ui-section title open toggle :count :actions :inset ...)= | A heading that shows and hides what is under it |
+| =(ui-branch depth open tag ...)=                | A row of a tree, under as many lines as it is deep. =OPEN= is =T=, =NIL= or =:leaf= |
 | =(ui-progress done total :tone)= =(ui-spinner words)= | A bar; a wheel, while something runs and only then |
 | =(ui-list table columns :tag :search :keep)= =(ui-headings columns)= | Any number of rows, and their titles |
 | =(ui-table columns rows)=                       | A few rows, each cell a node             |

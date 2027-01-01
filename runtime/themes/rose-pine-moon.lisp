@@ -192,3 +192,8 @@
             (art-sprite c (+ 24 lean) (if (= (abs lean) 3) 2 1) '("  .-\"-." " ( (@) )" "  `-.-`"))
             (art-text c 28 4 (cond ((< lean 0) "\\") ((> lean 0) "/") (t "l")))
             (art-text c 28 5 "l") (art-text c 28 6 "l") (art-text c 26 5 "\\_") (art-text c 29 6 "_/")))))))
+
+;;; The same room at moonrise: a little light from above.
+(theme-look :density "roomy" :cursor-animation 90 :backdrop "gradient"
+            :backdrop-strength 20
+            :prose-font "/System/Library/Fonts/Supplemental/Athelas.ttc")

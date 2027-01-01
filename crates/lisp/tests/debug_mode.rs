@@ -4,8 +4,10 @@
 //! you edit around it, through having the line retyped and the file reformatted,
 //! and goes when the line is deleted. What is started is what is on disk, saved
 //! first. A stop lights its line up in the right file, opened if it was not, with
-//! the keyboard left where it was. The panel opens a value where the cursor is, and
-//! the console takes output above the line being typed without disturbing it.
+//! the keyboard left where it was. The panel is a page: what `RET' is on opens a
+//! value or goes to a frame, a button with nothing to do cannot be pressed, and a
+//! breakpoint turned off is kept and not stopped at. How a session ended, or that it
+//! never began and why, is said there. The console takes output above the line being typed without disturbing it.
 //! Nothing a program says is read as Lisp.
 //!
 //! The real adapters, and that nothing is left running, are
@@ -21,6 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zemacs_core::{Buffer, Editor, EditorCommand, HlKind, Shared};
+use zemacs_gui::{Node, Run, Scene};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -150,6 +153,42 @@ fn text(ed: &Editor, name: &str) -> String {
     named(ed, name).map_or(String::new(), |b| b.text.to_string())
 }
 
+/// The panel's words, a `|` after each box of them.
+fn panel(ed: &Editor) -> String {
+    let scene = named(ed, "*debug*").and_then(|b| b.scene.as_ref());
+    scene.and_then(|s| Some(words(s, s.root()?))).unwrap_or_default()
+}
+
+fn words(scene: &Scene, id: usize) -> String {
+    match scene.node(id) {
+        Some(Node::Block(b)) => b.children.iter().map(|&c| words(scene, c)).collect(),
+        Some(Node::Text { runs, .. }) => {
+            let of = |r: &Run| match r {
+                Run::Text { text, .. } => text.clone(),
+                _ => String::new(),
+            };
+            let said: String = runs.iter().map(of).collect();
+            if said.is_empty() { said } else { said + "|" }
+        }
+        _ => String::new(),
+    }
+}
+
+/// The item of the panel whose words start like this, which `j` and `k` go to.
+fn item(ed: &Editor, starts: &str) -> Option<usize> {
+    let scene = named(ed, "*debug*")?.scene.as_ref()?;
+    (0..scene.count()).find(|&n| words(scene, scene.item(n).unwrap().0).starts_with(starts))
+}
+
+/// Whether the button that says this when it is pointed at can be pressed.
+fn can(ed: &Editor, help: &str) -> Option<bool> {
+    let scene = named(ed, "*debug*")?.scene.as_ref()?;
+    (0..scene.len()).find_map(|id| match scene.node(id)? {
+        Node::Block(b) if b.help.as_deref() == Some(help) => Some(b.tag.is_some()),
+        _ => None,
+    })
+}
+
 /// Where the program is said to be: the line lit up, and only one is.
 fn lit(ed: &Editor) -> Option<(PathBuf, usize)> {
     let mut all = ed.buffers().flat_map(|b| {
@@ -266,32 +305,45 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
     asked("start", "b = 4\\nprint(a)");
     asked("start", "\"lines\": [{\"condition\": null, \"line\": 3, \"log\": null}]");
     wait(&shared, "the stop", |ed| (lit(ed)? == (prog.clone(), 3)).then_some(()));
-    wait(&shared, "the panel", |ed| text(ed, "*debug*").contains("trap").then_some(()));
+    wait(&shared, "the panel", |ed| panel(ed).contains("trap").then_some(()));
     {
         let ed = shared.lock().unwrap();
         assert_eq!(ed.buffer.path.as_ref(), Some(&prog), "the keyboard stays in the code");
         assert_eq!(ed.frame().windows.len(), 3, "the code, the panel and the console");
-        let panel = text(&ed, "*debug*");
-        assert!(panel.starts_with("At a breakpoint\nprog.py\n"), "{panel}");
-        assert!(panel.contains("▶ here  prog.py:3\n  caller  prog.py:4\n"), "{panel}");
-        assert!(panel.contains("▾ Locals\n  ▸ xs  [7]\n    trap  #.(setf *trapped* t)\n"), "{panel}");
-        assert!(panel.ends_with("Breakpoints\n● prog.py:3\n"), "{panel}");
+        assert_eq!(ed.status, "At a breakpoint — here, line 3");
+        let said = panel(&ed);
+        assert!(said.starts_with("At a breakpoint|here  ·  prog.py, line 3|"), "{said}");
+        assert!(said.contains("|Call stack (2)|▶|here|prog.py:3|caller|prog.py:4|"), "{said}");
+        assert!(said.contains("|Variables|Locals|xs|=|[7]|trap|=|#.(setf *trapped* t)|"), "{said}");
+        assert!(said.contains("|Breakpoints (1)|[x]|●|b = 4|prog.py:3|"), "{said}");
+        assert_eq!(can(&ed, "Run this line, and stop at the next"), Some(true));
         let console = text(&ed, "*debug-console*");
         assert!(console.ends_with("half a \n❯ "), "{console}");
     }
 
-    // A value opens where the cursor is, in the panel, and stays open after.
-    lisp.eval("(progn (debug-console) (set-evil-state \"normal\") (select-window (first (find \"*debug*\" \
-               (window-list) :key #'second :test #'string=))) (goto-line 10) (debug-panel-open))".into());
+    // A value opens where the keyboard is, in the panel, and stays open after.
+    let on_panel = |starts: &str, command: &str| {
+        let n = item(&shared.lock().unwrap(), starts).unwrap_or_else(|| panic!("{starts} is not on the panel"));
+        lisp.eval(format!(
+            "(progn (set-evil-state \"normal\") (select-window (first (find \"*debug*\" (window-list) \
+             :key #'second :test #'string=))) (scene-select {n}) ({command}))"
+        ));
+    };
+    lisp.eval("(debug-console)".into());
+    on_panel("xs|", "debug-panel-open");
     asked("view", "Locals\\u001fxs");
-    wait(&shared, "the value opened", |ed| {
-        text(ed, "*debug*").contains("  ▾ xs  [7]\n      0  7\n").then_some(())
-    });
+    wait(&shared, "the value opened", |ed| panel(ed).contains("|xs|=|[7]|0|=|7|trap|").then_some(()));
+    {
+        let ed = shared.lock().unwrap();
+        let on = ed.buffer.scene.as_ref().and_then(|s| s.selected);
+        assert_eq!((on, on.is_some()), (item(&ed, "xs|"), true), "the keyboard is on what was opened");
+    }
 
     // --- into a file that is not open, from the panel --------------------------
     lisp.eval("(debug-into)".into());
     asked("resume", "stepIn");
     wait(&shared, "the other file, lit", |ed| (lit(ed)? == (other.clone(), 2)).then_some(()));
+    wait(&shared, "nothing said of the stop before", |ed| (!ed.status.contains("line 3")).then_some(()));
     wait(&shared, "the panel to have the keyboard back", |ed| (ed.buffer.name() == "*debug*").then_some(()));
     marked("the breakpoint, still there", &[(3, "●")]);
 
@@ -312,11 +364,12 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
     wait(&shared, "what was printed, above what is being typed", |ed| {
         text(ed, "*debug-console*").ends_with("line\nnext\nValueError: no\n❯ draft").then_some(())
     });
-    wait(&shared, "the panel to say so", |ed| text(ed, "*debug*").starts_with("ValueError: no\n").then_some(()));
+    wait(&shared, "the panel to say so", |ed| {
+        panel(ed).starts_with("Stopped by an exception|here  ·  other.py, line 3|ValueError: no|").then_some(())
+    });
 
     // --- a caller, from the panel: `RET' on it goes there ----------------------
-    lisp.eval("(progn (set-evil-state \"normal\") (select-window (first (find \"*debug*\" (window-list) \
-               :key #'second :test #'string=))) (goto-line 6) (debug-panel-open))".into());
+    on_panel("caller|", "debug-panel-open");
     asked("view", "\"frame\": 1");
     wait(&shared, "the caller, lit and under the cursor", |ed| {
         (lit(ed)? == (prog.clone(), 4) && ed.buffer.path.as_ref() == Some(&prog)
@@ -325,9 +378,39 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
 
     // --- the end --------------------------------------------------------------
     lisp.eval("(debug-continue)".into());
-    wait(&shared, "the end", |ed| text(ed, "*debug*").starts_with("Ended, exit code 0\n").then_some(()));
+    wait(&shared, "the end", |ed| panel(ed).starts_with("Ended, exit code 0|prog.py|").then_some(()));
+    assert_eq!(can(&shared.lock().unwrap(), "Run this line, and stop at the next"), Some(false));
+    assert_eq!(can(&shared.lock().unwrap(), "Start"), Some(true));
     assert_eq!(lit(&shared.lock().unwrap()), None);
     marked("the breakpoint, for next time", &[(3, "●")]);
+
+    // --- a breakpoint that is off ---------------------------------------------
+    // Kept, in the margin and on the panel, and the next run is not told of it.
+    on_panel("[x]|●|b = 4|", "debug-panel-switch");
+    wait(&shared, "the mark, in no colour of its own", |ed| {
+        let o = named(ed, "prog.py")?.overlays().iter().find(|o| o.gutter.is_some())?;
+        (o.gutter_face == Some(HlKind::Comment)).then_some(())
+    });
+    lisp.eval("(debug-start)".into());
+    asked("start", "\"lines\": []");
+    lisp.eval("(debug-breakpoint-off)".into());
+
+    // --- one that never starts -------------------------------------------------
+    lisp.eval("(debug-stop)".into());
+    wait(&shared, "the end of that", |ed| panel(ed).starts_with("Ended").then_some(()));
+    lisp.eval(format!("(progn (setf *debug-bridge-python* \"{}/nothing\") (debug-restart))", dir.display()));
+    wait(&shared, "why it did not start", |ed| panel(ed).starts_with("It could not start|prog.py|").then_some(()));
+
+    // --- without debugpy -------------------------------------------------------
+    // Asked as ever, and the panel has a button for it.
+    lisp.eval(format!(
+        "(progn (setf *debug-debugpy* \"{}/none\") (select-window (%db-code-window)) (setf *db-last* nil) (debug-start))",
+        dir.display()
+    ));
+    wait(&shared, "the question", |ed| {
+        ed.prompt.is_some().then_some(())?;
+        panel(ed).contains("|Python needs debugpy to be debugged|").then_some(())
+    });
     lisp.eval("(message (format nil \"trapped ~a\" *trapped*))".into());
     wait(&shared, "an answer", |ed| {
         ed.messages.iter().find(|m| m.starts_with("trapped ")).map(|m| assert_eq!(m, "trapped NIL"))

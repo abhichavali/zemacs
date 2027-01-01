@@ -108,3 +108,9 @@
                   (when (< k (/ (- f 60) 3.0))
                     (art-put c (+ 21 (* 6 i) (* 1.4 (sin (+ (* 0.45 f) (* 1.5 k) i)))) y (if (evenp (+ k (floor f 3))) #\( #\))))))))
           (when (<= 88 f 94) (art-text c 43 4 "aahh")))))))
+
+;;; A tea bowl: thrown by hand, on a tray with room to spare. Slightly wobbly
+;;; letters, and a corner worn off everything.
+(theme-look :corner-radius 8 :density "roomy" :page-margin 20 :pane-gap 12
+            :cursor-animation 120 :backdrop "paper" :backdrop-strength 30
+            :font "Fantasque Sans Mono")

@@ -115,3 +115,7 @@
                (ch (char "O0@8%&" i)))
           (art-put c x y ch)
           (art-put c (1+ x) y ch))))))
+
+;;; TextMate and Sublime, 2006: folder tabs, dotted guides, a bar along the bottom.
+(theme-look :tab-style "folder" :cursor-animation 0 :motion "quick"
+            :indent-guides "dots" :scroll-bar "always")

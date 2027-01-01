@@ -171,3 +171,8 @@
           (when (< age 36)
             (art-put c (+ 32 (floor age 5) (round (art-wave age 24))) (- 3 (floor age 9)) (if (< age 14) #\z #\Z)))))
       (art-text c 0 7 (make-string 56 :initial-element #\=)))))
+
+;;; The same table with the lamp off: darker at the edges, and the cursor breathes
+;;; in its sleep.
+(theme-look :corner-radius 6 :cursor-animation 80 :cursor-blink "fade"
+            :backdrop "vignette" :backdrop-strength 20)

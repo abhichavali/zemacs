@@ -50,8 +50,8 @@ what is installed, and the stack leaves them out.")
   "A breakpoint. OVERLAY is where it is while its buffer is open, and LINE where
 it was when last looked at. NEAR is the text of that line and of those on either
 side of it, and LINES how long the file was, to find it again by when an edit
-swallowed the overlay whole."
-  path line condition log overlay near lines (ok t) said)
+swallowed the overlay whole. OFF is one that is kept and not stopped at."
+  path line condition log overlay near lines (ok t) said off)
 
 (defvar *db-points* nil "Every breakpoint, kept from one session to the next.")
 (defvar *db-watches* nil "The expressions watched, as typed.")
@@ -71,6 +71,11 @@ hearing how it went, when a key pressed again would be a step too many.")
 (defvar *db-view* nil "The stack, variables and watches as last sent.")
 (defvar *db-open* '("Locals") "The rows that are open, as the bridge names them.")
 (defvar *db-all-frames* nil "Whether the panel lists the whole of a long stack.")
+(defvar *db-shut* nil "The parts of the panel that are closed, by their titles.")
+(defvar *db-over* nil
+  "How the last session came to an end: :CANNOT when it never started, or else :ENDED.")
+(defvar *db-missing* nil
+  "Whether a program was not started for want of debugpy: T, or :INSTALLING.")
 
 (defvar *db-here* nil "The overlay on the line the program is at.")
 (defvar *db-at* nil "Where that is: (PATH LINE).")
@@ -83,8 +88,8 @@ back to or NIL.")
 window to another the editor answers with the first one's until it has drawn.")
 
 (defvar *db-panel* nil "The panel's buffer id.")
-(defvar *db-rows* #() "What each line of the panel is: (KIND ARGUMENTS...), or NIL.")
-(defvar *db-paint* nil "The panel's overlays.")
+(defvar *db-rows* nil
+  "What the items of the panel's page are: (TAG KIND ARGUMENTS...), last to first.")
 (defvar *db-console* nil "The console's buffer id.")
 (defvar *db-prompt* nil "The overlay on the console's prompt.")
 (defvar *db-partial* nil "Whether the program's last line of output is unfinished.")
@@ -138,16 +143,25 @@ window to another the editor answers with the first one's until it has drawn.")
           (db-point-lines point) (line-count))
     (when ov (%db-dress point))))
 
+(defun %db-shape (point)
+  "The mark POINT has in the margin and in the panel: a dot, which is a diamond where
+there is more to it than stopping, and hollow where it did not take."
+  (cond ((not (db-point-ok point)) "○")
+        ((db-point-log point) "◇")
+        ((db-point-condition point) "◆")
+        (t "●")))
+
+(defun %db-colour (point)
+  (if (and (db-point-ok point) (not (db-point-off point))) "error" "comment"))
+
 (defun %db-dress (point)
   "The mark beside POINT's line, by what kind it is and whether it took."
   (let ((ov (db-point-overlay point)))
-    (overlay-put ov 'gutter (cond ((not (db-point-ok point)) "○")
-                                  ((db-point-log point) "◇")
-                                  ((db-point-condition point) "◆")
-                                  (t "●")))
-    (overlay-put ov 'gutter-face (if (db-point-ok point) "error" "comment"))
+    (overlay-put ov 'gutter (%db-shape point))
+    (overlay-put ov 'gutter-face (%db-colour point))
     (overlay-put ov 'help-echo
-                 (cond ((not (db-point-ok point))
+                 (cond ((db-point-off point) "off")
+                       ((not (db-point-ok point))
                         (format nil "not stopped at: ~a" (or (db-point-said point) "no code here")))
                        ((db-point-log point) (format nil "prints ~a" (db-point-log point)))
                        ((db-point-condition point)
@@ -202,15 +216,16 @@ one of them is on another line now, or gone."
     moved))
 
 (defun %db-lines (path)
-  "PATH's breakpoints as the bridge takes them."
-  (mapcar (lambda (point)
-            (jobj "line" (db-point-line point) "condition" (db-point-condition point)
-                  "log" (db-point-log point)))
-          (%db-points-in path)))
+  "PATH's breakpoints as the bridge takes them: the ones that are not off."
+  (or (loop for point in (%db-points-in path)
+            unless (db-point-off point)
+              collect (jobj "line" (db-point-line point) "condition" (db-point-condition point)
+                            "log" (db-point-log point)))
+      :empty-array))
 
 (defun %db-tell (path)
   "A session that is running hears of a change to PATH's breakpoints."
-  (%db-call "breakpoints" (jobj "path" path "lines" (or (%db-lines path) :empty-array)))
+  (%db-call "breakpoints" (jobj "path" path "lines" (%db-lines path)))
   (%db-draw))
 
 (defun %db-file-here ()
@@ -281,6 +296,20 @@ it away."
                          ((%db-point-here) (%db-drop (%db-point-here)) (%db-tell path))))))))
   nil)
 
+(defun %db-switch (point)
+  "Turn POINT off, or on again."
+  (setf (db-point-off point) (not (db-point-off point))
+        (db-point-ok point) t)
+  (when (db-point-overlay point) (ignore-errors (%db-dress point)))
+  (%db-tell (db-point-path point)))
+
+(defun debug-breakpoint-off ()
+  "Turn the breakpoint on this line off without forgetting it, or on again."
+  (let* ((path (%db-file-here)) (point (and path (%db-point-here))))
+    (cond (point (%db-switch point))
+          (path (%db-say "there is no breakpoint on this line"))))
+  nil)
+
 (defun debug-breakpoints-clear ()
   "Take every breakpoint away, in every file."
   (let ((paths (remove-duplicates (mapcar #'db-point-path *db-points*) :test #'equal))
@@ -302,6 +331,7 @@ breakpoints costs one question, and none at all while there are no breakpoints."
 (defun %db-switched ()
   "On `*buffer-switch-functions*': a file came on screen. It may be the one a stop
 is waiting for, and one just opened has marks to be drawn."
+  (when *db-missing* (%db-draw))        ; it may be there by now
   (when (or *db-arriving* *db-points* *db-at*)
     (let ((path (buffer-file-name)))
       (when path
@@ -460,6 +490,7 @@ do is said."
 
 (defun %db-stopped (stop)
   (let* ((reason (or (jget stop "reason") "")) (raised (string= reason "exception"))
+         (step (string= reason "step"))
          (first (member *db-state* '(:starting :running))))
     (setf *db-state* :stopped
           *db-note* (%db-why reason (or (jget stop "text") "")) *db-bad* raised
@@ -469,10 +500,14 @@ do is said."
     (%db-show-frame)
     (%db-draw)
     (when raised (%db-print (format nil "~a~%" *db-note*) "error"))
+    ;; A program that goes from one breakpoint to the next in no time is never seen
+    ;; running, and its second stop is news all the same. A step is not, but what was
+    ;; said of the stop before it is no longer true.
     (let ((frame (%db-frame)))
-      (when (or raised first)
-        (message (format nil "~a~@[ — ~a~]" *db-note*
-                         (and frame (format nil "~a, line ~a" (jget frame "name") (jget frame "line")))))))))
+      (if (or raised first (not step))
+          (message (format nil "~a~@[ — ~a~]" *db-note*
+                           (and frame (format nil "~a, line ~a" (jget frame "name") (jget frame "line")))))
+          (message "")))))
 
 (defun %db-placed (answer)
   "How the adapter took a breakpoint. It may have put it on the next line that has
@@ -501,7 +536,8 @@ code, and then that is where it is."
   (let ((next *db-next*) (text (or text "")))
     (rpc-stop *db-conn*)
     (%db-dark)
-    (setf *db-conn* nil *db-state* nil *db-next* nil *db-view* nil *db-at* nil *db-arriving* nil
+    (setf *db-over* (if (and (eq *db-state* :starting) (string/= text "")) :cannot :ended)
+          *db-conn* nil *db-state* nil *db-next* nil *db-view* nil *db-at* nil *db-arriving* nil
           *db-bad* (or (string/= text "") (not (member code '(0 nil))))
           *db-note* (cond ((string/= text "") text)
                           (code (format nil "Ended, exit code ~a" code))
@@ -534,7 +570,8 @@ read what you type. The keyboard goes there with it."
      (setf *db-next* start)
      (%db-call "stop" nil))
     (t
-     (setf *db-last* start *db-view* nil *db-note* "Starting…" *db-bad* nil *db-state* :starting)
+     (setf *db-last* start *db-view* nil *db-note* "Starting…" *db-bad* nil *db-state* :starting
+           *db-missing* nil)
      (%db-show-windows)
      (%db-print (format nil "~:[~;~%~]— ~a —~%" (< 1 (or (%db-prompt-start) 0)) (getf start :title))
                 "comment")
@@ -581,11 +618,17 @@ read what you type. The keyboard goes there with it."
           (%db-say "the file is not saved, so nothing was started")
           (%db-launch start)))))
 
+(defun %db-debugpy-python ()
+  (format nil "~abin/python" (%lsp-directory (%expand-home *debug-debugpy*))))
+
 (defun %db-debugpy ()
-  "The Python that has debugpy, or NIL having offered to install it."
-  (let ((python (format nil "~abin/python" (%lsp-directory (%expand-home *debug-debugpy*)))))
+  "The Python that has debugpy, or NIL having offered to install it: asked here, and
+said at more length in the panel, where there is a button for it."
+  (let ((python (%db-debugpy-python)))
     (cond ((probe-file python) python)
-          (t (completing-read (format nil "Debugging Python needs debugpy. Install it in ~a? "
+          (t (setf *db-missing* t)
+             (%db-show-windows)
+             (completing-read (format nil "Debugging Python needs debugpy. Install it in ~a? "
                                       *debug-debugpy*)
                               '("yes" "no")
                               (lambda (answer) (when (equal answer "yes") (debug-setup))))
@@ -596,6 +639,7 @@ read what you type. The keyboard goes there with it."
 project is touched, and running it again brings it up to date."
   (let ((uv (executable-find "uv"))
         (dir (string-right-trim "/" (%expand-home *debug-debugpy*))))
+    (when *db-missing* (setf *db-missing* :installing) (%db-draw))
     ;; The paths are arguments and not part of the script, as in `ide-run'.
     (if uv
         (%ide-output "debug-setup" "/" "/bin/sh" "-c"
@@ -805,6 +849,7 @@ running, the debugger's windows go."
 that nothing catches always stops the program."
   (setf *db-raised* (not *db-raised*))
   (%db-call "exceptions" (jobj "raised" *db-raised*))
+  (%db-draw)
   (%db-say (if *db-raised*
                "stopping at every exception raised"
                "stopping at exceptions nothing catches"))
@@ -933,20 +978,27 @@ ID when it is there already: a read-only one does not say."
   (or (%db-live-id) id))
 
 (defun %db-show-windows ()
-  "The panel over the console, to the right of the code. The keyboard stays."
+  "The panel over the console, to the right of the code. The keyboard stays. Where both
+are new the code has the larger share of the width, and the panel of the height: there is
+more to see in them."
   (let ((here (window-id)))
-    (flet ((shown (name) (first (find name (window-list) :key #'second :test #'string=))))
-      (let ((panel (shown *db-panel-name*)) (console (shown *db-console-name*)))
+    (flet ((shown (name) (first (find name (window-list) :key #'second :test #'string=)))
+           (shrink (right down) (unless (= 0 right down) (%do "window-size" nil (- right) (- down)))))
+      (let ((panel (shown *db-panel-name*)) (console (shown *db-console-name*)) (wide 0) (high 0))
         (unless (and panel console)
           (cond (panel (select-window panel) (split-window-below))
                 (console (select-window console) (split-window-below))
-                (t (select-window (%db-code-window)) (split-window-right)))
+                (t (select-window (%db-code-window))
+                   ;; In steps, which are about three columns and a little over a line.
+                   (setf wide (floor (window-width) 38) high (floor (window-height) 7))
+                   (split-window-right)))
           (unless panel
             (setf *db-panel* (%db-buffer *db-panel-name* 'debug-panel *db-panel*))
-            (set-buffer-read-only t)
+            (shrink wide 0)
             (unless console (split-window-below)))
           (unless console
             (setf *db-console* (%db-buffer *db-console-name* 'debug-console-keys *db-console*))
+            (shrink 0 high)
             (%db-prompt-start)
             (goto-char (point-max)))
           (select-window here))))
@@ -969,101 +1021,235 @@ ID when it is there already: a read-only one does not say."
       (%db-show-windows))
   nil)
 
-;;; The panel is text, written whole and swapped in with `load-text', which changes
-;;; only what differs and keeps your place. So a step redraws the rows that moved.
+;;; The panel is a page: how things stand and the buttons that go on from there, over
+;;; the variables, the watches, the stack and the breakpoints. It is built whole and
+;;; swapped in, and keeps your place. Everything on it that the keyboard goes to is in
+;;; `*db-rows*' by its tag, which is how `RET' and `x' know what they are on.
 
-(defun %db-draw ()
-  "Write the panel as things stand, if there is one."
-  (when (and *db-panel* (%query "buffer-place" *db-panel* 0))
-    (let ((out (make-string-output-stream)) (at 0) (rows nil) (paint nil))
-      (labels
-          ((row (action &rest pieces)
-             ;; A piece is a string, or (STRING FACE), or (STRING :BAND FACE).
-             (dolist (piece pieces)
-               (let* ((text (if (consp piece) (first piece) piece)) (end (+ at (length text))))
-                 (when (and (consp piece) (second piece) (< at end)) (push (list* at end (rest piece)) paint))
-                 (write-string text out)
-                 (setf at end)))
-             (terpri out)
-             (incf at)
-             (push action rows))
-           (heading (text &optional action) (row nil) (row action (list text "heading-2")))
-           (node (n depth kind)
-             (let ((path (jget n "path")) (name (or (jget n "name") "")) (value (or (jget n "value") "")))
-               (row (cond ((eq kind :watch) (list :watch name path (jget n "more")))
-                          ((jget n "more") (list :value path)))
-                    (make-string (* 2 depth) :initial-element #\Space)
-                    (cond ((jget n "open") "▾ ") ((jget n "more") "▸ ") (t "  "))
-                    (list name "variable")
-                    (cond ((string/= value "")
-                           (list (format nil "  ~a" value)
-                                 (cond ((jget n "bad") "comment") ((jget n "changed") "warning"))))
-                          ((string/= (or (jget n "type") "") "")
-                           (list (format nil "  ~a" (jget n "type")) "comment"))
-                          (t "")))
-               (dolist (child (jget n "children")) (node child (1+ depth) :value)))))
-        (row nil (list (or *db-note*
-                           (case *db-state* ((:running :moving) "Running") (:starting "Starting…")
-                             (t "Nothing is being debugged")))
-                       (if *db-bad* "error" "heading-1")))
-        (when *db-last* (row nil (list (getf *db-last* :title) "comment")))
-        (when (member *db-state* '(:stopped :moving))
-          (let* ((frames (jget *db-view* "frames")) (current (or (jget *db-view* "frame") 0))
-                 (shown (if *db-all-frames* (length frames) (max *db-frames-shown* (1+ current)))))
-            (heading "Call stack")
-            (loop for frame in frames for i from 0 below shown
-                  for path = (jget frame "path")
-                  for where = (if path (format nil "  ~a:~a" (%db-short path) (jget frame "line")) "")
-                  do (if (= i current)
-                         (row (list :frame i) (list "▶ " "warning") (list (jget frame "name") "function")
-                              (list where "comment"))
-                         (row (list :frame i) "  " (list (jget frame "name") (if path nil "comment"))
-                              (list where "comment"))))
-            (when (< shown (length frames))
-              (row (list :all-frames) (list (format nil "  … ~a more" (- (length frames) shown)) "link"))))
-          (when (rest (jget *db-view* "threads"))
-            (heading "Threads")
-            (dolist (thread (jget *db-view* "threads"))
-              (row (list :thread (jget thread "id"))
-                   (if (eql (jget thread "id") (jget *db-view* "thread")) (list "▶ " "warning") "  ")
-                   (jget thread "name"))))
-          (heading "Variables")
-          (dolist (scope (jget *db-view* "scopes")) (node scope 0 :value)))
-        (heading "Watch" '(:add-watch))
-        (cond ((and (eq *db-state* :stopped) (jget *db-view* "watches"))
-               (dolist (w (jget *db-view* "watches")) (node w 0 :watch)))
-              (*db-watches* (dolist (w *db-watches*) (row (list :watch w nil nil) "  " (list w "variable"))))
-              (t (row '(:add-watch) (list "  a adds an expression" "comment"))))
-        (heading "Breakpoints")
-        (if *db-points*
-            (dolist (point (sort (copy-list *db-points*)
-                                 (lambda (a b)
-                                   (if (equal (db-point-path a) (db-point-path b))
-                                       (< (db-point-line a) (db-point-line b))
-                                       (string< (db-point-path a) (db-point-path b))))))
-              (row (list :point point)
-                   (list (cond ((not (db-point-ok point)) "○ ") ((db-point-log point) "◇ ")
-                               ((db-point-condition point) "◆ ") (t "● "))
-                         (if (db-point-ok point) "error" "comment"))
-                   (format nil "~a:~a" (%db-short (db-point-path point)) (db-point-line point))
-                   (list (cond ((not (db-point-ok point))
-                                (format nil "  ~a" (or (db-point-said point) "")))
-                               ((db-point-log point) (format nil "  prints ~a" (db-point-log point)))
-                               ((db-point-condition point) (format nil "  when ~a" (db-point-condition point)))
-                               (t ""))
-                         "comment")))
-            (row nil (list "  SPC d b sets one" "comment"))))
-      (%do "load-text" (get-output-stream-string out) *db-panel* 0)
-      (dolist (ov *db-paint*) (ignore-errors (delete-overlay ov)))
-      (setf *db-rows* (coerce (nreverse rows) 'vector)
-            *db-paint* (loop for (start end face) in paint
-                             for ov = (make-overlay start end *db-panel*)
-                             when ov do (overlay-put ov 'face face) and collect ov))))
-  nil)
+(defun %db-item (&rest action)
+  "A tag for something on the panel that `RET' and a click do ACTION to."
+  (let ((tag (scene-tag (lambda () (%db-do action)))))
+    (push (cons tag action) *db-rows*)
+    tag))
 
 (defun %db-row ()
-  "What the panel's line under the cursor is."
-  (let ((n (1- (line-number)))) (when (< n (length *db-rows*)) (aref *db-rows* n))))
+  "What the keyboard is on in the panel, the live buffer."
+  (rest (assoc (second (%query "scene-item" 0 0)) *db-rows*)))
+
+(defun %db-in-code (command)
+  "A button of the panel that is about the file beside it: COMMAND, in there."
+  (lambda () (select-window (%db-code-window)) (funcall command)))
+
+(defun %db-value-face (type value)
+  "The colour a value is in, by what the language calls its TYPE and how VALUE reads."
+  (let ((type (or type "")))
+    (flet ((type-p (names) (some (lambda (name) (search name type)) names)))
+      (cond ((or (type-p '("str" "bytes" "char"))
+                 (and (plusp (length value)) (find (char value 0) "'\"")))
+             "string")
+            ((or (type-p '("bool" "NoneType")) (member value '("nullptr" "NULL") :test #'string=))
+             "constant")
+            ((type-p '("int" "float" "double" "complex" "long" "short" "size_t" "Decimal")) "number")
+            (t "text")))))
+
+(defun %db-node (n depth kind)
+  "The rows of N, a value or a scope of the bridge's tree, and of what is open in it."
+  (let* ((path (jget n "path")) (name (or (jget n "name") "")) (type (or (jget n "type") ""))
+         (value (or (jget n "value") "")) (more (jget n "more")) (scope (and (eq kind :value) (= depth 0))))
+    (cons (ui-branch depth (cond ((jget n "open") t) ((not more) :leaf))
+                     (cond ((eq kind :watch) (%db-item :watch name path more))
+                           (more (%db-item :value path)))
+                     (if scope
+                         (ui-label name :bold t :face "secondary")
+                         (ui-mono name :face "variable" :bold (and (jget n "changed") t)))
+                     (unless (or scope (string= value "")) (ui-mono "=" :face "tertiary"))
+                     ;; What is not as it was at the last stop is lit, as gdb has it:
+                     ;; that is what a step is taken to see.
+                     (block :width :fill :help (if (> (length value) 30) value "")
+                            (cond ((string= value "") nil)
+                                  ((jget n "bad") (ui-mono value :face "tertiary"))
+                                  ((jget n "changed") (ui-mono value :face "warning" :bold t))
+                                  (t (ui-mono value :face (%db-value-face type value)))))
+                     (unless (or scope (string= type ""))
+                       (block :above 400 (ui-aside type)))
+                     (when (eq kind :watch) (%db-away (list :watch name))))
+          (loop for child in (jget n "children")
+                append (%db-node child (1+ depth) :value)))))
+
+(defun %db-away (action)
+  "What takes a row away, at the end of it."
+  (ui-act "cross" (lambda () (%db-take-away action)) "Take it away  x"))
+
+(defmacro %db-section ((title &key count actions) &body body)
+  "A part of the panel, unless it is closed. A macro so that its title is numbered
+before the items in it, as the keyboard goes."
+  `(let ((tag (%db-item :section ,title)))
+     (ui-section ,title (not (member ,title *db-shut* :test #'string=)) tag
+                 :count ,count :actions ,actions :inset 0 ,@body)))
+
+(defun %db-faint (words)
+  (block :width :fill :pad '(3 12 6 28) (text (run words :face "tertiary"))))
+
+(defun %db-tools ()
+  (let ((stopped (eq *db-state* :stopped)) (still (not (member *db-state* '(:stopped :moving)))))
+    (ui-tools (if (member *db-state* '(:running :starting))
+                  ;; A key as long as the one it takes the place of: nothing moves along.
+                  (list "pause" 'debug-pause :help "Pause" :key "F6" :disabled (eq *db-state* :starting))
+                  (list "play" (if (or stopped *db-last*) 'debug-start (%db-in-code #'debug-start))
+                        :help (if *db-state* "Go on to the next breakpoint" "Start") :key "F5" :tone :good))
+              (list "step-over" 'debug-over :help "Run this line, and stop at the next" :key "F10" :disabled still)
+              (list "step-into" 'debug-into :help "Go into the function it calls" :key "F11" :disabled still)
+              (list "step-out" 'debug-out :help "Run until this function returns" :key "F12" :disabled still)
+              nil
+              (list "refresh" 'debug-restart :help "Start over" :key "SPC d r" :disabled (null *db-last*))
+              (list "stop" 'debug-stop :help "Stop" :key "SPC d q" :tone :bad :disabled (null *db-state*)))))
+
+(defun %db-standing ()
+  "How things are, as (ICON TONE TITLE WORDS SAID): WORDS go under TITLE, and SAID is what
+there is to read about it, if anything."
+  (let* ((title (getf *db-last* :title)) (frame (%db-frame))
+         (raised (and *db-bad* *db-note*))
+         (place (and frame (format nil "~a~@[  ·  ~a~]" (jget frame "name")
+                                   (and (jget frame "path")
+                                        (format nil "~a, line ~a" (%db-short (jget frame "path"))
+                                                (jget frame "line")))))))
+    (case *db-state*
+      (:starting (list "play" :accent (or *db-note* "Starting…") title))
+      (:running (list "play" :good (or *db-note* "Running") title))
+      ((:stopped :moving)
+       (if raised
+           (list "warning" :bad "Stopped by an exception" place raised)
+           (list "pause" :warn (or *db-note* "Stopped") place)))
+      (t (cond ((eq *db-over* :cannot) (list "warning" :bad "It could not start" title *db-note*))
+               ((null *db-note*) (list "bug" nil "The debugger" "Nothing is being debugged"))
+               ;; A sentence and not an exit code, which a title has room for.
+               ((and *db-bad* (> (length *db-note*) 32)) (list "warning" :bad "It ended" title *db-note*))
+               (*db-bad* (list "warning" :bad *db-note* title))
+               (t (list "check" :good *db-note* title)))))))
+
+(defun %db-header ()
+  (destructuring-bind (icon tone title &optional words said) (%db-standing)
+    (block :width :fill :pad '(12 14) :gap 10
+           (ui-state icon tone title :words words :said said :busy (eq *db-state* :starting))
+           (%db-tools))))
+
+(defun %db-debugpy-page ()
+  "What is said where debugpy is not there, and the button that gets it."
+  (let ((there (probe-file (%db-debugpy-python))) (coming (eq *db-missing* :installing)))
+    (ui-card
+     (ui-heading (cond (there "debugpy is there") (coming "Installing debugpy")
+                       (t "Python needs debugpy to be debugged"))
+                 2)
+     (ui-text (run (cond (there "Start the program again, and it will stop where you have marked it.")
+                         (coming "What it says is in the pane called debug-setup. When that has ended, start the program again.")
+                         (t "It is what runs your program and says where it is. It goes into an environment of the editor's own, and none of your projects is touched:"))
+                   :face "secondary"))
+     (unless there (ui-mono *debug-debugpy*))
+     (block :dir :row :wrap t :gap 8
+            (if (or there coming)
+                (ui-button "Start" :icon "play" :key "F5" :kind (if there :primary :secondary)
+                                   :tag (%db-in-code #'debug-start))
+                (ui-button "Install debugpy" :icon "package" :kind :primary :tag 'debug-setup))
+            (ui-button "Not now" :kind :quiet
+                                 :tag (lambda () (setf *db-missing* nil) (%db-draw)))))))
+
+(defun %db-point-row (point)
+  (let* ((log (db-point-log point)) (condition (db-point-condition point)) (ok (db-point-ok point))
+         (more (cond ((db-point-off point) nil)
+                     ((not ok) (or (db-point-said point) "Nothing stops here"))
+                     (log (format nil "prints ~a" log))
+                     (condition (format nil "when ~a" condition))))
+         (code (second (db-point-near point))))
+    (ui-item :pad '(3 8) :gap 8 :tag (%db-item :point point)
+             (ui-switch (not (db-point-off point)) (lambda () (%db-switch point))
+                        :help (if (db-point-off point) "Stop here again" "Do not stop here for now"))
+             (text (run (%db-shape point) :family :mono :face (%db-colour point)))
+             (block :width :fill :gap 1
+                    (when (and code (string/= code ""))
+                      (ui-mono code :face (if (db-point-off point) "tertiary" "text")))
+                    (when more (ui-aside more :face (if ok "secondary" "warning"))))
+             (ui-aside (format nil "~a:~a" (%db-short (db-point-path point)) (db-point-line point)))
+             (%db-away (list :point point)))))
+
+(defun %db-pointer (here)
+  "The arrow at the row the program is at, or the room for one."
+  (block :width 14 :align :center
+         (if here (text (run "▶" :face "warning")) (rect :width 14 :height 1))))
+
+(defun %db-stack ()
+  (let* ((frames (jget *db-view* "frames")) (current (or (jget *db-view* "frame") 0))
+         (shown (if *db-all-frames* (length frames) (max *db-frames-shown* (1+ current)))))
+    (list
+     (loop for frame in frames for i from 0 below shown
+           for path = (jget frame "path")
+           collect (ui-item :pad '(3 8) :gap 8 :tag (%db-item :frame i)
+                            (%db-pointer (= i current))
+                            (block :width :fill
+                                   (ui-mono (jget frame "name") :bold (= i current)
+                                             :face (if path "function" "tertiary")))
+                            (when path
+                              (ui-aside (format nil "~a:~a" (%db-short path) (jget frame "line"))))))
+     (when (< shown (length frames))
+       (ui-item :pad '(3 8 3 30) :tag (%db-item :all-frames)
+                (ui-label (format nil "~a more" (- (length frames) shown)) :face "link"))))))
+
+(defun %db-sections ()
+  (let ((here (member *db-state* '(:stopped :moving))) (watches (jget *db-view* "watches")))
+    (list
+     (when here
+       (%db-section ("Variables")
+                    (if (jget *db-view* "scopes")
+                        (loop for scope in (jget *db-view* "scopes") append (%db-node scope 0 :value))
+                        (%db-faint "There are none here."))))
+     (%db-section ("Watch" :actions (ui-act "plus" 'debug-watch "Watch an expression  a"))
+       (cond ((and here watches) (loop for w in watches append (%db-node w 0 :watch)))
+             (*db-watches*
+              (loop for w in *db-watches*
+                    collect (ui-branch 0 :leaf (%db-item :watch w nil nil)
+                                       (ui-mono w :face "secondary") (ui-space)
+                                       (%db-away (list :watch w)))))
+             (t (%db-faint "An expression here is worked out again at every stop."))))
+     (when here
+       (%db-section ("Call stack" :count (length (jget *db-view* "frames")))
+         (%db-stack)))
+     (when (and here (rest (jget *db-view* "threads")))
+       (%db-section ("Threads" :count (length (jget *db-view* "threads")))
+         (loop for thread in (jget *db-view* "threads")
+               for on = (eql (jget thread "id") (jget *db-view* "thread"))
+               collect (ui-item :pad '(3 8) :gap 8 :tag (%db-item :thread (jget thread "id"))
+                                (%db-pointer on)
+                                (ui-label (jget thread "name") :bold on)))))
+     (%db-section ("Breakpoints"
+                   :count (and *db-points* (length *db-points*))
+                   :actions (when *db-points*
+                              (ui-act "trash" 'debug-breakpoints-clear "Take them all away  SPC d X")))
+       (if *db-points*
+           (mapcar #'%db-point-row
+                   (sort (copy-list *db-points*)
+                         (lambda (a b)
+                           (if (equal (db-point-path a) (db-point-path b))
+                               (< (db-point-line a) (db-point-line b))
+                               (string< (db-point-path a) (db-point-path b))))))
+           (%db-faint "F9 puts one on the line you are on."))
+       (ui-item :pad '(3 8) :gap 8 :tag (%db-item :raised)
+                (ui-switch *db-raised* 'debug-raised
+                           :help "Stop where an exception is raised, caught or not")
+                (ui-label "Every exception, caught or not" :face "secondary"))))))
+
+(defun %db-draw ()
+  "Put the panel up as things stand, if there is one."
+  (when (and *db-panel* (%query "buffer-place" *db-panel* 0))
+    (let ((on (and (eql (%query "buffer-id" 0 0) *db-panel*) (%db-row))))
+      (setf *db-rows* nil)
+      ;; Top to bottom, which is the order the items are numbered in.
+      (let* ((header (%db-header)) (page (and *db-missing* (%db-debugpy-page))) (sections (%db-sections)))
+        (scene-set-in *db-panel*
+                      (ui-page :header header :width :fill :pad '(8 8 24 8) :gap 6
+                               ;; The keyboard stays on what it was on, whatever a
+                               ;; value above it has opened into.
+                               :select (and on (position on (reverse *db-rows*) :key #'rest :test #'equal))
+                               page sections)))))
+  nil)
 
 (defun %db-toggle (path)
   (setf *db-open* (if (member path *db-open* :test #'string=)
@@ -1071,32 +1257,50 @@ ID when it is there already: a read-only one does not say."
                       (cons path *db-open*)))
   (%db-look))
 
-(defun debug-panel-open ()
-  "Go to the frame, thread or breakpoint on this line, or open or close the value."
-  (let ((row (%db-row)))
-    (case (first row)
-      (:frame (%db-look (jobj "frame" (second row)) t))
-      (:thread (%db-look (jobj "thread" (second row))))
-      (:all-frames (setf *db-all-frames* t) (%db-draw))
-      (:value (%db-toggle (second row)))
-      (:watch (if (fourth row) (%db-toggle (third row)) (%db-say "that is all of it")))
-      (:add-watch (debug-watch))
-      (:point (let ((point (second row)))
-                (select-window (%db-code-window))
-                (if (equal (db-point-path point) (buffer-file-name))
-                    (goto-line (db-point-line point))
-                    (find-file-at (format nil "~a:~a:" (db-point-path point) (db-point-line point))))))))
+(defun %db-do (row)
+  "What `RET' does on ROW of the panel."
+  (case (first row)
+    (:section (setf *db-shut* (if (member (second row) *db-shut* :test #'string=)
+                                  (remove (second row) *db-shut* :test #'string=)
+                                  (cons (second row) *db-shut*)))
+              (%db-draw))
+    (:frame (%db-look (jobj "frame" (second row)) t))
+    (:thread (%db-look (jobj "thread" (second row))))
+    (:all-frames (setf *db-all-frames* t) (%db-draw))
+    (:value (%db-toggle (second row)))
+    (:watch (if (fourth row) (%db-toggle (third row)) (%db-say "that is all of it")))
+    (:raised (debug-raised))
+    (:point (let ((point (second row)))
+              (select-window (%db-code-window))
+              (if (equal (db-point-path point) (buffer-file-name))
+                  (goto-line (db-point-line point))
+                  (find-file-at (format nil "~a:~a:" (db-point-path point) (db-point-line point)))))))
   nil)
 
+(defun %db-take-away (row)
+  (case (first row)
+    (:watch (setf *db-watches* (remove (second row) *db-watches* :test #'string=))
+            (%db-look)
+            (%db-draw))
+    (:point (%db-drop (second row)) (%db-tell (db-point-path (second row))))
+    (t (%db-say "x takes away a watch or a breakpoint")))
+  nil)
+
+(defun debug-panel-open ()
+  "Go to the frame, thread or breakpoint the keyboard is on, or open or close it."
+  (%db-do (%db-row)))
+
 (defun debug-panel-remove ()
-  "Take away the watch or the breakpoint on this line."
+  "Take away the watch or the breakpoint the keyboard is on."
+  (%db-take-away (%db-row)))
+
+(defun debug-panel-switch ()
+  "Turn the breakpoint the keyboard is on off, or on again."
   (let ((row (%db-row)))
     (case (first row)
-      (:watch (setf *db-watches* (remove (second row) *db-watches* :test #'string=))
-              (%db-look)
-              (%db-draw))
-      (:point (%db-drop (second row)) (%db-tell (db-point-path (second row))))
-      (t (%db-say "x takes away a watch or a breakpoint"))))
+      (:point (%db-switch (second row)))
+      (:raised (debug-raised))
+      (t (%db-say "t turns a breakpoint off and on"))))
   nil)
 
 (defun debug-help ()
@@ -1232,6 +1436,7 @@ buffer's Insert, so the newline it types is what says a line is finished."
         "SPC d b" "debug-breakpoint" "Breakpoint here, on or off"
         "SPC d B" "debug-breakpoint-when" "Breakpoint with a condition"
         "SPC d l" "debug-log-point" "Print here without stopping"
+        "SPC d O" "debug-breakpoint-off" "This breakpoint off for now, or on"
         "SPC d X" "debug-breakpoints-clear" "Every breakpoint away"
         "SPC d a" "debug-start-with-arguments" "Start with arguments"
         "SPC d i" "debug-start-in-terminal" "Start in a terminal, for input"
@@ -1262,17 +1467,11 @@ buffer's Insert, so the newline it types is what says a line is finished."
 ;;; The keys other debuggers have. Not Shift-F11 for out: Shift is dropped from a
 ;;; function key before a keymap sees it.
 (loop for (keys command) on
-      '("<f5>" "debug-start" "<f9>" "debug-breakpoint" "<f10>" "debug-over"
+      '("<f5>" "debug-start" "<f6>" "debug-pause" "<f9>" "debug-breakpoint" "<f10>" "debug-over"
         "<f11>" "debug-into" "<f12>" "debug-out")
       by #'cddr
       do (dolist (state '("normal" "insert" "visual" "visual-line"))
            (define-key state keys command)))
-
-(loop for (keys command) on
-      '("<ret>" "debug-panel-open" "<tab>" "debug-panel-open" "a" "debug-watch"
-        "x" "debug-panel-remove" "q" "debug-windows" "SPC m ?" "debug-help")
-      by #'cddr
-      do (define-mode-key 'debug-panel keys command))
 
 (loop for (keys command) on
       '("<ret>" "debug-console-send" "i" "debug-console-insert" "C-p" "debug-console-previous"
@@ -1280,8 +1479,16 @@ buffer's Insert, so the newline it types is what says a line is finished."
       by #'cddr
       do (define-mode-key 'debug-console-keys keys command))
 
+(ui-keys "debug-panel")
+(loop for (keys command) on
+      '("<ret>" "debug-panel-open" "<tab>" "debug-panel-open" "a" "debug-watch" "t" "debug-panel-switch"
+        "x" "debug-panel-remove" "q" "debug-windows" "SPC m ?" "debug-help")
+      by #'cddr
+      do (define-mode-key 'debug-panel keys command))
+
 ;;; What is a key of the panel or the console, and nothing anywhere else.
-(dolist (n '("debug-panel" "debug-panel-open" "debug-panel-remove" "debug-console-keys"
+(dolist (n '("debug-panel" "debug-panel-open" "debug-panel-remove" "debug-panel-switch"
+             "debug-console-keys"
              "debug-console-send" "debug-console-insert" "debug-console-previous"
              "debug-console-next"))
   (pushnew n *hidden-commands* :test #'string=))

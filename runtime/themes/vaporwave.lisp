@@ -99,3 +99,11 @@
           (when (>= y 0) (art-text c 4 y "[WW]-[WW]"))
           (when (< 32 f 74) (art-put c 8 5 #\u))
           (when (<= 36 f 41) (art-put c (elt '(5 6 7 9 10 11) (- f 36)) 3 #\*)))))))
+
+;;; A desktop of 1995 in an empty mall: bevels, folder tabs and hard shadows, all of
+;;; it in pastel.
+(theme-look :border-width 2 :shadow-strength 60 :shadow-style "hard" :density "compact"
+            :pane-gap 6 :tab-style "folder" :modeline-style "bevel"
+            :cursor-style "outline" :cursor-animation 100 :cursor-blink "blink"
+            :indent-guides "dots" :backdrop "gradient" :backdrop-strength 40
+            :font "Space Mono" :dashboard-style "card")

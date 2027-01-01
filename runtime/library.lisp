@@ -431,10 +431,16 @@ Its reason for existing is the preview on `load-theme's prompt: scrolling the
 theme list loads each theme in turn, and cancelling has to put back the one you
 started with.")
 
+(defvar *theme-look* nil
+  "What the theme showing asked for: an alist of a setting's symbol and its value.")
+
 (defun %apply-bold-constructs ()
-  "Re-assert weight on `*bold-constructs*', preserving each face's slant."
-  (dolist (face *bold-constructs*)
-    (set-face-style face t (gethash face *face-italic*))))
+  "Re-assert weight on `*bold-constructs*', preserving each face's slant.
+Not for a theme that says `:bold-code nil' in its `theme-look': one set in the dots
+of an old terminal, whose letters have no room for a second stroke."
+  (unless (equal (assoc 'bold-code *theme-look*) '(bold-code))
+    (dolist (face *bold-constructs*)
+      (set-face-style face t (gethash face *face-italic*)))))
 
 ;;; Why a theme change starts by throwing everything away.
 ;;;
@@ -480,9 +486,6 @@ started with.")
   "Whether a theme may change more than colours. NIL keeps the shapes, the motion
 and the font the same in every theme; set it before `load-theme'.")
 
-(defvar *theme-look* nil
-  "What the theme showing asked for: an alist of a setting's symbol and its value.")
-
 (defparameter *theme-fonts*
   '(("JetBrains Mono" "JetBrainsMono-Regular.ttf" 100)
     ("Geist Mono" "GeistMono-Regular.ttf" 103)
@@ -521,11 +524,11 @@ is shipped has the same name, and is drawn to the same size."
   "Say how the theme being loaded looks, besides its colours: a setting's name as a
 keyword, and its value. For a theme's file, once.
 
-  (theme-look :corner-radius 0 :shadow-style \"hard\" :backdrop \"scanlines\"
+  (theme-look :border-width 2 :shadow-style \"hard\" :backdrop \"scanlines\"
               :font \"IBM Plex Mono\")
 
-Any setting of the Look table in `docs/config.org' will do. Three more keys name a
-font: `:font' for text, `:prose-font' for typeset pages, `:ui-font' for the
+Any setting of the Look table in `docs/config.org' will do. `:bold-code nil' leaves
+`*bold-constructs*' alone. Three more keys name a font: `:font' for text, `:prose-font' for typeset pages, `:ui-font' for the
 editor's own words. Each takes a name from `*theme-fonts*', a file's whole path,
 or a list of either, of which the first there is wins. A font that comes with the
 editor brings its own `:font-scale'; one stated here is instead of that, and is not
@@ -1464,6 +1467,16 @@ flight — as opposed to `message', which is for the thing that just happened an
 is gone by the time anyone looks. A `%N' segment disappears entirely while the
 note is empty, so a mode that is quiet costs nothing on the strip."
   (%do "modeline-note" (or text "") 0 0)
+  nil)
+
+(defun mode-line-process (text &optional buffer)
+  "Put TEXT after the major mode's name on the modeline, `Notebook: Python 3, busy',
+or nothing there when it is NIL.
+
+For what a mode's own process is doing. It belongs to one buffer, the live one or
+the one whose id is BUFFER, and goes when its mode does; `modeline-note' is the
+editor's, and there is one."
+  (%do "mode-line-process" (or text "") (or buffer 0) 0)
   nil)
 
 (defun default-modeline ()

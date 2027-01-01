@@ -359,3 +359,10 @@
                                  (art-put c (- to 3) y #\))))))))
               (loop for y from my below (min h (+ my mh))
                     do (fill c #\Space :start (+ mx (* y line)) :end (+ right (* y line)))))))))))
+
+;;; Telemetry from a rover: compact readouts in a wide space-age mono, a reticle for
+;;; a cursor, dust in the sky.
+(theme-look :density "compact" :tab-style "underline" :cursor-style "outline"
+            :cursor-animation 120 :motion "quick" :current-line-style "edge"
+            :indent-guides "dots" :backdrop "gradient" :backdrop-strength 35 :ui-size 80
+            :font "Space Mono")

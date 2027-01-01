@@ -117,3 +117,6 @@
           (let ((x (+ x 62 (* 0.12 (- f 20)))))
             (art-text c x 5 (if (evenp (floor f 2)) "\\o" " o/"))
             (art-text c x 6 (if (evenp (floor f 2)) " />" " <\\"))))))))
+
+;;; The same line at six in the morning: flat and pale.
+(theme-look :tab-style "underline" :indent-guides "dots")

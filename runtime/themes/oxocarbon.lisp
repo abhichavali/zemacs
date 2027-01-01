@@ -163,3 +163,8 @@
                               (7 (art-text c x (- y 1) "O") (art-text c x y "C") (when (< y 6) (art-text c x (+ y 1) "O")))
                               (8 (art-text c (- x 2) (- y 1) "O\\") (art-text c x y "C") (art-text c (+ x 1) (min 6 (+ y 1)) "\\O"))
                               (t (art-text c (- x 2) y "O=C=O")))))))))))
+
+;;; The same design system in a glass of something fizzy: panes with a gap, and
+;;; bubbles behind them.
+(theme-look :pane-gap 4 :cursor-animation 70 :backdrop "dots" :backdrop-strength 25
+            :font "IBM Plex Mono")

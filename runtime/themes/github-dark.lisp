@@ -205,3 +205,8 @@
                        (note (if (< 141 f 158) (if (< w 70) "squashed" "squashed and merged") (format nil "streak: ~d day~:p" (floor last 2)))))
                   (when (> w 58) (art-text c (- w (length note) 1) 0 note)))
                 (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx (+ mx mw) #\Space))))))))))
+
+;;; The same site after hours.
+(theme-look :corner-radius 4 :page-margin 12 :tab-style "underline" :cursor-animation 40
+            :motion "quick" :current-line-style "edge" :indent-guides "line"
+            :dashboard-style "card")

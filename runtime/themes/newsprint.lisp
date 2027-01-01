@@ -94,3 +94,10 @@
             (art-sprite c x 2 roller)
             (when (< -6 x 56)           ; the ink goes round
               (art-put c (+ x 1 (mod f 3)) (+ 3 (mod f 4)) #\%))))))))
+
+;;; A broadsheet: headlines in Times, columns with wide margins, hairline rules, and
+;;; stock with a grain to it.
+(theme-look :density "roomy" :page-margin 24 :tab-style "underline" :cursor-style "bar"
+            :cursor-animation 0 :motion "quick" :current-line-style "underline"
+            :scroll-bar "never" :backdrop "paper" :backdrop-strength 40
+            :font "IBM Plex Mono" :prose-font "/System/Library/Fonts/Times.ttc")

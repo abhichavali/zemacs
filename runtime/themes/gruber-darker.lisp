@@ -103,3 +103,7 @@
         (art-text c (- bx 1) 1 "(@)")
         ;; Except the cat, who is always awake when nobody can see.
         (when (< swing 0.1) (art-text c 46 4 (if (< 30 f 33) "- -" "o o")))))))
+
+;;; One bulb, one desk, no plugins: no tabs, no motion. Text.
+(theme-look :density "compact" :page-margin 4 :tab-bar "never" :cursor-animation 0
+            :motion "none" :scroll-bar "never")

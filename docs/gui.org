@@ -378,8 +378,9 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, in bold and the colour which-key has for one |
 | =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a solid block of its tone with the letters knocked out; several that wrap |
 | =(ui-button words :tag :icon :key :kind :help :busy :disabled)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help=. =:disabled= is grey and does nothing |
-| =(ui-tools tool ...)=                           | What can be done to one thing, in a strip: a debugger's stepping. A tool is =(ICON TAG :help :key :tone :disabled :busy)=, or =NIL= for a line between two groups. One that cannot be used stays where it was, grey |
-| =(ui-switch on tag :help)=                      | Whether something is on, and what changes it |
+| =(ui-tools tool ...)=                           | What can be done to one thing, as buttons side by side, each with its key: a debugger's stepping. A tool is =(ICON TAG :help :key :tone :disabled :busy)=, or =NIL= for a little room between two groups. One that cannot be used stays where it was, grey |
+| =(ui-act icon tag help)=                        | A small quiet button among other things on a row, no higher than they are |
+| =(ui-switch on tag :help)=                      | Whether something is on, =[x]= or =[ ]=, and what changes it |
 | =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key :help)=, and =WORDS= may be =NIL= with an icon, for a narrow window. The mark glides when =CURRENT= changes, and is what =tab-style= says |
 | =(ui-field ...)=                                | The page's filter, for =/=                 |
 | =(ui-card ...)= =(ui-divider)=                    | A panel; a hairline                      |

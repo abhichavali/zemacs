@@ -1589,6 +1589,8 @@ static const char *OVERLAY_FORM =
      * thing. */
     "       (:line-background"
     "        (zemacs::%do \"overlay-line-background\" (zemacs::%overlay-face value) ov 0))"
+    "       (:line-rule (zemacs::%do \"overlay-line-rule\" nil ov (if value 1 0)))"
+    "       (:line-bar (zemacs::%do \"overlay-line-bar\" (zemacs::%overlay-face value) ov 0))"
     "       (:line-prefix"
     "        (zemacs::%do \"overlay-line-prefix\" (and value (string value)) ov 0))"
     /* Emacs' fringe, in the spare column the line numbers already reserve. The

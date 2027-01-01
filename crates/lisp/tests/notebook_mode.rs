@@ -372,7 +372,7 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
             "# %% [out] ba4e897d\n   city  people\n───────────────\n0  Oslo  709037\n1  Å         41\n2 rows × 2 columns\n",
         ).then_some(())
     });
-    heads("it took a while", &["Markdown", "In [5]:  failed after 2.5 s", "Out[5]:", "In [6]:  0.50 s", "Out[6]:"]);
+    heads("it took a while", &["Markdown", "In [5]:  failed after 2.5 s", "Out[5]:", "In [6]:  500 ms", "Out[6]:"]);
 
     // --- a long output -----------------------------------------------------------------------
     let folds = |ed: &Editor| -> Vec<String> {
@@ -392,7 +392,7 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
 
     // --- the cell point is in, and moving it ---------------------------------------------------
     let marked = |ed: &Editor| {
-        let o = ed.buffer.overlays().iter().find(|o| o.gutter.as_deref() == Some("▌"))?;
+        let o = ed.buffer.overlays().iter().find(|o| o.line_bar.is_some())?;
         Some((ed.buffer.slice_string(o.start, o.start + 15), ed.buffer.cursor))
     };
     lisp.eval(format!("(progn (goto-char {}) (%nb-org-keys-follow))", code("import sys") + 3));

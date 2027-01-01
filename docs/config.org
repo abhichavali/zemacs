@@ -357,7 +357,9 @@ Per-feature variables, set anywhere above that call unless noted:
 | =*jupyter-servers-file*=  | Where =SPC m k= remembers the servers it connected to; =~/.zemacs.d/jupyter-servers.lisp=. |
 | =*notebook-image-width*=  | The widest a notebook plot is drawn, in ems; default =50=. |
 | =*notebook-cell-keys*=   | Keys that stay the notebook's inside a markdown cell, where org's keys otherwise apply: the cell commands (=SPC m m=, =SPC m d=, =] ]=, …). |
-| =*notebook-code-band*= =*notebook-header-band*= | Faces whose colours are the bands behind a code cell and a cell's header; ="popup"=, ="current-line"=. |
+| =*notebook-code-band*= =*notebook-header-band*= | Faces whose colours are the bands behind a code cell and a cell's header, ="popup"= or ="current-line"= say; =NIL= for none, as they are. |
+| =*notebook-output-lines*= | How many lines of a cell's output are shown before the rest is folded away; default =20=, =NIL= for all of them. |
+| =*notebook-table-width*=  | The widest a table of pandas' is drawn, in characters; default =90=. |
 
 ** Configuring dired
 

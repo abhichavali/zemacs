@@ -107,6 +107,20 @@ fn an_overlay_on_an_empty_line_is_still_on_it() {
     assert_eq!(style.gutter, Some(("!", None)));
 }
 
+/// A rule is over the line its overlay starts on and none of the others it is on, and a
+/// bar is beside all of them.
+#[test]
+fn a_rule_is_over_the_first_line_and_a_bar_beside_all() {
+    let mut cell = overlay(1, 4, 12);
+    (cell.line_rule, cell.line_bar) = (true, Some(HlKind::Keyword));
+    let got = [(0, 3), (4, 7), (8, 12)].map(|(a, b)| {
+        let overlays = [cell.clone()];
+        let style = line_style(&overlays, a, b);
+        (style.rule, style.bar.is_some())
+    });
+    assert_eq!(got, [(false, false), (true, true), (false, true)]);
+}
+
 /// A mark in the gutter takes the overlay's face, and one of its own over that,
 /// so that a breakpoint's dot can be red beside code that is not.
 #[test]

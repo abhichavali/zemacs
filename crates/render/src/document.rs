@@ -327,6 +327,9 @@ impl Renderer {
                     let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
                     self.fill(pane.x, y, pane.w, row_h, c);
                 }
+                if style.rule && r + skip == 0 {
+                    self.fill(pane.x, y, pane.w, self.pt(1), rgb(divider_shade(editor)));
+                }
                 if let (Some(g), true) = (&guides, r + skip == 0) {
                     self.draw_guides(g, line, (y, row_h), at, bg, fg);
                 }
@@ -581,6 +584,11 @@ impl Renderer {
                 let top = row as i32 - hidden as i32;
                 let ys = (at(top), at(top + (hidden + need) as i32), at(rows as i32));
                 self.draw_git_marks(editor, buf, (start, end), (pane.x, x0), ys);
+            }
+            if let Some(k) = style.bar {
+                let (top, bottom) = (y_of(0).max(doc.y), y_of(laid.rows()).min(doc.y + doc.h));
+                let c = rgb(crate::git_marks::face_color(&editor.theme, k, fg));
+                self.fill(pane.x, top, self.pt(3), (bottom - top).max(0), c);
             }
             row += fits;
             line += 1;

@@ -1056,13 +1056,14 @@ more to see in them."
                            (more (%db-item :value path)))
                      (if scope
                          (ui-label name :bold t :face "secondary")
-                         (ui-mono name :face "variable"))
-                     ;; What is the same as at the last stop is quiet, and what is
-                     ;; not is marked: that is what a step is taken to see.
+                         (ui-mono name :face "variable" :bold (and (jget n "changed") t)))
+                     (unless (or scope (string= value "")) (ui-mono "=" :face "tertiary"))
+                     ;; What is not as it was at the last stop is lit, as gdb has it:
+                     ;; that is what a step is taken to see.
                      (block :width :fill :help (if (> (length value) 30) value "")
                             (cond ((string= value "") nil)
                                   ((jget n "bad") (ui-mono value :face "tertiary"))
-                                  ((jget n "changed") (ui-mono value :face "warning" :ground :mark))
+                                  ((jget n "changed") (ui-mono value :face "warning" :bold t))
                                   (t (ui-mono value :face (%db-value-face type value)))))
                      (unless (or scope (string= type ""))
                        (block :above 400 (ui-aside type)))
@@ -1072,8 +1073,7 @@ more to see in them."
 
 (defun %db-away (action)
   "What takes a row away, at the end of it."
-  (ui-button nil :icon "cross" :kind :quiet :help "Take it away  x"
-                 :tag (lambda () (%db-take-away action))))
+  (ui-act "cross" (lambda () (%db-take-away action)) "Take it away  x"))
 
 (defmacro %db-section ((title &key count actions) &body body)
   "A part of the panel, unless it is closed. A macro so that its title is numbered
@@ -1088,7 +1088,8 @@ before the items in it, as the keyboard goes."
 (defun %db-tools ()
   (let ((stopped (eq *db-state* :stopped)) (still (not (member *db-state* '(:stopped :moving)))))
     (ui-tools (if (member *db-state* '(:running :starting))
-                  (list "pause" 'debug-pause :help "Pause" :key "SPC d p" :disabled (eq *db-state* :starting))
+                  ;; A key as long as the one it takes the place of: nothing moves along.
+                  (list "pause" 'debug-pause :help "Pause" :key "F6" :disabled (eq *db-state* :starting))
                   (list "play" (if (or stopped *db-last*) 'debug-start (%db-in-code #'debug-start))
                         :help (if *db-state* "Go on to the next breakpoint" "Start") :key "F5" :tone :good))
               (list "step-over" 'debug-over :help "Run this line, and stop at the next" :key "F10" :disabled still)
@@ -1154,7 +1155,7 @@ there is to read about it, if anything."
                      (log (format nil "prints ~a" log))
                      (condition (format nil "when ~a" condition))))
          (code (second (db-point-near point))))
-    (ui-item :pad '(4 8) :gap 9 :tag (%db-item :point point)
+    (ui-item :pad '(3 8) :gap 8 :tag (%db-item :point point)
              (ui-switch (not (db-point-off point)) (lambda () (%db-switch point))
                         :help (if (db-point-off point) "Stop here again" "Do not stop here for now"))
              (text (run (%db-shape point) :family :mono :face (%db-colour point)))
@@ -1168,7 +1169,7 @@ there is to read about it, if anything."
 (defun %db-pointer (here)
   "The arrow at the row the program is at, or the room for one."
   (block :width 14 :align :center
-         (if here (text (icon "chevron-right" :face "warning")) (rect :width 14 :height 1))))
+         (if here (text (run "▶" :face "warning")) (rect :width 14 :height 1))))
 
 (defun %db-stack ()
   (let* ((frames (jget *db-view* "frames")) (current (or (jget *db-view* "frame") 0))
@@ -1195,8 +1196,7 @@ there is to read about it, if anything."
                     (if (jget *db-view* "scopes")
                         (loop for scope in (jget *db-view* "scopes") append (%db-node scope 0 :value))
                         (%db-faint "There are none here."))))
-     (%db-section ("Watch" :actions (ui-button nil :icon "plus" :kind :quiet :tag 'debug-watch
-                                                   :help "Watch an expression  a"))
+     (%db-section ("Watch" :actions (ui-act "plus" 'debug-watch "Watch an expression  a"))
        (cond ((and here watches) (loop for w in watches append (%db-node w 0 :watch)))
              (*db-watches*
               (loop for w in *db-watches*
@@ -1217,8 +1217,7 @@ there is to read about it, if anything."
      (%db-section ("Breakpoints"
                    :count (and *db-points* (length *db-points*))
                    :actions (when *db-points*
-                              (ui-button nil :icon "trash" :kind :quiet :tag 'debug-breakpoints-clear
-                                             :help "Take them all away  SPC d X")))
+                              (ui-act "trash" 'debug-breakpoints-clear "Take them all away  SPC d X")))
        (if *db-points*
            (mapcar #'%db-point-row
                    (sort (copy-list *db-points*)
@@ -1227,7 +1226,7 @@ there is to read about it, if anything."
                                (< (db-point-line a) (db-point-line b))
                                (string< (db-point-path a) (db-point-path b))))))
            (%db-faint "F9 puts one on the line you are on."))
-       (ui-item :pad '(4 8) :gap 9 :tag (%db-item :raised)
+       (ui-item :pad '(3 8) :gap 8 :tag (%db-item :raised)
                 (ui-switch *db-raised* 'debug-raised
                            :help "Stop where an exception is raised, caught or not")
                 (ui-label "Every exception, caught or not" :face "secondary"))))))
@@ -1463,7 +1462,7 @@ buffer's Insert, so the newline it types is what says a line is finished."
 ;;; The keys other debuggers have. Not Shift-F11 for out: Shift is dropped from a
 ;;; function key before a keymap sees it.
 (loop for (keys command) on
-      '("<f5>" "debug-start" "<f9>" "debug-breakpoint" "<f10>" "debug-over"
+      '("<f5>" "debug-start" "<f6>" "debug-pause" "<f9>" "debug-breakpoint" "<f10>" "debug-over"
         "<f11>" "debug-into" "<f12>" "debug-out")
       by #'cddr
       do (dolist (state '("normal" "insert" "visual" "visual-line"))

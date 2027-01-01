@@ -1428,6 +1428,8 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // `b` rather than `arg` because the value is a flag, so one overlay can
         // be folded and unfolded without being remade — which is what org's
         // headline cycling does.
+        "overlay-line-rule" => EditorCommand::Overlay(OverlayEdit::LineRule(a.max(0) as u64, b != 0)),
+        "overlay-line-bar" => EditorCommand::Overlay(OverlayEdit::LineBar(a.max(0) as u64, HlKind::from_name(&arg))),
         "overlay-fold" => EditorCommand::Overlay(OverlayEdit::Fold(a.max(0) as u64, b != 0)),
         // The lines gone altogether, the first one too: 1, and 2 for ones that
         // belong to the line above them. See `zemacs_core::Hide`.

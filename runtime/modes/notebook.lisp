@@ -67,11 +67,11 @@ PATH in interactive shells (conda's `init' block in `.bashrc').")
 (defparameter *notebook-image-width* 50
   "The widest a plot is drawn, in ems.")
 
-(defparameter *notebook-code-band* "popup"
-  "The face whose colour is the band behind a code cell.")
+(defparameter *notebook-code-band* nil
+  "The face whose colour is the band behind a code cell, or NIL for none.")
 
-(defparameter *notebook-header-band* "current-line"
-  "The face whose colour is the band behind a cell's header.")
+(defparameter *notebook-header-band* nil
+  "The face whose colour is the band behind a cell's header, or NIL for none.")
 
 (defparameter *notebook-output-lines* 20
   "How many lines of a cell's output are shown before the rest of a longer one is
@@ -400,8 +400,8 @@ edit. T once applied (or not needed), NIL if the buffer is gone."
           (t (string-capitalize kind)))))
 
 (defun %nb-time (seconds)
-  "SECONDS as somebody would say them: 0.03 s, 1.2 s, 34 s, 2 min 5 s."
-  (cond ((< seconds 1) (format nil "~,2f s" seconds))
+  "SECONDS as somebody would say them: 30 ms, 1.2 s, 34 s, 2 min 5 s."
+  (cond ((< seconds 1) (format nil "~d ms" (round (* 1000 seconds))))
         ((< seconds 10) (format nil (if (integerp seconds) "~d s" "~,1f s") seconds))
         ((< seconds 60) (format nil "~d s" (floor seconds)))
         (t (multiple-value-bind (min sec) (floor (floor seconds) 60) (format nil "~d min ~d s" min sec)))))
@@ -477,6 +477,11 @@ a second, and a notebook of prose is most of the cost of a full redraw."
                   (t (%nb-overlay nb body last 'face "default")))))))
     (%nb-mark-cell nb (%nb-section-at secs at) secs)))
 
+(defun %nb-label-face (kind)
+  "What is asked in green and what is answered in red, as Jupyter's own terminal has
+them, and the word over prose out of the way."
+  (cond ((string= kind "code") "git-added") ((string= kind "out") "git-removed") (t "comment")))
+
 (defun %nb-draw-header (nb text sec)
   "The header of SEC: what the cell is, and beside that how its run stands. The words
 take the place of the id, which is of use to nobody but the file."
@@ -486,18 +491,18 @@ take the place of the id, which is of use to nobody but the file."
            (eol (if (char= (char text (1- body)) #\Newline) (1- body) body))
            (split (and cell (nbcell-state cell) (string/= id "") (position #\Space text :start (+ start 5) :end eol))))
       (%nb-overlay nb start (or split eol)
-                   'display (%nb-label nb kind id) 'face "accent" 'weight 'bold
-                   'line-background *notebook-header-band*)
+                   'display (%nb-label nb kind id) 'face (%nb-label-face kind) 'weight 'bold 'slant 'normal
+                   'line-background *notebook-header-band* 'line-rule (string/= kind "out"))
       (when split
         (multiple-value-bind (words face) (%nb-standing cell)
           (setf (nbcell-clock cell)
-                (%nb-overlay nb split eol 'display (format nil "  ~a" words) 'face face)))))))
+                (%nb-overlay nb split eol 'display (format nil "  ~a" words) 'face face 'slant 'normal)))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The cell point is in
 
 (defun %nb-mark-cell (nb sec secs)
-  "Mark SEC, one of SECS, as the cell point is in: a bar beside it in the gutter, its
+  "Mark SEC, one of SECS, as the cell point is in: a bar down the side of it, its
 outputs too. Nothing is done when it is marked already, which is what most keys find."
   (let* ((beg (and sec (third sec)))
          (end (and sec (max (1+ beg) (1- (%nb-cell-end secs sec)))))
@@ -506,10 +511,7 @@ outputs too. Nothing is done when it is marked already, which is what most keys 
       (when (notebook-mark nb) (delete-overlay (notebook-mark nb)))
       (let ((ov (make-overlay beg end)))
         (when ov
-          ;; Under every other mark: a language server's says more.
-          (overlay-put ov 'priority -1)
-          (overlay-put ov 'gutter "▌")
-          (overlay-put ov 'gutter-face "accent"))
+          (overlay-put ov 'line-bar "accent"))
         (setf (notebook-mark nb) ov)))))
 
 ;;; ---------------------------------------------------------------------------
@@ -612,7 +614,7 @@ beside the files org-modern redraws a line at a time for."
                                 do (%nb-overlay nb (+ pos a) (+ pos b) 'face (if (eq what :head) "default" "comment")
                                                 'weight (if (eq what :head) 'bold 'normal))))
                          ((string= kind "error") (%nb-overlay nb pos to 'face "warning"))
-                         (t (%nb-overlay nb pos to 'face "comment")))
+                         (t (%nb-overlay nb pos to 'face "default")))
                    (unless (or (nbcell-whole cell) (member kind '("image" "traceback") :test #'string=))
                      (%nb-fold-rest nb pos shown))
                    (setf pos (1+ to)))))))
@@ -668,8 +670,14 @@ colours, the one each frame is at on a ground of its own, and the last word in r
                   ((%nb-prefixp name line)
                    (%nb-overlay nb beg end 'face "error")
                    (%nb-overlay nb beg (+ beg (length name)) 'weight 'bold)
+                   ;; Set against the 75th column, which a narrow window wraps.
                    (let ((rest (search "Traceback (" line)))
-                     (when rest (%nb-overlay nb (+ beg rest) end 'face "comment"))))
+                     (when rest
+                       (%nb-overlay nb (+ beg (length name)) (+ beg rest) 'display "  ")
+                       (%nb-overlay nb (+ beg rest) end 'face "comment"))))
+                  ;; IPython's own rule across the top, where the cell has one.
+                  ((every (lambda (c) (char= c #\-)) line)
+                   (%nb-overlay nb beg end 'hide t))
                   ((or (%nb-prefixp "File " line) (search "In[" line) (search "In [" line))
                    (%nb-overlay nb beg end 'face "function"))
                   (t (%nb-overlay nb beg end 'face "comment")))))

@@ -169,7 +169,7 @@ fn a_page_of_widgets_is_filtered_walked_and_clicked() {
                         :on-line (lambda (n) (when (= n 9) (lambda () (message (format nil "LINE ~d" n)))))
                         :actions (ui-button nil :icon "copy" :help "Copy" :busy t))
                (ui-state "pause" :warn "Stopped" :words "line 3" :said "division by zero")
-               (ui-section "Counted" t (lambda ()) :count 41 :actions (ui-switch t (lambda ()) :help "on") :inset 0 (ui-aside "beside" :face "warning"))
+               (ui-section "Counted" t (lambda ()) :count 41 :actions (list (ui-switch t (lambda ()) :help "on") (ui-act "cross" (lambda ()) "Away")) :inset 0 (ui-aside "beside" :face "warning"))
                (ui-branch 2 t (lambda ()) (ui-mono "xs") (ui-aside "list")) (ui-branch 0 :leaf nil (ui-mono "leaf"))
                (ui-tools (list "play" (lambda ()) :help "Go" :key "F5" :tone :good) nil
                          (list "stop" (lambda ()) :help "Stop" :disabled t) (list "refresh" (lambda ()) :help "Over" :busy t))
@@ -193,7 +193,8 @@ fn a_page_of_widgets_is_filtered_walked_and_clicked() {
             let it = blocks(ed.buffer.scene.as_ref().unwrap()).find(|b| b.help.as_deref() == Some(help));
             it.map(|b| b.tag.is_some())
         };
-        assert_eq!(["Go", "Stop", "Over", "Greyed"].map(can), [Some(true), Some(false), Some(false), Some(false)]);
+        let want = [("Go", true), ("Stop", false), ("Over", false), ("Greyed", false), ("on", true), ("Away", true)];
+        assert_eq!(want.map(|(help, _)| can(help)), want.map(|(_, is)| Some(is)));
     }
     lisp.eval(format!("(%scene-click {})", line.expect("the marked line can be clicked")));
     said("LINE 9");

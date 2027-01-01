@@ -325,6 +325,43 @@ fn a_control_prefixed_sequence_works_in_insert_mode() {
     assert_eq!(text(&ed), "z");
 }
 
+/// A question typed into a page is one line with nothing after it, and `cc` there left
+/// its last letter behind.
+#[test]
+fn cc_clears_a_last_line_that_has_no_newline() {
+    for (was, now) in [("next one", ""), ("a\nnext one", "a\n"), ("next one\n", "\n")] {
+        let mut ed = fresh(was);
+        feed(&mut ed, &keys("Gcc"));
+        assert_eq!(text(&ed), now, "{was:?}");
+        assert_eq!(ed.mode, Mode::Insert);
+    }
+}
+
+/// What a page says on its buttons works in the box that is typed in: a minor mode's
+/// `C-c` keys are live in Insert, before Insert's own `C-c`. Its other keys are not, and
+/// nor are the major mode's.
+#[test]
+fn a_minor_modes_control_c_keys_work_while_typing() {
+    let mut ed = fresh("");
+    ed.keymap.insert((Mode::Insert, "C-c".into()), "insert-does".into());
+    for (mode, keys) in [("chat", "C-c C-c"), ("chat", "<ret>"), ("text-mode", "C-c C-c")] {
+        ed.mode_keymap.insert((mode.into(), keys.into()), format!("{mode}-does"));
+    }
+    ed.buffer.major_mode = "text-mode".into();
+    let called = |out: Vec<EditorCommand>, name: &str| {
+        out.iter().any(|c| matches!(c, EditorCommand::CallLisp(s) if s.contains(name)))
+    };
+    feed(&mut ed, &keys("i"));
+    assert!(called(ed.handle_key(Key::Ctrl('c')), "insert-does"), "the major mode's wait for Normal");
+
+    ed.buffer.minor_modes.push("chat".into());
+    assert!(ed.handle_key(Key::Ctrl('c')).is_empty(), "the rest of it is waited for");
+    assert!(called(ed.handle_key(Key::Ctrl('c')), "chat-does"));
+    assert_eq!(ed.mode, Mode::Insert);
+    feed(&mut ed, &[Key::Enter]);
+    assert_eq!(text(&ed), "\n", "and Enter is a new line");
+}
+
 /// `C-a`/`C-x`, which is the one edit nobody remembers is a vim feature
 /// until the day they are renumbering a list.
 #[test]

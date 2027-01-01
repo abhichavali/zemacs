@@ -405,6 +405,24 @@ impl Renderer {
                 .window(p.window)
                 .map_or(100, |w| w.zoom.max(100));
             let (cell_w, line_h) = (scaled(self.cell_w, zoom), scaled(self.line_h, zoom));
+            // Where the text is, which a page may have given a part of itself. That part
+            // grows with what is typed in it, so the view of it is put right here: core
+            // kept the cursor in sight of one that was a row shorter.
+            let (whole, margins) = (pane, rim);
+            let (pane, rim) = match self.text_box(editor, frame_index, p.window, pane, rim) {
+                None => (pane, rim),
+                Some((hole, top)) => {
+                    let windows = editor.frames[frame_index].window_mut(p.window).map(|w| &mut w.view);
+                    let live = (focused && p.window == current).then_some(&mut editor.view);
+                    for view in windows.into_iter().chain(live) {
+                        if (view.scroll, view.scroll_row) > top {
+                            (view.scroll, view.scroll_row) = top;
+                            view.scroll_px = (top.0, top.1, 0);
+                        }
+                    }
+                    (hole, Rim::NONE)
+                }
+            };
             let rows = doc_lines(pane, rim, line_h);
             // Wrapping breaks the one-row-per-line assumption this used to be a
             // division by, so the lines have to be laid out to be counted.
@@ -455,7 +473,7 @@ impl Renderer {
                 editor.view.viewport_lines = lines;
                 editor.view.wrap_cols = cols;
                 // The box `scene_viewport` lays a scene out in, for the same pane.
-                let doc = doc_rect(pane, rim, 0);
+                let doc = doc_rect(whole, margins, 0);
                 editor.viewport_px = (doc.w, doc.h);
                 editor.viewport_cols = visible_cols(doc.w, self.cell_w);
             }
@@ -613,6 +631,7 @@ impl Renderer {
             let area = video::screen(pane, status_h);
             self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
+            self.scenes.slide = slides.remove(&p.window);
             self.draw_pane_scene(editor, win, scene, scene_paint::scene_area(pane, rim, scene), page, active);
         } else {
             // This pane's *own* grid, by buffer id — not "the" terminal.

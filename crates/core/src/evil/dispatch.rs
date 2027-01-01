@@ -366,6 +366,19 @@ impl Editor {
             .find_map(|m| self.mode_keymap.get(&(m.clone(), seq.to_string())).cloned())
     }
 
+    /// The half of [`mode_binding`](Self::mode_binding) that is the minor modes', which
+    /// is the half Insert asks.
+    pub(crate) fn minor_binding(&self, seq: &str) -> Option<String> {
+        let modes = self.buffer.minor_modes.iter().rev();
+        modes.filter_map(|m| self.mode_keymap.get(&(m.clone(), seq.to_string()))).next().cloned()
+    }
+
+    /// Whether a minor mode's binding is waiting on more keys after `seq`.
+    pub(crate) fn minor_prefix(&self, seq: &str) -> bool {
+        let with_space = format!("{seq} ");
+        self.mode_keymap.keys().any(|(m, k)| k.starts_with(&with_space) && self.buffer.minor_modes.contains(m))
+    }
+
     /// The keymaps a lookup tries, nearest first.
     ///
     /// One entry for an editing mode. Two for dired, magit and the dashboard,

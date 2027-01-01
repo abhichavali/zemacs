@@ -302,6 +302,10 @@ pub enum EditorCommand {
     /// read-only and re-rendered from state, and this one is an ordinary text
     /// buffer that Lisp owns. It is `*scratch*`, not `*magit*`.
     CreateBuffer(String),
+    /// Call the live buffer something else: one that Lisp made, and shows one thing
+    /// after another in, as help does a topic. Refused for a file, whose name is where it
+    /// is, and for a name another buffer has, by which that one would be meant.
+    RenameBuffer(String),
     /// Kill the buffer at that index in [`Editor::buffer_names`] — 0 is the live
     /// one. The last remaining buffer is refused: Emacs always has one, and an
     /// editor showing nothing has no state to draw.

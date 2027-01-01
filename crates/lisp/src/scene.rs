@@ -363,6 +363,7 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         "image" => image(form, rest, scene),
         "rect" => rect(rest, scene),
         "rows" => rows(form, rest, scene),
+        "text-area" => text_area(rest, scene),
         // Named separately from the unknown-head case because it is the mistake
         // that will actually be made: a run is not a node, it is a piece of a
         // paragraph's single flow, and a run promoted to a node would be a box
@@ -376,7 +377,7 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         )),
         other => Err(err(
             form.at,
-            &format!("unknown node `{other}`; expected block, text, image, rect or rows"),
+            &format!("unknown node `{other}`; expected block, text, image, rect, rows or text-area"),
         )),
     }
 }
@@ -401,6 +402,8 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 "max-width" => b.max.0 = int32(value, ":max-width")?,
                 "max-height" => b.max.1 = int32(value, ":max-height")?,
                 "wrap" => b.wrap = boolean(value, ":wrap")?,
+                "reverse" => b.reverse = boolean(value, ":reverse")?,
+                "table" => b.table = boolean(value, ":table")?,
                 "justify" => {
                     b.justify = one_of(value, ":justify", &[
                         ("start", Justify::Start),
@@ -415,7 +418,13 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 "above" => b.above = int32(value, ":above")?,
                 "below" => b.below = int32(value, ":below")?,
                 "when-empty" => b.empty = boolean(value, ":when-empty")?,
-                "scroll" => b.scroll = boolean(value, ":scroll")?,
+                // `(quote end)' is a scroll that stays at its end.
+                "scroll" => match &value.kind {
+                    Kind::Sym(s) if s == "end" => (b.scroll, b.stick) = (true, true),
+                    _ => b.scroll = boolean(value, ":scroll")?,
+                },
+                "name" => b.name = Some(string(value, ":name")?.into()),
+                "goto" => b.goes = Some(string(value, ":goto")?.into()),
                 "background" => skin.background = face(value, ":background")?,
                 "tint" => skin.tint = ranged(value, ":tint", 0, 100)? as u8,
                 "border" => skin.border = face(value, ":border")?,
@@ -456,7 +465,7 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
 
 fn text(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
     let mut align_to = Align::default();
-    let (mut lines, mut leading) = (0, 0);
+    let (mut lines, mut leading, mut fit) = (0, 0, false);
     let mut pieces: Vec<&Form> = Vec::new();
     args(
         "text",
@@ -474,6 +483,10 @@ fn text(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 leading = ranged(value, ":leading", 0, 400)? as u16;
                 Ok(())
             }
+            "fit" => {
+                fit = boolean(value, ":fit")?;
+                Ok(())
+            }
             other => Err(err(value.at, &format!("unknown keyword `:{other}` in (text ...)"))),
         },
         |piece| {
@@ -489,7 +502,7 @@ fn text(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
     // height. That is deliberate: a mode building a paragraph from a list that
     // came out empty should get an empty paragraph, not a parse error a hundred
     // nodes from the thing that was actually missing.
-    Ok(scene.push(Node::Text { runs, align: align_to, lines, leading }))
+    Ok(scene.push(Node::Text { runs, align: align_to, lines, leading, fit }))
 }
 
 /// A run. One of an application's page (`app`) is in the face of the editor's own
@@ -602,13 +615,19 @@ fn icon(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {
 
 /// `(cell N (when "VALUE" RUN) ...)`: the text of a column, or a run in its place.
 fn cell(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {
-    let (mut style, mut col, mut when) = (base(app), None, Vec::new());
+    let (mut style, mut col, mut when, mut around) = (base(app), None, Vec::new(), None);
     args(
         "cell",
         rest,
-        |key, value| match style_key(&mut style, key, value)? {
-            true => Ok(()),
-            false => Err(err(value.at, &format!("unknown keyword `:{key}` in (cell ...)"))),
+        |key, value| {
+            match key {
+                "around" => around = face(value, ":around")?,
+                _ if style_key(&mut style, key, value)? => {}
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (cell ...)")))
+                }
+            }
+            Ok(())
         },
         |piece| {
             if let Kind::List(items) = &piece.kind {
@@ -623,7 +642,7 @@ fn cell(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {
         },
     )?;
     let col = col.ok_or_else(|| err(form.at, "(cell ...) needs the number of a column"))?;
-    Ok(Run::Cell { col, style, when })
+    Ok(Run::Cell { col, style, when, around })
 }
 
 /// `(rows TABLE :template NODE ...)`. The rows themselves are core's to fill in.
@@ -673,6 +692,31 @@ fn rows(form: &Form, rest: &[Form], scene: &mut Scene) -> Result<NodeId, String>
         keep,
         tag: carried,
     })))
+}
+
+/// `(text-area :rows N :most N :placeholder "...")`: where the buffer's own text is.
+fn text_area(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
+    let (mut least, mut most, mut hint) = (1, 12, String::new());
+    args(
+        "text-area",
+        rest,
+        |key, value| {
+            match key {
+                "rows" => least = ranged(value, ":rows", 1, 1000)? as u16,
+                "most" => most = ranged(value, ":most", 1, 1000)? as u16,
+                "placeholder" => hint = string(value, ":placeholder")?,
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (text-area ...)")))
+                }
+            }
+            Ok(())
+        },
+        |piece| Err(err(piece.at, "(text-area ...) takes only keywords: its text is the buffer's")),
+    )?;
+    if scene.area().is_some() {
+        return Err("a page has one (text-area ...), the buffer having one text".into());
+    }
+    Ok(scene.push(Node::TextArea { least, most: most.max(least), hint: hint.into() }))
 }
 
 fn text_run(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {

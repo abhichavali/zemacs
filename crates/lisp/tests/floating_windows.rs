@@ -135,5 +135,31 @@ fn an_answer_arrives_above_the_question_being_typed() {
     v("(claude-window-send) (%claude-notify nil \"say\" (jobj \"text\" \"Yes, all of it.\"))");
     assert_eq!((draft().as_str(), said().as_str()), ("", "\"❯ mine\n\nYes, all of it.\n\""));
 
+    // --- a file opened for the first time is what the next question is about ----
+    v("(claude-window-close) (setf *claude-busy* nil)");
+    shared.lock().unwrap().load("third\n", Some(dir.join("b.txt")), None);
+    v("(point-moved-hook)");
+    shared.lock().unwrap().load("fourth\n", Some(dir.join("c.txt")), None);
+    // No hook ran for this one yet, and the window looks for itself.
+    v("(claude-window) (insert \"which?\") (claude-window-send)");
+    let context = v("(jget *asked* \"context\")");
+    assert!(context.contains("buffer: c.txt"), "{context}");
+
+    // --- an edit waiting in a window that goes away is asked about, once --------
+    v("(defvar *answer* nil) (defun rpc-respond (conn id answer) (declare (ignore conn id)) (setf *answer* answer))");
+    v("(%claude-confirm-edit nil 1 (jobj \"file\" \"/x/init.lisp\" \"old\" \"(a 1)\" \"new\" \"(a 2)\") (lambda (a) a))");
+    shared.lock().unwrap().prompt = None;
+    let asked = |ed: &Editor| ed.prompt.as_ref().map(|p| p.label.clone());
+    assert_eq!(asked(&shared.lock().unwrap()), None, "the page asks");
+    // `C-q', and not the window's own way out.
+    v("(delete-window) (buffer-switch-hook)");
+    let prompt = wait(&shared, "the question in a prompt", asked);
+    assert!(prompt.contains("change init.lisp"), "{prompt}");
+    let id = v("*prompt-next-id*");
+    v("(buffer-switch-hook)");
+    assert_eq!(v("*prompt-next-id*"), id, "asked again for every buffer");
+    v("(%prompt-reply *prompt-next-id* \"yes\")");
+    assert_eq!(v("(list *answer* *claude-confirm*)"), "(\"yes\" NIL)");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -124,6 +124,14 @@ def a_heading_over_several_columns_keeps_them_in_line(_):
     assert jupyter_bridge.table('<table class="dataframe"></table>') is None
 
 
+def a_cell_over_several_rows_leaves_the_others_in_their_columns(_):
+    """What pandas writes for an index of two levels, and one that is at the end."""
+    cells = ('<tr><th rowspan="2">a</th><th>x</th><td>1</td></tr><tr><th>y</th><td>2</td></tr>'
+             '<tr><th>b</th><th>x</th><td rowspan="2">3</td></tr><tr><th>c</th><th>z</th></tr>')
+    got = jupyter_bridge.table(f'<table class="dataframe"><tbody>{cells}</tbody></table>')
+    assert got["rows"] == [["a", "x", "1"], ["", "y", "2"], ["b", "x", "3"], ["c", "z", ""]], got
+
+
 def an_interrupt_and_a_restart_end_what_is_running(b):
     b.run("long", "import time\ntime.sleep(30)")
     b.until(lambda what, p: what == "tick")

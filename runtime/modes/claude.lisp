@@ -112,6 +112,9 @@ so this is how a stream knows to stop putting it back.")
 `:id', of the change, `:file', `:old' and `:new', and of `:reply', which makes the answer
 out of \"yes\" or \"no\".")
 
+(defvar *claude-orphan* nil
+  "The edit that has been asked about in a prompt, since there was no window to ask in.")
+
 (defvar *claude-source* nil
   "ID of the editable buffer that sent this turn, or NIL.")
 
@@ -227,6 +230,7 @@ The label names who is asking and what, because the prompt can come up while you
 typing elsewhere, and keystrokes meant for something else must not read as consent: only
 \"yes\" applies the edit; anything else, Escape included, is a no."
   (let* ((edit *claude-confirm*) (file (getf edit :file)))
+    (setf *claude-orphan* edit)
     (notice-show (%claude-diff (getf edit :old) (getf edit :new)) (format nil "Claude wants to change ~a" file) t)
     (completing-read
      (format nil "Claude wants to change ~a (bottom right). Apply it? " file)
@@ -919,6 +923,9 @@ question. `⌘⏎'. Drag its title bar to move it, an edge to size it, or drag i
 a side or corner of the frame to make it a pane there."
   (let ((shown (%claude-window-p)))
     (notice-hide)
+    (%claude-remember-source)
+    ;; What waits is asked here now, and elsewhere again when this is closed.
+    (setf *claude-orphan* nil)
     (cond (shown (select-window (first shown)))
           (t (%do "open-float" nil 0 0)
              (create-buffer *claude-buffer-name*)
@@ -949,7 +956,7 @@ a side or corner of the frame to make it a pane there."
   "Close the Claude window. The conversation is kept: `⌘⏎' brings it back."
   (if (rest (window-list)) (delete-window) (kill-buffer *claude-buffer-name*))
   ;; An edit that was waiting on the page is waiting still, and has to be asked elsewhere.
-  (when *claude-confirm* (%claude-prompt-edit)))
+  (when (and *claude-confirm* (not (eq *claude-orphan* *claude-confirm*))) (%claude-prompt-edit)))
 
 (defun claude-meta-return ()
   "`⌘⏎': send, in the Claude window; anywhere else, open it. In org text it is
@@ -1030,12 +1037,26 @@ close it."
     (let ((info (%query "buffer-text-info" 0 0)))
       (when info (setf *claude-last-source* (first info))))))
 
+(defvar *claude-seen* nil "The buffer the cursor was in when it last moved.")
+
+(defun %claude-remember-opened ()
+  "`%claude-remember-source' for a file opened for the first time, which is no switch to
+a buffer: the cursor moves, in another than before."
+  (let ((id (%query "buffer-id" 0 0)))
+    (unless (eql id *claude-seen*)
+      (setf *claude-seen* id)
+      (%claude-remember-source))))
+
 (defun %claude-shown ()
-  "The window is where you are again: what came meanwhile was not drawn."
-  (when (%claude-here-p) (%claude-draw)))
+  "The window is where you are again: what came meanwhile was not drawn. Or it has gone,
+by any of the ways a window goes, with an edit waiting in it: that is asked elsewhere, once."
+  (cond ((%claude-here-p) (%claude-draw))
+        ((and *claude-confirm* (not (eq *claude-orphan* *claude-confirm*)) (not (%claude-window-p)))
+         (%claude-prompt-edit))))
 
 (add-hook '*buffer-switch-functions* '%claude-remember-source)
 (add-hook '*buffer-switch-functions* '%claude-shown)
+(add-hook '*point-moved-functions* '%claude-remember-opened)
 
 (defun claude-help ()
   "How to use the assistant and its window."

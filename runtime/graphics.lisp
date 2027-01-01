@@ -149,8 +149,8 @@ shader. With no argument there is none.
   (backdrop-paint '(shader \"embers\" :fps 20 :else (linear page \"accent 10%\")))
 
 A shader by name is `NAME.metal' in `~/.zemacs.d/shaders/', or one that ships. The
-setting `backdrop' says \"paint\" while there is one, so choosing another word there, or
-another theme, takes it away."
+setting `backdrop' says \"paint\" while there is one, so choosing another word there takes
+it away. Another theme does not, since it was you who chose it."
   (%do "backdrop-paint"
        (if paint (with-output-to-string (o) (%draw-value paint o)) "")
        0 0)

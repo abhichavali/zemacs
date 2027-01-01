@@ -97,7 +97,9 @@ tag run ending in one and so read every tagged headline in the file as untagged.
   "The headline at LINE of PATH as a row of the list: its keyword as a mark before it, and
 its cookie and its tags in the colours they have in the file."
   (let* ((cookie (search "[#" heading)) (tags (%org-agenda-tags heading))
-         (colon (and tags (1+ (position #\Space heading :from-end t)))))
+         ;; After a tab as well, and at the start of a headline that is tags and no more.
+         (space (position-if #'%org-blank-p (string-right-trim '(#\Space #\Tab #\Return) heading) :from-end t))
+         (colon (and tags (if space (1+ space) 0))))
     (%xref-place path line heading
                  :mark (or keyword "")
                  :face (if (equal keyword (car (last *org-todo-keywords*))) "string" "warning")

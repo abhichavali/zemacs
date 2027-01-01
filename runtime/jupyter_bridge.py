@@ -208,6 +208,7 @@ class Frame(html.parser.HTMLParser):
         super().__init__()
         self.rows, self.heads, self.row, self.cell, self.inside, self.foot = [], 0, None, None, 0, ""
         self.words, self.skip = [], 0
+        self.down = {}  # column: how many rows more a cell from above is in it
 
     def handle_starttag(self, tag, attrs):
         if tag == "table":
@@ -216,11 +217,22 @@ class Frame(html.parser.HTMLParser):
             self.skip += 1
         elif tag == "tr":
             self.row = []
-        elif tag in ("td", "th"):
+        elif tag in ("td", "th") and self.row is not None:
             a = dict(attrs)
+            self.hang()
             self.cell, self.wide = [], min(int(a.get("colspan") or 1), 50)
+            self.tall = min(int(a.get("rowspan") or 1), 10000)
         elif tag == "p":
             self.words = []
+
+    def hang(self, whole=False):
+        """Blanks where cells of the rows above reach into this one: up to the next that
+        is its own or, at its end, all there are."""
+        at = len(self.row)
+        while self.down.get(at) or (whole and any(n and c > at for c, n in self.down.items())):
+            self.down[at] = max(self.down.get(at, 0) - 1, 0)
+            self.row.append("")
+            at += 1
 
     def handle_data(self, data):
         if self.skip:
@@ -234,9 +246,12 @@ class Frame(html.parser.HTMLParser):
         if tag in ("style", "script"):
             self.skip -= 1
         elif tag in ("td", "th") and self.row is not None and self.cell is not None:
+            for column in range(len(self.row), len(self.row) + self.wide):
+                self.down[column] = self.tall - 1
             self.row += [" ".join("".join(self.cell).split())] + [""] * (self.wide - 1)
             self.cell = None
         elif tag == "tr" and self.row is not None:
+            self.hang(whole=True)
             self.rows.append(self.row)
             self.row = None
         elif tag == "thead":

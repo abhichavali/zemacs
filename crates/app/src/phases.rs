@@ -31,9 +31,9 @@ use super::*;
 /// the `due` line in the loop.
 pub(crate) const DRAW_AT_LEAST: Duration = Duration::from_secs(30);
 
-/// How soon after a frame that was drawn and was the one already there another is
-/// drawn because Lisp has written something. One that is shown waits for the display,
-/// which is what paces everything else, and this one waited for nothing.
+/// How soon after two frames that were the one already there another is drawn because
+/// Lisp has written something. One that is shown waits for the display, which is what
+/// paces everything else, and these waited for nothing.
 pub(crate) const WASTED_EVERY: Duration = Duration::from_millis(4);
 
 /// The longest a frame waits for Lisp to finish a redraw it is part-way

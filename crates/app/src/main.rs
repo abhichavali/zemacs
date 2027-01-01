@@ -531,8 +531,9 @@ fn main() -> anyhow::Result<()> {
     // display's next vertical blank, and one that did not happen has to be paced
     // some other way. True to begin with so the first frame goes up at once.
     let mut presented = true;
-    // When the last frame was drawn, if it turned out to be the one already there.
-    let mut wasted: Option<Instant> = None;
+    // How many frames in a row turned out to be the one already there, and when the last
+    // of them was drawn.
+    let mut wasted = (0, Instant::now());
 
     let mut quit_asked: Option<Instant> = None;
     'main: loop {
@@ -572,10 +573,11 @@ fn main() -> anyhow::Result<()> {
         // Lisp at work wakes us with every write, and most of what it writes is not on
         // the screen: a frame drawn for each, and thrown away, was four thousand a
         // second while an org file opened, and the lock of this loop in the way of the
-        // work it was drawing. Anything but that wake-up ends the wait as it always did.
+        // work it was drawing. Anything but that wake-up ends the wait as it always did,
+        // and one such frame is let pass: a key that Lisp answers has drawn nothing yet.
         let ours = |e: &InputEvent| matches!(e, InputEvent::Sdl(Event::User { type_, .. }) if *type_ == wake_type);
-        while let Some(left) = wasted.and_then(|at| WASTED_EVERY.checked_sub(at.elapsed())) {
-            if !waited.as_ref().is_some_and(ours) || control.pending() {
+        while let Some(left) = WASTED_EVERY.checked_sub(wasted.1.elapsed()) {
+            if wasted.0 < 2 || !waited.as_ref().is_some_and(ours) || control.pending() {
                 break;
             }
             waited = next_event(Some(left.as_micros().div_ceil(1000) as u32)).or(waited);
@@ -849,7 +851,9 @@ fn main() -> anyhow::Result<()> {
         // and flush an empty command list per renderer to do it.
         let (presents, discards) = if drew { app.present() } else { (0, 0) };
         presented = presents > 0;
-        wasted = (drew && discards > 0 && !presented).then_some(presenting);
+        if drew {
+            wasted = (if presented || discards == 0 { 0 } else { wasted.0 + 1 }, presenting);
+        }
         perf.present += presenting.elapsed();
         // A keystroke that changed nothing on screen — `k` at the top of the
         // buffer — has no latency to report, only a frame that decided not to

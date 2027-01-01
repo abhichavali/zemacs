@@ -103,6 +103,9 @@ result may land while you are looking at another.")
   (maphash (lambda (slug r) (when (keywordp r) (remhash slug *lc-results*))) *lc-results*)
   (setf *lc-asking* nil *lc-trouble* (format nil "The connection stopped: ~a" report))
   (when (eq *lc-tracks* :loading) (setf *lc-tracks* nil))
+  ;; Nothing will come for these either, and a tab that says so is not asked for again.
+  (when (eq *lc-solution* :loading) (setf *lc-solution* nil))
+  (when (eq *lc-history* :loading) (setf *lc-history* nil))
   (%lc-draw)
   (%lc-list-draw)
   (message (format nil "leetcode: the connection stopped — ~a" report)))
@@ -1187,18 +1190,25 @@ the method, or NIL when it is not a solution."
 `ListNode' are in no solution, and are there when one runs), or a warning about the
 lines it gave, such as one that `twoSum' is no name for a function."
   (let* ((message (or (jget diagnostic "message") ""))
-         (lines (%lsp-shadow-lines path)) (given (%lc-given lines))
+         ;; Asked for every diagnostic of every file there is a server for, and a look at
+         ;; the top says no for nearly all of them without a line of it being cut out.
+         (text (or (gethash path *lsp-shadow*) ""))
+         (lines (when (search "leetcode: " text :end2 (min 1000 (length text))) (%lsp-shadow-lines path)))
+         (given (and lines (%lc-given lines)))
          (row (jget diagnostic "range" "start" "line")))
     (when (and given row)
       (or (and (< row (length given)) (> (or (jget diagnostic "severity") 1) 1))
           (and (= row (jget diagnostic "range" "end" "line"))
-               (some (lambda (words) (search words message :test #'char-equal))
-                     '("undefined name" "is not defined" "unknown type" "undeclared" "no template named"))
-               (let* ((line (aref lines row))
-                      (name (subseq line (%lsp-char-column line (jget diagnostic "range" "start" "character"))
-                                    (%lsp-char-column line (jget diagnostic "range" "end" "character")))))
-                 (flet ((letter-p (c) (or (alphanumericp c) (char= c #\_))))
+               (flet ((says (&rest all) (some (lambda (words) (search words message :test #'char-equal)) all))
+                      (letter-p (c) (or (alphanumericp c) (char= c #\_))))
+                 (let* ((line (aref lines row))
+                        (name (subseq line (%lsp-char-column line (jget diagnostic "range" "start" "character"))
+                                      (%lsp-char-column line (jget diagnostic "range" "end" "character")))))
                    (and (plusp (length name)) (every #'letter-p name)
+                        (or (says "unknown type" "no template named")
+                            ;; Only a name that is a type's: `nums' in a function of your
+                            ;; own that has no `nums' is a mistake, though the site's has one.
+                            (and (says "undefined name" "is not defined" "undeclared") (upper-case-p (char name 0))))
                         (some (lambda (line)
                                 (loop for at = (search name line) then (search name line :start2 (1+ at))
                                       while at

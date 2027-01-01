@@ -1631,7 +1631,7 @@ What cannot be done is said in the status line, and is not an error.
 
 | Form                       |    | Effect / answer                                      |
 |----------------------------+----+------------------------------------------------------|
-| =(next-tab)= =(previous-tab)=  | H  | The tab to the right (=g t=) or left (=g T=), round the ends. |
+| =(next-tab)= =(previous-tab)=  | H  | The tab to the right (=g t=) or left (=g T=), round the ends. These keys and the =SPC b= ones are bound only where a config has not bound them already. |
 | =(move-tab-right)= =(move-tab-left)= | H | Move the current one a place.                  |
 | =(close-tab)=                | H  | Kill its buffer, asking first when there is something in it unsaved. =kill-buffer= does not ask. |
 | =(add-tab-type names label &key icon passing)= | H | What the tab of a page says. =names= is a major mode or a buffer's own name, or a list of either; =label= may be =NIL=, for the buffer's name without its stars. |

@@ -70,6 +70,9 @@ fn a_rename_lands_back_to_front_and_a_hover_reads_every_shape() {
     let file = dir.join("rename.rs");
     std::fs::write(&file, "let alpha = 1;\nlet beta = alpha + alpha;\n").unwrap();
 
+    // A rename backs up what it writes to, in the home there is. Before any thread.
+    std::env::set_var("HOME", &dir);
+
     let init = std::env::temp_dir().join(format!("zemacs_lsp_ide_init-{}.lisp", std::process::id()));
     std::fs::write(
         &init,

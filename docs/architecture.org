@@ -189,7 +189,10 @@ pass and no such texture. The pointer is put through the same curve before anyth
 looked for under it (=Renderer::to_pixels=).
 
 =Renderer::mark= still decides whether a frame is presented at all: a frame's drawing is
-summed up in one number, and one that adds up to the last is dropped.
+summed up in one number, and one that adds up to the last is dropped. A frame that is shown
+waits for the display, which paces the loop. One that is dropped does not, so after two of
+them in a row a wake-up that is only Lisp's writing waits out 4 ms (=WASTED_EVERY= in
+=phases.rs=); keys, the mouse and a script never wait for it.
 
 A shader an author wrote is run onto a texture of its own, at its own rate, and that is
 what the frame shows: typing over one that runs 20 times a second does not run it more.

@@ -160,6 +160,15 @@ fn the_shared_helpers_do_what_the_copies_they_replaced_did() {
         "oops",
     );
 
+    // A byte that is no UTF-8 is one mark, and what comes after it is read.
+    says(
+        &shared,
+        &lisp,
+        r#"(multiple-value-bind (out status) (run-process "printf" (list "caf\\351  \\nnext"))
+             (format nil "~a ~a" status (and (search "caf?" out) (search "next" out) t)))"#,
+        "EXITED T",
+    );
+
     // Everything the child said, not the first pipe-full of it. A child that
     // writes more than a pipe buffer blocks in `write` until somebody drains
     // it, and a runner that waited for the exit before reading would deadlock

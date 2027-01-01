@@ -143,40 +143,45 @@ program that can take minutes wants `:wait nil' and a poll on
 *not* written in terms of this: a clone or a venv build would stall every
 keystroke's `after-change-hook' for its whole length."
   (handler-case
-      (multiple-value-bind (stream code process)
-          (ext:run-program program args
-                           :input (if stdin :stream nil)
-                           :output :stream :error :output :wait nil
-                           :external-format :utf-8)
-        (declare (ignore code))
-        (unwind-protect
-             (progn
-               (when stdin
-                 ;; With both directions streamed ECL answers a TWO-WAY-STREAM,
-                 ;; and closing *that* would take the reply away with the
-                 ;; request. Only the half the child reads is closed.
-                 (let ((to-child (if (typep stream 'two-way-stream)
-                                     (two-way-stream-output-stream stream)
-                                     stream)))
-                   (write-string stdin to-child)
-                   (finish-output to-child)
-                   (close to-child)))
-               (let ((text (make-string-output-stream))
-                     (deadline (+ (get-internal-real-time)
-                                  (* timeout internal-time-units-per-second))))
-                 (loop
-                   (loop while (listen stream)
-                         do (let ((c (read-char stream nil nil)))
-                              (if c (write-char c text) (return))))
-                   (unless (eq (ext:external-process-wait process nil) :running)
-                     (loop for c = (read-char stream nil nil)
-                           while c do (write-char c text))
-                     (return (values (get-output-stream-string text) :exited)))
-                   (when (> (get-internal-real-time) deadline)
-                     (ext:terminate-process process t)
-                     (return (values (get-output-stream-string text) :timeout)))
-                   (sleep 0.02))))
-          (ignore-errors (close stream))))
+      ;; A byte that is no UTF-8 is a `?' and not the end of the reading: one old file with
+      ;; an accent in it was every hit of a search gone.
+      (handler-bind ((error (lambda (e)
+                              (let ((instead (find-restart 'use-value e)))
+                                (when instead (invoke-restart instead #\?))))))
+        (multiple-value-bind (stream code process)
+            (ext:run-program program args
+                             :input (if stdin :stream nil)
+                             :output :stream :error :output :wait nil
+                             :external-format :utf-8)
+          (declare (ignore code))
+          (unwind-protect
+               (progn
+                 (when stdin
+                   ;; With both directions streamed ECL answers a TWO-WAY-STREAM,
+                   ;; and closing *that* would take the reply away with the
+                   ;; request. Only the half the child reads is closed.
+                   (let ((to-child (if (typep stream 'two-way-stream)
+                                       (two-way-stream-output-stream stream)
+                                       stream)))
+                     (write-string stdin to-child)
+                     (finish-output to-child)
+                     (close to-child)))
+                 (let ((text (make-string-output-stream))
+                       (deadline (+ (get-internal-real-time)
+                                    (* timeout internal-time-units-per-second))))
+                   (loop
+                     (loop while (listen stream)
+                           do (let ((c (read-char stream nil nil)))
+                                (if c (write-char c text) (return))))
+                     (unless (eq (ext:external-process-wait process nil) :running)
+                       (loop for c = (read-char stream nil nil)
+                             while c do (write-char c text))
+                       (return (values (get-output-stream-string text) :exited)))
+                     (when (> (get-internal-real-time) deadline)
+                       (ext:terminate-process process t)
+                       (return (values (get-output-stream-string text) :timeout)))
+                     (sleep 0.02))))
+            (ignore-errors (close stream)))))
     (serious-condition (e)
       (values (ignore-errors (princ-to-string e)) :broken))))
 
@@ -355,6 +360,10 @@ the editor's value when this file loaded."
                     (%refresh-settings)))))))))
 
 (%wrap-setting-primitives)
+
+;; Somebody's choice as well, made where the editor was started, and not a theme's to undo.
+(loop for (variable setting) in '(("ZEMACS_FONT" font) ("ZEMACS_PROSE_FONT" prose-font))
+      do (when (plusp (length (ext:getenv variable))) (setf (gethash setting *setting-owned*) t)))
 
 (defun set-mode-local (mode setting value)
   "Claim SETTING for MODE: while MODE is active the editor has VALUE, and

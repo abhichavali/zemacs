@@ -80,11 +80,16 @@ it that is not saved."
   "Open the help on tabs."
   (help "Tabs, panes and the title bar"))
 
-(define-key "normal" "g t" "next-tab")
-(define-key "normal" "g T" "previous-tab")
-(loop for (keys command label) in
-      '(("SPC b n" "next-tab" "Next tab")          ("SPC b p" "previous-tab" "Previous tab")
-        ("SPC b >" "move-tab-right" "Move tab right") ("SPC b <" "move-tab-left" "Move tab left")
-        ("SPC b k" "close-tab" "Close tab"))
-      do (define-leader keys command)
-         (when (fboundp 'which-key-describe) (which-key-describe command label)))
+(let ((taken (key-bindings)))
+  (flet ((bind (how keys command)
+           ;; What a config binds before it loads the modules is the config's.
+           (unless (find-if (lambda (b) (and (string= (first b) "normal") (string= (second b) keys))) taken)
+             (funcall how keys command))))
+    (bind (lambda (keys command) (define-key "normal" keys command)) "g t" "next-tab")
+    (bind (lambda (keys command) (define-key "normal" keys command)) "g T" "previous-tab")
+    (loop for (keys command label) in
+          '(("SPC b n" "next-tab" "Next tab")          ("SPC b p" "previous-tab" "Previous tab")
+            ("SPC b >" "move-tab-right" "Move tab right") ("SPC b <" "move-tab-left" "Move tab left")
+            ("SPC b k" "close-tab" "Close tab"))
+          do (bind #'define-leader keys command)
+             (when (fboundp 'which-key-describe) (which-key-describe command label)))))

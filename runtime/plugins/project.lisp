@@ -388,16 +388,18 @@ what makes them absolute — it prints what it was given."
                     (run-process "rg" (list "--line-number" "--no-heading"
                                             "--color=never" "--smart-case"
                                             "--" pattern root))
-                  (let ((rows (remove "" (split-string (or out "") #\Newline)
-                                      :test #'string=)))
+                  ;; What ripgrep could not read, or did not understand, it says among the
+                  ;; hits, and it is none.
+                  (let* ((said (remove "" (split-string (or out "") #\Newline) :test #'string=))
+                         (rows (remove-if-not #'%xref-location-p said)))
                     (cond
                       ;; ripgrep exits 1 for "no matches", which is not a
                       ;; failure — an empty output with a clean exit is the same
                       ;; answer said twice.
-                      ((and (null rows) (eq status :exited))
+                      ((and (null said) (eq status :exited))
                        (message (format nil "no matches for ~a" pattern)))
                       ((null rows)
-                       (message (format nil "rg: ~a" (or out status))))
+                       (message (format nil "rg: ~a" (or (first (last said)) status))))
                       (t
                        (let ((rows (if (> (length rows) *project-grep-limit*)
                                        (subseq rows 0 *project-grep-limit*)

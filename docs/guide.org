@@ -800,8 +800,8 @@ init changes it, and =(set-smart-keys nil)= turns the typing half off.
 Stop a Python, C or C++ program where you want to look, see its variables, and go on
 a line at a time. =SPC d b= marks a line with a red dot, =SPC d d= saves the file and
 runs it, and it stops *before* that line is run. Beside the code come two windows:
-the panel, with the call stack and the variables, and the console, with what the
-program prints.
+the panel, which says how things stand and has the variables, the call stack and the
+breakpoints, and the console, with what the program prints.
 
 | Keys                | Does                                                      |
 |---------------------+-----------------------------------------------------------|
@@ -829,20 +829,24 @@ program prints.
 | =SPC d B=             | Stop only when something is true: =i == 40=                 |
 | =SPC d l=             | Print and do not stop: =i is {i}=                           |
 | =SPC d x=             | Stop where an exception is raised even if it is caught, or no longer |
+| =SPC d O=             | This one off without forgetting it, or on again            |
 | =SPC d X=             | Every breakpoint away                                     |
 
 An exception that nothing catches stops the program where it was raised and says what
 it is; so does a test that fails.
 
-*In the panel*, =RET= goes to a stack frame, opens a value or goes to a breakpoint; =a=
-watches an expression, =x= takes a watch or breakpoint away, =q= closes. A value the
-last step changed is lit up. *In the console*, type an expression after =❯= and =RET=:
+*In the panel*, every button says its key, and one with nothing to do is grey. =j= and =k=
+go from row to row and =RET= or a click does what a row is for: opens a value, goes to a
+stack frame or a breakpoint, or closes a part of the panel. =a= watches an expression, =t=
+turns a breakpoint off or on, =x= takes a watch or a breakpoint away, =q= closes. A value the
+last step changed is marked. *In the console*, type an expression after =❯= and =RET=:
 it is worked out where the program is stopped, and may change it (=total = 0=). =i= starts
 typing, =C-p= and =C-n= bring back earlier ones. In C++ a line that starts with =`= is a
 command for lldb.
 
 *The first time*, Python needs =debugpy=: =SPC d d= offers to install it, in
-=~/.zemacs.d/debugpy= and not in your project (=M-x debug-setup=). Your program runs with
+=~/.zemacs.d/debugpy= and not in your project, and so does a button in the panel
+(=M-x debug-setup=). Your program runs with
 its project's =.venv=. C and C++ need Xcode's command line tools, and macOS asks for your
 password when lldb first debugs something; to be asked no more, run
 =sudo DevToolsSecurity -enable= once in a terminal. What there is to set is in

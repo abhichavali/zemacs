@@ -718,9 +718,10 @@ list. A node or a run is a printed form, so a builder's answer is only good insi
 | =(ui-keys mode)=                | H | Bind =j k C-d C-u g g G RET /= and the arrows in a mode's keymap to the commands above. |
 | =(ui-highlight code language)=  | H | Code as a list of lines, each a list of runs in its colours. |
 
-The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-text= =ui-icon= =ui-key= =ui-chip=
+The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-aside= =ui-mono= =ui-text= =ui-icon= =ui-key= =ui-chip=
 =ui-chips= =ui-spinner= =ui-row= =ui-column= =ui-space= =ui-divider= =ui-card= =ui-item=
-=ui-callout= =ui-section= =ui-empty= =ui-notice= =ui-button= =ui-tabs= =ui-segments= =ui-field=
+=ui-callout= =ui-state= =ui-section= =ui-branch= =ui-empty= =ui-notice= =ui-button= =ui-tools=
+=ui-switch= =ui-tabs= =ui-segments= =ui-field=
 =ui-progress= =ui-headings= =ui-list= =ui-table= =ui-code= =ui-bar= =ui-page=.
 
 * Videos from Lisp
@@ -3202,6 +3203,7 @@ Adapter Protocol to =debugpy= or =lldb-dap=.
 | =debug-breakpoint=            | =SPC d b=, =F9=    | On or off. A line with nothing on it is refused. |
 | =debug-breakpoint-when=       | =SPC d B=        | With a condition in the program's language.   |
 | =debug-log-point=             | =SPC d l=        | Print, with ={expression}= worked out, and go on. |
+| =debug-breakpoint-off=        | =SPC d O=        | The one on this line is kept and not stopped at, or is again. |
 | =debug-breakpoints-clear=     | =SPC d X=        | All of them.                                  |
 | =debug-continue=              | =SPC d c=        | To the next breakpoint.                       |
 | =debug-over= =-into= =-out=       | =F10= =F11= =F12=, =SPC d n= =s= =o= | A step. Pressed again before the last one is over, nothing. |
@@ -3221,7 +3223,12 @@ Adapter Protocol to =debugpy= or =lldb-dap=.
 *Breakpoints* are overlays, so they move with the text. One is lost only with its
 line: retyped, or carried off by a reformat, it is found again by the text of the line
 and its neighbours. They last as long as the editor does. The mark is =●=, =◆= with a
-condition, =◇= for a log point, =○= for one the program has no code at.
+condition, =◇= for a log point, =○= for one the program has no code at, and grey for one
+that is off.
+
+*The panel* is a page (see [[file:gui.org][gui.org]]), made by =%db-draw= out of what the session last
+said and put up whole. Its rows are items, and =*db-rows*= has what each is, by its tag:
+=RET=, =x= and =t= ask it what the keyboard is on.
 
 *What runs*: Python with =*debug-python*= or the project's =.venv=; C and C++ compiled by
 the command =ide-run= uses, into =~/.zemacs.d/run/=. The program is started by the

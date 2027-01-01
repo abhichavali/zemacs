@@ -142,6 +142,7 @@ use zemacs_term::Screen;
 mod backdrop;
 mod boxes;
 mod cards;
+mod chrome;
 mod cursor;
 mod dashboard;
 mod document;
@@ -174,15 +175,16 @@ mod which_key;
 #[cfg(test)]
 mod tests;
 
+pub use chrome::panel_colors;
 pub use dashboard::Stage;
 pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
-pub use mode_line::panel_colors;
 pub use popup::Spot;
 pub use scroll_bar::BarId;
 use boxes::*;
 use cards::*;
+use chrome::*;
 use draw::*;
 use font::*;
 use kit::*;

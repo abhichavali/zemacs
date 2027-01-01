@@ -117,7 +117,7 @@ impl Renderer {
         let whole = area_of(self.window_area());
         let frame = &editor.frames[frame_index];
         let h = self.strip_h();
-        let ground = frame_ground(editor);
+        let ground = chrome(editor);
         let bar = Area { h, ..whole };
         self.fill(bar.x, bar.y, bar.w, bar.h, rgb(ground));
 
@@ -129,7 +129,7 @@ impl Renderer {
         // Joined to the page by a line, unless the page is a card with a gap of its own.
         let joined = self.look.pane_gap == 0;
         if joined {
-            let line = rgb(mix(editor.settings.background, editor.settings.foreground, 0.13));
+            let line = rgb(hairline(editor));
             self.fill(bar.x, h - self.pt(1), bar.w, self.pt(1), line);
         }
         self.strip.tabs.clear();
@@ -165,7 +165,7 @@ impl Renderer {
         self.strip.current = None;
         let shown = frame.window(frame.current).and_then(|w| editor.buffer_by_id(w.buffer));
         let Some(buf) = shown.filter(|b| b.kind != BufferKind::Dashboard) else { return };
-        let ground = frame_ground(editor);
+        let ground = chrome(editor);
         let fg = editor.settings.foreground;
         let tab = editor.tab(buf);
         let ui = Ui::body();
@@ -188,7 +188,7 @@ impl Renderer {
     fn draw_tabs(&mut self, editor: &Editor, frame_index: usize, bar: Area, tabs: &[Tab]) {
         let frame = &editor.frames[frame_index];
         let style = self.look.tab_style;
-        let (ground, page, fg) = (frame_ground(editor), editor.settings.background, editor.settings.foreground);
+        let (ground, page, fg) = (chrome(editor), editor.settings.background, editor.settings.foreground);
         let hue = accent(editor);
         let current = frame.window(frame.current).map(|w| w.buffer);
         let joined = self.look.pane_gap == 0;

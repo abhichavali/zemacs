@@ -155,6 +155,7 @@ impl Editor {
             // first two lines, and clearing them here would flash the previous
             // ground for the length of one `load'.
             EditorCommand::ResetFaces => self.theme.reset(),
+            EditorCommand::ThemeStated => self.theme.stated(),
             EditorCommand::SetLineNumbers(on) => self.settings.line_numbers = on,
             // Space-separated, because an opener is a token like `:` or `{` or
             // `do` and none of them contains a space. One string is what the
@@ -196,6 +197,8 @@ impl Editor {
                 // which runs in whichever buffer is live by the time it does.
                 if self.buffer.major_mode != name {
                     self.buffer.video = None;
+                    // What it said on the modeline was true of its pages.
+                    self.buffer.facts.clear();
                 }
                 self.buffer.major_mode = name.clone();
                 self.buffer.line_numbers = Some(self.gutter_for_mode(&name));
@@ -517,6 +520,16 @@ impl Editor {
                 Some((right, spec)) => self.modeline.push(right, spec),
                 None => self.modeline.clear(),
             },
+            // A buffer killed meanwhile has nothing to say and nobody to tell.
+            EditorCommand::Fact { of, key, fact } => {
+                let id = match &of {
+                    modeline::Of::Buffer(id) => Some(*id),
+                    modeline::Of::File(path) => self.buffers().find(|b| b.path.as_ref() == Some(path)).map(|b| b.id),
+                };
+                if let Some(buf) = id.and_then(|id| self.buffer_by_id_mut(id)) {
+                    modeline::keep_fact(&mut buf.facts, key, fact);
+                }
+            }
             // avy. A plain assignment and not a push: there is one next
             // keystroke, so a second `GrabKey` before the first is spent is a
             // change of mind rather than a queue.

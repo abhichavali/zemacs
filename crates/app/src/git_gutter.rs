@@ -268,12 +268,15 @@ impl Gutter {
         // Typed over since the text was sent. `None` is more edits than the log
         // holds, and those edits have already made the next question due.
         let Some(later) = buffer.changes_since(answer.version) else { return };
-        let mut marks = GitMarks { hunks: answer.hunks, branch: answer.branch, blame: None };
+        let root = seen.at.as_ref().map(|at| at.repo.clone());
+        let mut marks = GitMarks { hunks: answer.hunks, branch: answer.branch, root, blame: None };
         for c in later {
             marks.adjust(c.start, c.old_end - c.start, c.new_end - c.start);
         }
-        if (&buffer.git.hunks, &buffer.git.branch) != (&marks.hunks, &marks.branch) {
-            (buffer.git.hunks, buffer.git.branch) = (marks.hunks, marks.branch);
+        let same = |a: &GitMarks, b: &GitMarks| (&a.hunks, &a.branch, &a.root) == (&b.hunks, &b.branch, &b.root);
+        if !same(&buffer.git, &marks) {
+            marks.blame = buffer.git.blame.take();
+            buffer.git = marks;
             editor.touch();
         }
     }

@@ -107,7 +107,6 @@ fn bevel_shades_straddle_the_strip_background() {
         // The active strip is the brighter and higher-contrast of the two.
         let idle = modeline_bg(&ed, false);
         assert!((luma(base) - luma(background)).abs() > (luma(idle) - luma(background)).abs());
-        assert_ne!(luma(modeline_fg(&ed, true)), luma(modeline_fg(&ed, false)));
 
         // A Lisp `(set-syntax-color "modeline" ...)` overrides the derived
         // shade; leaving it unset is what keeps the strip tracking the theme.

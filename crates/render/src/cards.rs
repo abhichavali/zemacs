@@ -113,22 +113,6 @@ impl Stamp {
     }
 }
 
-/// The ground a frame's cards and tabs stand on: a little darker than the page, or
-/// lighter than one with no dark left under it.
-pub(crate) fn frame_ground(editor: &Editor) -> [f32; 3] {
-    let (page, ink) = (editor.settings.background, editor.settings.foreground);
-    match luma(page) {
-        l if l < 0.08 => mix(page, ink, 0.07),
-        l if l < 0.5 => mix(page, [0.0; 3], 0.26),
-        _ => mix(page, ink, 0.07),
-    }
-}
-
-/// How light a colour looks, from 0 to 1.
-pub(crate) fn luma([r, g, b]: [f32; 3]) -> f32 {
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
 impl Renderer {
     /// Part of a stamp, as it is or a quarter of it, at `(x, y)`.
     pub(crate) fn stamp(&mut self, stamp: Stamp, quarter: Option<(i32, i32)>, x: i32, y: i32, color: Color) {
@@ -226,7 +210,7 @@ impl Renderer {
     /// The line round a card, or round a float: a trace of the accent in the one
     /// with the keyboard, when there is another it could be.
     fn card_line(&self, editor: &Editor, active: bool) -> Color {
-        let ground = mix(editor.settings.background, editor.settings.foreground, 0.13);
+        let ground = hairline(editor);
         rgb(match active {
             true => mix(ground, accent(editor), 0.6),
             false => ground,
@@ -249,7 +233,7 @@ impl Renderer {
     /// The edge of a card, after it.
     pub(crate) fn finish_card(&mut self, editor: &Editor, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
-        self.round_off(a, r, CARD_LIFT, rgb(frame_ground(editor)), (true, true));
+        self.round_off(a, r, CARD_LIFT, rgb(chrome(editor)), (true, true));
         let line = self.card_line(editor, active);
         self.outline(a, r, self.pt(self.look.border), line);
     }
@@ -297,7 +281,7 @@ impl Renderer {
         // The page's own chrome, a step off it: a bar in the ground's colour would be
         // a hole in something that floats.
         let bar = Area { x: a.x + b, y: a.y + b, w: a.w - 2 * b, h: frame.title_h - b };
-        let ground = popup_bg(editor, if active { 0.04 } else { 0.0 });
+        let ground = chrome(editor);
         self.fill_round_ends(bar.x, bar.y, bar.w, bar.h, (radius - b).max(0), rgb(ground), (true, false));
         self.fill(bar.x, bar.y + bar.h - self.pt(1), bar.w, self.pt(1), rgb(mix(ground, fg, 0.10)));
 
@@ -371,7 +355,7 @@ impl Renderer {
         let on = |r: Area| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y);
         let panes = frame.panes(frame.area);
         let card = panes.iter().filter(|p| !frame.is_floating(p.window)).map(|p| area_of(p.rect)).find(|&r| on(r));
-        card.map_or(frame_ground(editor), |sheet| self.ground_at((x, y), sheet))
+        card.map_or(chrome(editor), |sheet| self.ground_at((x, y), sheet))
     }
 
     /// How big an icon beside the editor's own words is.

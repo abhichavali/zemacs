@@ -63,6 +63,11 @@ impl Editor {
         }
     }
 
+    /// The register a macro is being recorded into, for the modeline.
+    pub fn recording(&self) -> Option<char> {
+        self.vim.recording.as_ref().map(|(name, _)| *name)
+    }
+
     /// True where a `q` would end a recording rather than mean a letter.
     pub(super) fn recording_here(&self) -> bool {
         self.vim.recording.is_some()

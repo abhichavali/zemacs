@@ -636,6 +636,9 @@ declaration was generalised out of."
           ((probe-file path) (%forget-faces)
                              (setf *theme-art* nil *theme-look* nil)
                              (load path :verbose nil :print nil)
+                             ;; From here on a face is coloured by somebody, and not
+                             ;; by the theme: see `zemacs_core::Theme::stated'.
+                             (%do "theme-stated" nil 0 0)
                              (%apply-theme-look)
                              (%apply-bold-constructs)
                              (setf *current-theme* name)
@@ -1441,12 +1444,18 @@ bindings; a menu built first prints a column of blanks."
 ;;;
 ;;;   %m  the modal state, active pane only    %M  the major mode, as a word
 ;;;   %b  the buffer, named as its tab is      %n  the minor modes
-;;;   %B  its git branch                       %N  a mode's standing note
-;;;   %f  its path                             %l  the line, %c the column
-;;;   %+  ● when there are unsaved changes     %p  Top / Bot / All / a percentage
-;;;   %r  ◈ when it is read-only               %P  unix permissions
-;;;   %s  the last message, active pane only   %%  a literal %
-;;;   %k  the half-typed key sequence
+;;;   %d  the directory it is in               %N  a mode's standing note
+;;;   %f  its path                             %i  what its mode says about it
+;;;   %B  its git branch                       %l  the line, %c the column
+;;;   %+  ● when there are unsaved changes     %L  how many lines there are
+;;;   %r  ◈ when it is read-only               %p  Top / Bot / All / a percentage
+;;;   %s  the last message, active pane only   %P  unix permissions
+;;;   %k  the half-typed key sequence          %%  a literal %
+;;;   %q  the macro being recorded
+;;;
+;;; `%l', `%c', `%L', `%p' and `%r' are about a document, and say nothing on a page
+;;; that has none: a listing, a shell, a scene. What a page has to say instead its
+;;; mode says with `modeline-fact', and `%i' is where that goes.
 ;;;
 ;;; **A segment whose codes all come back empty is dropped whole**, which is the
 ;;; whole of the conditional logic and is why no code needs an `if' around it:
@@ -1472,7 +1481,45 @@ an overlay takes."
   (%do "modeline-clear" nil 0 0)
   nil)
 
-(defun modeline-segment (side template &key face bold filled)
+(defun %modeline-code (template)
+  "The first `%' code in TEMPLATE, as a character, or NIL for a literal.
+
+`%%' is a literal per cent and is stepped over rather than answered, which is
+the only subtlety: a segment spelled `100%%' has no code in it at all, and
+reporting `%' as its code would make it click as whatever `%' comes to mean
+next."
+  (let ((n (length template)) (i 0))
+    (loop while (< i (1- n))
+          do (if (char= (char template i) #\%)
+                 (let ((c (char template (1+ i))))
+                   (if (char= c #\%) (incf i 2) (return c)))
+                 (incf i)))))
+
+(defparameter *modeline-help*
+  '((#\m . "%m. Escape goes back to normal, i inserts")
+    (#\q . "Every key goes into the macro %q until q is pressed")
+    (#\b . "%f") (#\d . "%f") (#\f . "%f")
+    (#\+ . "Not saved. Click to save")
+    (#\r . "Read-only")
+    (#\s . "%s. Click for every message")
+    (#\k . "The keys typed so far")
+    (#\B . "The branch %B. Click for Magit")
+    (#\M . "%M mode. Click for the minor modes")
+    (#\l . "Line %l of %L, column %c") (#\c . "Line %l of %L, column %c")
+    (#\p . "Line %l of %L, column %c")
+    (#\P . "Permissions %P"))
+  "What pointing at a segment of the modeline says, by the first code in it, for one
+that was given no `:help'. Codes are filled in here too, when it is pointed at.")
+
+(defun %fields (&rest fields)
+  "FIELDS with tabs between, as the verbs that take more than one string read them."
+  (format nil (formatter "~{~a~^~c~}")
+          (loop for (f . more) on fields
+                collect (substitute-if #\Space (lambda (c) (find c '(#\Tab #\Newline #\Return)))
+                                       (string (or f "")))
+                when more collect #\Tab)))
+
+(defun modeline-segment (side template &key face bold filled icon help)
   "Add TEMPLATE to the modeline's SIDE — `:left' or `:right'.
 
 FACE is a name from `face-list', `:mode', or NIL for the strip's own colour.
@@ -1485,8 +1532,13 @@ instead of a chip (see `set-modeline-style'). It is what makes the mode indicato
 shape rather than a word.
 
 The blanks at TEMPLATE's ends say how far it is from its neighbours: one is a
-word's gap and makes the two one thing, two or more set them apart."
-  (%do "modeline-segment" (string template)
+word's gap and makes the two one thing, two or more set them apart.
+
+ICON is a shape by name, as in `add-dired-type', in front of the words. HELP is what
+pointing at it says, a template like the other; without it the code says what it is."
+  (%do "modeline-segment"
+       (%fields template icon
+                (or help (cdr (assoc (%modeline-code (string template)) *modeline-help*))))
        (logior (if (eq side :right) 1 0)
                (if bold 2 0)
                (if filled 4 0))
@@ -1515,6 +1567,28 @@ flight — as opposed to `message', which is for the thing that just happened an
 is gone by the time anyone looks. A `%N' segment disappears entirely while the
 note is empty, so a mode that is quiet costs nothing on the strip."
   (%do "modeline-note" (or text "") 0 0)
+  nil)
+
+(defun modeline-fact (key text &key icon face help command buffer file)
+  "Say TEXT about a buffer on its modeline, under the name KEY, wherever the strip has
+a `%i'. Saying it again under the same KEY changes it where it stands, and a TEXT of
+NIL takes it down.
+
+For what is true of a *page* and worth a glance: how many files are in a listing,
+which kernel a notebook runs on, how many errors a file has. Small, and only what
+somebody would want to know: a fact is there all day. Say it when it changes, and it
+is drawn from then on without asking you; nothing calls back.
+
+ICON is a shape by name, FACE a name from `face-list'. HELP is what pointing at it
+says and COMMAND the name of the command a click calls, \"lsp-list-diagnostics\".
+It is about the live buffer, or the one with the id BUFFER, or the one visiting
+FILE. A buffer's facts go when it changes its major mode.
+
+  (modeline-fact :files \"41 files\" :help \"12 of them hidden\")"
+  (%do "modeline-fact"
+       (%fields (string-downcase (string key)) text (and text icon) help command file)
+       (if file -1 (or buffer (%query "buffer-id" 0 0)))
+       (%face-number face))
   nil)
 
 (defun default-modeline ()
@@ -1546,10 +1620,12 @@ editor keeps for a headless session. Your init runs after this and may
   ;; is there because something is wrong.
   (modeline-segment :left " %+" :face "warning")
   (modeline-segment :left " %r")
-  ;; The message and the half-typed key sequence, both transient, both on the
-  ;; left after the file — pushing the position around as they come and go is
-  ;; exactly what the right-hand group avoids.
+  (modeline-segment :left "  recording %q" :face "error")
   (modeline-segment :left "  %k")
+  ;; What the tab does not say, and the first thing to go where there is no room. It
+  ;; is also where a message stands for the few seconds it takes to read: a message
+  ;; is put between the two groups and moves neither.
+  (modeline-segment :left "  %d")
   (modeline-segment :left "  %s")
 
   ;; Right: what this buffer is, and where in it you are, all of it in the strip's
@@ -1564,6 +1640,7 @@ editor keeps for a headless session. Your init runs after this and may
   ;; modes (`%n'), which are the same all day. A click on the major mode says
   ;; what the minor ones are.
   (modeline-segment :right "%N  " :face "accent")
+  (modeline-segment :right "%i  ")
   (modeline-segment :right "%B  ")
   (modeline-segment :right "%M  ")
   (modeline-segment :right "%l:%c  ")
@@ -1589,28 +1666,17 @@ editor keeps for a headless session. Your init runs after this and may
 ;;; is destructive except `%+', which saves — and saving is exactly what the dot
 ;;; is telling you about.
 
-(defun %modeline-code (template)
-  "The first `%' code in TEMPLATE, as a character, or NIL for a literal.
-
-`%%' is a literal per cent and is stepped over rather than answered, which is
-the only subtlety: a segment spelled `100%%' has no code in it at all, and
-reporting `%' as its code would make it click as whatever `%' comes to mean
-next."
-  (let ((n (length template)) (i 0))
-    (loop while (< i (1- n))
-          do (if (char= (char template i) #\%)
-                 (let ((c (char template (1+ i))))
-                   (if (char= c #\%) (incf i 2) (return c)))
-                 (incf i)))))
-
-(defun %modeline-click (template text)
-  "Somebody clicked the modeline segment drawn from TEMPLATE, which said TEXT.
+(defun %modeline-click (template text &optional command)
+  "Somebody clicked the modeline segment drawn from TEMPLATE, which said TEXT, or a
+fact with a COMMAND of its own.
 
 TEXT is passed rather than re-read because a click lands on the pane under the
 pointer and that is not necessarily the focused one — the readers here all
 answer about the *live* buffer, so anything the segment itself already knows is
 better taken from what was drawn."
-  (case (%modeline-code template)
+  (case (if command #\i (%modeline-code template))
+    ;; What a mode said, and what it said to do about it. Nothing, for most.
+    (#\i (when (and command (string/= command "")) (call-command command)))
     ;; The dot. It is there to tell you the buffer is not on disk; clicking it
     ;; is the shortest possible way to act on that.
     (#\+ (if (buffer-modified-p)
@@ -1619,7 +1685,8 @@ better taken from what was drawn."
     ;; ...and its neighbour, which is the opposite claim.
     (#\r (message "read-only — nothing typed into this buffer will land"))
     ;; The buffer's name is shortened to fit; its path is not.
-    ((#\b #\f) (message (or (buffer-file-name) (buffer-name))))
+    ((#\b #\d #\f) (message (or (buffer-file-name) (buffer-name))))
+    (#\q (message (format nil "recording ~a — q ends it" text)))
     ;; The last message, clicked, is a request to see the ones before it.
     (#\s (messages-buffer))
     ;; The branch is the way to what is on it.

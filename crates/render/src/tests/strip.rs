@@ -9,7 +9,7 @@ const GAPS: Gaps = Gaps { word: 5, block: 14, pad: 0, chip: 7 };
 
 /// A segment that says `text`, its blanks included, asked for by `template`.
 fn seg(template: &'static str, text: &str, filled: bool) -> (&'static str, modeline::Segment) {
-    (template, modeline::Segment { text: text.into(), face: None, bold: false, filled })
+    (template, modeline::Segment { text: text.into(), filled, ..Default::default() })
 }
 
 /// Ten pixels to a character. A name may be cut to four of them, a message to six.
@@ -210,7 +210,7 @@ fn a_small_logo_has_no_margin_and_no_black_in_its_rim() {
 #[test]
 fn under_the_which_key_panel_the_strip_says_only_what_was_typed() {
     let said = |template: &'static str, text: &str| {
-        (template, modeline::Segment { text: text.into(), bold: false, face: None, filled: false })
+        (template, modeline::Segment { text: text.into(), ..Default::default() })
     };
     let list = "  SPC f-  f find-file   s save-file";
     let after = |mut left: Vec<_>, typed: &str| {

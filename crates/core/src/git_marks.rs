@@ -75,6 +75,8 @@ pub struct GitMarks {
     /// The branch checked out where the file is, or the start of a commit's name
     /// when none is. `%B` on the modeline.
     pub branch: Option<String>,
+    /// The directory of the repository, which is what the modeline's `%d` starts from.
+    pub root: Option<std::path::PathBuf>,
 }
 
 impl GitMarks {
@@ -107,6 +109,7 @@ impl GitMarks {
         self.hunks.clear();
         self.blame = None;
         self.branch = None;
+        self.root = None;
     }
 }
 

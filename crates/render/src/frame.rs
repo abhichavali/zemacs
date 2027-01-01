@@ -465,7 +465,7 @@ impl Renderer {
         let cards = self.look.pane_gap > 0;
         if cards {
             let whole = area_of(self.window_area());
-            self.fill(whole.x, whole.y, whole.w, whole.h, rgb(frame_ground(editor)));
+            self.fill(whole.x, whole.y, whole.w, whole.h, rgb(chrome(editor)));
             self.cast_cards(&tiled.iter().map(|p| area_of(p.rect)).collect::<Vec<_>>());
         }
         // First of all, since what a pane casts must not fall on it.

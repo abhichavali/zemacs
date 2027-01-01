@@ -242,6 +242,8 @@ pub struct Buffer {
     /// What git says about these lines, moved by the same `splice` for the same
     /// reason. Filled in by the app; see [`git_marks`].
     pub git: GitMarks,
+    /// What its mode says about it on the modeline. See [`modeline::Fact`].
+    pub facts: Vec<crate::modeline::Fact>,
     /// A pixel-space page drawn *instead of* this buffer's text, or `None` for
     /// every buffer that is a grid of cells — which is nearly all of them.
     ///
@@ -322,6 +324,7 @@ impl Buffer {
             markers: marker::Markers::default(),
             overlays: overlay::Overlays::default(),
             git: GitMarks::default(),
+            facts: Vec::new(),
             scene: None,
             read_only_before_scene: false,
             video: None,

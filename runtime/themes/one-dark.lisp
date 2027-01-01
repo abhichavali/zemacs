@@ -117,3 +117,8 @@
             (electron 2 0.6 (cond ((< f 30) 1) ((< f 36) (/ (- 36 f) 6.0)) ((< f 78) 0) ((< f 82) (/ (- f 78) 4.0)) (t 1)) #\@ #\*))
           (when (<= 34 f 58) (photon c (+ 18 (* 2 (- f 34)))))
           (when (<= 60 f 79) (photon c (- (* 2 (- f 60)) 14))))))))
+
+;;; Atom, as it was: flat tabs, a flat bar, guides down the code, and a card to
+;;; start from.
+(theme-look :corner-radius 3 :cursor-animation 0 :motion "quick" :indent-guides "line"
+            :scroll-bar "always" :dashboard-style "card")

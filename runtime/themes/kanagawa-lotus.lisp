@@ -122,3 +122,8 @@
               (t (art-sprite c from 4
                               ;; Throat out, throat in.
                               (if (< (mod f 8) 4) '(" @__@" "v(__)v") '(" @__@" "v(--)v")))))))))
+
+;;; The same print on its yellowed paper, with room for the pond.
+(theme-look :density "roomy" :page-margin 20 :tab-style "underline" :cursor-animation 90
+            :backdrop "paper" :backdrop-strength 35 :font "Maple Mono"
+            :prose-font "/System/Library/Fonts/Supplemental/Iowan Old Style.ttc")

@@ -110,3 +110,7 @@
                 (if (and free (evenp (floor f 5))) "(   O   )" "(       )")
                 "(       )"
                 (if (evenp (floor f (if free 3 6))) "(_~~_~~_)" "(~_~~_~~)")))))))
+
+;;; Sheets on a line at night: a drift in everything, a hand for the italics.
+(theme-look :cursor-animation 150 :backdrop "gradient" :backdrop-strength 20
+            :font "Maple Mono")

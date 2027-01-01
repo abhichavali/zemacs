@@ -106,3 +106,10 @@
                 (art-text c (- tip 1) (- (floor y) 2) (if (evenp (floor f 2)) "'" "^"))))
             (when (<= 58 f 66) (art-put c (- tip (if (evenp f) 1 0)) (- (floor y) 1 (floor (- f 58) 5)) #\.))))
         (when (< 42 f 54) (art-put c 51 3 #\!))))))
+
+;;; Sat in the ring of light: dark at the edges, soft handmade letters, and a cursor
+;;; that breathes like an ember.
+(theme-look :density "roomy" :cursor-animation 100 :cursor-blink "fade"
+            :current-line-style "edge" :indent-guides "dots" :backdrop "vignette"
+            :backdrop-strength 45 :font "Fantasque Sans Mono"
+            :prose-font "/System/Library/Fonts/Supplemental/Iowan Old Style.ttc")

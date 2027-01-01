@@ -187,3 +187,7 @@
           (dotimes (i 3)
             (let ((age (- f 52 (* 6 i))))
               (when (< 0 age 20) (art-put c (+ 47 (* 2 i) (* 2 (art-wave age 16))) (+ 4 (floor age 7)) #\,)))))))))
+
+;;; Natural pine and faux fur: unhurried, with room round everything.
+(theme-look :density "roomy" :cursor-animation 90
+            :prose-font "/System/Library/Fonts/Supplemental/Athelas.ttc")

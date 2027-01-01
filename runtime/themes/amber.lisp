@@ -1,8 +1,8 @@
 ;;;; amber — payroll runs at midnight, do not touch
 ;;;;
 ;;;; An original theme, and the other half of `phosphor': the same idea on the amber
-;;;; tube of an office machine. One orange at several strengths. Weight and slant do
-;;;; what hue cannot, and here it is the *function* that is bold, because a machine
+;;;; tube of an office machine. One orange at several strengths. Brightness and slant
+;;;; do what hue cannot, and here it is the *function* that is lit, because a machine
 ;;;; room cares which routine is running.
 ;;;;
 ;;;;   (load-theme "amber")
@@ -28,12 +28,12 @@
   ;; The 22 every theme sets.
   (set-face "default"             body)
   (set-face "keyword"             hot)
-  (set-face "function"            bright :bold t)
+  (set-face "function"            bright)
   (set-face "type"                low :italic t)
   (set-face "string"              bright :italic t)
-  (set-face "number"              hot :bold t)
+  (set-face "number"              hot)
   (set-face "comment"             dim)
-  (set-face "constant"            low :bold t)
+  (set-face "constant"            bright)
   (set-face "variable"            body)
   (set-face "operator"            low)
   (set-face "punctuation"         dim)
@@ -110,3 +110,11 @@
             (dotimes (i 6)
               (when (> (art-rand (+ i (* 7 (if (< 0 p 1) (floor f 3) 0)))) 0.5)
                 (art-put c (+ 22 (* 2 i)) 3 #\*)))))))))
+
+;;; The office machine down the hall from it: ruled fields, an underline for a
+;;; cursor, a form to be filled in before midnight.
+(theme-look :density "compact" :page-margin 16 :tab-style "box"
+            :cursor-style "underline" :cursor-animation 0 :cursor-blink "blink"
+            :motion "none" :current-line-style "underline" :indent-guides "dots"
+            :scroll-bar "never" :backdrop "scanlines" :backdrop-strength 25 :ui-size 100
+            :font "VT323" :bold-code nil)

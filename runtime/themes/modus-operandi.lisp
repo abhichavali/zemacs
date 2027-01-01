@@ -176,3 +176,8 @@
                          do (when (and line (< -1 i (length line)))
                               (let ((ch (char line i)))
                                 (when (alpha-char-p ch) (art-put c (+ x col) (+ y row) (char-upcase ch))))))))))))
+
+;;; Rules for legibility, followed: Atkinson Hyperlegible, boxes with real edges,
+;;; the raised bar Emacs has, and nothing that moves or shades.
+(theme-look :tab-style "box" :modeline-style "bevel" :cursor-animation 0 :motion "none"
+            :scroll-bar "always" :ui-size 92 :font "Atkinson Hyperlegible Mono")

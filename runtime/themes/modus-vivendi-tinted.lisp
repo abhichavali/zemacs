@@ -169,3 +169,8 @@
               (art-text c (1+ x) (+ y 2) "\\") (art-text c (+ x 20) (+ y 2) "/") (art-text c (+ x 2) (+ y 3) "`-") (art-text c (+ x 18) (+ y 3) "-'"))
             (art-text c 27 y "__") (art-text c 0 y "_____") (art-text c 51 y "_____"))
           (art-text c 22 7 (if cool "`---------/" "`---------'")))))))
+
+;;; The same with its shades on, and the current line marked at the side.
+(theme-look :tab-style "box" :cursor-animation 0 :motion "none"
+            :current-line-style "edge" :scroll-bar "always" :ui-size 92
+            :font "Atkinson Hyperlegible Mono")

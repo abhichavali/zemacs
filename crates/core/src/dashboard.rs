@@ -77,6 +77,9 @@ pub struct Art {
     pub count: usize,
     /// Columns and rows the frames were drawn for.
     pub size: (usize, usize),
+    /// The first column any frame so far has a character in, and the one past the
+    /// last: what a pane narrower than the picture's canvas has to have room for.
+    pub span: Option<(usize, usize)>,
     /// The scene takes over the dashboard, behind a menu kept clear for reading,
     /// rather than standing where the logo would.
     pub full: bool,
@@ -165,6 +168,7 @@ impl Art {
         if first == 0 {
             self.frames.clear();
             self.size = (0, 0);
+            self.span = None;
         }
         if first != self.frames.len() {
             return;
@@ -177,6 +181,10 @@ impl Art {
             if held > MAX_CELLS {
                 self.count = self.frames.len();
                 break;
+            }
+            for &(_, _, col) in &cells {
+                let (from, to) = self.span.unwrap_or((usize::MAX, 0));
+                self.span = Some((from.min(col as usize), to.max(col as usize + 1)));
             }
             self.frames.push(cells);
         }

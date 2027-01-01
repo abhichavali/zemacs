@@ -333,3 +333,8 @@
                 (loop for (nil sx) in signs for k from 1
                       do (let ((*art-ink* k)) (art-text c (+ sx -2 (round (art-wave (+ f (* 9 k)) n :laps 6))) (1- h) "~~~~~")))
                 (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx right #\Space))))))))))
+
+;;; Neon on a wet street: panels lit in the accent, a line under the tab like a line
+;;; map.
+(theme-look :shadow-strength 45 :shadow-style "glow" :tab-style "underline"
+            :current-line-style "edge" :indent-guides "dots")

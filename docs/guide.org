@@ -442,6 +442,20 @@ motion has the letter. =?= shows them, and =SPC m ?= opens this page.
 | =C-RET=                    | The file as it is now, from any diff                       |
 | =q=                        | Back to where you were                                     |
 
+With the mouse: a click puts the cursor on a row and a second one opens it, the arrow
+beside a name folds it, and the words at the right of a heading or a hunk (/Stage/,
+/Unstage all/) do what they say. So do the keys along the top of the status page, which
+are there to be read as much as pressed.
+
+The highlighted row is the cursor. An open file is a card with its hunks on it, and a bar
+down the edge marks the hunk that =s=, =u= and =x= are about. The numbers beside a diff
+are the lines' own before and after, and are not in the text: a search or a copy never
+meets them. In a narrow window what matters least goes first, the dates and the authors,
+and then the directories of a path.
+
+How the pages look comes from the theme and from the same settings as the rest:
+=corner-radius=, =border-width=, =density=, =ui-size=, =current-line-style=.
+
 | Changes       | Does                                                                  |
 |---------------+-----------------------------------------------------------------------|
 | =s=, =u=      | Stage, unstage what the cursor is on: a hunk, a file, a whole heading |

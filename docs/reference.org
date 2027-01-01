@@ -511,11 +511,11 @@ A row's =KEY= may be a list, with how the row is drawn after it:
 #+begin_src lisp
 (%draw-page (first (%query "buffer-text-info" 0 0))
   '(((0 :tall 200 :skip t)                                   ; a title: nothing to act on
-     ("Chores" :ui 160 :weight "bold")
+     ("Chores" :ui 160 :weight "bold") " "
      ("3" :ui 88 :shape "chip" :dim 62))
     ((1 :tall 150)                                           ; a thing
      ("x " :display "  " :icon "check" :face "accent" :wide 3)
-     ("water the plants" :ui 100 :point t :cut "back")
+     ("water the plants" :ui 100 :point t :cut "back") " "
      ("garden" :ui 88 :shape "chip" :tint "type")
      ("Done" :ui 88 :shape "button" :right 3 :click "chore-done")
      ("2 days" :ui 88 :dim 42 :right 1 :wide 9 :place "right"))
@@ -559,7 +559,8 @@ takes those of a cell too. =:display ""= shows nothing for text that a search st
 All of it is reshaped by the look: a chip is square where =corner-radius= is 0, and the
 highlight is drawn as =current-line-style= says.
 
-A click on a row puts the cursor on it and two are =RET=. A =:click= on a row with a key
+A click on a row puts the cursor on it and two are =RET=, or take a word on a row with
+=:wrap=, which is a line of code. A =:click= on a row with a key
 moves the cursor there first, so the command is about that row and can read =row-key= as
 it would from the keyboard; one on a row without a key leaves the cursor, and is about
 the page. Point rests on the =:point t= cell and is not drawn there, the row being lit

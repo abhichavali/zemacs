@@ -116,12 +116,7 @@ impl Stamp {
 /// The ground a frame's cards and tabs stand on: a little darker than the page, or
 /// lighter than one with no dark left under it.
 pub(crate) fn frame_ground(editor: &Editor) -> [f32; 3] {
-    let (page, ink) = (editor.settings.background, editor.settings.foreground);
-    match luma(page) {
-        l if l < 0.08 => mix(page, ink, 0.07),
-        l if l < 0.5 => mix(page, [0.0; 3], 0.26),
-        _ => mix(page, ink, 0.07),
-    }
+    modeline_bg(editor, true)
 }
 
 /// How light a colour looks, from 0 to 1.

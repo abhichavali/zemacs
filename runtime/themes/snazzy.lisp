@@ -108,3 +108,7 @@
         (art-put c x 7 (cond ((/= (mod x 4) 1) #\=)
                              ((evenp (+ (floor x 4) (floor f 4))) #\*)
                              (t #\o)))))))
+
+;;; A good terminal application: one bright underline, no furniture.
+(theme-look :page-margin 14 :tab-bar "auto" :tab-style "underline" :cursor-animation 0
+            :motion "springy" :scroll-bar "never" :font "Geist Mono")

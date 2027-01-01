@@ -110,3 +110,11 @@
             (dotimes (i 6)
               (when (> (art-rand (+ i (* 7 (if (< 0 p 1) (floor f 3) 0)))) 0.5)
                 (art-put c (+ 22 (* 2 i)) 3 #\*)))))))))
+
+;;; The office machine down the hall from it: ruled fields, an underline for a
+;;; cursor, a form to be filled in before midnight.
+(theme-look :density "compact" :page-margin 16 :tab-style "box"
+            :cursor-style "underline" :cursor-animation 0 :cursor-blink "blink"
+            :motion "none" :current-line-style "underline" :indent-guides "dots"
+            :scroll-bar "never" :backdrop "scanlines" :backdrop-strength 25 :ui-size 100
+            :font "VT323" :bold-code nil)

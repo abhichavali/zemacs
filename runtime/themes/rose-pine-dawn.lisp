@@ -207,3 +207,8 @@
           (let ((age (- f 26 (* 5 i))))
             (when (< 0 age 22)
               (art-put c (- 40 (* i 2) (* age 1.5)) (+ 1 (* 5.4 (/ age 22.0)) (* 0.8 (art-wave age 11 :offset (/ i 9.0)))) (if (evenp i) #\, #\.)))))))))
+
+;;; The same room with the shutters open, and paper on the desk.
+(theme-look :density "roomy" :cursor-animation 90 :backdrop "paper"
+            :backdrop-strength 20
+            :prose-font "/System/Library/Fonts/Supplemental/Athelas.ttc")

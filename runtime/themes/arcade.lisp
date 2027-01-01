@@ -1197,3 +1197,7 @@
                   (let ((*art-ink* 1)) (art-text c 2 down "OX"))
                   (let ((*art-ink* 3)) (art-text c (- w 6) down "WREN")))))
             :play #'live)))))))))
+
+;;; The cabinet itself is the dashboard. Round it a clean, square editor in the
+;;; colours of the sign, and panels that land with a bounce.
+(theme-look :motion "springy")

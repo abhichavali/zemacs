@@ -113,3 +113,6 @@
                           (if (< f 5) '("<o)" " (_)\"") '("  _\"" " (_)" "<o)")))
               (art-sprite c 7 5 (if (= f 11) '("\\*|*/") '("*  '  *" " '   '"))))))
       (when (< 13 f 30) (art-text c (- 9 (floor (- f 13) 3)) 6 "<o)")))))
+
+;;; The same ice by day: flat, bright and very quiet.
+(theme-look :page-margin 20 :tab-bar "auto" :font "Geist Mono")

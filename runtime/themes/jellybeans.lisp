@@ -121,3 +121,9 @@
               (cond ((< f 58) (list " ()_()" (if (< (mod f 20) 2) " (-\"-)" " (o\"o)") "~(   )"))
                     ((< f 74) (list " ()_()" (if chew "( o\"o )" " (o\"o )") "~(   )"))
                     (t (list " ()_()" (if chew "(  o\"o  )" "( o\"o  )") "~(    )"))))))))))
+
+;;; A jar of them: the roundest corners there are, soft odd letters, and they
+;;; bounce.
+(theme-look :corner-radius 10 :density "roomy" :pane-gap 6 :tab-style "box"
+            :cursor-animation 90 :motion "springy" :indent-guides "dots"
+            :font "Fantasque Sans Mono")

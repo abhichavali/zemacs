@@ -186,3 +186,7 @@
                      (+ 3.5 (* 2.4 (art-wave f 64 :offset (art-rand i 5))))
                      (if (< 6 lit 26) #\* #\.)))))
       (dotimes (i 56) (art-put c i 7 (char "\"'\"\",\"'\"\"\"'," (mod (* i 5) 12)))))))
+
+;;; A clearing at night, made to rest the eyes: dark between the trees.
+(theme-look :page-margin 16 :cursor-animation 100 :indent-guides "dots"
+            :backdrop "vignette" :backdrop-strength 20)

@@ -122,3 +122,9 @@
                        (let ((px (* 3.4 i)))
                          (when (and (< px go) (< (art-rand i) (- 1.5 (/ k 18.0))))
                            (art-put c (+ 2 px) (+ 3 (* 2 (art-rand i 4))) (if (< (art-rand i 2) 0.5) #\% #\*))))))))))))))
+
+;;; A sheet on the drawing board: squared paper, thin outlines round everything,
+;;; wide lettering, nothing filled in.
+(theme-look :density "compact" :page-margin 16 :tab-style "box" :cursor-style "outline"
+            :cursor-animation 40 :motion "quick" :current-line-style "outline"
+            :backdrop "grid" :backdrop-strength 35 :font "Space Mono")

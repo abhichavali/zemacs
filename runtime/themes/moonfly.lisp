@@ -114,3 +114,7 @@
                 "   /  / | |  \\ \\"))
         (when flying
           (art-text c 26 (+ y 5) (if (evenp f) "' ' '" " ' '")))))))
+
+;;; The plaque on the lander: plain capitals, one point of edge, black all round.
+(theme-look :cursor-animation 130 :indent-guides "dots" :backdrop "vignette"
+            :backdrop-strength 25 :font "Geist Mono")

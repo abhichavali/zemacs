@@ -158,3 +158,7 @@
                (y (+ 2 (* 2 away) (* 1.8 away (art-wave f 12)))))
           (art-text c x y (if (if landed (< (mod f 8) 6) (evenp (floor f 2))) "{x}" "}x{"))))
       (dotimes (i 56) (art-put c i 7 (if (= 0 (mod (* i 5) 12)) #\; #\"))))))
+
+;;; The same clearing by day, and a page to draw it on.
+(theme-look :page-margin 16 :cursor-animation 100 :indent-guides "dots"
+            :backdrop "paper" :backdrop-strength 20)

@@ -101,3 +101,10 @@
                (let ((w (elt '(40 40 28 14 5 1 1 1) (- f 82))))
                  (art-text c (- 28 (floor w 2)) 3 (make-string w :initial-element (if (< w 6) #\* #\=))))))
         (when (< f 82) (art-put c 42 6 #\@))))))
+
+;;; A video terminal of 1978: one size of dot-matrix type for everything, scanlines,
+;;; and nothing that moves but a blinking block.
+(theme-look :density "compact" :tab-bar "auto" :cursor-animation 0 :cursor-blink "blink"
+            :motion "none" :current-line-style "edge" :scroll-bar "never"
+            :backdrop "scanlines" :backdrop-strength 40 :ui-size 100 :font "VT323"
+            :bold-code nil)

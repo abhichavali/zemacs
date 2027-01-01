@@ -185,3 +185,7 @@
               ((< f 40) (art-sprite c 43 5 (list (if (evenp (floor f 2)) "   O><>" "   O>~<") "\\__)")))
               ((< f 44) (art-sprite c 43 4 '("   ^" "   O" "\\__)")))
               (t (art-sprite c 43 5 '("   O>" "\\__)"))))))))
+
+;;; One flat black surface with a gold thread: an editor with its chrome taken off.
+(theme-look :tab-style "underline" :cursor-animation 40 :motion "quick"
+            :font "Geist Mono")

@@ -599,7 +599,7 @@ few more words arrive, so how long one is is how long that takes.")
     ("edit_config" "edit the config"))
   "What the line of each tool says: a few words, and which part of what it was given.")
 
-(defvar *claude-margin* 18
+(defvar *claude-margin* 22
   "The room for a mark beside a turn: an icon at the size of the largest font, since a theme
 that sits close takes some of the gap after it.")
 
@@ -1231,8 +1231,8 @@ and whether it is signed in, or how to install it. `q' closes the page."
                     :placeholder "Filter" :select (max 0 (1- (length entries)))
                     (if entries
                         (ui-list *claude-log-table*
-                                 (list (list 48 (cell 0 :face "tertiary"))
-                                       (list 60 (kind :bold t))
+                                 (list (list 60 (cell 0 :face "tertiary"))
+                                       (list 70 (kind :bold t))
                                        (list :fill (cell 2)))
                                  :search '(2 1)
                                  :tag (lambda (row) (setf *claude-log-at* row) (%claude-log-draw)))

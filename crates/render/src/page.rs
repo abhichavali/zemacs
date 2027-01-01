@@ -660,11 +660,22 @@ impl Renderer {
         let ligatures = editor.settings.ligatures && self.body.ligates();
         let mut ops = Operators::default();
         let row = &cells[from..to];
+        // The last one worked out: what has a ground of its own is a word, in one colour.
+        let mut known = ([0.0; 3], [0.0; 3], Color::RGB(0, 0, 0));
         for (col, &(ch, src)) in row.iter().enumerate() {
-            let (own, kind, linked, _) = ink(from + col);
+            let (own, kind, linked, ground) = ink(from + col);
             let (of, ..) = overlay_face(&d.runs, src, &editor.theme, editor.settings.foreground);
             let (bold, italic) = overlay_emphasis(&d.runs, src, editor.theme.style(of.unwrap_or(kind)));
-            let c = rgb(color(own));
+            let c = match (color(own), ground) {
+                (c, None) => rgb(c),
+                // What was searched for, in a comment, is not as quiet as the comment.
+                (c, Some(g)) => {
+                    if (known.0, known.1) != (c, g) || col == 0 {
+                        known = (c, g, rgb(legible(c, g, SEEN)));
+                    }
+                    known.2
+                }
+            };
             let x = at(from + col);
             if linked {
                 self.fill(x, py + base + self.pt(2), cw, self.pt(1), c);

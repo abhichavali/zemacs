@@ -310,6 +310,7 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
         let ed = shared.lock().unwrap();
         assert_eq!(ed.buffer.path.as_ref(), Some(&prog), "the keyboard stays in the code");
         assert_eq!(ed.frame().windows.len(), 3, "the code, the panel and the console");
+        assert_eq!(ed.status, "At a breakpoint — here, line 3");
         let said = panel(&ed);
         assert!(said.starts_with("At a breakpoint|here  ·  prog.py, line 3|"), "{said}");
         assert!(said.contains("|Call stack (2)|▶|here|prog.py:3|caller|prog.py:4|"), "{said}");
@@ -342,6 +343,7 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
     lisp.eval("(debug-into)".into());
     asked("resume", "stepIn");
     wait(&shared, "the other file, lit", |ed| (lit(ed)? == (other.clone(), 2)).then_some(()));
+    wait(&shared, "nothing said of the stop before", |ed| (!ed.status.contains("line 3")).then_some(()));
     wait(&shared, "the panel to have the keyboard back", |ed| (ed.buffer.name() == "*debug*").then_some(()));
     marked("the breakpoint, still there", &[(3, "●")]);
 

@@ -490,6 +490,7 @@ do is said."
 
 (defun %db-stopped (stop)
   (let* ((reason (or (jget stop "reason") "")) (raised (string= reason "exception"))
+         (step (string= reason "step"))
          (first (member *db-state* '(:starting :running))))
     (setf *db-state* :stopped
           *db-note* (%db-why reason (or (jget stop "text") "")) *db-bad* raised
@@ -499,10 +500,14 @@ do is said."
     (%db-show-frame)
     (%db-draw)
     (when raised (%db-print (format nil "~a~%" *db-note*) "error"))
+    ;; A program that goes from one breakpoint to the next in no time is never seen
+    ;; running, and its second stop is news all the same. A step is not, but what was
+    ;; said of the stop before it is no longer true.
     (let ((frame (%db-frame)))
-      (when (or raised first)
-        (message (format nil "~a~@[ — ~a~]" *db-note*
-                         (and frame (format nil "~a, line ~a" (jget frame "name") (jget frame "line")))))))))
+      (if (or raised first (not step))
+          (message (format nil "~a~@[ — ~a~]" *db-note*
+                           (and frame (format nil "~a, line ~a" (jget frame "name") (jget frame "line")))))
+          (message "")))))
 
 (defun %db-placed (answer)
   "How the adapter took a breakpoint. It may have put it on the next line that has

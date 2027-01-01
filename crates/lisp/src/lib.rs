@@ -1577,6 +1577,10 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // `arg` is the function, printed with its package; empty hands the file
         // back to the plain text path. See `Buffer::codec`.
         "set-codec" => EditorCommand::SetCodec((!arg.is_empty()).then_some(arg)),
+        "mode-line-process" => EditorCommand::SetModeProcess {
+            buffer: (a > 0).then_some(a as BufferId),
+            text: arg,
+        },
         // A codec's two answers, each naming its buffer in `a` because both
         // arrive a turn after the question, when the live buffer may be another.
         "load-text" => EditorCommand::LoadText { buffer: n, text: arg },

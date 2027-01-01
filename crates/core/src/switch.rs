@@ -552,6 +552,7 @@ impl Editor {
         // Computed before the field writes because it borrows `self`.
         let gutter = self.gutter_for_mode(&major);
         self.buffer.major_mode = major.clone();
+        self.buffer.mode_process.clear();
         self.buffer.line_numbers = Some(gutter);
         self.buffer.minor_modes.clear();
         self.pending_hooks.push(format!("{major}-hook"));

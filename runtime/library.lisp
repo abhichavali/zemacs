@@ -1517,6 +1517,16 @@ note is empty, so a mode that is quiet costs nothing on the strip."
   (%do "modeline-note" (or text "") 0 0)
   nil)
 
+(defun mode-line-process (text &optional buffer)
+  "Put TEXT after the major mode's name on the modeline, `Notebook: Python 3, busy',
+or nothing there when it is NIL.
+
+For what a mode's own process is doing. It belongs to one buffer, the live one or
+the one whose id is BUFFER, and goes when its mode does; `modeline-note' is the
+editor's, and there is one."
+  (%do "mode-line-process" (or text "") (or buffer 0) 0)
+  nil)
+
 (defun default-modeline ()
   "Build the strip the editor ships with.
 

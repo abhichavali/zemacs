@@ -94,9 +94,9 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 
 | Setting              | Write                                | Read                      | Values                                  |
 |----------------------+--------------------------------------+---------------------------+-----------------------------------------|
-| Corners              | =(set-corner-radius 12)=               | =(corner-radius)=           | Points, 0–24, default =8=. How round panels, tabs, selections and panes are. 0 is square. |
+| Corners              | =(set-corner-radius 12)=               | =(corner-radius)=           | Points, 0–24, default =0=. How round panels, tabs, selections and panes are. 0 is square. |
 | Panel edge           | =(set-border-width 2)=                 | =(border-width)=            | Points, 0–4, default =1=. The line round a panel. 0 draws none. |
-| Shadow strength      | =(set-shadow-strength 70)= | =(shadow-strength)= | Percent, 0–100, default =50=. How strong a panel's shadow is. 0 casts none. |
+| Shadow strength      | =(set-shadow-strength 70)= | =(shadow-strength)= | Percent, 0–100, default =0=. How strong a panel's shadow is. 0 casts none. |
 | Shadow style         | =(set-shadow-style "hard")=            | =(shadow-style)=            | ="soft"=, ="hard"=, ="glow"=; default ="soft"=. Blurred, solid and down to the right, or the accent's light. |
 | Density              | =(set-density "compact")=              | =(density)=                 | ="compact"=, ="normal"=, ="roomy"=; default ="normal"=. Air round text, in the document and the chrome. It adds to =line-spacing= and does not replace it. |
 | Page margin          | =(set-page-margin 16)=                 | =(page-margin)=             | Points, 0–96, default =8=. Between a window's edge and its text. |
@@ -104,8 +104,8 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Tabs                 | =(set-tab-bar "auto")=                 | =(tab-bar)=                 | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
 | Tab style            | =(set-tab-style "pill")=               | =(tab-style)=               | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
 | Modeline style       | =(set-modeline-style "island")=        | =(modeline-style)=          | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
-| Dashboard style      | =(set-dashboard-style "card")=         | =(dashboard-style)=         | ="text"=, ="card"=; default ="text"=. The startup screen's menu: in the coding font on its grid, as Emacs would have it, or a panel in the editor's own font with its keys on caps. |
-| Cursor               | =(set-cursor-style "block")=           | =(cursor-style)=            | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="soft"=. Its shape in Normal state. Insert's is always a bar. |
+| Dashboard style      | =(set-dashboard-style "card")=         | =(dashboard-style)=         | ="text"=, ="card"=; default ="text"=. The startup screen's menu: in the coding font on its grid, as Emacs would have it, or on one of the editor's panels, as square or as round as the theme has them. |
+| Cursor               | =(set-cursor-style "block")=           | =(cursor-style)=            | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="block"=. Its shape in Normal state. Insert's is always a bar. |
 | Cursor travel        | =(set-cursor-animation 0)=             | =(cursor-animation)=        | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
 | Cursor blink         | =(set-cursor-blink "fade")=            | =(cursor-blink)=            | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
 | Motion               | =(set-motion "none")=                  | =(motion)=                  | ="none"=, ="quick"=, ="smooth"=, ="springy"=; default ="smooth"=. How panels, tabs and hovers come and go. ="none"= is at once. |
@@ -114,7 +114,7 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. A long list in a prompt has the same one, unless it is ="never"=. |
 | Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |
-| The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
+| The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="mono"=. Tabs, panels, pages like LeetCode's, the strip under a window. ="mono"= is the font of the text; ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | Their size           | =(set-ui-size 90)=                     | =(ui-size)=                 | Percent of the text's, 60–120, default =84=. |
 | Font scale           | =(set-font-scale 110)=                 | =(font-scale)=              | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
 

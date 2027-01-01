@@ -96,7 +96,7 @@ impl Renderer {
 /// `ink` if it can be read on `ground`, and the text's own colour if not. Nothing between
 /// the two: half a yellow and half a grey is mud.
 pub(crate) fn read_on(ink: [f32; 3], ground: [f32; 3], fg: [f32; 3]) -> [f32; 3] {
-    if scene_paint::contrast(ink, ground) >= READ { ink } else { fg }
+    if contrast(ink, ground) >= READ { ink } else { fg }
 }
 
 /// The prose of `rows` in a pane of `cols`: what is too long for it goes on on another

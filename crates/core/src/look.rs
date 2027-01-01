@@ -240,9 +240,11 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Self {
-            radius: 8,
+            // Square, flat and in the coding font: an Emacs somebody has taken care of.
+            // A theme turns any of it up.
+            radius: 0,
             border: 1,
-            shadow: 50,
+            shadow: 0,
             shadow_style: ShadowStyle::Soft,
             density: Density::Normal,
             pane_gap: 0,
@@ -251,7 +253,7 @@ impl Default for Look {
             tab_style: TabStyle::Flat,
             modeline: ModelineStyle::Flat,
             dashboard: DashboardStyle::Text,
-            cursor: CursorStyle::Soft,
+            cursor: CursorStyle::Block,
             // Two or three frames: enough to be seen going, too short to be
             // waited for.
             cursor_ms: 60,
@@ -263,7 +265,7 @@ impl Default for Look {
             scroll_bar: ScrollBar::Auto,
             backdrop: Backdrop::Plain,
             backdrop_strength: 50,
-            ui_face: UiFace::Sans,
+            ui_face: UiFace::Mono,
             ui_size: 84,
             font_scale: 100,
         }

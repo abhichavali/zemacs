@@ -1172,6 +1172,43 @@ lines say `leetcode: NAME'.")
 (add-hook '*c-mode-functions* '%lc-code-hook) ; `cpp-mode' runs it too
 (add-hook '*buffer-switch-functions* '%lc-switched)
 
+(defun %lc-given (lines)
+  "What of a solution's LINES is the site's: all of it down to the line that names
+the method, or NIL when it is not a solution."
+  (when (find-if (lambda (line) (search "leetcode: " line)) lines :end (min 5 (length lines)))
+    (let ((end (position-if (lambda (line)
+                              (and (find #\( line)
+                                   (not (member (char (string-left-trim " " line) 0) '(#\# #\/ #\*)))))
+                            lines)))
+      (when end (subseq lines 0 (1+ end))))))
+
+(defun %lc-not-yours-p (path diagnostic)
+  "True if DIAGNOSTIC is about what the site wrote: a name it defines (`List' and
+`ListNode' are in no solution, and are there when one runs), or a warning about the
+lines it gave, such as one that `twoSum' is no name for a function."
+  (let* ((message (or (jget diagnostic "message") ""))
+         (lines (%lsp-shadow-lines path)) (given (%lc-given lines))
+         (row (jget diagnostic "range" "start" "line")))
+    (when (and given row)
+      (or (and (< row (length given)) (> (or (jget diagnostic "severity") 1) 1))
+          (and (= row (jget diagnostic "range" "end" "line"))
+               (some (lambda (words) (search words message :test #'char-equal))
+                     '("undefined name" "is not defined" "unknown type" "undeclared" "no template named"))
+               (let* ((line (aref lines row))
+                      (name (subseq line (%lsp-char-column line (jget diagnostic "range" "start" "character"))
+                                    (%lsp-char-column line (jget diagnostic "range" "end" "character")))))
+                 (flet ((letter-p (c) (or (alphanumericp c) (char= c #\_))))
+                   (and (plusp (length name)) (every #'letter-p name)
+                        (some (lambda (line)
+                                (loop for at = (search name line) then (search name line :start2 (1+ at))
+                                      while at
+                                      thereis (let ((end (+ at (length name))))
+                                                (and (or (zerop at) (not (letter-p (char line (1- at)))))
+                                                     (or (= end (length line)) (not (letter-p (char line end))))))))
+                              given)))))))))
+
+(pushnew '%lc-not-yours-p *lsp-unwanted-functions*)
+
 (defun %lc-switched ()
   "`%lc-arrived' for a switch, in the languages there are problems in: it reads the
 buffer's head, which no other buffer should pay for."

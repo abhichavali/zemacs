@@ -3290,6 +3290,7 @@ tries it again, and =SPC l s= lists it under "Did not start".
 | =(lsp-project-root path)=           | H | Where a server is started: up to the first =.git=, =Cargo.toml=, =pyproject.toml= … |
 | =(lsp-path-uri path)= =(lsp-uri-path uri)= | H | =file:= URIs, percent-encoded. =NIL= for a URI this editor cannot open. |
 | =*lsp-diagnostics-functions*=       |   | Called with a path when its diagnostics change. **Where flymake attaches.** |
+| =*lsp-unwanted-functions*=          |   | Called with a path and one diagnostic as its server sent it; one that answers true keeps it from being shown. For a file that is not the whole program: LeetCode's =List= is defined where it runs |
 
 ** Python, and your virtualenv
 

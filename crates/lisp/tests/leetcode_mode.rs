@@ -232,6 +232,18 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
         ed.buffer.id
     };
 
+    // A name the site defines is not called undefined, and one of your own still is.
+    lisp.eval(
+        r##"(let ((path "/given.py"))
+  (setf (gethash path *lsp-shadow*) (format nil "# leetcode: two-sum~%# 1. Two Sum (Easy)~%~%class Solution:~%    def twoSum(self, nums: List[int]) -> List[int]:~%        return Lis + List"))
+  (flet ((says (line from to &optional (text "Undefined name `x`") (severity 1)) (jobj "message" text "severity" severity "range" (jobj "start" (jobj "line" line "character" from) "end" (jobj "line" line "character" to)))))
+    (message (format nil "given=~s" (mapcar (lambda (d) (and (%lc-not-yours-p path d) t))
+                                            (list (says 4 27 31) (says 5 15 18) (says 5 21 25) (says 4 8 14 "Not lowercase" 2) (says 5 15 18 "Too short" 2))))))
+  (remhash path *lsp-shadow*))"##
+            .into(),
+    );
+    wait(&shared, "what is a name of the site's", |ed| ed.messages.iter().find(|m| m.starts_with("given=")).map(|m| assert_eq!(m, "given=(T NIL T T NIL)")));
+
     // Unsaved text is what runs, and the answer leaves Insert and the focus alone.
     write("        print(\"seen\")\n        return [0, 1]\n");
     lisp.eval("(leetcode-test)".into());

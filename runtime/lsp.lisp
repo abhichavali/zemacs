@@ -939,7 +939,7 @@ and a mode with no server registered all fall out on the first test."
 ;;; changing at all.
 
 (defvar *lsp-diagnostics* (make-hash-table :test #'equal)
-  "Absolute path -> a list of (LINE COLUMN SEVERITY MESSAGE SOURCE).
+  "Absolute path -> a list of (LINE COLUMN SEVERITY MESSAGE SOURCE END-LINE END-COLUMN).
 LINE is 1-based, agreeing with `line-number'; COLUMN is 0-based, agreeing with
 `column' — the server counts it in UTF-16 code units and it is converted on the
 way in, so this promise is now kept on a line with an emoji in it as well.
@@ -999,6 +999,15 @@ new wrong one; zeroing it would be worse than both."
       (%lsp-char-column (if (< line (length lines)) (aref lines line) "") character)
       character))
 
+(defvar *lsp-unwanted-functions* nil
+  "Called with a path and one diagnostic as its server sent it, when they arrive: a
+function that answers true keeps that one from being shown or counted. For a file
+that is not the whole program, which a server cannot know.")
+
+(defun %lsp-wanted (path diagnostics)
+  (remove-if (lambda (d) (some (lambda (f) (ignore-errors (funcall f path d))) *lsp-unwanted-functions*))
+             diagnostics))
+
 (defvar *lsp-raw-diagnostics* (make-hash-table :test #'equal)
   "Path -> its diagnostics as the server sent them, which is how it wants them
 back when it is asked for a fix.")
@@ -1006,7 +1015,8 @@ back when it is asked for a fix.")
 (defun %lsp-publish-diagnostics (params)
   (let* ((path (lsp-uri-path (jget params "uri")))
          (lines (%lsp-shadow-lines path))
-         (rows (loop for d in (jget params "diagnostics")
+         (wanted (%lsp-wanted path (jget params "diagnostics")))
+         (rows (loop for d in wanted
                      for line = (or (jget d "range" "start" "line") 0)
                      for from = (or (jget d "range" "start" "character") 0)
                      for last = (or (jget d "range" "end" "line") line)
@@ -1019,7 +1029,7 @@ back when it is asked for a fix.")
     (when path
       (if rows
           (setf (gethash path *lsp-diagnostics*) rows
-                (gethash path *lsp-raw-diagnostics*) (jget params "diagnostics"))
+                (gethash path *lsp-raw-diagnostics*) wanted)
           (progn (remhash path *lsp-diagnostics*)
                  (remhash path *lsp-raw-diagnostics*)))
       (when (equal path (buffer-file-name)) (%lsp-echo-summary rows))

@@ -605,7 +605,10 @@ impl App {
             let at = (part * height.unwrap_or(0) as f32).round() as i32;
             return scroll_scene(editor, &mut self.renderers[i], i, at);
         }
-        self.dispatch(editor, EditorCommand::ScrollTo(top as usize, (top.fract() * 1000.0) as u32));
+        // The end is the end, and not the thousandth of a line short of it that a
+        // fraction comes to.
+        let to = if part >= 1.0 { (usize::MAX, 0) } else { (top as usize, (top.fract() * 1000.0) as u32) };
+        self.dispatch(editor, EditorCommand::ScrollTo(to.0, to.1));
     }
 
     /// The button came up with something held.

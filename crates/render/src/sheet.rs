@@ -457,11 +457,34 @@ pub(crate) fn doc_rows(pane: Area, rim: Rim, buf: &Buffer, line_h: i32) -> usize
 }
 
 /// How much of a sheet of which `at` lines are above the window is in it, for its
-/// scroll bar. In lines, as of a text, and the last of them that can be at the top
+/// scroll bar, the window having room for `shown` rows of the view. In lines, as of a text, and the last of them that can be at the top
 /// is found from the end: a window full of titles has fewer in it than one of code.
 pub(crate) fn sheet_extent(buf: &Buffer, at: f32, shown: usize, rows_of: impl Fn(usize) -> usize) -> Option<Extent> {
     let last = buf.last_line();
     let (line, row) = rows_back(&rows_of, (last, rows_of(last).max(1) - 1), shown.max(1) - 1);
     let most = (line as f32 + row as f32 / rows_of(line).max(1) as f32).max(at);
     (most > 0.0).then_some(Extent { at, most, shown: (last + 1) as f32 - most })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thumb_is_as_long_as_what_the_last_window_of_a_sheet_holds() {
+        let text = |n: usize| {
+            let mut ed = Editor::new();
+            ed.load(&vec!["x"; n].join("\n"), None, None);
+            ed.buffer
+        };
+        // Ten rows of 100 pixels and then ten of 20, in a window of 300: the last ten
+        // and one more.
+        let rows = |l: usize| if l < 10 { 100 } else { 20 };
+        let extent = sheet_extent(&text(20), 0.0, 300, rows).unwrap();
+        assert!((extent.most - 9.0).abs() < 0.02 && (extent.shown - 11.0).abs() < 0.02, "{extent:?}");
+        // The end of the track is the end of the page, part of a line and all.
+        let end = sheet_extent(&text(20), 8.5, 350, rows).unwrap();
+        assert!((end.most - 8.5).abs() < 0.02, "{end:?}");
+        assert_eq!(sheet_extent(&text(3), 0.0, 300, rows), None, "all of it is in the window");
+    }
 }

@@ -223,7 +223,7 @@ impl Renderer {
         let into = (at.view.scroll_row as f32 + sub) / rows_of(at.view.scroll).max(1) as f32;
         let past = set.scroll_past_end && !buf.kind.is_generated();
         let extent = match buf.is_sheet() && !past {
-            true => sheet_extent(buf, at.view.scroll as f32 + into.clamp(0.0, 1.0), win.view.viewport_lines, rows_of),
+            true => sheet_extent(buf, at.view.scroll as f32 + into.clamp(0.0, 1.0), p.rows, rows_of),
             false => Extent::of_text(last + 1, at.view.scroll, into, win.view.viewport_lines, past),
         };
         self.draw_bar(editor, win, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);

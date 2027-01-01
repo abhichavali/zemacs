@@ -497,6 +497,89 @@ positive key. A line break inside a cell is shown as =�=, so
 rows and lines never part. Text that is the same is not replaced, so a page can be drawn
 as often as you like. =runtime/modes/dired.lisp= is the example.
 
+** A page of things
+
+A page is drawn as text is, a character to a cell, until a row says how high it is or a
+cell how it is set. Then the whole page is a /sheet/: rows of any height, names in the
+editor's own face, chips and keys and cards, and one highlight that goes from row to row
+in place of the block cursor. It is a buffer all the same. Every motion, search,
+selection and fold works on its characters, and a key reads the row's key as before.
+Magit's pages are made of this, and it is all there for a page drawn from Lisp.
+
+A row's =KEY= may be a list, with how the row is drawn after it:
+
+#+begin_src lisp
+(%draw-page (first (%query "buffer-text-info" 0 0))
+  '(((0 :tall 200 :skip t)                                   ; a title: nothing to act on
+     ("Chores" :ui 160 :weight "bold")
+     ("3" :ui 88 :shape "chip" :dim 62))
+    ((1 :tall 150)                                           ; a thing
+     ("x " :display "  " :icon "check" :face "accent" :wide 3)
+     ("water the plants" :ui 100 :point t :cut "back")
+     ("garden" :ui 88 :shape "chip" :tint "type")
+     ("Done" :ui 88 :shape "button" :right 3 :click "chore-done")
+     ("2 days" :ui 88 :dim 42 :right 1 :wide 9 :place "right"))
+    ((0 :tall 50 :skip t) ""))                               ; half a line of air
+  t)
+#+end_src
+
+| Of a row            | Means                                                                       |
+|---------------------+-----------------------------------------------------------------------------|
+| =:tall 150=         | How high it is, in hundredths of a line of text. 100 when left out          |
+| =:above= =:below=   | Air over and under it, in the same. The highlight leaves it out             |
+| =:skip t=           | =j= and =k= go past it: a title, a gap, a row of buttons                    |
+| =:card 2=           | The rows one after another with the same number are on one card             |
+| =:part 5=           | Which part of the card it is in. The part the cursor is in has a bar down its edge |
+| =:head t=           | On a deeper shade, as the name over what is on the card                     |
+| =:tone "warning"=   | The face the card leans to, for one that is about something                 |
+| =:ground "diff-added"= | The face of a ground from edge to edge of the card                       |
+| =:rule t=           | A hairline over it                                                          |
+| =:inset 2=          | Columns it starts in from the left, for something in the thing above it     |
+| =:old 12 :new 14=   | Numbers in a gutter that is no part of the text, 0 for none                 |
+| =:old-digits= =:digits= | How many digits those two columns have room for; 0 is no column         |
+| =:wrap t=           | A long line goes on under itself. Only for one all in the coding font; the others are cut |
+
+| Of a cell           | Means                                                                       |
+|---------------------+-----------------------------------------------------------------------------|
+| =:ui 100=           | In the editor's own face, at this many hundredths of =ui-size=: 160 is a title, 100 a name, 88 what is beside it. Left out it is the coding font |
+| =:dim 62=           | This much of its colour: 62 for what is second, 42 for what is third        |
+| =:shape "chip"=     | On a tinted ground with round ends: a branch, a count                       |
+| =:shape "key"=      | On a keycap                                                                 |
+| =:shape "button"=   | Nothing until the pointer is over it                                        |
+| =:shape "graph"=    | =●│╱╲─= as lines that run on from row to row                                |
+| =:tint FACE=        | The colour of the ground, when it is not the text's own                     |
+| =:wide 8=           | As wide as this many characters whatever it says, so that a column is one   |
+| =:place "right"=    | Where in that it is; or ="center"=                                          |
+| =:right 3=          | Against the right edge. Where there is no room for all of a row, the cells with the least go first |
+| =:cut "back"=       | What gives way when a row is too long, with an ellipsis; ="front"= for the directories of a path, which go first |
+| =:click "my-command"= | What a click does: a command's name, or a form as a string. The pointer is a hand over it |
+
+These go beside =:face=, =:weight=, =:icon=, =:display= and the rest, and =overlay-put=
+takes those of a cell too. =:display ""= shows nothing for text that a search still finds.
+All of it is reshaped by the look: a chip is square where =corner-radius= is 0, and the
+highlight is drawn as =current-line-style= says.
+
+A click on a row puts the cursor on it and two are =RET=. A =:click= on a row with a key
+moves the cursor there first, so the command is about that row and can read =row-key= as
+it would from the keyboard; one on a row without a key leaves the cursor, and is about
+the page. Point rests on the =:point t= cell and is not drawn there, the row being lit
+instead. Once =l= or a search has taken it along the line it is the usual cursor.
+
+| Form                          |   | Effect / answer                                        |
+|-------------------------------+---+--------------------------------------------------------|
+| =(%dress-page buffer rows)=     | P | Draw a text somebody is writing in the same way, without touching it. =T=, or =NIL= when there is no such buffer. |
+
+=%dress-page= is for a text that is typed in: the list of an interactive rebase, a commit
+message. The cells of each row have to spell its line exactly, and a row that does not is
+given its height and no more. Call it again from =*after-change-functions*= when the text
+has changed; lines typed in between look like their neighbours until then. Rows of =()=
+undress it. =%rebase-refresh-faces= in =runtime/modes/magit.lisp= is the example.
+
+Two things to know. A cell in the coding font is a character to a column, and one in the
+editor's face is as wide as the font says, so what lines up has =:wide=. And the page is
+drawn again on a refresh and not on a resize: say with =:right= and =:cut= what gives way,
+and it does in every window by itself.
+
 * LaTeX previews
 
 | Form                    |   | Answers                                                    |

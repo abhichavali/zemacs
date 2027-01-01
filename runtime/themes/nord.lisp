@@ -354,3 +354,8 @@
               (art-fall c f n (floor (* w h) 120) "*" :speed (if (> h 45) 7 8) :sway 3 :seed 2)
               (loop for y from my below (min h (+ my mh))
                     do (fill c #\Space :start (+ mx (* y (1+ w))) :end (+ right (* y (1+ w))))))))))))
+
+;;; Snow at night: air round everything, and everything a little slower. The quiet
+;;; one.
+(theme-look :density "roomy" :page-margin 16 :pane-gap 8 :cursor-animation 110
+            :font "Geist Mono")

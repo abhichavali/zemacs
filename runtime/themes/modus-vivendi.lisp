@@ -170,3 +170,8 @@
               (art-sprite c 39 y (list (if (evenp (floor f 3)) "   |\\ \\o" "   |\\  o/") " __|_\\_|_" " \\______/"))
               (art-sprite c 39 y '("   ::" " ::::: ::" " ::::::::"))))
         (art-sprite c 9 0 (list "  _A_" (if (> reach 8) " |=*=|" " |***|") "  |_|" "  |#|" "  | |" " /###\\" "%%%%%%%" "%%%%%%%%%"))))))
+
+;;; The same on black, where an edge has to be thicker to be seen as one.
+(theme-look :border-width 2 :tab-style "box" :cursor-animation 0 :motion "none"
+            :indent-guides "line" :scroll-bar "always" :ui-size 92
+            :font "Atkinson Hyperlegible Mono")

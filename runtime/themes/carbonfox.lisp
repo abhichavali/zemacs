@@ -118,3 +118,7 @@
                  (art-sprite c (1- x) y '("[##]" "[##]"))
                  (dotimes (i 7)
                    (art-put c (- x (* 5 (art-rand i f))) (* 8 (art-rand i (+ 50 f))) #\,)))))))))
+
+;;; IBM Carbon: square to the pixel, close together, type by IBM.
+(theme-look :density "compact" :tab-style "underline" :cursor-animation 30
+            :motion "quick" :current-line-style "edge" :font "IBM Plex Mono")

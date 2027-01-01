@@ -90,6 +90,7 @@ impl Renderer {
             cell_w,
             line_h,
             stage: None,
+            pictured: false,
             dash_rows: Vec::new(),
             line_pct: 100,
             lead: 0,
@@ -356,6 +357,8 @@ impl Renderer {
         self.bars.begin();
         self.open_ui_faces();
         self.dash_rows.clear();
+        self.stage = None;
+        self.pictured = false;
         // Per frame, not per session: a caret from the frame before is a caret
         // for a scroll position and a window layout that no longer exist.
         self.caret = None;

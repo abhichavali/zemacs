@@ -102,3 +102,9 @@
                 ((< 72 f 90)            ; the shears
                  (let ((x (cond ((< f 78) (- 46 (* 3 (- f 73)))) ((< f 83) 29) (t (+ 29 (* 4 (- f 82)))))))
                    (art-sprite c x 3 (list (if (evenp (floor f 2)) ">8o" "-8o")))))))))))
+
+;;; Things that grow: light from the glass above, folder tabs like seed packets, and
+;;; panels that spring up.
+(theme-look :corner-radius 4 :tab-style "folder" :cursor-animation 90 :motion "springy"
+            :indent-guides "line" :backdrop "gradient" :backdrop-strength 30
+            :font "Maple Mono")

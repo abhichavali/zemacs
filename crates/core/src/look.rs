@@ -112,6 +112,16 @@ words! {
 }
 
 words! {
+    /// What the startup screen is.
+    DashboardStyle {
+        /// As in Emacs: every letter in its cell, and a plain bar for the chosen row.
+        Text = "text",
+        /// A panel of an application: the interface's font, keys on caps, rounded rows.
+        Card = "card",
+    }
+}
+
+words! {
     /// The cursor's shape in Normal state. Insert's is a bar whatever this says.
     CursorStyle {
         Block = "block",
@@ -260,6 +270,7 @@ pub struct Look {
     pub tab_bar: TabBar,
     pub tab_style: TabStyle,
     pub modeline: ModelineStyle,
+    pub dashboard: DashboardStyle,
     pub cursor: CursorStyle,
     pub cursor_ms: u32,
     pub cursor_blink: CursorBlink,
@@ -296,6 +307,7 @@ impl Default for Look {
             tab_bar: TabBar::Always,
             tab_style: TabStyle::Flat,
             modeline: ModelineStyle::Flat,
+            dashboard: DashboardStyle::Text,
             cursor: CursorStyle::Block,
             // Two or three frames: enough to be seen going, too short to be
             // waited for.

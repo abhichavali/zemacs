@@ -503,7 +503,7 @@ impl App {
 
     /// The row of a dashboard under the pointer. Nothing under an open prompt, a menu
     /// or a panel: what the pointer is over then is that.
-    fn dashboard_row(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<usize> {
+    pub(crate) fn dashboard_row(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<usize> {
         let covered = editor.prompt.is_some() || editor.context_menu.is_some() || self.renderers[i].spot_at(x, y).is_some();
         self.renderers[i].dashboard_row_at(editor, i, x, y).filter(|_| !covered)
     }

@@ -99,3 +99,9 @@
           (when (or (< f 44) (> f 80))
             (let ((k (mod (floor f 4) 4)))
               (art-text c (+ 42 k) (- 4 k) (elt '("z" "z" "Z" "Z") k)))))))))
+
+;;; Petals: a cursor that drifts, comments in a hand, and a little light from above.
+(theme-look :corner-radius 6 :density "roomy" :page-margin 16 :tab-style "underline"
+            :cursor-animation 150 :backdrop "gradient" :backdrop-strength 25
+            :font "Maple Mono"
+            :prose-font "/System/Library/Fonts/Supplemental/Athelas.ttc")

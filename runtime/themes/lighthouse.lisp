@@ -104,3 +104,9 @@
               (art-sprite c x y (if (>= f 60) '("  /|" " /_|" "\\__o__/") '("   |\\" "   |_\\" "\\__o__/")))
               (art-put c (+ x 3) (+ y 2) #\o))
           (when (<= 48 f 57) (art-put c (+ x 3) (- y 1) #\!)))))))
+
+;;; Painted signs on a sea wall: heavy edges, slab letters, and a lamp for a cursor
+;;; that comes round, and comes round.
+(theme-look :border-width 2 :tab-style "underline" :cursor-animation 70
+            :cursor-blink "fade" :current-line-style "edge" :backdrop "vignette"
+            :backdrop-strength 35 :ui-size 88 :font "IBM Plex Mono")

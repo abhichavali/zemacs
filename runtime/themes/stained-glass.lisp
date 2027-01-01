@@ -104,3 +104,9 @@
           (let* ((hop (floor f 10)) (k (mod f 10))
                  (x (+ -9 (* 9.5 (if (< k 6) hop (+ hop (/ (- k 5) 5.0)))))))
             (art-text c x 7 (cond ((< k 6) "~~(==^>") ((evenp f) "~-(==o>") (t "-~(==o>")))))))))
+
+;;; Panes held in lead: thick dark cames between windows, and light coming up from
+;;; the floor.
+(theme-look :border-width 4 :pane-gap 6 :tab-style "box" :cursor-animation 90
+            :current-line-style "outline" :backdrop "glow" :backdrop-strength 25
+            :prose-font "/System/Library/Fonts/Palatino.ttc")

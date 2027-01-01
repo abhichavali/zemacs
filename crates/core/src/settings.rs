@@ -543,6 +543,15 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        name: "dashboard-style",
+        doc: "The startup screen: a page of text, or a panel of an application.",
+        kind: Kind::OneOf {
+            values: DashboardStyle::WORDS,
+            get: |s| s.look.dashboard.name(),
+            set: |s, w| DashboardStyle::from_name(w).map(|v| s.look.dashboard = v).is_some(),
+        },
+    },
+    Setting {
         name: "cursor-style",
         doc: "The cursor's shape in Normal state; Insert's is always a bar.",
         kind: Kind::OneOf {

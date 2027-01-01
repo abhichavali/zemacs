@@ -2,9 +2,10 @@
 ;;;;
 ;;;; An original theme. One phosphor, one colour: every value is the same green at a
 ;;;; different beam current, as on a P1 tube. With no hues to spend, tokens are told
-;;;; apart by brightness first and then by weight and slant, so a keyword is hot and
-;;;; bold, a type is italic and a string is simply dimmer. An error is the hottest
-;;;; thing on the glass.
+;;;; apart by brightness and then by slant, so a keyword is bright, a type is italic
+;;;; and a string is simply dimmer. An error is the hottest thing on the glass. Code
+;;;; has no bold: to such a terminal bold meant more beam, and a second strike fills
+;;;; the one-dot gaps in its letters.
 ;;;;
 ;;;;   (load-theme "phosphor")
 
@@ -27,13 +28,13 @@
 
   ;; The 22 every theme sets.
   (set-face "default"             body)
-  (set-face "keyword"             bright :bold t)
+  (set-face "keyword"             bright)
   (set-face "function"            hot)
   (set-face "type"                body :italic t)
   (set-face "string"              low)
   (set-face "number"              hot :italic t)
   (set-face "comment"             dim :italic t)
-  (set-face "constant"            body :bold t)
+  (set-face "constant"            bright)
   (set-face "variable"            body)
   (set-face "operator"            low)
   (set-face "punctuation"         dim)
@@ -100,3 +101,10 @@
                (let ((w (elt '(40 40 28 14 5 1 1 1) (- f 82))))
                  (art-text c (- 28 (floor w 2)) 3 (make-string w :initial-element (if (< w 6) #\* #\=))))))
         (when (< f 82) (art-put c 42 6 #\@))))))
+
+;;; A video terminal of 1978: one size of dot-matrix type for everything, scanlines,
+;;; and nothing that moves but a blinking block.
+(theme-look :density "compact" :tab-bar "auto" :cursor-animation 0 :cursor-blink "blink"
+            :motion "none" :current-line-style "edge" :scroll-bar "never"
+            :backdrop "scanlines" :backdrop-strength 40 :ui-size 100 :font "VT323"
+            :bold-code nil)

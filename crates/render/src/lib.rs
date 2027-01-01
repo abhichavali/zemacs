@@ -94,8 +94,9 @@
 //!   names by that path.
 //! - `signs.rs` — the signs of the chrome that no font has (a slope, a padlock, a
 //!   branch) and the logo made small.
-//! - `dashboard.rs` — the dashboard: the theme's picture, the menu, and what to
-//!   drop when the window is short.
+//! - `dashboard.rs` — the dashboard: the theme's picture, the menu as a card, and
+//!   what to drop when the window is short.
+//! - `dashboard_text.rs` — the same menu as a terminal would have it.
 //! - `popup.rs` — the floating surfaces: what they share (their colours, names of keys,
 //!   the chosen row, what of them can be pressed), and the small ones, which are
 //!   completion at the cursor and its documentation, the right-click menu, the
@@ -149,6 +150,7 @@ mod boxes;
 mod cards;
 mod cursor;
 mod dashboard;
+mod dashboard_text;
 mod document;
 mod draw;
 mod engine;
@@ -398,8 +400,10 @@ pub struct Renderer {
     /// See [`wave`].
     wave: Option<wave::Wave>,
     small_mark: Option<(ImageId, i32, Option<(i32, Texture<'static>)>)>,
-    /// The dashboard drawn last, when it had a full-screen scene behind it.
+    /// The first dashboard of the last frame that had a full-screen scene behind it.
     stage: Option<Stage>,
+    /// Whether the last frame had room anywhere for the theme's picture.
+    pictured: bool,
     /// Where the last frame drew each row of a dashboard, and in which window, for
     /// the pointer.
     dash_rows: Vec<(zemacs_core::frame::WindowId, Area, usize)>,

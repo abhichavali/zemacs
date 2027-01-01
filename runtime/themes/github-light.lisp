@@ -105,3 +105,8 @@
         (loop for (x from to) in '((4 0 6) (48 3 9)) for up = (<= from turn to)
               do (art-text c x 1 (if up "\\o/" " o "))
                  (art-text c x 2 (if up " | " "/|\\")))))))
+
+;;; A page of github.com: hairline boxes, the underline that marks a tab, and a card
+;;; to start from.
+(theme-look :corner-radius 4 :page-margin 12 :tab-style "underline" :cursor-animation 40
+            :motion "quick" :dashboard-style "card")

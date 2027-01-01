@@ -179,3 +179,6 @@
                (if sip (if (evenp (floor f 2)) "u" "w") "w")))
         (art-sprite c 11 3 '(" .=========." " [#########]==." " [#########]  =" "  [#######]=='"))
         (art-text c 0 7 (make-string 56 :initial-element #\=))))))
+
+;;; A café table by a window: pastel, and a corner taken off everything.
+(theme-look :corner-radius 6 :cursor-animation 80)

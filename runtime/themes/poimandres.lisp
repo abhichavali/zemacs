@@ -184,3 +184,8 @@
                                  "     .-'`--'`-'-." "   .'            `." " .'                `." "'                    `"))
         (art-text c 41 1 (format nil "~d" count))
         (when doze (art-text c 48 (- 1 (mod (floor f 6) 2)) "z"))))))
+
+;;; From the people who wrote react-spring: windows and the menu are cards, and
+;;; there are springs on all of it.
+(theme-look :corner-radius 6 :pane-gap 10 :tab-style "underline" :cursor-animation 80
+            :motion "springy" :font "Geist Mono" :dashboard-style "card")

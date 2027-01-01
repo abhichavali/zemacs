@@ -114,3 +114,7 @@
         (dolist (x '(19 34)) (art-text c x (+ y 6) (if (evenp f) "(0)" "(8)")))
         (when (<= 26 f 29) (art-text c 14 7 "*  *"))
         (art-text c 11 (+ y 4) (if (evenp (floor f 2)) "---" " --"))))))
+
+;;; Speed: everything close together, and nothing takes longer than it must.
+(theme-look :density "compact" :cursor-animation 20 :motion "quick"
+            :indent-guides "dots")

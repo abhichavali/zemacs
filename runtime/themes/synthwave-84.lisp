@@ -222,3 +222,9 @@
                         (let ((x (floor (* w (art-rand k (+ f (* 200 i)))))))
                           (bar c row x (+ x 3 (floor (* 9 (art-rand k f)))) (if (evenp k) #\: #\Space)))))))
                 (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx (+ mx mw) #\Space))))))))))
+
+;;; Neon at dusk: panels glow in the accent, the sun is under the bottom of the
+;;; page, and the cursor is a slow light.
+(theme-look :shadow-strength 95 :shadow-style "glow" :tab-style "underline"
+            :cursor-animation 100 :cursor-blink "fade" :current-line-style "outline"
+            :backdrop "glow" :backdrop-strength 45)

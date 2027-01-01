@@ -1023,7 +1023,9 @@ Every theme has a tagline, shown beside its name in the list, and an animation
 of its own on the dashboard (=SPC b d=), whose rows can be clicked as well as chosen
 with their keys. Some take the whole dashboard: =arcade= is
 two fighters and a menu to fight on, and you can be one of them (The arcade, below). Typing part of a tagline finds the theme
-too. =(set-theme-animation nil)= holds the logo there instead, at its full size.
+too. =(set-theme-animation nil)= holds the logo there instead, at its full size. The
+menu under it is text, as in Emacs; =(set-dashboard-style "card")= puts it on a panel like
+the editor's others, and a theme may choose that itself.
 
 A theme is more than its colours: it can set the room round the text, the shape of
 the cursor and of the line it is on, how round a selection is, guides down the

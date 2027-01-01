@@ -1949,14 +1949,17 @@ reply and stays in the table. =(clrhash *prompt-continuations*)= is the sweep.
 |-------------------------------------+---+-------------------------------------------|
 | =(dashboard-banner text)=             | P | The centred banner. Plain text; newlines allowed. |
 | =(clear-dashboard-items)=             | P | Empty the item list.                      |
-| =(%dashboard-item key label action hint)= | P | Add one. =key= may be =#\f= or ="f"=. =hint= is the key sequence on the right, each key on a cap; =NIL= for none. |
+| =(%dashboard-item key label action hint)= | P | Add one. =key= may be =#\f= or ="f"=. =hint= is the key sequence on the right; =NIL= for none. |
 | =(dashboard-item key label action &optional hint)= | L | The one to call. Defaults =hint= to the leader sequence bound to =action=. |
 | =(show-dashboard)=                    | P | Show it.                                  |
 
 =action= is a command string, exactly as in =define-key=. A click on a row does what
 its key does. The recent files, with the directory of each, are a section over the
 items, or beside them where one under the other would cost the theme's picture its
-room.
+room. =dashboard-style= says how the menu is drawn, and nothing else about it: ="text"=
+is letters on the coding font's grid, ="card"= one of the editor's panels, with the
+theme's corners, border and shadow. What is on it, what its keys and a click do, and what
+a small window goes without are the same.
 
 #+begin_src lisp
 (clear-dashboard-items)
@@ -1981,12 +1984,14 @@ room.
 
 =load-theme= sends the tagline and the colours to the editor with the
 =theme-character= verb, and draws nothing. The picture takes the logo's place on
-the dashboard (the logo goes small, to the head of the menu, with the tagline beside
-it), and in a short window it outlasts the banner, the footer and the blank rows, but
-never the menu. A =:full= one is the dashboard: the banner and the footer go, and the
-scene fills the pane round the menu, down to 60 by 20 cells. The menu is then a card
-that covers =*art-menu*= to the pixel, so what is drawn in the row over it stands on
-it.
+the dashboard, and in a short window it outlasts the banner and the footer, but never the
+menu; a window too narrow for all of it has none. (On a card the logo goes small, to the
+head of the menu, with the tagline beside it. In text there is no logo beside a picture:
+it is the one thing there that is not letters.) A =:full= one is the dashboard: the banner
+and the footer go, and the scene fills the pane round the menu, down to 60 by 20 cells.
+=*art-menu*= is what it has to go round, which is another box in each style and is asked
+for again when that changes: a card covers it to the pixel, and text keeps a clear row and
+two columns inside it. What is drawn in the row over it stands on it.
 
 What keeps a picture from slowing anything down:
 
@@ -2101,6 +2106,7 @@ theme may say besides its colours.
 | =(set-tab-bar word)=                    | =(tab-bar)=                   | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
 | =(set-tab-style word)=                  | =(tab-style)=                 | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
 | =(set-modeline-style word)=             | =(modeline-style)=            | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
+| =(set-dashboard-style word)=            | =(dashboard-style)=           | ="text"=, ="card"=; default ="text"=. The startup screen's menu: in the coding font on its grid, or on one of the editor's panels, as square or as round as the theme has them. |
 | =(set-cursor-style word)=               | =(cursor-style)=              | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="block"=. Its shape in Normal state. Insert's is always a bar. |
 | =(set-cursor-animation n)=              | =(cursor-animation)=          | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
 | =(set-cursor-blink word)=               | =(cursor-blink)=              | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
@@ -2117,7 +2123,7 @@ theme may say besides its colours.
 | =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="mono"=. Tabs, panels, pages like LeetCode's, the strip under a window. ="mono"= is the font of the text; ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
 | =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
-| =(theme-look &rest look)=               | =*theme-look*=                | For a theme's file: a setting's name as a keyword and its value, and =:font=, =:prose-font=, =:ui-font=. |
+| =(theme-look &rest look)=               | =*theme-look*=                | For a theme's file: a setting's name as a keyword and its value, =:font=, =:prose-font= and =:ui-font=, and =:bold-code nil= to leave =*bold-constructs*= alone. |
 | =(setf *theme-looks* nil)=              | =*theme-looks*=               | Themes change colours and nothing else. Set it before =load-theme=. |
 | =(setf *theme-fonts* alist)=            | =*theme-fonts*=               | A row for each font in =runtime/fonts/=: the name a theme calls it by, its file, and its =font-scale=. |
 

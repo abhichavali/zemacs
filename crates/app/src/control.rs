@@ -612,7 +612,10 @@ impl Control {
                         Spot::NextPage => json!({"keys": "C-h"}),
                         Spot::CloseNotice => json!({"notice": "close"}),
                     },
-                    (None, None) => Value::Null,
+                    (None, None) => match app.dashboard_row(editor, i, x, y) {
+                        Some(row) => json!({"dashboard": row}),
+                        None => Value::Null,
+                    },
                 };
                 // ponytail: read off `editor.buffer`, so in a split this names the
                 // line as the *live* buffer counts it. Right for the focused pane

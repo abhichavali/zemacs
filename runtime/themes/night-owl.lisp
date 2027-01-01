@@ -242,3 +242,7 @@
                                (when big (art-put c x (+ y (* 2 k)) #\*))
                                (art-text c (if big (+ x 2) x) (+ y (* 2 k)) text)))))
                 (loop for y from (max 0 my) below (min h low) do (bar c y mx right #\Space))))))))))
+
+;;; For reading late: dark round the page, italics in a hand as its author meant.
+(theme-look :cursor-animation 80 :backdrop "vignette" :backdrop-strength 25
+            :font "Maple Mono")

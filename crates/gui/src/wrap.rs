@@ -171,7 +171,9 @@ pub(crate) fn excerpt(text: &str, words: &str, style: Style, mark: FaceId, out: 
     let first = found.unwrap_or(0);
     let mut from = text[..first].char_indices().rev().nth(BEFORE).map_or(0, |(at, _)| at);
     if from > 0 {
-        from += text[from..first].find(char::is_whitespace).map_or(0, |at| at + 1);
+        // After the blank, which can be more than one byte: a no-break space is.
+        let blank = text[from..first].char_indices().find(|(_, c)| c.is_whitespace());
+        from += blank.map_or(0, |(at, c)| at + c.len_utf8());
         out.push(plain("\u{2026}"));
     }
     let end = text[from..].char_indices().nth(MOST).map_or(text.len(), |(at, _)| from + at);

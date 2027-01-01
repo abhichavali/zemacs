@@ -283,7 +283,16 @@ impl<'a> Run<'a> {
         let on = self.here();
         let from = SDL_FRect { x: q.from[0], y: q.from[1], w: q.from[2], h: q.from[3] };
         let to = SDL_FRect { x: q.to[0] - on.x as f32, y: q.to[1] - on.y as f32, w: q.to[2], h: q.to[3] };
-        unsafe { r::SDL_RenderTextureRotated(self.sdl, tex, &from, &to, angle, std::ptr::null(), sdl3::sys::surface::SDL_FLIP_NONE) };
+        let [red, green, blue, alpha] = q.ink;
+        unsafe {
+            r::SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+            r::SDL_SetTextureColorMod(tex, red, green, blue);
+            r::SDL_SetTextureAlphaMod(tex, alpha);
+            r::SDL_RenderTextureRotated(self.sdl, tex, &from, &to, angle, std::ptr::null(), sdl3::sys::surface::SDL_FLIP_NONE);
+            // As in `quads_one_by_one`: corners have colours of their own.
+            r::SDL_SetTextureColorMod(tex, 255, 255, 255);
+            r::SDL_SetTextureAlphaMod(tex, 255);
+        }
     }
 
     /// An author's shader, over the whole of a texture.

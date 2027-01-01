@@ -460,13 +460,19 @@ impl Renderer {
         // through what is on the line's own ground, or it would be hard to say which
         // of the lines about to be staged are the ones that go.
         let region = veil(paint.bg, theme.color(HlKind::Region, mix(paint.bg, paint.fg, 0.28)));
-        for r in 0..d.laid.breaks.len() {
+        // The rows of it that are in the window. A line of a minified file is a thousand
+        // rows, and all but thirty of them are somewhere else.
+        let whole = self.content_area();
+        let in_sight = |r: usize| row_y(r) + d.tall > whole.y && row_y(r) < whole.y + whole.h;
+        let rows = 0..d.laid.breaks.len();
+        let seen = rows.clone().find(|&r| in_sight(r)).unwrap_or(0)..rows.rev().find(|&r| in_sight(r)).map_or(0, |r| r + 1);
+        for r in seen.clone() {
             self.draw_chosen(chosen, row_y(r), cw, region);
         }
         for &(a, b) in hits.iter().filter(|h| h.1 > start && h.0 < end) {
             let c = rgb(theme.color(HlKind::Match, mix(paint.bg, paint.accent, 0.38)));
             let (from, to) = (visual_col(cells, a.max(start) - start), visual_col(cells, b.min(end) - start));
-            for r in 0..d.laid.breaks.len() {
+            for r in seen.clone() {
                 let (rs, re) = wrap_row_range(&d.laid.breaks, r, cells.len());
                 let (a, b) = (from.max(rs), to.min(re));
                 if a < b {
@@ -504,7 +510,7 @@ impl Renderer {
         let pointed = pointer.is_some_and(|(_, my)| (top..top + d.body()).contains(&my));
         let mut lit = None;
         for (i, p) in d.pieces.iter().enumerate() {
-            if p.w == 0 {
+            if p.w == 0 || !seen.contains(&p.row) {
                 continue;
             }
             let py = row_y(p.row);
@@ -525,11 +531,23 @@ impl Renderer {
                 }
             }
             let hot = click.is_some() && lit == click;
+            // What colours these letters. Asked of each letter, and a long line has
+            // thousands that colour something else.
+            let within = cells[p.from].1..cells[p.to.max(p.from + 1) - 1].1 + 1;
+            let (near, runs);
+            let (spans, runs) = match spans.len() + d.runs.len() > 32 {
+                true => {
+                    near = spans.iter().filter(|s| s.0 < within.end && within.start < s.1).copied().collect::<Vec<_>>();
+                    runs = d.runs.iter().filter(|r| r.0 < within.end && within.start < r.1).copied().collect::<Vec<_>>();
+                    (&near, &runs)
+                }
+                false => (&spans, &d.runs),
+            };
             // The ink of a cell, by its overlay or by the page's own colours.
             let ink = |cell: usize| {
                 let src = cells[cell].1;
                 let linked = links.iter().any(|l| (l.start..l.end).contains(&src));
-                let (_, over, ground) = overlay_face(&d.runs, src, theme, paint.fg);
+                let (_, over, ground) = overlay_face(runs, src, theme, paint.fg);
                 let kind = spans.iter().find(|s| s.0 <= src && src < s.1).map(|s| s.2);
                 let kind = if linked { Some(HlKind::Link) } else { kind };
                 let own = over.or_else(|| kind.map(|k| crate::git_marks::face_color(theme, k, paint.fg)));
@@ -614,10 +632,10 @@ impl Renderer {
                     a = b;
                 }
             } else {
-                x = self.draw_code(editor, d, p, (x, py, base), m, zoom, &ink, &color);
+                x = self.draw_code(editor, d, (p, runs), (x, py, base), m, zoom, &ink, &color);
             }
             // A cell is under a line, or has one through it, as a whole.
-            let (under, through) = overlay_rules(&d.runs, cells[p.from].1);
+            let (under, through) = overlay_rules(runs, cells[p.from].1);
             for y in [under.then_some(self.pt(2)), through.then_some(-self.ascent * 3 / 10)].into_iter().flatten() {
                 self.fill(x0 + p.tx, py + base + y, x - x0 - p.tx, self.pt(1), rgb(color(first.0)));
             }
@@ -635,7 +653,7 @@ impl Renderer {
         &mut self,
         editor: &Editor,
         d: &Placed,
-        p: &CellRun,
+        (p, runs): (&CellRun, &[OverlayRun]),
         (x0, py, base): (i32, i32, i32),
         m: Metrics,
         zoom: u16,
@@ -664,8 +682,8 @@ impl Renderer {
         let mut known = ([0.0; 3], [0.0; 3], Color::RGB(0, 0, 0));
         for (col, &(ch, src)) in row.iter().enumerate() {
             let (own, kind, linked, ground) = ink(from + col);
-            let (of, ..) = overlay_face(&d.runs, src, &editor.theme, editor.settings.foreground);
-            let (bold, italic) = overlay_emphasis(&d.runs, src, editor.theme.style(of.unwrap_or(kind)));
+            let (of, ..) = overlay_face(runs, src, &editor.theme, editor.settings.foreground);
+            let (bold, italic) = overlay_emphasis(runs, src, editor.theme.style(of.unwrap_or(kind)));
             let c = match (color(own), ground) {
                 (c, None) => rgb(c),
                 // What was searched for, in a comment, is not as quiet as the comment.

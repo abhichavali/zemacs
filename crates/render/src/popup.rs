@@ -661,6 +661,9 @@ pub(crate) fn pointer_origin(at: (i32, i32), box_w: i32, box_h: i32, w: i32, h: 
 /// is: on its own newlines first, since a server that sent two paragraphs meant two,
 /// and then on spaces. A word wider than a row is cut, not allowed to widen it.
 ///
+/// What is measured is never much longer than a row: a word can be a file somebody put
+/// on one line.
+///
 /// A line's own indentation is kept on every row it wraps to, up to half the box.
 pub(crate) fn wrap_by(text: &str, w: i32, measure: impl Fn(&str) -> i32) -> Vec<String> {
     let blank = measure(" ").max(1);
@@ -673,7 +676,7 @@ pub(crate) fn wrap_by(text: &str, w: i32, measure: impl Fn(&str) -> i32) -> Vec<
         let (mut row, mut used) = (lead.clone(), 0);
         for word in para.split_whitespace() {
             let mut word = word;
-            let mut wide = measure(word);
+            let (mut cut, mut wide) = start_of(word, room, &measure);
             if used > 0 && used + blank + wide > room {
                 out.push(std::mem::replace(&mut row, lead.clone()));
                 used = 0;
@@ -682,18 +685,11 @@ pub(crate) fn wrap_by(text: &str, w: i32, measure: impl Fn(&str) -> i32) -> Vec<
                 row.push(' ');
                 used += blank;
             }
-            while wide > room {
-                // The longest start of it that fits, and at least a letter.
-                let ends = word.char_indices().map(|(i, c)| i + c.len_utf8());
-                let cut = ends.take_while(|&e| measure(&word[..e]) <= room).last();
-                let cut = cut.unwrap_or_else(|| word.chars().next().map_or(0, char::len_utf8));
-                if cut == word.len() {
-                    break;
-                }
+            while cut < word.len() {
                 row.push_str(&word[..cut]);
                 out.push(std::mem::replace(&mut row, lead.clone()));
                 word = &word[cut..];
-                wide = measure(word);
+                (cut, wide) = start_of(word, room, &measure);
             }
             row.push_str(word);
             used += wide;
@@ -702,6 +698,37 @@ pub(crate) fn wrap_by(text: &str, w: i32, measure: impl Fn(&str) -> i32) -> Vec<
         out.push(if used == 0 { String::new() } else { row });
     }
     out
+}
+
+/// Where the longest start of `word` that fits in `room` ends, which is after one letter
+/// at least, and how wide the word is: wider than `room` when that is not all of it.
+fn start_of(word: &str, room: i32, measure: &impl Fn(&str) -> i32) -> (usize, i32) {
+    let end_of = |from: usize, n: usize| word[from..].char_indices().nth(n).map_or(word.len(), |(i, _)| from + i);
+    let (mut fits, mut wide, mut step) = (0, 0, 16);
+    // Twice as far until it does not fit, and then half as far until it does.
+    let mut over = loop {
+        let end = end_of(fits, step);
+        let w = measure(&word[..end]);
+        if w > room {
+            break end;
+        }
+        (fits, wide) = (end, w);
+        if end == word.len() {
+            return (fits, wide);
+        }
+        step *= 2;
+    };
+    loop {
+        let n = word[fits..over].chars().count();
+        if n < 2 {
+            return (if fits == 0 { over } else { fits }, room.max(wide) + 1);
+        }
+        let mid = end_of(fits, n / 2);
+        match measure(&word[..mid]) {
+            w if w > room => over = mid,
+            w => (fits, wide) = (mid, w),
+        }
+    }
 }
 
 impl<'a> Row<'a> {

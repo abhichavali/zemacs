@@ -236,6 +236,10 @@ impl Scope<'_> {
             Num::Moves(t) => {
                 let at = self.phase(&t.timing);
                 let Some((a, b, t)) = t.between(at) else { return 0.0 };
+                // At an end of it. Each can move by itself, and have such ends.
+                if std::ptr::eq(a, b) {
+                    return self.num(a);
+                }
                 let (a, b) = (self.num(a), self.num(b));
                 a + (b - a) * t
             }
@@ -252,6 +256,9 @@ impl Scope<'_> {
             Ink::Moves(t) => {
                 let at = self.phase(&t.timing);
                 let Some((a, b, t)) = t.between(at) else { return [0.0; 4] };
+                if std::ptr::eq(a, b) {
+                    return self.ink(a);
+                }
                 mix(self.ink(a), self.ink(b), t)
             }
         }
@@ -483,6 +490,14 @@ mod tests {
         assert_eq!(s.next, Some(0.0));
         let mut s = scope(100.0);
         assert_eq!((s.num(&n), s.next), (0.0, None));
+    }
+
+    /// Once at each end of it, or sixty of them one in the other are never finished.
+    #[test]
+    fn a_number_that_moves_inside_of_one_that_moves_is_asked_for_once() {
+        let inside = |n: Num| Num::Moves(Box::new(Track { keys: vec![(F(0.0), n)], timing: Timing { ms: 100, ..Timing::default() } }));
+        let n = (0..60).fold(Num::from(7.0), |n, _| inside(n));
+        assert_eq!(scope(200.0).num(&n), 7.0);
     }
 
     #[test]

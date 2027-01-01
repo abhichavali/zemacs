@@ -49,6 +49,18 @@ pub(crate) fn images(scene: &Scene) -> impl Iterator<Item = (ImageId, u32, u32)>
         .flat_map(node_images)
 }
 
+/// Every image that `scene` draws with: in a canvas, and behind or round a box. Apart from
+/// [`images`] because these have no size to fill in; what keeps bitmaps asks both.
+pub(crate) fn painted(scene: &Scene, found: &mut dyn FnMut(ImageId)) {
+    for node in (0..scene.len()).filter_map(|id| scene.node(id)) {
+        match node {
+            Node::Canvas { canvas, .. } => canvas.items.iter().for_each(|i| i.images(found)),
+            Node::Block(b) => b.skin.iter().filter_map(|s| s.style.as_ref()).for_each(|s| s.images(found)),
+            _ => {}
+        }
+    }
+}
+
 /// [`images`] for one node — the two shapes an [`ImageId`] comes in.
 fn node_images(node: &Node) -> impl Iterator<Item = (ImageId, u32, u32)> + '_ {
     let figure = match node {
@@ -467,6 +479,23 @@ mod tests {
             leading: 0,
             fit: false,
         });
+        // One that is drawn with has no size for anybody to fill in, and is kept all the
+        // same: in a canvas, in a mask there, and behind a box.
+        let of = |image| zemacs_paint::Paint::Image { image, fit: zemacs_paint::Fit::Cover, opacity: 1.0.into() };
+        let n = || zemacs_paint::Num::from(0.0);
+        let mut thing = zemacs_paint::Item::new(zemacs_paint::Kind::Image { image: 31, x: n(), y: n(), w: n(), h: n() });
+        thing.fill.push(of(32));
+        let mut round = zemacs_paint::Item::new(zemacs_paint::Kind::Group(vec![thing.clone()]));
+        thing.fill = vec![of(33)];
+        round.fx.mask = Some(std::sync::Arc::new(thing));
+        let canvas = zemacs_paint::Canvas { items: vec![round], ..Default::default() };
+        scene.push(Node::Canvas { w: zemacs_gui::Length::Fill, h: zemacs_gui::Length::Fill, canvas: canvas.into() });
+        let style = zemacs_paint::Style { fill: vec![of(34)], ..Default::default() };
+        let skin = zemacs_gui::Skin { style: Some(style.into()), ..Default::default() };
+        scene.push(Node::Block(zemacs_gui::Block { skin: Some(skin), ..Default::default() }));
+        let mut kept = Vec::new();
+        painted(&scene, &mut |id| kept.push(id));
+        assert_eq!(kept, [31, 32, 31, 33, 34]);
         // A block and a spacer name no image and must not invent one.
         scene.push(Node::Block(zemacs_gui::Block::default()));
         scene.push(Node::Rect {

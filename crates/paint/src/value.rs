@@ -152,6 +152,9 @@ pub fn colour(s: &str) -> Option<Rgba> {
             Some(n) => n.parse().ok().map(|n: f32| (n / 100.0, true)),
             None => p.trim_end_matches("deg").parse().ok().map(|n| (n, false)),
         })
+        // `nan` and `inf` are numbers to Rust, and never equal to what they were: a
+        // change of colour that is under way for ever.
+        .map(|n| n.filter(|n| n.0.is_finite()))
         .collect::<Option<_>>()?;
     if parts.len() < 3 {
         return None;
@@ -189,7 +192,7 @@ mod tests {
         }
         assert_eq!(colour("#0008").map(|c| (c[3] * 255.0).round()), Some(136.0));
         assert_eq!(colour("rgba(0,0,0,.5)"), Some([0.0, 0.0, 0.0, 0.5]));
-        for s in ["", "#12", "#12345", "#ggg", "red(", "rgb(1,2)", "mauve"] {
+        for s in ["", "#12", "#12345", "#ggg", "red(", "rgb(1,2)", "mauve", "rgb(nan,0,0)", "hsl(0,inf%,1%)"] {
             assert_eq!(colour(s), None, "{s}");
         }
     }

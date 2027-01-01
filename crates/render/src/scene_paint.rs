@@ -65,6 +65,12 @@ impl Scenes {
         self.holes.get(&window).map(|(area, _)| *area)
     }
 
+    /// After a frame: a page that was not in it is not on its way anywhere, and would
+    /// ask for frames until it was looked at again.
+    pub(crate) fn end(&mut self, now: Instant) {
+        self.glides.retain(|_, g| g.at == now);
+    }
+
     pub(crate) fn gliding(&self) -> bool {
         self.glides.values().any(|g| g.off != 0.0)
     }
@@ -994,6 +1000,17 @@ mod tests {
         let up = g.step(3, 120, 500, 150, at(2030), true);
         assert!(up > 80 && up < 120, "it has set out: {up}");
         assert_eq!(g.step(4, 900, 500, 150, at(2040), true), 900, "but not a whole page of it");
+    }
+
+    #[test]
+    fn a_page_left_on_its_way_asks_for_no_more_frames() {
+        let now = Instant::now();
+        let mut scenes = Scenes::default();
+        scenes.glides.insert((1, 0), Glide { stamp: 1, to: 9, off: 5.0, vel: 1.0, at: now });
+        scenes.end(now);
+        assert!(scenes.gliding());
+        scenes.end(now + Duration::from_millis(8));
+        assert!(!scenes.gliding());
     }
 
     /// A white page under a black bar has black buttons, and a theme nobody thought of

@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// What the words of a notice are broken by. A word can be a file that somebody put on one
+/// line, so what is measured is what could fit and never all that is left.
+#[test]
+fn a_word_wider_than_the_row_is_cut_where_it_is_full() {
+    let asked = std::cell::Cell::new(0);
+    let wide = |s: &str| {
+        asked.set(asked.get() + s.len());
+        s.chars().count() as i32
+    };
+    assert_eq!(wrap_by("to be or not", 5, wide), ["to be", "or", "not"]);
+    assert_eq!(wrap_by("a bcdefghij k", 4, wide), ["a", "bcde", "fghi", "j k"]);
+    assert_eq!(wrap_by("  éàüß ñ\n\nx", 4, wide), ["  éà", "  üß", "  ñ", "", "x"]);
+    assert_eq!(wrap_by("wide", 0, wide), ["w", "i", "d", "e"]);
+    asked.set(0);
+    let long = "x".repeat(100_000);
+    let rows = wrap_by(&long, 80, wide);
+    assert!(rows.len() == 1250 && rows.concat() == long);
+    assert!(asked.get() < 100 * long.len(), "{} letters measured", asked.get());
+}
+
 /// Chrome measures in cells too — a CJK candidate that fit "by character
 /// count" would run off the end of its box.
 #[test]

@@ -225,7 +225,7 @@ impl Renderer {
             self.draw_icon(path, p.x, st.inner.y + (st.inner.h - d) / 2, d, rgb(color));
         }
         let x = p.words(cell);
-        let text = cut_to(&p.text, p.w - ((x - p.x) / cell.max(1)) as usize);
+        let text = cut_to(&p.text, p.w.saturating_sub(((x - p.x) / cell.max(1)) as usize));
         let cut = Cut { pct: 100, bold: p.bold || style.bold, italic: style.italic, family: Family::Mono };
         self.draw_run(&text, x, y, rgb(color), cut);
     }
@@ -301,14 +301,15 @@ impl Renderer {
         let caret = p.label.chars().count() + p.cursor();
         // Cells and not characters: a wide one takes two.
         let cells = |s: &[char]| s.iter().map(|&c| char_cells(c)).sum::<usize>();
-        let mut start = 0;
-        while start < caret && cells(&line[start..caret]) + 1 > cols {
+        let (mut start, mut before) = (0, cells(&line[..caret]));
+        while start < caret && before + 1 > cols {
+            before -= char_cells(line[start]);
             start += 1;
         }
         let shown = truncate_end(&line[start..], cols);
         let ink = rgb(st.ink.strong);
         self.draw_str(&shown, x, y, ink);
-        self.fill(x + cells(&line[start..caret]) as i32 * self.cell_w, y, self.pt(1), self.line_h, ink);
+        self.fill(x + before as i32 * self.cell_w, y, self.pt(1), self.line_h, ink);
     }
 }
 

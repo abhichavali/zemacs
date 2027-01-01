@@ -830,6 +830,9 @@ impl Renderer {
         if wanted < 1.0 || t.text.is_empty() {
             return Vec::new();
         }
+        // ponytail: a line of more letters than fit on any screen is set up to there.
+        // Each is measured and is a picture, in every frame.
+        let text = t.text.char_indices().nth(4096).map_or(t.text.as_str(), |(at, _)| &t.text[..at]);
         // Past the largest a font is opened at, it is stretched.
         let px = wanted.round().clamp(4.0, 400.0);
         let [a, b, c, ..] = hand.out.0;
@@ -860,7 +863,7 @@ impl Renderer {
         });
         let Some(face) = slot else { return Vec::new() };
         let spacing = t.spacing.v();
-        let pieces: Vec<String> = if spacing == 0.0 { vec![t.text.clone()] } else { t.text.chars().map(String::from).collect() };
+        let pieces: Vec<String> = if spacing == 0.0 { vec![text.to_string()] } else { text.chars().map(String::from).collect() };
         // The outline makes a letter wider and not the space it takes up.
         let long = |s: &str| (face.word_width(s) - if line.is_some() && s != " " { 0.0 } else { 0.0 }) * unit;
         let widths: Vec<f32> = pieces.iter().map(|p| long(p) + spacing).collect();

@@ -1168,6 +1168,8 @@ fn an_excerpt_is_the_part_of_a_text_with_the_words_in_it() {
     let long = format!("{} the key İs here", "word ".repeat(40));
     let out = of(&long, "key");
     assert!(out.starts_with("\u{2026}word") && out.ends_with("the [key] İs here"), "{out}");
+    // A blank of two bytes, where the part begins: French, and anything pasted from a page.
+    assert_eq!(of(&long.replace(' ', "\u{a0}"), "key"), out.replace(' ', "\u{a0}"));
 }
 
 /// The input of a chat is as tall as the font says the text in it is.

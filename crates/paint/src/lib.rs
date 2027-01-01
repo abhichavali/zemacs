@@ -516,6 +516,39 @@ pub struct Canvas {
     pub drag: Option<Tag>,
 }
 
+impl Paint {
+    /// Every bitmap it names, for whoever keeps them while they are on the screen. Here
+    /// and below also those of the `over` and the `enter`, which are on it a moment later.
+    pub fn images(&self, found: &mut dyn FnMut(ImageId)) {
+        match self {
+            Paint::Image { image, .. } => found(*image),
+            Paint::Shader(s) => s.fallback.images(found),
+            _ => {}
+        }
+    }
+}
+
+impl Style {
+    pub fn images(&self, found: &mut dyn FnMut(ImageId)) {
+        self.fill.iter().chain(self.border.as_ref().map(|s| &s.paint)).for_each(|p| p.images(found));
+        self.fx.mask.iter().for_each(|m| m.images(found));
+        self.over.iter().chain(&self.enter).for_each(|s| s.images(found));
+    }
+}
+
+impl Item {
+    pub fn images(&self, found: &mut dyn FnMut(ImageId)) {
+        match &self.kind {
+            Kind::Image { image, .. } => found(*image),
+            Kind::Group(items) => items.iter().for_each(|i| i.images(found)),
+            _ => {}
+        }
+        self.fill.iter().chain(self.stroke.as_ref().map(|s| &s.paint)).for_each(|p| p.images(found));
+        self.fx.mask.iter().for_each(|m| m.images(found));
+        self.over.iter().chain(&self.enter).for_each(|i| i.images(found));
+    }
+}
+
 /// Something with numbers and colours in it: what [`settle`] and [`Lives`] go
 /// through. Always in the same order for the same shape, and never into the
 /// `over`, the `enter` or the children of an item, which are drawings of their own.

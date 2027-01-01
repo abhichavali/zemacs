@@ -208,6 +208,12 @@ fn stroked(path: &tiny_skia::Path, pen: &Pen, size: f32) -> Option<tiny_skia::Pa
     path.stroke(&stroke, size)
 }
 
+/// As far from the corner of the window as a part of a shape may be, in pixels.
+///
+/// ponytail: one that reaches further is not drawn at all. Cutting it at the edge would
+/// be a clipper for curves, for a shape nobody has asked for.
+const FAR: f32 = 1e6;
+
 /// How solid it is, and where the first pixel of that is.
 fn filled(path: &tiny_skia::Path, pen: Option<&Pen>, place: Transform, size: f32, window: Option<(i32, i32, i32, i32)>) -> Option<(Mask, i32, i32)> {
     let line = match pen {
@@ -216,6 +222,11 @@ fn filled(path: &tiny_skia::Path, pen: Option<&Pen>, place: Transform, size: f32
     };
     let shown = line.as_ref().unwrap_or(path).clone().transform(place)?;
     let b = shown.bounds();
+    // Further away than any screen, the numbers run out in the filling of it, and that
+    // ends the program.
+    if [b.left(), b.top(), b.right(), b.bottom()].iter().any(|n| !n.is_finite() || n.abs() > FAR) {
+        return None;
+    }
     let (mut x0, mut y0) = (b.left().floor() as i32, b.top().floor() as i32);
     let (mut x1, mut y1) = (b.right().ceil() as i32 + 1, b.bottom().ceil() as i32 + 1);
     if let Some((x, y, w, h)) = window {
@@ -237,4 +248,23 @@ fn filled(path: &tiny_skia::Path, pen: Option<&Pen>, place: Transform, size: f32
         }
     }
     Some((mask, x0, y0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shape_from_here_to_the_moon_is_not_drawn_and_ends_nothing() {
+        let line = |to: f32| {
+            let mut b = PathBuilder::new();
+            b.move_to(0.0, 0.0);
+            b.line_to(to, 10.0);
+            b.line_to(0.0, 20.0);
+            b.finish().unwrap()
+        };
+        let drawn = |to| filled(&line(to), None, Transform::identity(), 1.0, Some((0, 0, 50, 50))).is_some();
+        assert!(drawn(40.0) && drawn(50_000.0));
+        assert!(!drawn(1e9) && !drawn(3e30));
+    }
 }

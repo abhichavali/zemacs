@@ -694,6 +694,10 @@ impl<'a> Ctx<'a> {
     /// where it decides where they go, and it has to be one answer: the text of a list item
     /// fills what its bullet leaves of a row, and measured in *all* of the row it came out a
     /// line shorter than it was then drawn, over the item after it.
+    ///
+    /// ponytail: a child that grows is measured twice, for the size it has and for the one
+    /// it gets, and so is each that grows inside of it: rows in rows cost twice as much a
+    /// level. Nobody nests twenty; the way out is what CSS does, sizes that depend on no box.
     fn shares(&self, b: &Block, inner_w: i32, inner_h: i32, depth: u32) -> Vec<Shares> {
         let (room, _) = along(b.dir, inner_w, inner_h);
         let gap = self.air(b.gap);

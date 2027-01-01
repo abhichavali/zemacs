@@ -333,24 +333,26 @@ under a buffer-local binding in Emacs.
 
 The baseline starts at DEFAULT in `*mode-settings*', which for a table row is
 the editor's value when this file loaded."
-  (dolist (entry *mode-settings*)
-    (destructuring-bind (setting primitive default) entry
-      (unless (gethash setting *setting-primitive*)
-        (setf (gethash setting *setting-primitive*) (fdefinition primitive)
-              (gethash setting *setting-global*) default
-              (gethash setting *setting-applied*) default)
-        ;; Set before this file loaded, which an init may do: not the editor's
-        ;; default any more, so somebody's.
-        (let ((row (find setting (settings) :test #'string-equal :key (lambda (r) (getf r :name)))))
-          (when (and row (not (equal (getf row :value) (getf row :default))))
-            (setf (gethash setting *setting-owned*) t)))
-        ;; LET so the closure captures its own binding rather than the loop's.
-        (let ((setting setting))
-          (setf (fdefinition primitive)
-                (lambda (value)
-                  (setf (gethash setting *setting-global*) value
-                        (gethash setting *setting-owned*) t)
-                  (%refresh-settings))))))))
+  ;; Asked once: it is every setting with all there is to say about it.
+  (let ((rows (settings)))
+    (dolist (entry *mode-settings*)
+      (destructuring-bind (setting primitive default) entry
+        (unless (gethash setting *setting-primitive*)
+          (setf (gethash setting *setting-primitive*) (fdefinition primitive)
+                (gethash setting *setting-global*) default
+                (gethash setting *setting-applied*) default)
+          ;; Set before this file loaded, which an init may do: not the editor's
+          ;; default any more, so somebody's.
+          (let ((row (find setting rows :test #'string-equal :key (lambda (r) (getf r :name)))))
+            (when (and row (not (equal (getf row :value) (getf row :default))))
+              (setf (gethash setting *setting-owned*) t)))
+          ;; LET so the closure captures its own binding rather than the loop's.
+          (let ((setting setting))
+            (setf (fdefinition primitive)
+                  (lambda (value)
+                    (setf (gethash setting *setting-global*) value
+                          (gethash setting *setting-owned*) t)
+                    (%refresh-settings)))))))))
 
 (%wrap-setting-primitives)
 

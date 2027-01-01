@@ -1967,6 +1967,8 @@ static int booted = 0;
  * main thread, hanging the process on every quit. Registering this straight
  * after cl_boot means it runs first (exit hooks are LIFO) and marks the image
  * shut down, so ECL's own hook returns immediately. */
+extern int GC_expand_hp(size_t);
+
 static void disarm_ecl_shutdown(void) { ecl_set_option(ECL_OPT_BOOTED, -1); }
 
 /* Must be the first ECL call on this thread, and must happen on the thread
@@ -1988,6 +1990,10 @@ void zemacs_boot(void) {
   char arg0[] = "zemacs";
   char *argv[] = {arg0, NULL};
   cl_boot(1, argv);
+  /* Room from the start. Loading the runtime makes 40 MB of conses, and a heap that
+   * grows to that a little at a time is collected 160 times on the way: an eighth of
+   * the time it took to start, on every processor. What is not used is not memory. */
+  GC_expand_hp(64 << 20);
   atexit(disarm_ecl_shutdown);
 
   cl_safe_eval(ecl_read_from_cstring(PACKAGE_FORM), ECL_NIL, ECL_NIL);

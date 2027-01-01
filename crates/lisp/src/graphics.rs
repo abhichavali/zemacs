@@ -457,7 +457,7 @@ impl Reader<'_> {
             }
         }
         let text = self.word(form)?;
-        let percent = |s: &str| s.trim().strip_suffix('%').and_then(|n| n.trim().parse::<f32>().ok()).map(|n| (n / 100.0).clamp(0.0, 1.0));
+        let percent = |s: &str| s.trim().strip_suffix('%').and_then(|n| n.trim().parse::<f32>().ok()).filter(|n| n.is_finite()).map(|n| (n / 100.0).clamp(0.0, 1.0));
         // Not the slash inside `rgb(1 2 3 / 50%)`, which is that colour's own.
         let (name, alpha) = match text.rsplit_once('/').filter(|(_, a)| !a.contains(')')) {
             Some((name, a)) => match percent(a) {

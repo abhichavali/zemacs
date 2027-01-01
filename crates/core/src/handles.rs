@@ -174,7 +174,7 @@ impl Editor {
 
     /// Drop bitmaps nothing in the editor still names.
     ///
-    /// Three roots, and every one of them is a way a bitmap gets pointed at
+    /// Four roots, and every one of them is a way a bitmap gets pointed at
     /// rather than a place bitmaps are kept:
     ///
     /// - the overlays of every buffer, which is where a LaTeX preview over text
@@ -184,18 +184,19 @@ impl Editor {
     ///   that only a scene points at is dropped by the next prune — which is
     ///   triggered by deleting some *unrelated* overlay, in some other buffer —
     ///   and the page then paints an id that resolves to nothing;
+    /// - what a theme draws behind everything (`backdrop-paint`), which is on no page;
     /// - the dashboard's logo, which belongs to the editor rather than to any
     ///   document, and would otherwise survive until the first prune and then
     ///   vanish.
     ///
-    /// A miss in any of the three is the same shape of bug and it is not a
+    /// A miss in any of them is the same shape of bug and it is not a
     /// crash: the image simply stops being drawn, some time later, for a reason
     /// nowhere near where it went.
     pub(crate) fn prune_images(&mut self) {
         if self.images.is_empty() {
             return;
         }
-        let live: std::collections::HashSet<ImageId> = std::iter::once(&self.buffer)
+        let mut live: std::collections::HashSet<ImageId> = std::iter::once(&self.buffer)
             .chain(self.others.iter())
             .flat_map(|b| {
                 let scene = b.scene.iter().flat_map(|s| scene::images(s).map(|(id, ..)| id));
@@ -203,6 +204,10 @@ impl Editor {
             })
             .chain(self.dashboard.logo)
             .collect();
+        let mut found = |id| _ = live.insert(id);
+        let scenes = std::iter::once(&self.buffer).chain(&self.others).filter_map(|b| b.scene.as_ref());
+        scenes.for_each(|s| scene::painted(s, &mut found));
+        self.backdrop_paint.iter().for_each(|p| p.images(&mut found));
         self.images.retain(|id, _| live.contains(id));
     }
 }

@@ -32,8 +32,8 @@ const MOST: i32 = 1_000_000;
 /// Until then the old one is stretched, so that dragging an edge stays smooth.
 const SETTLE: Duration = Duration::from_millis(150);
 
-/// Textures kept: a sheet for each float beside the window's own, and the one a
-/// theme preview is coming from.
+/// Textures kept that the last frame did not use: the one a theme preview is coming
+/// from, and a sheet or two that were on the screen a moment ago.
 const KEEP: usize = 4;
 
 /// Everything a picture is made from, so that two of them are the same picture
@@ -59,6 +59,8 @@ pub(crate) struct Plate {
     tex: Texture<'static>,
     /// How big it is.
     size: (i32, i32),
+    /// The frame that used it last.
+    used: Instant,
 }
 
 /// The page's colours, and the pictures made of them.
@@ -71,8 +73,9 @@ pub(crate) struct Grounds {
     /// What is drawn there in place of a picture of ours: an author's paint or a
     /// shader, `art.rs`'s business, and the colours of this frame for it.
     pub paint: Option<(std::sync::Arc<zemacs_paint::Paint>, art::Around<'static>)>,
-    /// The size a sheet has just changed to, and when.
-    changed: Option<((i32, i32), Instant)>,
+    /// The sizes that sheets have just changed to, since when, and when each was last
+    /// asked for. Every pane has its own, and a divider changes two at once.
+    changed: Vec<((i32, i32), Instant, Instant)>,
 }
 
 /// Whether a backdrop is a tile that repeats, and so the same on every sheet.
@@ -187,24 +190,30 @@ impl Renderer {
     /// Which of the plates has `recipe`, made if there is none.
     fn plate(&mut self, recipe: Recipe) -> Option<usize> {
         let now = self.motions.now();
-        let plates = &self.grounds.plates;
+        let plates = &mut self.grounds.plates;
         if let Some(i) = plates.iter().position(|p| p.recipe == recipe) {
+            plates[i].used = now;
             return Some(i);
         }
         // The same light for another size of sheet will do while the window is
         // still being dragged.
         let near = plates.iter().position(|p| Recipe { sheet: recipe.sheet, ..p.recipe } == recipe);
         if let Some(i) = near {
-            let since = match self.grounds.changed {
-                Some((size, since)) if size == recipe.sheet => since,
-                _ => now,
-            };
-            self.grounds.changed = Some((recipe.sheet, since));
-            let been = now.duration_since(since);
+            plates[i].used = now;
+            let changed = &mut self.grounds.changed;
+            // One that is no longer asked for was passed on the way to another.
+            changed.retain(|c| now.duration_since(c.2) < 4 * SETTLE);
+            let n = changed.iter().position(|c| c.0 == recipe.sheet).unwrap_or_else(|| {
+                changed.push((recipe.sheet, now, now));
+                changed.len() - 1
+            });
+            changed[n].2 = now;
+            let been = now.duration_since(changed[n].1);
             if been < SETTLE {
                 self.wake_in(SETTLE - been);
                 return Some(i);
             }
+            changed.remove(n);
         }
         let (size, mut pixels) = picture(&recipe);
         let (w, h) = (size.0 as u32, size.1 as u32);
@@ -215,10 +224,14 @@ impl Renderer {
         // rings it is there to hide.
         tex.set_nearest();
         let plates = &mut self.grounds.plates;
-        if plates.len() >= KEEP {
-            plates.remove(0);
+        // Never one that is on the screen: with more panes than are kept, each would be
+        // drawn again for every frame.
+        let idle = |p: &Plate| p.used < now;
+        while plates.iter().filter(|p| idle(p)).count() >= KEEP {
+            let oldest = (0..plates.len()).min_by_key(|&i| plates[i].used).unwrap_or(0);
+            plates.remove(oldest);
         }
-        plates.push(Plate { recipe, tex, size });
+        plates.push(Plate { recipe, tex, size, used: now });
         Some(plates.len() - 1)
     }
 

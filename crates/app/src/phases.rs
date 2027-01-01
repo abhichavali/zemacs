@@ -31,6 +31,11 @@ use super::*;
 /// the `due` line in the loop.
 pub(crate) const DRAW_AT_LEAST: Duration = Duration::from_secs(30);
 
+/// How soon after a frame that was drawn and was the one already there another is
+/// drawn because Lisp has written something. One that is shown waits for the display,
+/// which is what paces everything else, and this one waited for nothing.
+pub(crate) const WASTED_EVERY: Duration = Duration::from_millis(4);
+
 /// The longest a frame waits for Lisp to finish a redraw it is part-way
 /// through. See `zemacs_core::frame_held`.
 pub(crate) const LISP_HOLD: Duration = Duration::from_millis(32);

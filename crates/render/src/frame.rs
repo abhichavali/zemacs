@@ -627,6 +627,7 @@ impl Renderer {
         }
         self.motions.end();
         self.bars.end();
+        self.scenes.end(self.motions.now());
         let placed = &self.placed;
         self.films.retain(|id, _| placed.iter().any(|p| p.film == *id));
         Ok(())

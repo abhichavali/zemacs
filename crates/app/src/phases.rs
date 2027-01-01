@@ -123,6 +123,8 @@ pub(crate) struct Picture {
     /// The picture and the stage the frames are wanted for, and since when.
     want: (u64, Option<zemacs_render::Stage>),
     since: Instant,
+    /// Whether the window was the same size for the one before it.
+    still: bool,
     /// How many answers had arrived when Lisp was last asked for that; `None`
     /// before it has been.
     asked: Option<u64>,
@@ -131,7 +133,7 @@ pub(crate) struct Picture {
 impl Default for Picture {
     fn default() -> Self {
         let now = Instant::now();
-        Picture { at: now, due: None, want: (0, None), since: now, asked: None }
+        Picture { at: now, due: None, want: (0, None), since: now, still: false, asked: None }
     }
 }
 
@@ -176,15 +178,22 @@ impl App {
         if art.full && stage.is_none() {
             return; // the pane is too small for one
         }
+        if art.complete() && !self.renderers.iter().any(zemacs_render::Renderer::pictured) {
+            return; // or too narrow, which is known once all of it is here
+        }
         let now = Instant::now();
         if self.picture.want != (art.serial, stage) {
+            let size = |stage: Option<zemacs_render::Stage>| stage.map(|s| (s.cols, s.rows));
+            self.picture.still = size(self.picture.want.1) == size(stage);
             self.picture.want = (art.serial, stage);
             self.picture.since = now;
             self.picture.asked = None;
         }
         // A window being dragged to a new size is a new stage every frame: wait
-        // for it to stop. A picture nobody has seen any of is wanted at once.
-        let settled = match art.frames.is_empty() {
+        // for it to stop. A picture nobody has seen any of is wanted at once, and so
+        // is one whose menu alone is another shape, as in the other style of it:
+        // whoever stands on the menu is in the air until this one comes.
+        let settled = match art.frames.is_empty() || self.picture.still {
             true => now,
             false => self.picture.since + ART_SETTLE,
         };

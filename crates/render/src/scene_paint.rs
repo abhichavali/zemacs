@@ -158,7 +158,7 @@ fn light(c: [f32; 3]) -> f32 {
 }
 
 /// How well one colour is told from another, 1 to 21.
-fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
     let (a, b) = (light(a), light(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

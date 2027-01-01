@@ -3155,7 +3155,7 @@ tries it again, and =SPC l s= lists it under "Did not start".
 | =(lsp-rename)=                      | H | Rename the symbol everywhere it is used. =SPC l n=.         |
 | =(lsp-document-symbols)=            | H | Pick a symbol in this file. =SPC l o=.                      |
 | =(lsp-workspace-symbols)=           | H | Pick one anywhere in the project. =SPC l w=.                |
-| =(lsp-diagnostics &optional path)=  | H | =((LINE COLUMN SEVERITY MESSAGE SOURCE) ...)=. =LINE= is 1-based, =COLUMN= 0-based, =SEVERITY= 1 error … 4 hint. |
+| =(lsp-diagnostics &optional path)=  | H | =((LINE COLUMN SEVERITY MESSAGE SOURCE END-LINE END-COLUMN) ...)=. =LINE= is 1-based, =COLUMN= 0-based, =SEVERITY= 1 error … 4 hint. An error and a warning have a mark in the gutter and a wavy line under their words. |
 | =(lsp-diagnostics-at-point)=        | H | Echo the diagnostics on this line. =SPC l e=.               |
 | =(lsp-list-diagnostics)=            | H | All of them in a buffer, as =path:line:message=. =SPC l E=.  |
 | =(lsp-register-server mode program &rest args)= | H | Which server serves which major mode.         |

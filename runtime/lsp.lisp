@@ -968,7 +968,8 @@ SEVERITY is 1 error, 2 warning, 3 information, 4 hint.")
   "Called with a path when its diagnostics change. Where flymake attaches.")
 
 (defun lsp-diagnostics (&optional (path (buffer-file-name)))
-  "Every diagnostic for PATH, as a list of (LINE COLUMN SEVERITY MESSAGE SOURCE)."
+  "Every diagnostic for PATH, as a list of (LINE COLUMN SEVERITY MESSAGE SOURCE
+END-LINE END-COLUMN)."
   (and path (gethash path *lsp-diagnostics*)))
 
 (defun lsp-severity-name (n)
@@ -1007,13 +1008,14 @@ back when it is asked for a fix.")
          (lines (%lsp-shadow-lines path))
          (rows (loop for d in (jget params "diagnostics")
                      for line = (or (jget d "range" "start" "line") 0)
-                     collect (list (1+ line)
-                                   (%lsp-diagnostic-column
-                                    lines line
-                                    (or (jget d "range" "start" "character") 0))
+                     for from = (or (jget d "range" "start" "character") 0)
+                     for last = (or (jget d "range" "end" "line") line)
+                     for to = (or (jget d "range" "end" "character") from)
+                     collect (list (1+ line) (%lsp-diagnostic-column lines line from)
                                    (or (jget d "severity") 1)
                                    (or (jget d "message") "")
-                                   (or (jget d "source") "")))))
+                                   (or (jget d "source") "")
+                                   (1+ last) (%lsp-diagnostic-column lines last to)))))
     (when path
       (if rows
           (setf (gethash path *lsp-diagnostics*) rows
@@ -1074,9 +1076,10 @@ same answer back."
 ;;; the sketch there says: the seam fires with a path, this repaints if that
 ;;; path is the one on screen, and not a line above this point knows it exists.
 ;;;
-;;; A *mark in the margin* rather than a colour on the offending text, and that
-;;; half has not changed: a mark moves nothing and covers nothing, and its shape
-;;; reads the same in a light theme as in a dark one.
+;;; A *mark in the margin*, which moves nothing and covers nothing, and whose shape
+;;; reads the same in a light theme as in a dark one; and a wavy line under the very
+;;; words the server means. Never a colour on them: those are the language's, and a
+;;; line that turned red from end to end could no longer be read as code.
 ;;;
 ;;; What has changed is that the mark now has a colour of its own. This note used
 ;;; to say it could not: an overlay's colours are named from `face-list', there
@@ -1141,10 +1144,10 @@ the strings, or set it to NIL to stop drawing marks at all.")
 
 (defparameter *lsp-diagnostic-faces*
   '((1 . "error") (2 . "warning"))
-  "Severity -> the face its gutter mark is drawn in.
-Severities absent from this list take the gutter's own colour, which is what
-information and hint want: a margin where every row is painted has nothing in it
-that stands out. Both faces are optional in a theme and fall back to a shade of
+  "Severity -> the face its gutter mark and the wavy line under its words are in.
+Severities absent from this list take the gutter's own colour and have no line, which
+is what information and hint want: a margin where every row is painted has nothing in
+it that stands out. Both faces are optional in a theme and fall back to a shade of
 the body colour, so a theme that names neither loses the hue and keeps the mark.")
 
 (defvar *lsp-diagnostic-overlays* (make-hash-table :test #'equal)
@@ -1156,26 +1159,39 @@ list would strand a mark in every file you looked at and never take it off.")
 (defvar *lsp-drawn-in* nil
   "The path `%lsp-draw-diagnostics' last painted. See `%lsp-redraw-on-switch'.")
 
+(defun %lsp-diagnostic-span (d)
+  "Where in the live buffer the words D is about begin and end.
+
+On its first line only: a function with no return is reported from its first brace
+to its last, and a page underlined whole says nothing. What has no words in it is
+given some. A place between two characters is the one before it, where the semicolon
+should have been; a place on a line that is gone or empty is all of that line, and of
+an empty one the newline, the one character it has. Only the last line of a buffer
+that ends without a newline has neither, and goes unmarked."
+  (destructuring-bind (line column severity message source &optional (last line) (to column)) d
+    (declare (ignore severity message source))
+    (let* ((start (line-start line)) (stop (line-end line))
+           (beg (min stop (+ start column)))
+           (end (if (> last line) stop (min stop (+ start to)))))
+      (cond ((> end beg) (values beg end))
+            ((< beg stop) (values beg (1+ beg)))
+            ((> stop start) (values (1- stop) stop))
+            (t (values start (min (1+ start) (point-max))))))))
+
 (defun %lsp-diagnostic-overlay (d)
-  "Mark D's line with its severity glyph, carrying its message. NIL if there is
-nothing there to mark."
-  (let* ((line (first d))
-         (severity (third d))
-         (beg (line-start line))
-         ;; The line's own text, so the overlay is *about* what the server
-         ;; complained on and dies with it. An empty line has none and
-         ;; `make-overlay' answers NIL for an empty range, so fall back to the
-         ;; newline itself — the one character an empty line does have, and the
-         ;; case that matters, since an unclosed bracket is reported exactly
-         ;; there. Only the last line of a buffer that ends without a newline
-         ;; has neither, and goes unmarked.
-         (end (max (line-end line) (min (1+ beg) (point-max))))
-         (ov (and (> end beg) (make-overlay beg end))))
+  "Mark what D is about, and its line with its severity glyph, carrying its message.
+NIL if there is nothing there to mark."
+  (let* ((severity (third d))
+         ;; On the words, so that it goes when they do.
+         (ov (multiple-value-bind (beg end) (%lsp-diagnostic-span d)
+               (and (> end beg) (make-overlay beg end)))))
     (when ov
       (overlay-put ov 'gutter
                    (or (cdr (assoc severity *lsp-diagnostic-marks*)) "?"))
       (let ((face (cdr (assoc severity *lsp-diagnostic-faces*))))
-        (when face (overlay-put ov 'face face)))
+        (when face
+          (overlay-put ov 'gutter-face face)
+          (overlay-put ov 'wave face)))
       ;; What the pointer resting on that mark says. The same string `SPC l e'
       ;; echoes, from the same function, because the shape of the mark tells you
       ;; only *that* something is wrong and both of these tell you what.

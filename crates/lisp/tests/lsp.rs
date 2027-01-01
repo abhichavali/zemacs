@@ -203,7 +203,7 @@ fn the_lsp_client_talks_to_a_server() {
     // pyflakes.
     says(&shared, &lisp, "(length (lsp-diagnostics))", "1");
     says(&shared, &lisp, "(first (lsp-diagnostics))",
-         "(5 11 1 undefined name foo pyflakes)");
+         "(5 11 1 undefined name foo pyflakes 5 14)");
     says(&shared, &lisp, r#"(lsp-severity-name (third (first (lsp-diagnostics))))"#, "error");
     // Visible today, before any overlay exists: a summary when they land, and a
     // command that reads out the one under the cursor.
@@ -229,7 +229,12 @@ fn the_lsp_client_talks_to_a_server() {
     let mark = format!("(overlay-get (first (first {one})) 'gutter)");
     says(&shared, &lisp, &format!("(length {one})"), "1");
     says(&shared, &lisp, &mark, "●");
-    says(&shared, &lisp, &format!("(= (second (first {one})) (line-start 5))"), "T");
+    // On the three letters the server means and no more of the line, with a wavy line
+    // under them and their own colour kept.
+    let (from, to) = ("(= (second (first ALL)) (+ (line-start 5) 11))", "(= (third (first ALL)) (+ (line-start 5) 14))");
+    says(&shared, &lisp, &from.replace("ALL", one), "T");
+    says(&shared, &lisp, &to.replace("ALL", one), "T");
+    says(&shared, &lisp, &format!("(list (overlay-get (first (first {one})) 'wave) (overlay-get (first (first {one})) 'face))"), "(error NIL)");
 
     // The seam the overlay renderer attaches to. Nothing in `lsp.lisp` has to
     // change for flymake-style gutter marks to appear — this is the contract.

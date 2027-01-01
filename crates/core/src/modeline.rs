@@ -336,6 +336,8 @@ impl<'a> Fields<'a> {
                 mode if self.buf.mode_process.is_empty() => mode,
                 mode => format!("{mode}: {}", self.buf.mode_process),
             },
+            // What is called by its own name is that mode, and has been said.
+            'n' if self.editor.is_panel(self.buf) => String::new(),
             'n' => self.buf.minor_modes.iter().map(|m| format!("+{m} ")).collect(),
             'l' => (self.line + 1).to_string(),
             'c' => (self.col + 1).to_string(),

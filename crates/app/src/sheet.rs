@@ -11,9 +11,12 @@ use zemacs_core::{Editor, EditorCommand, Key, Mode};
 use super::App;
 
 impl App {
-    /// Whether the pointer is over something to press, which is what a hand says.
-    pub(crate) fn over_sheet(&self, editor: &Editor, i: usize, x: i32, y: i32) -> bool {
-        self.renderers[i].page_hit(editor, i, x, y).is_some_and(|hit| hit.click.is_some())
+    /// Whether the pointer is over something of a page to press, which is what a hand
+    /// says. A page made of a scene has its own.
+    pub(crate) fn over_button(&mut self, editor: &Editor, i: usize, x: i32, y: i32) -> bool {
+        let renderer = &mut self.renderers[i];
+        renderer.page_hit(editor, i, x, y).is_some_and(|hit| hit.click.is_some())
+            || renderer.scene_hit(editor, i, x, y).is_some_and(|(_, hit)| hit.tag.is_some())
     }
 
     /// A press at a pixel of frame `i`, whose window under it has the keyboard by

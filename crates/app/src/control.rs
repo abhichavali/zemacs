@@ -599,7 +599,7 @@ impl Control {
                 }
                 let hand = !app.rest_on_spot(editor, i, x, y) && {
                     app.hover(editor, i, x, y);
-                    app.over_sheet(editor, i, x, y)
+                    app.over_button(editor, i, x, y)
                 };
                 use zemacs_render::Spot;
                 let row = editor.context_menu.as_ref().and_then(|m| m.items.get(m.hover?));

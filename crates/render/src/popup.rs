@@ -33,6 +33,15 @@ pub(crate) struct Tones {
     pub cap_edge: Color,
 }
 
+/// How much of the text's colour is in the ground of what the pointer is on, in a
+/// keycap and in the line round one; and how much of the accent in what is chosen.
+/// Pages (`scene_paint.rs`) mix theirs with the same, since a button there and a row
+/// here are one kind of thing.
+pub(crate) const HOVER: f32 = 0.06;
+pub(crate) const CAP: f32 = 0.08;
+pub(crate) const CAP_EDGE: f32 = 0.20;
+pub(crate) const CHOSEN: f32 = 0.17;
+
 impl Tones {
     /// `lift` is how much lighter than the theme's panel this one is, for a panel
     /// that stands on another.
@@ -49,10 +58,10 @@ impl Tones {
             third: at(0.42),
             accent: rgb(accent),
             rule: at(0.12),
-            chosen: rgb(mix(ground, accent, 0.17)),
-            hover: at(0.06),
-            cap: at(0.08),
-            cap_edge: at(0.20),
+            chosen: rgb(mix(ground, accent, CHOSEN)),
+            hover: at(HOVER),
+            cap: at(CAP),
+            cap_edge: at(CAP_EDGE),
         }
     }
 }
@@ -183,19 +192,25 @@ impl Renderer {
         (w - self.pt(3)).max(0)
     }
 
+    /// The cap itself. Its line is a hair whatever the look's border is: a thick one
+    /// round something this small is most of it.
+    pub(crate) fn keycap(&mut self, a: Area, cap: Color, edge: Color) {
+        let r = self.radius().min(self.pt(4));
+        let line = if self.look.border == 0 { 0 } else { self.hair() };
+        if line > 0 {
+            self.fill_rounded(a.x, a.y, a.w, a.h, r, edge);
+        }
+        self.fill_rounded(a.x + line, a.y + line, a.w - 2 * line, a.h - 2 * line, (r - line).max(0), cap);
+    }
+
     /// `keys` as keycaps, in the middle of a row `h` tall. Answers the x after them.
     pub(crate) fn draw_keys(&mut self, keys: &str, x: i32, y: i32, h: i32, ink: Color, tones: &Tones) -> i32 {
         let (tall, small) = (self.cap_h(), Ui::small());
-        let r = self.radius().min(self.pt(4));
-        let line = if self.look.border == 0 { 0 } else { self.hair() };
         let top = y + (h - tall) / 2;
         let mut at = x;
         for key in caps(keys) {
             let w = self.cap_w(key);
-            if line > 0 {
-                self.fill_rounded(at, top, w, tall, r, tones.cap_edge);
-            }
-            self.fill_rounded(at + line, top + line, w - 2 * line, tall - 2 * line, (r - line).max(0), tones.cap);
+            self.keycap(Area { x: at, y: top, w, h: tall }, tones.cap, tones.cap_edge);
             let tx = at + (w - self.ui_w(key, small)) / 2;
             self.ui_text(key, tx, self.mid(top, tall, small), ink, small);
             at += w + self.pt(3);

@@ -80,7 +80,7 @@ impl Renderer {
             corners: HashMap::new(),
             boxes: HashMap::new(),
             icons: HashMap::new(),
-            scenes: None,
+            scenes: Default::default(),
             font_path,
             prose_path,
             ui_path: find_ui_font(),
@@ -115,7 +115,6 @@ impl Renderer {
             pictures: Vec::new(),
             placed: Vec::new(),
             spots: Vec::new(),
-            covered: false,
             pointer: None,
         })
     }
@@ -153,7 +152,10 @@ impl Renderer {
         if (&prose, &ui, set.look.ui_size) != (&self.prose_path, &self.ui_path, self.look.ui_size) {
             (self.prose_path, self.ui_path) = (prose, ui);
             self.faces.clear();
-            self.scenes = None;
+            self.scenes.forget();
+        }
+        if self.look != set.look {
+            self.scenes.forget();
         }
         self.look = set.look;
         let path = match editor.settings.font_path.as_deref() {
@@ -186,6 +188,7 @@ impl Renderer {
         self.bold = bold;
         self.font_path = path;
         self.point_size = want;
+        self.scenes.forget();
         // The scaled faces are stale doubly: their *point sizes* were derived
         // from the old one, so both the fonts and their glyphs are wrong. A
         // family change invalidates them for the plainer reason.
@@ -318,7 +321,7 @@ impl Renderer {
         evict_images(&mut self.images, editor);
         self.pictures = films;
         self.placed.clear();
-        self.covered = self.pointer.is_some_and(|(x, y)| self.spot_at(x, y).is_some());
+        self.scenes.covered = self.pointer.is_some_and(|(x, y)| self.spot_at(x, y).is_some());
         self.spots.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
@@ -547,6 +550,7 @@ impl Renderer {
         // at a window does not focus it, so a mark hovered in a second frame has
         // to draw in that second frame. `Tooltip::frame` is what says which.
         self.draw_tooltip(editor, frame_index, whole.w, whole.h);
+        self.draw_scene_tip(editor, whole.w, whole.h);
 
         self.motions.end();
         self.bars.end();
@@ -606,7 +610,7 @@ impl Renderer {
             let area = video::screen(pane, status_h);
             self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
-            self.draw_pane_scene(editor, win, scene, doc_rect(pane, rim, 0), page);
+            self.draw_pane_scene(editor, win, scene, scene_paint::scene_area(pane, rim, scene), page, active);
         } else {
             // This pane's *own* grid, by buffer id — not "the" terminal.
             let grid = terminals

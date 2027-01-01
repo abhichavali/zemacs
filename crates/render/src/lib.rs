@@ -38,7 +38,7 @@
 //! by row, the top line drawn higher and clipped at the pane's edge.
 //!
 //! There is one thing a pane can show that is not a grid: a **scene**, a tree
-//! laid out in pixels by `crates/gui` and painted by [`Renderer::draw_scene`].
+//! laid out in pixels by `crates/gui` and painted by [`Renderer::draw_pane_scene`].
 //! It is a second *layout*, not a second renderer — the faces, the glyph cache,
 //! the image uploads, the clip and the frame digest are all the ones above, and
 //! `docs/gui.org` says why that is the constraint the whole design was built
@@ -100,8 +100,9 @@
 //! - `which_key.rs` — the panel of what can follow the keys typed so far.
 //! - `transient.rs` — the panel of a transient: a command's arguments and keys.
 //! - `slide.rs` — a view a key moved, drawn on its way there over a few frames.
-//! - `scene.rs` — scenes: measuring for `crates/gui`, the layout cache, and
-//!   the painter.
+//! - `scene.rs` — scenes: measuring for `crates/gui`, and the layouts kept.
+//! - `scene_paint.rs` — a scene painted: boxes, words, the rows of lists, and
+//!   what the pointer and the keyboard are on.
 //! - `video.rs` — a film in a pane: the picture, and the time over its foot.
 //! - `tests/` — the unit tests, by topic.
 
@@ -158,6 +159,7 @@ mod page;
 mod palette;
 mod popup;
 mod scene;
+mod scene_paint;
 mod scroll_bar;
 mod shapes;
 mod sheet;
@@ -178,6 +180,7 @@ pub use lines::gutter_on;
 pub use mode_line::panel_colors;
 pub use sheet::PageHit;
 pub use popup::Spot;
+pub use scroll_bar::BarId;
 use boxes::*;
 use cards::*;
 use draw::*;
@@ -375,18 +378,9 @@ pub struct Renderer {
     /// its old shape until the font size changes or the editor restarts. The
     /// file's modification time in the key is the upgrade.
     icons: HashMap<(std::sync::Arc<str>, u32), Option<Texture<'static>>>,
-    /// The last scene laid out, and the fingerprint of what it was laid out
-    /// *for* — see [`scene_key`], which is where the staleness question is
-    /// actually decided.
-    ///
-    /// ponytail: one slot, so two panes showing scenes at once take turns
-    /// evicting each other and both relay out every frame. That is exactly the
-    /// cost of having no cache at all, which is what this replaced, so the
-    /// degradation is to the old behaviour rather than to a wrong picture — and
-    /// one scene on screen is the case `math-code-edit`'s split has today.
-    /// Upgrade path: key it by `WindowId`, and drop the entries for windows the
-    /// frame did not draw.
-    scenes: Option<(u64, Layout)>,
+    /// What the pages on screen remember: their layouts, what the pointer is on,
+    /// how far each has got to.
+    scenes: scene_paint::Scenes,
     /// Digest of every draw call `render` has made this frame, and the digest of
     /// the frame that is actually on screen. Equal means the picture did not
     /// change and [`Renderer::present`] can be skipped — which is the whole
@@ -456,8 +450,6 @@ pub struct Renderer {
     /// What of the floating surfaces can be pressed, as the last frame drew them,
     /// lowest first.
     spots: Vec<(Area, Spot)>,
-    /// Whether the pointer was on one of those, and what lies under it stays dark.
-    covered: bool,
     /// Where the pointer is, while it is what is being used: a row lights under it.
     /// Typing puts it away, or the row it was left on would stay lit under a list
     /// that is changing.

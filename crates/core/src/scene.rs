@@ -24,9 +24,9 @@
 //! [`Editor::with_image_sizes`], which is the one place a scene is *read* here
 //! rather than stored — a figure whose size only the image table knows.
 
-use zemacs_gui::{FaceId, Node, Run, Scene};
+use zemacs_gui::{FaceId, Field, Node, Run, Scene};
 
-use crate::{Editor, HlKind, ImageId};
+use crate::{Editor, EditorCommand, HlKind, ImageId, Key};
 
 /// Every image `scene` names, as `(id, width, height)` and in arena order:
 /// a figure at block level, a fragment inside a sentence, and nowhere else.
@@ -94,49 +94,40 @@ impl Editor {
     /// baseline taken from nowhere would drop an inline fragment onto the line
     /// instead of through it.
     ///
-    /// The scan comes first and the rebuild only follows it, because [`Scene`]
-    /// has no `node_mut` — a scene is built once and swapped in whole — so
-    /// filling one size in means pushing every node into a fresh arena. Nearly
-    /// every scene arrives with its sizes already stated, and those get their
-    /// own arena back untouched.
-    pub(crate) fn with_image_sizes(&self, scene: Scene) -> Scene {
-        if !images(&scene).any(|(_, w, h)| w == 0 && h == 0) {
+    /// The rows of its lists are filled in the same way, from the tables
+    /// `(scene-table)` handed over: a page is built again for every click on a
+    /// filter, and thirty thousand cells are not printed and read back for it.
+    pub(crate) fn with_image_sizes(&self, mut scene: Scene) -> Scene {
+        let sizes = images(&scene).any(|(_, w, h)| w == 0 && h == 0);
+        let lists = (0..scene.len()).any(|id| matches!(scene.node(id), Some(Node::List(_))));
+        if !sizes && !lists {
             return scene;
         }
-        let mut out = Scene::default();
-        out.scroll = scene.scroll;
-        for id in 0..scene.len() {
-            let Some(node) = scene.node(id) else {
-                continue;
-            };
-            out.push(match node {
-                Node::Image { image, width: 0, height: 0, .. } => {
-                    match self.image(*image) {
-                        Some(bitmap) => Node::Image {
-                            image: *image,
-                            width: bitmap.width,
-                            height: bitmap.height,
-                            depth: bitmap.depth,
-                        },
-                        // An id naming no bitmap is left exactly as it came, for
-                        // the reason every other unknown id in this editor is:
-                        // it reached Rust from arithmetic in Lisp, and a size
-                        // invented for it would be a figure of the wrong shape
-                        // rather than a figure that is visibly missing.
-                        None => node.clone(),
+        for node in scene.nodes_mut() {
+            match node {
+                Node::Image { image, width: w @ 0, height: h @ 0, depth } => {
+                    // An id naming no bitmap is left exactly as it came, for
+                    // the reason every other unknown id in this editor is:
+                    // it reached Rust from arithmetic in Lisp, and a size
+                    // invented for it would be a figure of the wrong shape
+                    // rather than a figure that is visibly missing.
+                    if let Some(bitmap) = self.image(*image) {
+                        (*w, *h, *depth) = (bitmap.width, bitmap.height, bitmap.depth);
                     }
                 }
-                Node::Text { runs, align } => Node::Text {
-                    runs: runs.iter().map(|r| self.sized_run(r)).collect(),
-                    align: *align,
-                },
-                other => other.clone(),
-            });
+                Node::Text { runs, .. } => runs.iter_mut().for_each(|r| *r = self.sized_run(r)),
+                Node::List(list) => {
+                    if let Some(rows) = self.tables.get(&list.table) {
+                        list.rows = rows.clone();
+                    }
+                }
+                _ => {}
+            }
         }
-        if let Some(root) = scene.root() {
-            out.set_root(root);
+        if lists {
+            scene.filter();
         }
-        out
+        scene
     }
 
     /// [`Editor::with_image_sizes`] for one run — an image *in a sentence*,
@@ -236,6 +227,133 @@ impl HlKind {
     }
 }
 
+/// What to do to the page a buffer shows, short of a new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SceneEdit {
+    /// Go to an item by its number, or by so many from the one the keyboard is on.
+    Select(i64),
+    Move(i64),
+    /// Put the keyboard in the page's field, or take it out.
+    Focus(bool),
+    /// What is typed in it.
+    Type(String),
+}
+
+/// The verbs [`Editor::scene_action`] has, which are nothing where there is no page.
+const SCENE_VERBS: [&str; 7] =
+    ["scene-search", "scene-next", "scene-previous", "scene-down", "scene-up", "scene-top", "scene-bottom"];
+
+impl Editor {
+    /// Whether what is typed goes into a field of the page being looked at.
+    pub fn typing_in_scene(&self) -> bool {
+        self.buffer.scene.as_ref().and_then(|s| s.field()).is_some_and(|f| f.active)
+    }
+
+    pub(crate) fn edit_scene(&mut self, edit: SceneEdit) {
+        let Some(scene) = self.buffer.scene.as_mut() else { return };
+        match edit {
+            SceneEdit::Select(n) => scene.select(n),
+            SceneEdit::Move(by) => scene.select(match scene.selected {
+                Some(at) => at as i64 + by,
+                None if by < 0 => i64::MAX,
+                None => 0,
+            }),
+            SceneEdit::Focus(on) => scene.focus_field(on),
+            SceneEdit::Type(text) => scene.type_in(|f| (f.caret, f.text) = (text.len(), text)),
+        }
+    }
+
+    /// What the keys of a page do, by the name a keymap has for it; `false` for a name
+    /// that is not one of these.
+    ///
+    /// Here and not in Lisp, though it is Lisp that binds them: what is typed after `/`
+    /// has to find the field already there, and a form is run a moment later.
+    ///
+    /// A list is gone through by its rows. Any other page with items is too, and
+    /// scrolls where there is no further one, since there is more on it than those.
+    pub(crate) fn scene_action(&mut self, name: &str) -> bool {
+        let height = self.viewport_px.1;
+        let Some(scene) = self.buffer.scene.as_mut() else { return SCENE_VERBS.contains(&name) };
+        let (by, part) = match name {
+            "scene-search" => {
+                scene.focus_field(true);
+                return true;
+            }
+            "scene-top" | "scene-bottom" => {
+                let end = name == "scene-bottom";
+                scene.scroll = if end { i32::MAX / 4 } else { 0 };
+                if scene.count() > 0 {
+                    scene.select(if end { i64::MAX } else { 0 });
+                }
+                return true;
+            }
+            "scene-next" => (1, height / 10),
+            "scene-previous" => (-1, -height / 10),
+            "scene-down" => (8, height / 2),
+            "scene-up" => (-8, -height / 2),
+            _ => return false,
+        };
+        let (was, step) = (scene.selected, by == 1 || by == -1);
+        if scene.count() > 0 && (step || scene.tally() > 0) {
+            self.edit_scene(SceneEdit::Move(by));
+        }
+        if let Some(scene) = self.buffer.scene.as_mut() {
+            if scene.selected == was {
+                scene.scroll = (scene.scroll + part).max(0);
+            }
+        }
+        true
+    }
+
+    /// A key while the page's field has the keyboard: the letters and what edits
+    /// them, the arrows for the rows under it, Enter for the row chosen. `None` for
+    /// one it has no use for, which then does what it always does.
+    pub(crate) fn scene_key(&mut self, key: Key) -> Option<Vec<EditorCommand>> {
+        let scene = self.buffer.scene.as_mut()?;
+        let field = scene.field()?;
+        let (tag, was) = (field.tag, field.text.clone());
+        let back = |f: &Field| f.text[..f.caret].char_indices().next_back().map_or(0, |(at, _)| at);
+        let word = |f: &Field| {
+            let kept = f.text[..f.caret].trim_end();
+            kept.rfind(char::is_whitespace).map_or(0, |at| at + kept[at..].chars().next().map_or(1, char::len_utf8))
+        };
+        let cut = |f: &mut Field, from: usize| {
+            f.text.replace_range(from..f.caret, "");
+            f.caret = from;
+        };
+        match key {
+            Key::Char(c) => scene.type_in(|f| {
+                f.text.insert(f.caret, c);
+                f.caret += c.len_utf8();
+            }),
+            Key::Backspace => scene.type_in(|f| cut(f, back(f))),
+            Key::Ctrl('w') | Key::MetaBackspace => scene.type_in(|f| cut(f, word(f))),
+            Key::Ctrl('u') => scene.type_in(|f| cut(f, 0)),
+            Key::Left => scene.type_in(|f| f.caret = back(f)),
+            Key::Right => scene.type_in(|f| {
+                f.caret += f.text[f.caret..].chars().next().map_or(0, char::len_utf8);
+            }),
+            Key::Ctrl('a') => scene.type_in(|f| f.caret = 0),
+            Key::Ctrl('e') => scene.type_in(|f| f.caret = f.text.len()),
+            Key::Down | Key::Ctrl('n' | 'j') => self.edit_scene(SceneEdit::Move(1)),
+            Key::Up | Key::Ctrl('p' | 'k') => self.edit_scene(SceneEdit::Move(-1)),
+            Key::Esc => scene.focus_field(false),
+            Key::Enter => {
+                scene.focus_field(false);
+                return Some(vec![EditorCommand::CallLisp("(scene-activate)".into())]);
+            }
+            _ => return None,
+        }
+        let now = self.buffer.scene.as_ref()?.field()?;
+        Some(match tag {
+            Some(tag) if now.text != was => {
+                vec![EditorCommand::CallLisp(format!("(%scene-click {tag} {})", crate::query::lisp_string(&now.text)))]
+            }
+            _ => vec![],
+        })
+    }
+}
+
 // There is deliberately no `SceneArg`. This file used to carry one, a newtype
 // whose whole job was to hand-write the `Clone` and `PartialEq` that
 // `EditorCommand` derives and `zemacs_gui::Scene` did not — a walk of the arena
@@ -306,6 +424,8 @@ mod tests {
                 },
             ],
             align: Align::Start,
+            lines: 0,
+            leading: 0,
         });
         // A block and a spacer name no image and must not invent one.
         scene.push(Node::Block(zemacs_gui::Block::default()));
@@ -332,6 +452,8 @@ mod tests {
                 tag: None,
             }],
             align: zemacs_gui::Align::Start,
+            lines: 0,
+            leading: 0,
         });
         scene.set_root(node);
         scene
@@ -346,7 +468,7 @@ mod tests {
         };
         match runs.first()? {
             zemacs_gui::Run::Text { text, .. } => Some(text.clone()),
-            zemacs_gui::Run::Image { .. } => None,
+            _ => None,
         }
     }
 
@@ -444,6 +566,8 @@ mod tests {
                 tag: None,
             }],
             align: zemacs_gui::Align::Start,
+            lines: 0,
+            leading: 0,
         });
         // A figure somebody scaled on purpose keeps the number they chose.
         let scaled = scene.push(zemacs_gui::Node::Image {
@@ -558,5 +682,70 @@ mod tests {
         assert!(ed.buffer.scene.is_none());
         ed.switch_buffer(index(&ed, "*one*"));
         assert_eq!(page_text(&ed.buffer).as_deref(), Some("one"));
+    }
+
+    const PAGE: &str = "1\tTwo Sum\n2\tAdd Two Numbers\n3\tLongest\n";
+
+    /// A page with a filter over a list of three rows, on the live buffer.
+    fn browsing() -> Editor {
+        let mut ed = fresh("");
+        let mut scene = Scene::default();
+        let template = scene.push(Node::Rect { w: zemacs_gui::Length::Fill, h: zemacs_gui::Length::Px(1), fill: None });
+        let list = scene.push(Node::List(zemacs_gui::List {
+            table: 7,
+            rows: Default::default(),
+            shown: [].into(),
+            template,
+            height: 10,
+            search: vec![1],
+            keep: vec![],
+            tag: Some(40),
+        }));
+        scene.set_root(list);
+        scene.set_field(Field { text: String::new(), caret: 0, placeholder: String::new().into(), active: false, tag: Some(9) });
+        ed.viewport_px = (400, 300);
+        ed.apply(EditorCommand::SceneTable(7, std::sync::Arc::new(zemacs_gui::Rows::new(PAGE.into()))));
+        ed.apply(EditorCommand::SetScene(Some(scene)));
+        ed.mode = Mode::Normal;
+        ed
+    }
+
+    /// `/` opens the field at once: the letter after it is typed there, whatever Lisp is
+    /// busy with. The rows are filtered here, and Enter does what the first one's click does.
+    #[test]
+    fn what_is_typed_after_a_slash_filters_the_page() {
+        let mut ed = browsing();
+        assert!(ed.run_action("scene-search").is_empty());
+        let said: Vec<_> = "two".chars().flat_map(|c| ed.handle_key(Key::Char(c))).collect();
+        assert_eq!(said.last(), Some(&EditorCommand::CallLisp("(%scene-click 9 \"two\")".into())), "and is told to Lisp");
+        let scene = ed.buffer.scene.as_ref().unwrap();
+        assert_eq!((scene.tally(), scene.field().unwrap().text.as_str()), (2, "two"));
+        assert_eq!(ed.handle_key(Key::Enter), [EditorCommand::CallLisp("(scene-activate)".into())]);
+        assert!(!ed.typing_in_scene());
+        // Escape leaves the words there and gives the keys back.
+        ed.run_action("scene-search");
+        ed.handle_key(Key::Esc);
+        assert_eq!((ed.typing_in_scene(), ed.buffer.scene.as_ref().unwrap().tally()), (false, 2));
+    }
+
+    #[test]
+    fn the_keys_go_through_a_list_and_scroll_a_page_that_has_none() {
+        let mut ed = browsing();
+        let on = |ed: &Editor| ed.buffer.scene.as_ref().map(|s| (s.selected, s.scroll)).unwrap();
+        for (verb, at) in [("scene-next", 0), ("scene-next", 1), ("scene-bottom", 2), ("scene-previous", 1), ("scene-top", 0), ("scene-down", 2)] {
+            ed.run_action(verb);
+            assert_eq!(on(&ed).0, Some(at), "{verb}");
+        }
+        let mut page = Scene::default();
+        let root = page.push(Node::Rect { w: zemacs_gui::Length::Fill, h: zemacs_gui::Length::Px(9000), fill: None });
+        page.set_root(root);
+        ed.apply(EditorCommand::SetScene(None));
+        ed.apply(EditorCommand::SetScene(Some(page)));
+        ed.run_action("scene-down");
+        ed.run_action("scene-next");
+        assert_eq!(on(&ed), (None, 180));
+        ed.run_action("scene-up");
+        ed.run_action("scene-up");
+        assert_eq!(on(&ed), (None, 0), "and stops at the top");
     }
 }

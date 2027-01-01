@@ -273,6 +273,13 @@ impl Editor {
         if self.transients.open.is_some() {
             return self.transient_key(key);
         }
+        // A page's filter, while the keyboard is in it. What it has no use for, like
+        // `M-x`, is still the editor's.
+        if self.mode == Mode::Normal && self.pending.keys.is_empty() && self.typing_in_scene() {
+            if let Some(out) = self.scene_key(key) {
+                return out;
+            }
+        }
         if self.mode == Mode::Dashboard {
             return self.dashboard_key(key);
         }

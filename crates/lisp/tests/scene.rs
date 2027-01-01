@@ -105,7 +105,7 @@ fn words(runs: &[Run]) -> Vec<&str> {
     runs.iter()
         .map(|r| match r {
             Run::Text { text, .. } => text.as_str(),
-            Run::Image { .. } => "<image>",
+            _ => "<image>",
         })
         .collect()
 }
@@ -175,7 +175,7 @@ fn a_page_built_in_lisp_reaches_the_buffer_and_its_clicks_come_back() {
     );
     let (b, heading, sentence, figure) = installed;
 
-    assert_eq!(b.pad, 48);
+    assert_eq!(b.pad, 48.into());
     assert_eq!(b.gap, 12);
     assert_eq!(b.width, Length::Pct(100));
     assert_eq!(b.height, Length::Auto, "an unstated length is Auto");
@@ -239,8 +239,9 @@ fn a_page_built_in_lisp_reaches_the_buffer_and_its_clicks_come_back() {
     // number `face-list` gives it, which is the number core maps back to an
     // `HlKind`. Written as the round trip rather than as `Some(5)` so that
     // renumbering a face is not a failure here.
-    assert_eq!(outer.background, Some(HlKind::Comment.face_id()));
-    assert_eq!(outer.border, Some(HlKind::Markup.face_id()));
+    let look = outer.skin.as_ref().expect("a look");
+    assert_eq!(look.background, Some(HlKind::Comment.face_id()));
+    assert_eq!(look.border, Some(HlKind::Markup.face_id()));
     assert_eq!(
         spacer,
         Node::Rect {
@@ -250,7 +251,7 @@ fn a_page_built_in_lisp_reaches_the_buffer_and_its_clicks_come_back() {
         }
     );
     match &inline {
-        Node::Text { runs, align } => {
+        Node::Text { runs, align, .. } => {
             assert_eq!(*align, Align::End);
             assert_eq!(words(runs), ["where ", "<image>", " is the first."]);
             // The depth is what keeps a subscript on the line rather than above
@@ -378,9 +379,9 @@ fn a_page_built_in_lisp_reaches_the_buffer_and_its_clicks_come_back() {
         "an unknown tag must be silence rather than a report"
     );
 
-    // ...and "stale" is real: the table is retired when the *next* page starts
-    // being built, so the closure the last page parked cannot answer for a
-    // widget that is no longer on screen.
+    // ...and "stale" is real: a page's closures are retired when the next one goes
+    // up on the same buffer, so none can answer for a widget that is no longer on
+    // screen.
     let second = page(
         &shared,
         &lisp,

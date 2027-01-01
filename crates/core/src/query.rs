@@ -48,6 +48,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
     let (line, col) = buf.cursor_line_col();
     let at = |a: i64| line_at(buf, a);
     match name {
+        "buffer-id" => buf.id.to_string(),
         "point" => buf.cursor.to_string(),
         "point-min" => "0".into(),
         "point-max" => n.to_string(),
@@ -341,6 +342,28 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // How far the live buffer's scene is scrolled, in pixels, or NIL when it
         // is showing text.
         "scene-scroll" => buf.scene.as_ref().map_or("nil".into(), |s| s.scroll.to_string()),
+        // The item of the page the keyboard is on, as (NUMBER TAG ROW): its tag,
+        // and its row's number in the table if it is one of a list.
+        "scene-item" => buf.scene.as_ref().map_or("nil".into(), |s| {
+            let Some((n, (tag, row))) = s.selected.and_then(|n| Some((n, s.says(n)?))) else {
+                return "nil".into();
+            };
+            format!("({n} {tag} {})", row.map_or("nil".into(), |r| r.to_string()))
+        }),
+        // How many items it has.
+        "scene-items" => buf.scene.as_ref().map_or(0, |s| s.count()).to_string(),
+        // What is typed in the page's field.
+        "scene-text" => buf.scene.as_ref().and_then(|s| s.field()).map_or("nil".into(), |f| string(&f.text)),
+        // How many rows the page's lists show.
+        "scene-tally" => buf.scene.as_ref().map_or(0, |s| s.tally()).to_string(),
+        // The cells of row `b` of table `a`.
+        "scene-row" => ed.tables.get(&a).map_or("nil".into(), |t| {
+            let row = usize::try_from(b).unwrap_or(usize::MAX);
+            if row >= t.len() {
+                return "nil".into();
+            }
+            list((0..t.columns()).map(|c| string(t.cell(row, c))))
+        }),
         // The films the text from `a` to `b` asks for, as (START END PATH WIDTH
         // BARE). See `video_tags.rs`.
         "video-tags" => {

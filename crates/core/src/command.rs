@@ -378,6 +378,12 @@ pub enum EditorCommand {
     /// raw, as a swap writes it: the draw clamps it against the laid-out height
     /// before the frame is painted, because only the renderer can measure one.
     SceneScroll(i32),
+    /// Something the reader does to the live buffer's page: choose an item, type in
+    /// its field.
+    SceneEdit(crate::scene::SceneEdit),
+    /// Rows for the lists of pages, under a number of Lisp's. The pages already up
+    /// that show the table before it are given this one.
+    SceneTable(i64, std::sync::Arc<zemacs_gui::Rows>),
     /// Something for a film to do: the live buffer's own, or the one on this
     /// overlay. Core carries it out, and the app's player follows what core then
     /// says.

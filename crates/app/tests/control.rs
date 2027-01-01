@@ -808,6 +808,34 @@ fn the_scroll_bar_takes_a_file_and_a_page_where_the_hand_does() {
     assert_eq!(place(&state), end);
     let state = drag(&mut z, &[(edge, foot - 60), (edge, -50)], &none());
     assert_eq!(place(&state), (0, 0));
+
+    // And on a page with a head that stays. The bar is only as long as what scrolls,
+    // so a press at the edge beside the head is the head's; and with a wide margin
+    // round every text, what is clicked is still what is under the pointer.
+    let mut n = 6000;
+    let mut ask = |z: &mut Zemacs, form: &str| -> String {
+        n += 1;
+        z.send(&serde_json::json!({"id": n, "op": "eval_value", "form": form}).to_string());
+        z.until("an answer", |f| (f["id"] == n).then(|| f["result"]["value"].clone())).as_str().unwrap_or("an error").into()
+    };
+    let form = "(progn (set-page-margin 60) (defvar *row* -1) (create-buffer \"list\")
+        (scene-set (ui-page :header (ui-bar (ui-heading \"Head\"))
+          (ui-list (scene-table (loop for i from 0 below 300 collect (list (format nil \"~d\" i))))
+                   (list (list :fill (cell 0))) :tag (lambda (row) (setf *row* row))))) 1)";
+    assert_eq!(ask(&mut z, form), "1");
+    drag(&mut z, &[(edge, top)], &none());
+    assert_eq!(ask(&mut z, "(scene-scroll)"), "0", "the head has no bar");
+    drag(&mut z, &[(edge, foot / 3), (edge, foot + 400)], &none());
+    assert!(ask(&mut z, "(scene-scroll)").parse::<i64>().unwrap() > 1000);
+    drag(&mut z, &[(at[0] + at[2] / 2, foot - 120)], &none());
+    let deadline = Instant::now() + PATIENCE;
+    let row = loop {
+        match ask(&mut z, "*row*").parse::<i64>().unwrap() {
+            -1 => assert!(Instant::now() < deadline, "the click named no row"),
+            row => break row,
+        }
+    };
+    assert!((285..300).contains(&row), "{row}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1213,6 +1241,23 @@ fn what_floats_over_the_page_answers_the_mouse_and_the_page_does_not() {
     // The page was under every one of those.
     let state = req(&mut z, "state", none());
     assert_eq!((&state["line"], &state["mode"], &state["modified"]), (&1.into(), &"NORMAL".into(), &false.into()));
+
+    // And with a page of widgets under it, whose own presses are done when the button
+    // comes up: the press that takes the notice away is not one of the row's below it,
+    // and the next at the same place is.
+    let form = "(progn (create-buffer \"page\") (message \"nothing pressed\")
+        (scene-set (ui-page :width :fill
+          (ui-list (scene-table (loop for i below 300 collect (list (format nil \"~d\" i))))
+                   (list (list :fill (cell 0))) :tag (lambda (row) (message (format nil \"ROW ~d\" row))))))
+        (notice-show \"Something was done.\" \"Done\"))";
+    eval(&mut z, form);
+    let cross = find(&mut z, "the notice over the page", &|o| o["notice"] == "close");
+    press(&mut z, cross, none());
+    assert_eq!(req(&mut z, "mouse", serde_json::json!({"x": cross.0, "y": cross.1}))["over"], serde_json::Value::Null);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(status(&req(&mut z, "state", none())), "nothing pressed");
+    press(&mut z, cross, none());
+    settles(&mut z, "the row that was under it", &|s| status(s).starts_with("ROW "));
     let _ = std::fs::remove_dir_all(&home);
 }
 

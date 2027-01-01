@@ -83,7 +83,7 @@ impl Renderer {
         let selection = if active { editor.selection_ranges() } else { Vec::new() };
         let chosen = self.chosen_on(buf, rows, doc, m.cell_w, &selection);
         let hits = editor.search_hits(buf, win.view.scroll, last + 1);
-        let covered = self.covered || editor.context_menu.is_some();
+        let covered = self.scenes.covered || editor.context_menu.is_some();
         let pointer = self.pointer.filter(|&(x, y)| {
             !covered && (doc.x..doc.x + doc.w).contains(&x) && (doc.y..doc.y + doc.h).contains(&y)
         });

@@ -366,11 +366,15 @@ looks like", and [[file:recipes.org][recipes.org]] has examples under "Dired, yo
 | =*dired-sorts*= =*dired-groups*= | What =s= and =SPC m g= offer: =(NAME . FUNCTION)= each.        |
 
 - =(add-dired-type '(".zig" "build.zig") :icon "code" :face "warning" :kind "Code")= says
-  what a kind of file is, in dired, in the file and buffer pickers and on its tab. Icons are =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
-  =archive audio binary book braces bug c chat check chevron-down chevron-right clock code
-  config cpp database dot file file-link filter folder folder-link folder-open font gear
-  git help image info key lambda license lock markdown notebook outline package pdf puzzle
-  python style table terminal test tex text trash up video web=. Only the shape of an icon counts; its
+  what a kind of file is, in dired, in the file and buffer pickers and on its tab. Icons are
+  =~/.zemacs.d/icons/NAME.svg=, or the shipped ones:
+  =archive arrow-right audio binary book braces bug bulb c chat check chevron-down
+  chevron-left chevron-right circle clock code config copy cpp cross database dot
+  external file file-link filter folder folder-link folder-open font gear git half help
+  history image info key lambda license list lock markdown notebook offline outline
+  package path pdf play plus puzzle python refresh search send shuffle spinner star stop
+  style table terminal test tex text trash up video warning web=. Only the shape of an
+  icon counts; its
   colour is the face's.
 - =(add-tab-type "magit-log-mode" "Log" :icon "git" :passing t)= says what the tab of a
   page is, by its major mode or by a buffer's own name. With =:passing= it has a tab only

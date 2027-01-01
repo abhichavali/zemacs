@@ -38,7 +38,8 @@
 //! reader agreed to build.
 
 use zemacs_gui::{
-    Align, Block, Dir, FaceId, Family, ImageId, Length, Node, NodeId, Run, Scene, Style, Tag,
+    Align, Block, Corners, Dir, Edges, FaceId, Family, Field, Ground, ImageId, Justify, Length, List,
+    Node, NodeId, Run, Scene, Skin, Strip, Style, Tag,
 };
 
 /// How deep a form may nest before the reader refuses it.
@@ -55,8 +56,10 @@ const MAX_DEPTH: usize = 64;
 
 /// Parse one printed Lisp form into a [`Scene`].
 ///
-/// The form is a single node — `(block ...)`, `(text ...)`, `(image ...)` or
-/// `(rect ...)` — and becomes the scene's root. Source after that one form is an
+/// The form is a single node — `(block ...)`, `(text ...)`, `(image ...)`,
+/// `(rect ...)` or `(rows ...)` — and becomes the scene's root; or it is a
+/// `(page ...)` around one, which is an application's page: lengths in points, and
+/// a run that says no family in the face of the editor's own words. Source after that one form is an
 /// error rather than being ignored, because the usual way to produce it is a
 /// missing `(` at the front, and silently parsing the first half of a document
 /// is worse than refusing all of it.
@@ -68,7 +71,12 @@ pub fn parse(src: &str) -> Result<Scene, String> {
         return Err(err(reader.at, "expected end of input after the scene form"));
     }
     let mut scene = Scene::default();
-    let root = node(&form, &mut scene)?;
+    let root = match &form.kind {
+        Kind::List(items) if matches!(head(&form, items), Ok(("page", _))) => {
+            page(&form, &items[1..], &mut scene)?
+        }
+        _ => node(&form, &mut scene)?,
+    };
     scene.set_root(root);
     Ok(scene)
 }
@@ -292,6 +300,48 @@ fn head<'a>(form: &Form, items: &'a [Form]) -> Result<(&'a str, &'a [Form]), Str
     }
 }
 
+/// A `(page ...)`: what is true of the whole, and the one node that is in it.
+fn page(form: &Form, rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
+    // Before anything is built, because a run takes its face from it.
+    scene.set_app(true);
+    let (mut body, mut field, mut chosen) = (None, None::<Field>, None);
+    args(
+        "page",
+        rest,
+        |key, value| {
+            match key {
+                "select" if !matches!(&value.kind, Kind::Sym(s) if s == "nil") => {
+                    chosen = Some(ranged(value, ":select", 0, i64::from(u32::MAX))? as usize)
+                }
+                "select" => {}
+                "placeholder" => field.get_or_insert_default().placeholder = string(value, ":placeholder")?,
+                "typed" => {
+                    let field = field.get_or_insert_default();
+                    field.text = string(value, ":typed")?;
+                    field.caret = field.text.len();
+                }
+                "typing" => field.get_or_insert_default().active = boolean(value, ":typing")?,
+                "on-type" => field.get_or_insert_default().tag = tag(value)?,
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (page ...)")))
+                }
+            }
+            Ok(())
+        },
+        |child| match body.replace(child) {
+            None => Ok(()),
+            Some(_) => Err(err(child.at, "(page ...) has one node in it")),
+        },
+    )?;
+    let body = body.ok_or_else(|| err(form.at, "(page ...) needs a node to show"))?;
+    let root = node(body, scene)?;
+    scene.selected = chosen;
+    if let Some(field) = field {
+        scene.set_field(field);
+    }
+    Ok(root)
+}
+
 fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
     let items = match &form.kind {
         Kind::List(items) => items,
@@ -312,11 +362,12 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         "text" => text(rest, scene),
         "image" => image(form, rest, scene),
         "rect" => rect(rest, scene),
+        "rows" => rows(form, rest, scene),
         // Named separately from the unknown-head case because it is the mistake
         // that will actually be made: a run is not a node, it is a piece of a
         // paragraph's single flow, and a run promoted to a node would be a box
         // of its own — which is the one thing `Node::Text` exists to prevent.
-        "run" | "image-run" => Err(err(
+        "run" | "image-run" | "icon" | "cell" | "typed" | "tally" => Err(err(
             form.at,
             &format!(
                 "`{head}` is a run and belongs inside (text ...), \
@@ -325,27 +376,61 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         )),
         other => Err(err(
             form.at,
-            &format!("unknown node `{other}`; expected block, text, image or rect"),
+            &format!("unknown node `{other}`; expected block, text, image, rect or rows"),
         )),
     }
 }
 
 fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
     let mut b = Block::default();
+    let mut skin = Skin::default();
     let mut kids: Vec<&Form> = Vec::new();
     args(
         "block",
         rest,
         |key, value| {
             match key {
-                "pad" => b.pad = int32(value, ":pad")?,
+                "pad" => b.pad = edges(value)?,
                 "gap" => b.gap = int32(value, ":gap")?,
                 "dir" => b.dir = dir(value)?,
                 "width" => b.width = length(value, ":width")?,
                 "height" => b.height = length(value, ":height")?,
                 "align" => b.align = align(value)?,
-                "background" => b.background = face(value, ":background")?,
-                "border" => b.border = face(value, ":border")?,
+                "min-width" => b.min.0 = int32(value, ":min-width")?,
+                "min-height" => b.min.1 = int32(value, ":min-height")?,
+                "max-width" => b.max.0 = int32(value, ":max-width")?,
+                "max-height" => b.max.1 = int32(value, ":max-height")?,
+                "wrap" => b.wrap = boolean(value, ":wrap")?,
+                "justify" => {
+                    b.justify = one_of(value, ":justify", &[
+                        ("start", Justify::Start),
+                        ("center", Justify::Center),
+                        ("end", Justify::End),
+                        ("between", Justify::Between),
+                    ])?
+                }
+                "grow" => b.grow = ranged(value, ":grow", 0, 1000)? as u16,
+                "shrink" => b.shrink = boolean(value, ":shrink")?,
+                "place" => b.place = place(value)?,
+                "above" => b.above = int32(value, ":above")?,
+                "below" => b.below = int32(value, ":below")?,
+                "when-empty" => b.empty = boolean(value, ":when-empty")?,
+                "scroll" => b.scroll = boolean(value, ":scroll")?,
+                "background" => skin.background = face(value, ":background")?,
+                "tint" => skin.tint = ranged(value, ":tint", 0, 100)? as u8,
+                "border" => skin.border = face(value, ":border")?,
+                "corners" => {
+                    skin.corners = one_of(value, ":corners", &[
+                        ("nil", Corners::Square),
+                        ("card", Corners::Card),
+                        ("control", Corners::Control),
+                        ("pill", Corners::Pill),
+                    ])?
+                }
+                "lift" => skin.lift = ranged(value, ":lift", 0, 64)? as u8,
+                "strip" => skin.strip = strip(value)?,
+                "item" => b.item = boolean(value, ":item")?,
+                "help" => b.help = Some(string(value, ":help")?).filter(|s| !s.is_empty()).map(Into::into),
                 "tag" => b.tag = tag(value)?,
                 other => {
                     return Err(err(value.at, &format!("unknown keyword `:{other}` in (block ...)")))
@@ -365,11 +450,13 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
         let id = node(kid, scene)?;
         b.children.push(id);
     }
+    b.skin = (skin != Skin::default()).then_some(skin);
     Ok(scene.push(Node::Block(b)))
 }
 
 fn text(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
     let mut align_to = Align::default();
+    let (mut lines, mut leading) = (0, 0);
     let mut pieces: Vec<&Form> = Vec::new();
     args(
         "text",
@@ -377,6 +464,14 @@ fn text(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
         |key, value| match key {
             "align" => {
                 align_to = align(value)?;
+                Ok(())
+            }
+            "lines" => {
+                lines = ranged(value, ":lines", 0, i64::from(u16::MAX))? as u16;
+                Ok(())
+            }
+            "leading" => {
+                leading = ranged(value, ":leading", 0, 400)? as u16;
                 Ok(())
             }
             other => Err(err(value.at, &format!("unknown keyword `:{other}` in (text ...)"))),
@@ -388,16 +483,18 @@ fn text(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
     )?;
     let mut runs = Vec::with_capacity(pieces.len());
     for piece in pieces {
-        runs.push(run(piece)?);
+        runs.push(run(piece, scene.app())?);
     }
     // A paragraph with no runs is allowed, and lays out to no lines and so to no
     // height. That is deliberate: a mode building a paragraph from a list that
     // came out empty should get an empty paragraph, not a parse error a hundred
     // nodes from the thing that was actually missing.
-    Ok(scene.push(Node::Text { runs, align: align_to }))
+    Ok(scene.push(Node::Text { runs, align: align_to, lines, leading }))
 }
 
-fn run(form: &Form) -> Result<Run, String> {
+/// A run. One of an application's page (`app`) is in the face of the editor's own
+/// words until it says otherwise.
+fn run(form: &Form, app: bool) -> Result<Run, String> {
     let items = match &form.kind {
         Kind::List(items) => items,
         _ => {
@@ -412,17 +509,174 @@ fn run(form: &Form) -> Result<Run, String> {
     };
     let (head, rest) = head(form, items)?;
     match head {
-        "run" => text_run(form, rest),
+        "run" => text_run(form, rest, app),
         "image-run" => image_run(form, rest),
+        "icon" => icon(form, rest, app),
+        "cell" => cell(form, rest, app),
+        "typed" => styled("typed", rest, app).map(|style| Run::Field { style }),
+        "tally" => styled("tally", rest, app).map(|style| Run::Tally { style }),
         other => Err(err(
             form.at,
-            &format!("unknown run `{other}`; expected run or image-run"),
+            &format!("unknown run `{other}`; expected run, image-run, icon, cell, typed or tally"),
         )),
     }
 }
 
-fn text_run(form: &Form, rest: &[Form]) -> Result<Run, String> {
-    let mut style = Style::default();
+/// How a run is set before it says anything.
+fn base(app: bool) -> Style {
+    match app {
+        true => Style { family: Family::Ui, chrome: true, ..Style::default() },
+        false => Style::default(),
+    }
+}
+
+/// One keyword of a run's that is about how it is set. False for any other.
+fn style_key(style: &mut Style, key: &str, value: &Form) -> Result<bool, String> {
+    match key {
+        // Zero is a legal `u16` and an illegal type size, which is the
+        // reason `Style::default` is hand-written rather than derived.
+        "size" => style.size = ranged(value, ":size", 1, u16::MAX as i64)? as u16,
+        "bold" => style.bold = boolean(value, ":bold")?,
+        "italic" => style.italic = boolean(value, ":italic")?,
+        // Unstated is prose, from `Style::default` — a scene is a page,
+        // and the run that has to say something is the listing.
+        "family" => style.family = family(value)?,
+        "face" => style.face = face(value, ":face")?,
+        "ground" => {
+            style.ground = one_of(value, ":ground", &[
+                ("nil", Ground::None),
+                ("code", Ground::Code),
+                ("chip", Ground::Chip),
+                ("key", Ground::Key),
+                ("mark", Ground::Mark),
+            ])?
+        }
+        "rise" => style.rise = ranged(value, ":rise", -100, 100)? as i8,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// The style of a run that is nothing but one.
+fn styled(head: &str, rest: &[Form], app: bool) -> Result<Style, String> {
+    let mut style = base(app);
+    args(
+        head,
+        rest,
+        |key, value| match style_key(&mut style, key, value)? {
+            true => Ok(()),
+            false => Err(err(value.at, &format!("unknown keyword `:{key}` in ({head} ...)"))),
+        },
+        |piece| Err(err(piece.at, &format!("({head} ...) takes only keywords"))),
+    )?;
+    Ok(style)
+}
+
+/// `(icon NAME)`, whose name is resolved here: a page naming one there is no file
+/// for shows nothing in its place, as a dired row does.
+fn icon(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {
+    let (mut style, mut spin, mut carried, mut name) = (base(app), false, None, None);
+    args(
+        "icon",
+        rest,
+        |key, value| {
+            match key {
+                "spin" => spin = boolean(value, ":spin")?,
+                "tag" => carried = tag(value)?,
+                _ if style_key(&mut style, key, value)? => {}
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (icon ...)")))
+                }
+            }
+            Ok(())
+        },
+        |piece| {
+            name = Some(string(piece, "the name of an (icon ...)")?);
+            Ok(())
+        },
+    )?;
+    let name = name.ok_or_else(|| err(form.at, "(icon ...) needs a name"))?;
+    let path = crate::icon_file(&name).unwrap_or_else(|| "".into());
+    Ok(Run::Icon { path, style, spin, tag: carried })
+}
+
+/// `(cell N (when "VALUE" RUN) ...)`: the text of a column, or a run in its place.
+fn cell(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {
+    let (mut style, mut col, mut when) = (base(app), None, Vec::new());
+    args(
+        "cell",
+        rest,
+        |key, value| match style_key(&mut style, key, value)? {
+            true => Ok(()),
+            false => Err(err(value.at, &format!("unknown keyword `:{key}` in (cell ...)"))),
+        },
+        |piece| {
+            if let Kind::List(items) = &piece.kind {
+                let ("when", [value, shown]) = head(piece, items)? else {
+                    return Err(err(piece.at, "expected (when \"VALUE\" RUN) in (cell ...)"));
+                };
+                when.push((string(value, "the value of a (when ...)")?, run(shown, app)?));
+                return Ok(());
+            }
+            col = Some(ranged(piece, "the column of a (cell ...)", 0, i64::from(u16::MAX))? as u16);
+            Ok(())
+        },
+    )?;
+    let col = col.ok_or_else(|| err(form.at, "(cell ...) needs the number of a column"))?;
+    Ok(Run::Cell { col, style, when })
+}
+
+/// `(rows TABLE :template NODE ...)`. The rows themselves are core's to fill in.
+fn rows(form: &Form, rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
+    let (mut table, mut template, mut height, mut carried) = (None, None, 14, None);
+    let (mut search, mut keep) = (Vec::new(), Vec::new());
+    let columns = |form: &Form| ranged(form, "a column", 0, i64::from(u16::MAX)).map(|n| n as u16);
+    args(
+        "rows",
+        rest,
+        |key, value| {
+            match key {
+                "template" => template = Some(value),
+                "height" => height = int32(value, ":height")?,
+                "search" => search = items(value, ":search")?.iter().map(columns).collect::<Result<_, _>>()?,
+                "keep" => {
+                    for one in items(value, ":keep")? {
+                        let [col, values @ ..] = items(one, "one of :keep")? else {
+                            return Err(err(one.at, "expected (COLUMN \"VALUE\" ...) in :keep"));
+                        };
+                        let values = values.iter().map(|v| string(v, "a value to keep"));
+                        keep.push((columns(col)?, values.collect::<Result<_, _>>()?));
+                    }
+                }
+                "tag" => carried = tag(value)?,
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (rows ...)")))
+                }
+            }
+            Ok(())
+        },
+        |piece| {
+            table = Some(ranged(piece, "the number of a table", 0, i64::MAX)?);
+            Ok(())
+        },
+    )?;
+    let table = table.ok_or_else(|| err(form.at, "(rows ...) needs the number of a table"))?;
+    let template = template.ok_or_else(|| err(form.at, "(rows ...) needs a :template"))?;
+    let template = node(template, scene)?;
+    Ok(scene.push(Node::List(List {
+        table,
+        rows: Default::default(),
+        shown: [].into(),
+        template,
+        height,
+        search,
+        keep,
+        tag: carried,
+    })))
+}
+
+fn text_run(form: &Form, rest: &[Form], app: bool) -> Result<Run, String> {
+    let mut style = base(app);
     let mut carried = None;
     let mut body: Option<&str> = None;
     args(
@@ -430,16 +684,8 @@ fn text_run(form: &Form, rest: &[Form]) -> Result<Run, String> {
         rest,
         |key, value| {
             match key {
-                // Zero is a legal `u16` and an illegal type size, which is the
-                // reason `Style::default` is hand-written rather than derived.
-                "size" => style.size = ranged(value, ":size", 1, u16::MAX as i64)? as u16,
-                "bold" => style.bold = boolean(value, ":bold")?,
-                "italic" => style.italic = boolean(value, ":italic")?,
-                // Unstated is prose, from `Style::default` — a scene is a page,
-                // and the run that has to say something is the listing.
-                "family" => style.family = family(value)?,
-                "face" => style.face = face(value, ":face")?,
                 "tag" => carried = tag(value)?,
+                _ if style_key(&mut style, key, value)? => {}
                 other => {
                     return Err(err(value.at, &format!("unknown keyword `:{other}` in (run ...)")))
                 }
@@ -608,6 +854,74 @@ fn boolean(form: &Form, what: &str) -> Result<bool, String> {
     }
 }
 
+fn string(form: &Form, what: &str) -> Result<String, String> {
+    match &form.kind {
+        Kind::Str(s) => Ok(s.clone()),
+        _ => Err(err(form.at, &format!("expected a string for {what}, found {}", form.describe()))),
+    }
+}
+
+/// The forms of a list, of which `nil` is the empty one.
+fn items<'f>(form: &'f Form, what: &str) -> Result<&'f [Form], String> {
+    match &form.kind {
+        Kind::List(items) => Ok(items),
+        Kind::Sym(s) if s == "nil" => Ok(&[]),
+        _ => Err(err(form.at, &format!("expected a list for {what}, found {}", form.describe()))),
+    }
+}
+
+/// One of a few words. `nil` may be one of them.
+fn one_of<T: Copy>(form: &Form, what: &str, words: &[(&str, T)]) -> Result<T, String> {
+    let known = match &form.kind {
+        Kind::Sym(s) => words.iter().find(|(word, _)| word == s),
+        _ => None,
+    };
+    known.map(|(_, value)| *value).ok_or_else(|| {
+        let words: Vec<&str> = words.iter().map(|(word, _)| *word).collect();
+        err(form.at, &format!("expected one of {} for {what}", words.join(", ")))
+    })
+}
+
+/// `:pad`: one number, `(VERTICAL HORIZONTAL)`, or all four from the top round.
+fn edges(form: &Form) -> Result<Edges, String> {
+    let Kind::List(items) = &form.kind else {
+        return Ok(int32(form, ":pad")?.into());
+    };
+    let n = items.iter().map(|n| int32(n, ":pad")).collect::<Result<Vec<_>, _>>()?;
+    match n[..] {
+        [y, x] => Ok(Edges { top: y, right: x, bottom: y, left: x }),
+        [top, right, bottom, left] => Ok(Edges { top, right, bottom, left }),
+        _ => Err(err(form.at, ":pad takes one number, two or four")),
+    }
+}
+
+/// `:place`: how far from the top, right, bottom and left, or `nil` for an edge it
+/// is not held to.
+fn place(form: &Form) -> Result<Option<[Option<i32>; 4]>, String> {
+    let edge = |f: &Form| match &f.kind {
+        Kind::Sym(s) if s == "nil" => Ok(None),
+        _ => int32(f, ":place").map(Some),
+    };
+    match items(form, ":place")? {
+        [] => Ok(None),
+        [t, r, b, l] => Ok(Some([edge(t)?, edge(r)?, edge(b)?, edge(l)?])),
+        _ => Err(err(form.at, ":place takes four edges: top, right, bottom, left")),
+    }
+}
+
+/// `:strip`: `(tabs N)` or `(segments N)`, the child by that number being current.
+fn strip(form: &Form) -> Result<Option<(Strip, u16)>, String> {
+    let items = items(form, ":strip")?;
+    let [kind, n] = items else {
+        return match items {
+            [] => Ok(None),
+            _ => Err(err(form.at, "expected (tabs N) or (segments N) for :strip")),
+        };
+    };
+    let kind = one_of(kind, ":strip", &[("tabs", Strip::Tabs), ("segments", Strip::Segments)])?;
+    Ok(Some((kind, ranged(n, ":strip", 0, i64::from(u16::MAX))? as u16)))
+}
+
 /// A face number, or `nil` for "the pane's own colour".
 ///
 /// `nil` is accepted as well as an integer because `:face (when hot 3)` prints
@@ -663,10 +977,11 @@ fn family(form: &Form) -> Result<Family, String> {
 
 fn align(form: &Form) -> Result<Align, String> {
     match &form.kind {
+        Kind::Sym(s) if s == "stretch" => Ok(Align::Stretch),
         Kind::Sym(s) if s == "start" => Ok(Align::Start),
         Kind::Sym(s) if s == "center" => Ok(Align::Center),
         Kind::Sym(s) if s == "end" => Ok(Align::End),
-        _ => Err(err(form.at, "expected start, center or end for :align")),
+        _ => Err(err(form.at, "expected start, center, end or stretch for :align")),
     }
 }
 
@@ -746,7 +1061,7 @@ mod tests {
         );
 
         let b = block_of(&scene, id);
-        assert_eq!(b.pad, 48);
+        assert_eq!(b.pad, 48.into());
         assert_eq!(b.gap, 12);
         assert_eq!(b.width, Length::Pct(100));
         assert_eq!(b.height, Length::Auto, "an unstated length is Auto");
@@ -771,14 +1086,14 @@ mod tests {
         assert_eq!(
             sentence.iter().map(|r| match r {
                 Run::Text { text, .. } => text.as_str(),
-                Run::Image { .. } => "<image>",
+                _ => "<image>",
             }).collect::<Vec<_>>(),
             ["For a linear map ", "T : V → W", ", the dimensions satisfy:"]
         );
         assert_eq!(
             sentence.iter().map(|r| match r {
                 Run::Text { style, .. } => style.italic,
-                Run::Image { .. } => false,
+                _ => false,
             }).collect::<Vec<_>>(),
             [false, true, false]
         );
@@ -830,14 +1145,14 @@ mod tests {
         assert_eq!(b.children.len(), 1, "the child among the keywords is still a child");
         b.children.clear();
         assert_eq!(a, b);
-        assert_eq!(a.pad, 1);
+        assert_eq!(a.pad, 1.into());
         assert_eq!(a.gap, 2);
         assert_eq!(a.dir, Dir::Row);
         assert_eq!(a.width, Length::Px(3));
         assert_eq!(a.height, Length::Px(4));
         assert_eq!(a.align, Align::Center);
-        assert_eq!(a.background, Some(5));
-        assert_eq!(a.border, Some(6));
+        let skin = a.skin.as_ref().expect("a look");
+        assert_eq!((skin.background, skin.border), (Some(5), Some(6)));
         assert_eq!(a.tag, Some(7));
     }
 
@@ -1108,11 +1423,12 @@ mod tests {
             }
             other => panic!("expected a text run, found {other:?}"),
         }
-        // A third word is a message naming the two there are, rather than a
+        assert_eq!(family_of(r#"(text (run "x" :family ui))"#), Family::Ui);
+        // A fourth word is a message naming the three there are, rather than a
         // silent fall back to prose — the way to write one is a typo, and a
         // listing quietly set in a serif is a bug you find by reading it.
         let e = parse(r#"(text (run "x" :family serif))"#).unwrap_err();
-        assert!(e.contains("mono or prose"), "{e}");
+        assert!(e.contains("mono, prose or ui"), "{e}");
         assert!(parse(r#"(text (run "x" :family 0))"#).is_err());
         assert!(parse(r#"(text (run "x" :family "mono"))"#).is_err());
         // And it is a run's property, not a paragraph's: `text` takes an align
@@ -1128,8 +1444,7 @@ mod tests {
     fn nil_where_a_face_or_a_tag_goes_means_none() {
         let (scene, id) = root("(block :background nil :border nil :tag nil)");
         let b = block_of(&scene, id);
-        assert_eq!(b.background, None);
-        assert_eq!(b.border, None);
+        assert_eq!(b.skin, None, "nothing said is nothing to paint");
         assert_eq!(b.tag, None);
         let (scene, id) = root(r#"(text (run "x" :face nil :tag nil))"#);
         assert_eq!(runs_of(&scene, id)[0].tag(), None);
@@ -1138,7 +1453,7 @@ mod tests {
     #[test]
     fn a_comment_and_stray_whitespace_are_not_part_of_the_scene() {
         let (scene, id) = root("(block ; the page\n  :pad 4\n  (rect)) ; and that is all\n");
-        assert_eq!(block_of(&scene, id).pad, 4);
+        assert_eq!(block_of(&scene, id).pad, 4.into());
         // A second form after the first is refused rather than ignored: the way
         // to produce one is a missing `(`, and half a document is worse than none.
         assert!(parse("(block) (block)").is_err());
@@ -1148,11 +1463,65 @@ mod tests {
     fn a_paragraph_aligns_and_may_be_empty() {
         let (scene, id) = root("(text :align end)");
         match scene.node(id) {
-            Some(Node::Text { runs, align }) => {
+            Some(Node::Text { runs, align, .. }) => {
                 assert!(runs.is_empty());
                 assert_eq!(*align, Align::End);
             }
             other => panic!("expected a text node, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_applications_page_is_in_points_and_in_the_editors_own_face() {
+        let (scene, id) = root(
+            r#"(PAGE :SELECT 2 :PLACEHOLDER "Search" :TYPING T
+                 (BLOCK :PAD (4 12) :CORNERS CARD :LIFT 3 :STRIP (TABS 1) :PLACE (0 NIL NIL 8)
+                        :MAX-WIDTH 700 :WRAP T :JUSTIFY BETWEEN :HELP "Run it"
+                        (TEXT :LINES 1 (RUN "Run" :GROUND CHIP) (RUN "x" :FAMILY MONO) (TYPED))))"#,
+        );
+        assert!(scene.app());
+        assert_eq!(scene.selected, Some(2));
+        let field = scene.field().expect("a field");
+        assert_eq!((field.placeholder.as_str(), field.active), ("Search", true));
+        let b = block_of(&scene, id);
+        assert_eq!(b.pad, Edges { top: 4, right: 12, bottom: 4, left: 12 });
+        assert_eq!((b.place, b.max, b.wrap), (Some([Some(0), None, None, Some(8)]), (700, 0), true));
+        let skin = b.skin.as_ref().expect("a look");
+        assert_eq!((skin.corners, skin.lift, skin.strip), (Corners::Card, 3, Some((Strip::Tabs, 1))));
+        assert_eq!(b.help.as_deref(), Some("Run it"));
+        let styles: Vec<Style> = runs_of(&scene, b.children[0]).iter().filter_map(Run::style).collect();
+        assert_eq!(styles.iter().map(|s| s.family).collect::<Vec<_>>(), [Family::Ui, Family::Mono, Family::Ui]);
+        assert!(styles.iter().all(|s| s.chrome), "a word of code in a label is a label's size");
+    }
+
+    #[test]
+    fn rows_name_a_table_and_say_what_a_value_looks_like() {
+        let (scene, id) = root(
+            r#"(rows 7 :height 12 :search (0 1) :keep ((2 "Easy" "Hard")) :tag 9
+                 :template (text (cell 1) (cell 2 (when "Easy" (run "E" :face 3)))))"#,
+        );
+        let Some(Node::List(l)) = scene.node(id) else { panic!("not a list") };
+        assert_eq!((l.table, l.height, l.tag), (7, 12, Some(9)));
+        assert_eq!((l.search.clone(), l.keep.clone()), (vec![0, 1], vec![(2, vec!["Easy".into(), "Hard".into()])]));
+        let Run::Cell { col: 2, when, .. } = &runs_of(&scene, l.template)[1] else { panic!("not a cell") };
+        assert_eq!(when[0].0, "Easy");
+    }
+
+    #[test]
+    fn a_page_that_says_something_wrong_is_told_what() {
+        for (src, what) in [
+            ("(page)", "needs a node"),
+            ("(page (rect) (rect))", "one node"),
+            ("(block :corners round)", "card, control, pill"),
+            ("(block :pad (1 2 3))", "one number, two or four"),
+            ("(block :place (1 2))", "four edges"),
+            ("(rows 3)", ":template"),
+            ("(rows :template (rect))", "number of a table"),
+            ("(text (cell 1 (run \"x\")))", "(when"),
+            ("(icon \"play\")", "belongs inside"),
+        ] {
+            let e = parse(src).expect_err(src);
+            assert!(e.contains(what), "{src}: {e}");
         }
     }
 }

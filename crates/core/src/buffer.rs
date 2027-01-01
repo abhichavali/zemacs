@@ -360,11 +360,12 @@ impl Buffer {
     /// **A swap carries the reader's place across.** A scene is built whole and
     /// swapped in, which is the right API and would otherwise mean that a
     /// curriculum re-rendering because one problem's state changed throws
-    /// somebody on page nine back to page one. So replacing a scene keeps the
-    /// outgoing offset and ignores whatever the incoming one carried; clearing
+    /// somebody on page nine back to page one. So replacing a scene with the `same`
+    /// one keeps the outgoing offset and ignores whatever the incoming one carried,
+    /// and with it the item the keyboard was on and what was typed; clearing
     /// and installing later starts at the top, which is right, because that is
     /// a different document arriving rather than the same one re-rendered.
-    pub(crate) fn set_scene(&mut self, scene: Option<zemacs_gui::Scene>) {
+    pub(crate) fn set_scene(&mut self, scene: Option<zemacs_gui::Scene>, same: bool) {
         match (self.scene.is_some(), scene) {
             (false, Some(s)) => {
                 self.read_only_before_scene = self.read_only;
@@ -376,10 +377,12 @@ impl Buffer {
                 // be shorter than the offset, and the height that would say so
                 // belongs to a laid-out scene, which needs a font this crate
                 // cannot see. So this number is a request rather than a
-                // position until the app has clamped it — see `scroll_scene` in
+                // position until the app has clamped it — see `settle_scene` in
                 // `crates/app`, which is where every write of a scroll offset on
                 // that side goes through.
-                s.scroll = self.scene.as_ref().map_or(0, |old| old.scroll);
+                if let Some(old) = self.scene.take().filter(|_| same) {
+                    s.take_over(old);
+                }
                 self.scene = Some(s);
             }
             (true, None) => {

@@ -427,17 +427,14 @@ impl Editor {
                 // nothing downstream — layout, hit testing, paint — ever sees a
                 // figure of no size and has to decide what to do about it.
                 let scene = scene.map(|s| self.with_image_sizes(s));
-                self.buffer.set_scene(scene);
+                self.buffer.set_scene(scene, true);
             }
             EditorCommand::SetSceneIn { buffer, scene, top } => {
                 let scene = scene.map(|s| self.with_image_sizes(s));
                 // A buffer killed while its page was on the way has nobody to
                 // tell.
                 if let Some(buffer) = self.buffer_by_id_mut(buffer) {
-                    buffer.set_scene(scene);
-                    if let Some(scene) = buffer.scene.as_mut().filter(|_| top) {
-                        scene.scroll = 0;
-                    }
+                    buffer.set_scene(scene, !top);
                 }
             }
             EditorCommand::Video(on, edit) => self.edit_video(on, edit),
@@ -445,6 +442,10 @@ impl Editor {
                 if let Some(scene) = self.buffer.scene.as_mut() {
                     scene.scroll = y.max(0);
                 }
+            }
+            EditorCommand::SceneEdit(edit) => self.edit_scene(edit),
+            EditorCommand::SceneTable(id, rows) => {
+                self.tables.insert(id, rows);
             }
             EditorCommand::ReadFromMinibuffer {
                 id,

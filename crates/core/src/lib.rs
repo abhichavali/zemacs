@@ -275,6 +275,8 @@ pub struct Editor {
     /// buffer's scene and not the dashboard still names, and it runs whenever an
     /// edit or an overlay command actually let go of one.
     images: HashMap<ImageId, Image>,
+    /// The rows a page's lists are of, by the number Lisp gave the table.
+    tables: HashMap<i64, std::sync::Arc<zemacs_gui::Rows>>,
     /// The em, in the device pixels the renderer draws with — `font_size` times
     /// the display's scale factor, which core cannot know and the renderer parks
     /// here once a frame, exactly as it does `viewport_lines`. A LaTeX preview
@@ -540,6 +542,7 @@ impl Editor {
             images: HashMap::new(),
             font_px: Settings::default().font_size,
             viewport_px: (0, 0),
+            tables: HashMap::new(),
             viewport_cols: 0,
             commands: Vec::new(),
             prompt_history: Vec::new(),

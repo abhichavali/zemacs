@@ -175,6 +175,36 @@ words! {
         Scanlines = "scanlines",
         /// The grain of a sheet of paper.
         Paper = "paper",
+        /// Curtains of the theme's colours. This one and the five after it move, and
+        /// are drawn by the graphics card.
+        Aurora = "aurora",
+        /// The page's own colour, drifting a little.
+        Haze = "haze",
+        /// Light on the floor of a pool.
+        Water = "water",
+        Stars = "stars",
+        /// Lines of phosphor, and the beam going down them.
+        Crt = "crt",
+        /// The grain of a film.
+        Grain = "grain",
+        /// Whatever `backdrop-paint` was given.
+        Paint = "paint",
+    }
+}
+
+impl Backdrop {
+    /// For one the graphics card draws: its file in `runtime/shaders/`, and which of
+    /// the others stands in for it where there is none.
+    pub fn shader(self) -> Option<(&'static str, Backdrop)> {
+        Some(match self {
+            Backdrop::Aurora => ("aurora", Backdrop::Glow),
+            Backdrop::Haze => ("haze", Backdrop::Gradient),
+            Backdrop::Water => ("water", Backdrop::Vignette),
+            Backdrop::Stars => ("stars", Backdrop::Vignette),
+            Backdrop::Crt => ("crt", Backdrop::Scanlines),
+            Backdrop::Grain => ("grain", Backdrop::Paper),
+            _ => return None,
+        })
     }
 }
 

@@ -574,7 +574,7 @@ impl Reader<'_> {
                 Ok(Paint::Image { image: self.image(id)?, fit, opacity })
             }
             "shader" => {
-                known(&["source", "args", "inks", "fps", "speed", "else"])?;
+                known(&["source", "args", "inks", "fps", "speed", "detail", "else"])?;
                 let source = match (key("source"), &args[..]) {
                     (Some(f), []) => Source::Text(self.word(f)?.into()),
                     (None, [name]) => match shader_file(self.word(name)?) {
@@ -589,6 +589,7 @@ impl Reader<'_> {
                     args: each("args")?.iter().map(|f| self.num(f)).collect::<Read<_>>()?,
                     inks: each("inks")?.iter().map(|f| self.ink(f)).collect::<Read<_>>()?,
                     fps: key("fps").map_or(Ok(30.0), |f| self.plain(f))?.clamp(0.0, 120.0) as u8,
+                    detail: key("detail").map_or(Ok(100.0), |f| self.plain(f))?.clamp(5.0, 100.0) as u8,
                     speed: key("speed").map_or(Ok(1.0.into()), |f| self.num(f))?,
                     fallback: Box::new(key("else").map_or(Ok(Paint::default()), |f| self.paint(f))?),
                 }))

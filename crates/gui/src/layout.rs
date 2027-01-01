@@ -253,8 +253,18 @@ fn measure(
         // from Lisp and `as i32` on four billion would come out negative, which
         // would then be quietly subtracted from a parent.
         Node::Image { width, height, .. } => (clamp_u32(*width), clamp_u32(*height)),
-        Node::Rect { w, h, .. } | Node::Canvas { w, h, .. } => {
-            (fixed(*w, avail_w).unwrap_or(0), fixed(*h, avail_h).unwrap_or(0))
+        Node::Rect { w, h, .. } => (fixed(*w, avail_w).unwrap_or(0), fixed(*h, avail_h).unwrap_or(0)),
+        // One side of a drawing that says how many units it is each way is as long as
+        // the other makes it.
+        Node::Canvas { w, h, canvas } => {
+            let (own_w, own_h) = (fixed(*w, avail_w), fixed(*h, avail_h));
+            let part = canvas.units.map_or(0.0, |[w, h]| if w.0 > 0.0 && h.0 > 0.0 { h.0 / w.0 } else { 0.0 });
+            let of = |n: i32, k: f32| (n as f32 * k).round() as i32;
+            match (own_w, own_h) {
+                (Some(w), None) => (w, of(w, part)),
+                (None, Some(h)) if part > 0.0 => (of(h, 1.0 / part), h),
+                (w, h) => (w.unwrap_or(0), h.unwrap_or(0)),
+            }
         }
         Node::Block(b) => {
             // The block's own width is settled *before* the children are

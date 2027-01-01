@@ -166,6 +166,7 @@ mod video;
 mod tests;
 
 pub use dashboard::Stage;
+pub use zemacs_paint::Tag as DrawingTag;
 pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;

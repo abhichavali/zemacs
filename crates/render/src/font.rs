@@ -22,9 +22,12 @@ const SHIPPED_UI_FONT: &str = "Inter-Regular.ttf";
 /// The runtime directory's fonts. Read where [`SHIPPED_FONT`] is looked for and
 /// where the picker lists what there is.
 pub(crate) fn shipped_fonts() -> PathBuf {
+    runtime_dir().join("fonts")
+}
+
+pub(crate) fn runtime_dir() -> PathBuf {
     std::env::var_os("ZEMACS_RUNTIME")
         .map_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime")), PathBuf::from)
-        .join("fonts")
 }
 
 /// Monospace faces to try when the shipped one is not there, in order. Earlier

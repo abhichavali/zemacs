@@ -661,6 +661,26 @@ an overlay carrying the handle, and the renderer grows the line to fit the
 bitmap exactly as it does for a display equation. =SPC m f= redraws, =SPC m F=
 clears, and entering =org-mode= draws what has none yet.
 
+* Drawing
+
+Shapes, gradients, shadows, glass, motion and shaders, given as lists. [[file:graphics.org][graphics.org]]
+has all of what each takes; =M-x graphics-gallery= shows them. In =runtime/graphics.lisp=.
+
+| Call | Does |
+|------+------|
+| =(canvas &rest)=             | A drawing, as a node of a page: keywords, and shapes as quoted lists |
+| =(block :style PLIST ...)=   | How a box of a page looks: ground, line, shadows, glass, what a hover does |
+| =(backdrop-paint &optional paint)= | A colour, gradient, image or shader behind the text of every window; none without one. =(backdrop)= is ="paint"= while there is |
+| =(points n)=                 | N points as a page's pixels, so that a size is the same on any display |
+| =(display-scale)=            | Pixels to a point: 2 on a Retina display |
+| =M-x graphics-gallery=       | Every example of =runtime/graphics-gallery.lisp=, drawn beside its source; =g r= reads them again |
+
+How a drawing reaches the screen: the lists are printed into the page's one string, read
+by =crates/lisp/src/graphics.rs= into the model of =crates/paint=, and drawn by
+=crates/render/src/art.rs=. A click on a =:tag= calls =%scene-click=, as it does for a
+block; =:on-hover= and =:on-drag= are called by =%scene-point=, at most once for each turn
+of the Lisp thread, with the newest place.
+
 * PDFs
 
 A =.pdf= opens in =pdf-mode= from anywhere a file opens — dired's =RET=,
@@ -2034,7 +2054,7 @@ theme may say besides its colours.
 | =(set-current-line-style word)=         | =(current-line-style)=        | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
 | =(set-indent-guides word)=              | =(indent-guides)=             | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | =(set-scroll-bar word)=                 | =(scroll-bar)=                | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
-| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
+| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=, ="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"=, ="grain"=, ="paint"=; default ="plain"=. What is behind the text. |
 | =(set-backdrop-strength n)=             | =(backdrop-strength)=         | Percent, 0–100, default =50=. How much of it there is. |
 | =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
@@ -3257,6 +3277,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
+| ="backdrop-paint"=                           | a paint, printed; absent or empty for none | — | — |
 | ="video"=                                    | what to do with a film: see [[*Videos from Lisp][Videos from Lisp]] | how much | overlay, 0 for the buffer's own |
 | ="video-inline"=                             | path of a film to hang on it | overlay | width: pixels, −percent, 0 its own |
 | ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |

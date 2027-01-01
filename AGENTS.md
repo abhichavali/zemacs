@@ -39,7 +39,9 @@ below. It is kept true by the rule in
   calls; holds `*runtime-modules*`), `theme-art.lisp` (the kit
   a theme's dashboard animation is drawn with), `arcade-fight.lisp` (the rules and
   the opponent of the game on the `arcade` theme's dashboard, loaded when it is first
-  played), `gui.lisp`, `rpc.lisp`, `lsp.lisp`,
+  played), `gui.lisp`, `graphics.lisp` (drawings; its examples are `graphics-gallery.lisp`,
+  which no config loads), `shaders/` (the backdrops the graphics card draws, one `.metal`
+  file each; a user's own are in `~/.zemacs.d/shaders/`), `rpc.lisp`, `lsp.lisp`,
   `icons/` (the shapes `:icon` draws, one 16×16 SVG each; a user's own are in
   `~/.zemacs.d/icons/`), `fonts/` (JetBrains Mono, which the editor is set in unless a
   theme, a config or `ZEMACS_FONT` says otherwise; Inter, for its own words; and nine more a
@@ -187,6 +189,8 @@ three `ant`'s own; a test sets every one, so that nobody's real sign-in is sent 
   `cargo test -p zemacs-lisp --test pdf_mode`
 - One crate's unit tests: `cargo test -p zemacs-core --lib [-- name_filter]`
 - Protocol end to end: `cargo test -p zemacs-app --test control`
+- What a graphics card draws against what the processor does, on every example of the
+  gallery: `cargo test -p zemacs-app --test gpu` (skips itself without a card)
 - `SPC a c`: `python3 scripts/test_claude_agent.py` (the agent, `ant` and a fake
   API; seconds, no build) and `python3 scripts/test_claude.py` (the same in the real
   editor). Both skip without `ant`
@@ -306,6 +310,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | User-facing command or key | its `docs/guide.org` section (what `SPC h h` shows; a new feature gets a heading there, in the style of the others), its `docs/reference.org` section, the command's docstring, and `README.md` if it is in the key table there |
 | A setting, a config-level variable, or anything a config can say | `docs/config.org` — the one page of every knob, and the system prompt `SPC a c` hands Claude, so an omission there is a setting Claude does not know exists (a table setting missing from its Appearance table fails a test) |
 | Scenes / pixel GUI | `docs/gui.org` |
+| What a drawing can have: a shape, a fill, an effect, a shader's inputs | `docs/graphics.org`, and an example in `runtime/graphics-gallery.lisp` |
 | Threads, locking, the Lisp thread's contract | `docs/threading.org`, and the thread table in `docs/architecture.org` |
 | Crate graph, keypress path, dispatch, boot order | `docs/architecture.org` |
 | Control protocol (ops, events, flags) | `docs/control-mode.md` (and `scripts/zemacs_ctl.py`) |
@@ -329,6 +334,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/config.org` | changing or adding a setting: every knob a config has, on one page |
 | `docs/recipes.org` | writing config-style Lisp: commands, hooks, minor modes, themes, prompts |
 | `docs/gui.org` | working on scenes (`runtime/gui.lisp`, `crates/gui`, scene drawing) |
+| `docs/graphics.org` | drawing anything from Lisp: shapes, gradients, shadows, motion, shaders, `:style` on a block |
 | `docs/curriculum.org` | touching `runtime/modes/math*.lisp` or curriculum files |
 | `docs/control-mode.md` | driving the editor headless or changing `--control` |
 | `docs/testing.org` | writing or debugging tests |

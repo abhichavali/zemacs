@@ -112,6 +112,7 @@ impl Renderer {
     /// Say where the pointer is, in pixels, or that it has left the window.
     pub fn point_at(&mut self, at: Option<(i32, i32)>) {
         self.bars.pointer = at;
+        self.draw_pointer(at);
     }
 
     /// The scroll bar under the pointer: its window, and where in the thumb a

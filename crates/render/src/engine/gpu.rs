@@ -221,11 +221,16 @@ impl Card {
         state
     }
 
-    /// Compile an author's shader, whole, and keep it under `id`. The error is
-    /// what the compiler said, with lines counted as the source it was given has
-    /// them.
+    /// Compile an author's shader and keep it under `id`. The error is what the
+    /// compiler said, with lines counted as the author has them.
+    ///
+    /// ponytail: in Metal's language, as our own are, so a Mac's card is the only one
+    /// there is. Vulkan and Direct3D take SPIR-V, which SDL_shadercross makes out of
+    /// HLSL; that is the way up, for `shapes.metal` and for these.
     pub(super) fn compile(&mut self, id: u64, source: &str) -> Result<(), String> {
-        let shader = compile(self.device, source, c"main0", 1, 0, 1)?;
+        let (before, after) = (include_str!("author.metal"), include_str!("author_end.metal"));
+        let whole = format!("{before}\n#line 1 \"shader\"\n{source}\n#line 1 \"end\"\n{after}");
+        let shader = compile(self.device, &whole, c"main0", 1, 0, 1)?;
         self.programs.insert(id, Compiled { shader, states: Vec::new(), used: 0 });
         Ok(())
     }

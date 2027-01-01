@@ -307,6 +307,7 @@ impl Renderer {
         self.draws = 0;
         self.motions.begin(std::time::Instant::now());
         self.begin_art(editor);
+        self.grounds.paint = self.ground_paint(editor);
         self.bars.begin();
         self.open_ui_faces();
         // Per frame, not per session: a caret from the frame before is a caret
@@ -330,6 +331,7 @@ impl Renderer {
         // default, half height on Retina), or before a zoom, it was wrong until
         // the cursor walked into it. `org-latex.lisp' re-typesets on this.
         if frame_index == editor.focus_frame {
+            editor.display_scale = (self.density * 100.0).round() as u32;
             let px = f32::from(self.point_size);
             if px != editor.font_px {
                 editor.font_px = px;

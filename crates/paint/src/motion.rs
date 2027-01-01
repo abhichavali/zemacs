@@ -286,8 +286,7 @@ pub fn settle<T: Parts + Clone>(thing: &T, scope: &mut Scope) -> T {
     now
 }
 
-/// Whether anything of it ever moves by itself, or is a face, and so has to be
-/// settled again when the time or the theme has changed.
+/// Whether anything of it ever moves by itself.
 pub fn moves<T: Parts + Clone>(thing: &T) -> bool {
     struct Any(bool);
     impl Visit for Any {

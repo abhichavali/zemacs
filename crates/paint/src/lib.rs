@@ -110,6 +110,9 @@ pub struct Shader {
     pub fps: u8,
     /// Seconds of its own to one of ours.
     pub speed: Num,
+    /// How many of the pixels each way it is worked out for, in percent. A picture
+    /// with nothing sharp in it looks the same at 50, for a quarter of the work.
+    pub detail: u8,
     /// What is there instead without a graphics card, or when it will not compile.
     pub fallback: Box<Paint>,
 }

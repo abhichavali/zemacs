@@ -440,6 +440,11 @@ impl Editor {
                     }
                 }
             }
+            EditorCommand::BackdropPaint(paint) => {
+                use crate::look::Backdrop;
+                self.settings.look.backdrop = if paint.is_some() { Backdrop::Paint } else { Backdrop::Plain };
+                self.backdrop_paint = paint;
+            }
             EditorCommand::Video(on, edit) => self.edit_video(on, edit),
             EditorCommand::SceneScroll(y) => {
                 if let Some(scene) = self.buffer.scene.as_mut() {

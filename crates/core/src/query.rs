@@ -338,6 +338,7 @@ pub fn query(ed: &Editor, name: &str, a: i64, b: i64) -> String {
         // The page area of the focused pane in device pixels, `(W H)` — what a
         // scene is laid out in, so what a figure fitted to the window needs.
         "window-pixel-size" => format!("({} {})", ed.viewport_px.0, ed.viewport_px.1),
+        "display-scale" => ed.display_scale.to_string(),
         // How far the live buffer's scene is scrolled, in pixels, or NIL when it
         // is showing text.
         "scene-scroll" => buf.scene.as_ref().map_or("nil".into(), |s| s.scroll.to_string()),

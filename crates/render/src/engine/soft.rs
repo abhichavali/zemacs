@@ -161,6 +161,7 @@ fn along(kind: i32, p: [f32; 2], a: V4, b: V4) -> f32 {
         2 => ((p[0] - a[0]) * a[2]).hypot((p[1] - a[1]) * a[3]),
         _ => fract((p[0] - a[0]).atan2(a[1] - p[1]) / std::f32::consts::TAU - a[2]),
     };
+    let t = if b[0] > 0.0 { (t - b[1]) * b[2] } else { t };
     match b[0] as i32 {
         1 => fract(t),
         2 => 1.0 - (fract(t * 0.5) * 2.0 - 1.0).abs(),

@@ -250,7 +250,7 @@ impl Texture<'_> {
         self.size
     }
 
-    pub(super) fn serial(&self) -> u64 {
+    pub(crate) fn serial(&self) -> u64 {
         self.serial
     }
 
@@ -315,6 +315,12 @@ impl<T> TextureCreator<T> {
             return None;
         }
         self.store.put(pixels, w, h, pitch).map(|kind| self.wrap(kind, (w, h)))
+    }
+
+    /// A blank one that can be drawn on: [`super::WindowCanvas::run_on`].
+    pub(crate) fn sheet(&self, w: u32, h: u32) -> Option<Texture<'static>> {
+        let raw = unsafe { r::SDL_CreateTexture(self.store.raw, SDL_PIXELFORMAT_ARGB8888, r::SDL_TEXTUREACCESS_TARGET, w as i32, h as i32) };
+        (!raw.is_null()).then(|| self.wrap(Kind::Own { raw }, (w, h)))
     }
 
     /// A texture somebody else made, which is freed with this.

@@ -15,6 +15,7 @@ use super::*;
 use engine::{Back, Fill, Form, Pen, Program, Stamp, Traces};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zemacs_core::look::Backdrop;
 use zemacs_core::EditorCommand;
 use zemacs_paint::{
     self as paint, colour_matrix, ink, moves, settle, Affine, Canvas, Filter, Fit, Fx, Item, Kind, Lives, Paint, Path, Scope,
@@ -23,8 +24,12 @@ use zemacs_paint::{
 
 /// What a drawing asks of where it is: the theme's colours by their numbers, and the
 /// bitmaps core keeps.
+#[derive(Clone, Default)]
 pub(crate) struct Around<'e> {
-    editor: &'e Editor,
+    /// Nobody, for a backdrop, which is drawn in places that have no editor at hand.
+    editor: Option<&'e Editor>,
+    faces: Vec<[f32; 3]>,
+    /// The ones of [`ink`], from `ink::TEXT` on.
     inks: [[f32; 3]; ink::NAMES.len()],
 }
 
@@ -36,8 +41,11 @@ impl<'e> Around<'e> {
         // Darker than the page where there is anywhere darker to go.
         let sunken = if light > 0.04 && light < 0.6 { mix(bg, [0.0; 3], 0.22) } else { mix(bg, fg, 0.045) };
         let on = if luma(accent) < 0.62 { [1.0; 3] } else { mix([0.0; 3], bg, 0.15) };
+        let theme = &editor.theme;
         Around {
-            editor,
+            editor: Some(editor),
+            // In the order of their numbers, which is the order of the list.
+            faces: HlKind::ALL.map(|k| if k == HlKind::Accent { accent } else { crate::git_marks::face_color(theme, k, fg) }).to_vec(),
             inks: [
                 fg,
                 mix(bg, fg, 0.66),
@@ -54,23 +62,23 @@ impl<'e> Around<'e> {
         }
     }
 
+    /// The same, for longer than the editor is lent for.
+    fn kept(&self) -> Around<'static> {
+        Around { editor: None, faces: self.faces.clone(), inks: self.inks }
+    }
+
     fn face(&self, n: u8) -> [f32; 3] {
-        let fg = self.editor.settings.foreground;
-        match (n.checked_sub(ink::TEXT).and_then(|i| self.inks.get(usize::from(i))), HlKind::from_face_id(n)) {
-            (Some(c), _) => *c,
-            (_, Some(HlKind::Accent)) => self.inks[usize::from(ink::ACCENT - ink::TEXT)],
-            (_, Some(kind)) => crate::git_marks::face_color(&self.editor.theme, kind, fg),
-            // The number came from arithmetic in Lisp, and names nothing.
-            _ => fg,
-        }
+        let own = n.checked_sub(ink::TEXT).and_then(|i| self.inks.get(usize::from(i)));
+        // A number that came from arithmetic in Lisp may name nothing.
+        *own.or_else(|| self.faces.get(usize::from(n))).unwrap_or(&self.inks[0])
     }
 
     fn ground(&self) -> [f32; 3] {
-        self.editor.settings.background
+        self.inks[usize::from(ink::PAGE - ink::TEXT)]
     }
 
     fn image(&self, id: ImageId) -> Option<&'e Image> {
-        self.editor.image(id)
+        self.editor?.image(id)
     }
 }
 
@@ -120,6 +128,12 @@ pub(crate) struct Studio {
     troubles: Vec<String>,
     /// The programs drawn with in this frame.
     used: Vec<u64>,
+    plates: Vec<Plate>,
+    /// What shaders go by: seconds in which somebody was there to see them.
+    clock: f32,
+    ticked: Instant,
+    /// When something last happened, and what the editor's count of that was.
+    stirred: (Instant, u64),
     depth: u32,
     /// The next frame is to be a picture of everything where it is going.
     rest: bool,
@@ -127,6 +141,16 @@ pub(crate) struct Studio {
     page: u64,
     /// Something in the last frame was not where it was going, or never will be.
     lively: bool,
+}
+
+/// What a shader made, to be drawn from until it would make something else.
+struct Plate {
+    program: u64,
+    /// Everything it was given, in one number.
+    given: u64,
+    size: (u32, u32),
+    tex: Texture<'static>,
+    used: bool,
 }
 
 struct File {
@@ -152,6 +176,10 @@ impl Studio {
             broken: HashMap::new(),
             troubles: Vec::new(),
             used: Vec::new(),
+            plates: Vec::new(),
+            clock: AT_REST,
+            ticked: Instant::now(),
+            stirred: (Instant::now(), 0),
             depth: 0,
             rest: false,
             page: 0,
@@ -200,6 +228,8 @@ struct Hand {
 /// A shape on its way to the canvas.
 enum Geo<'a> {
     Box([f32; 4], [f32; 4]),
+    /// A box with another, whose corners are round, taken out of it.
+    Notch([f32; 4], [f32; 4], f32),
     Path(&'a Path, Option<Pen>),
     /// Pieces of text, each a word already set: which font, which words, where.
     Text(&'a [Print]),
@@ -225,7 +255,19 @@ impl Renderer {
             editor.apply(EditorCommand::Message(t));
         }
         let now = self.motions.now();
+        let watched = self.canvas.is_watched();
+        let unrun = self.canvas.unrun();
         let s = &mut self.studio;
+        s.plates.retain(|p| !unrun.contains(&p.tex.serial()));
+        if editor.generation != s.stirred.1 {
+            s.stirred = (now, editor.generation);
+        }
+        // Not on from where it would have been, or a window that comes back to the
+        // front jumps.
+        if watched && now.duration_since(s.stirred.0) < AWAKE {
+            s.clock = (s.clock + now.duration_since(s.ticked).as_secs_f32().min(0.25)) % 3600.0;
+        }
+        s.ticked = now;
         s.lives.begin(now.duration_since(s.since).as_secs_f64() * 1000.0);
         s.traces.begin();
         s.hot.clear();
@@ -243,6 +285,8 @@ impl Renderer {
         let s = &mut self.studio;
         s.lives.end();
         s.traces.end();
+        s.plates.retain(|p| p.used);
+        s.plates.iter_mut().for_each(|p| p.used = false);
         s.rest = false;
         if !s.troubles.is_empty() {
             self.wake_in(Duration::ZERO);
@@ -276,13 +320,20 @@ impl Renderer {
 
     // --- the pointer --------------------------------------------------------
 
-    /// The pointer is here, or in another window. Answers whether that changes what
-    /// is drawn: something lights up, or goes out.
-    pub fn draw_pointer(&mut self, at: Option<(i32, i32)>) -> bool {
+    /// The pointer is here, or in another window. A frame is drawn for it if something
+    /// lights up at that or goes out.
+    pub(crate) fn draw_pointer(&mut self, at: Option<(i32, i32)>) {
         let s = &mut self.studio;
         s.pointer = at;
         let hot = at.and_then(|(x, y)| s.under(x, y)).map(|t| t.owners.as_slice()).unwrap_or_default();
-        hot != s.hot
+        if hot != s.hot {
+            self.wake_in(Duration::ZERO);
+        }
+    }
+
+    /// The button went down on a canvas that is dragged on, and is down.
+    pub fn drawing_held(&self) -> bool {
+        self.studio.held.is_some()
     }
 
     /// The tag of the part of a drawing at this point, if it has one there. `None`
@@ -598,6 +649,10 @@ impl Renderer {
     fn put(&mut self, geo: &Geo, fill: Fill, hand: Hand) {
         match geo {
             Geo::Box(at, radii) => self.stamp(Form::full(*at, *radii), fill, hand),
+            Geo::Notch(at, hole, r) => {
+                let form = Form::Inset { at: *at, radii: [0.0; 4], hole: *hole, hole_radii: [*r; 4], blur: 0.0 };
+                self.stamp(form, fill, hand);
+            }
             Geo::Path(path, pen) => {
                 let most = self.canvas.window().size_in_pixels();
                 let Renderer { studio, canvas, textures, .. } = self;
@@ -628,7 +683,7 @@ impl Renderer {
             (Paint::Image { image, fit, opacity }, Geo::Box(at, radii)) => {
                 self.picture(*image, *at, *radii, fit, opacity.v(), hand, around);
             }
-            (Paint::Shader(s), Geo::Box(at, radii)) => self.program(s, *at, *radii, hand, around),
+            (Paint::Shader(s), Geo::Box(..) | Geo::Notch(..)) => self.program(s, geo, frame, hand, around),
             // Neither can be cut out by a texture as it is drawn, having one of its
             // own: it is drawn on a layer, and the layer cut out.
             (Paint::Image { .. } | Paint::Shader(_), _) => {
@@ -645,8 +700,9 @@ impl Renderer {
 
     #[allow(clippy::too_many_arguments)]
     fn picture(&mut self, id: ImageId, at: [f32; 4], radii: [f32; 4], fit: &Fit, alpha: f32, hand: Hand, around: &Around) {
-        let Some(image) = around.image(id) else { return };
-        let (iw, ih) = (image.width.max(1) as f32, image.height.max(1) as f32);
+        let known = self.images.get(&id).and_then(|t| t.as_ref()).map(Texture::size);
+        let Some((iw, ih)) = known.or_else(|| around.image(id).map(|i| (i.width, i.height))) else { return };
+        let (iw, ih) = (iw.max(1) as f32, ih.max(1) as f32);
         let [x, y, w, h] = at;
         let sized = |k: f32| [x + (w - iw * k) / 2.0, y + (h - ih * k) / 2.0, iw * k, ih * k];
         let (place, shown) = match fit {
@@ -659,7 +715,8 @@ impl Renderer {
             Fit::Tile(n) => ([x, y, n.v().max(0.1), n.v().max(0.1) * ih / iw], at),
         };
         let Renderer { images, textures, canvas, .. } = self;
-        let Some(tex) = images.entry(id).or_insert_with(|| image_texture(textures, image)) else { return };
+        let made = images.entry(id).or_insert_with(|| around.image(id).and_then(|image| image_texture(textures, image)));
+        let Some(tex) = made else { return };
         let fill = Fill::Picture { tex, at: place, tile: matches!(fit, Fit::Tile(_)), alpha };
         canvas.stamp(&Stamp { form: Form::full(shown, radii), fill, out: hand.out, alpha: hand.alpha });
         self.draws += 1;
@@ -746,7 +803,7 @@ impl Renderer {
                 let frame = if matches!(s.paint, Paint::Image { .. } | Paint::Shader(_)) { grown(frame, w) } else { frame };
                 self.fill_with(&Geo::Path(path, Some(pen)), &s.paint, frame, hand, around);
             }
-            Geo::Text(_) => {}
+            Geo::Text(_) | Geo::Notch(..) => {}
         }
     }
 
@@ -836,50 +893,160 @@ impl Renderer {
 
     // --- shaders --------------------------------------------------------------
 
-    /// A box filled by an author's shader, or by what the author named instead.
-    fn program(&mut self, s: &Shader, at: [f32; 4], radii: [f32; 4], hand: Hand, around: &Around) {
-        let geo = Geo::Box(at, radii);
+    /// Something filled by an author's shader, or by what the author named instead.
+    /// `frame` is the box it is measured on.
+    fn program(&mut self, s: &Shader, geo: &Geo, frame: [f32; 4], hand: Hand, around: &Around) {
         let Some(id) = self.shader(&s.source) else {
             if !matches!(*s.fallback, Paint::Shader(_)) {
-                self.fill_with(&geo, &s.fallback, at, hand, around);
+                self.fill_with(geo, &s.fallback, frame, hand, around);
             }
             return;
         };
+        let [x, y, w, h] = frame;
+        let fine = hand.out.size() * f32::from(s.detail.clamp(5, 100)) / 100.0;
+        let size = ((w * fine).round().clamp(0.0, 4096.0) as u32, (h * fine).round().clamp(0.0, 4096.0) as u32);
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
         self.studio.used.push(id);
-        // Its time goes in steps, so that a frame somebody else asked for shows the
-        // same moment of it and is not a new picture.
-        let since = self.motions.now().duration_since(self.studio.since).as_secs_f32() % 3600.0;
-        let time = match s.fps {
-            0 => AT_REST,
-            _ if self.still() || !self.canvas.can_be_seen() => AT_REST,
-            fps => {
-                let step = 1.0 / f32::from(fps.min(120));
-                let n = (since / step).floor();
-                self.again(Some((((n + 1.0) * step) - since) * 1000.0));
-                n * step
-            }
-        };
-        let face = |n: u8| around.face(n);
+        let time = self.shader_time(s.fps);
         let four = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
         let ground = around.ground();
-        let light = ground[0] * 0.2126 + ground[1] * 0.7152 + ground[2] * 0.0722 > 0.5;
-        let pointer = self.studio.pointer.zip(hand.out.inverse()).map_or([-1.0, -1.0], |((x, y), back)| {
-            let (px, py) = back.apply(x as f32, y as f32);
-            [px - at[0], py - at[1]]
+        let pointer = self.studio.pointer.zip(hand.out.inverse()).map_or([-1.0, -1.0], |((px, py), back)| {
+            let (px, py) = back.apply(px as f32, py as f32);
+            [px - x, py - y]
         });
-        let scale = hand.out.size();
-        let round = paint::fit_radii(radii, at[2], at[3]);
-        let mut u: Vec<f32> = vec![at[2], at[3], time * s.speed.v(), scale, pointer[0], pointer[1], f32::from(u8::from(light)), hand.alpha];
-        u.extend([at[0], at[1], 0.0, 0.0]);
-        u.extend(round);
-        for c in [ground, face(ink::TEXT), face(ink::ACCENT), face(HlKind::Function as u8), face(HlKind::String as u8), face(HlKind::Keyword as u8)] {
+        // `EnvRaw` in `engine/author.metal`.
+        let mut u: Vec<f32> = vec![w, h, time * s.speed.v(), fine, pointer[0], pointer[1], f32::from(u8::from(luma(ground) > 0.5)), 0.0];
+        let face = |k: HlKind| around.face(k.face_id());
+        for c in [ground, around.face(ink::TEXT), around.face(ink::ACCENT), face(HlKind::Function), face(HlKind::String), face(HlKind::Keyword)] {
             u.extend(four(c));
         }
-        let args = |i: usize| s.args.get(i).map_or(0.0, paint::Num::v);
-        u.extend((0..16).map(args));
+        u.extend((0..16).map(|i| s.args.get(i).map_or(0.0, paint::Num::v)));
         u.extend((0..8).flat_map(|i| s.inks.get(i).map_or([0.0; 4], paint::Ink::v)));
-        self.canvas.program(Program { id, uniforms: u }, at, radii, hand.out, hand.alpha);
+        // A frame that somebody else asked for shows the same moment of it, and is
+        // drawn from what is there.
+        let given = u.iter().fold(id ^ pack(size.0 as i32, size.1 as i32), |h, n| (h ^ u64::from(n.to_bits())).wrapping_mul(0x0000_0100_0000_01b3));
+        let same = |p: &Plate| p.given == given;
+        let old = |p: &Plate| !p.used && (p.program, p.size) == (id, size);
+        let i = match self.studio.plates.iter().position(same) {
+            Some(i) => i,
+            None => {
+                let i = match self.studio.plates.iter().position(old) {
+                    Some(i) => i,
+                    None => {
+                        let Some(tex) = self.textures.sheet(size.0, size.1) else { return };
+                        self.studio.plates.push(Plate { program: id, given, size, tex, used: false });
+                        self.studio.plates.len() - 1
+                    }
+                };
+                self.studio.plates[i].given = given;
+                self.canvas.run_on(&self.studio.plates[i].tex, Program { id, uniforms: u });
+                i
+            }
+        };
+        self.canvas.note(given);
+        let Renderer { studio, canvas, .. } = self;
+        studio.plates[i].used = true;
+        let form = match geo {
+            Geo::Box(at, radii) => Form::full(*at, *radii),
+            Geo::Notch(at, hole, r) => Form::Inset { at: *at, radii: [0.0; 4], hole: *hole, hole_radii: [*r; 4], blur: 0.0 },
+            Geo::Path(..) | Geo::Text(_) => return,
+        };
+        let fill = Fill::Picture { tex: &studio.plates[i].tex, at: frame, tile: false, alpha: 1.0 };
+        canvas.stamp(&Stamp { form, fill, out: hand.out, alpha: hand.alpha });
         self.draws += 1;
+    }
+
+    /// What time a shader is to show, and another frame when it will be the next.
+    fn shader_time(&mut self, fps: u8) -> f32 {
+        if fps == 0 || self.still() || !self.canvas.can_be_seen() {
+            return AT_REST;
+        }
+        let step = 1.0 / f32::from(fps.min(120));
+        let n = (self.studio.clock / step).floor();
+        let awake = self.motions.now().duration_since(self.studio.stirred.0) < AWAKE;
+        if awake && self.canvas.is_watched() {
+            self.again(Some(((n + 1.0) * step - self.studio.clock) * 1000.0));
+        }
+        n * step
+    }
+
+    // --- behind the text ------------------------------------------------------
+
+    /// What a drawing is behind the text in this frame, if it is one: the author's
+    /// paint, or the shader the look names. Nothing where the graphics card that
+    /// would run it is not there, and `backdrop.rs` draws what stands in for it.
+    pub(crate) fn ground_paint(&mut self, editor: &Editor) -> Option<(Arc<Paint>, Around<'static>)> {
+        let look = self.look;
+        let paint = match look.backdrop {
+            Backdrop::Paint => {
+                let paint = editor.backdrop_paint.clone()?;
+                // It is drawn in places that have no editor to ask for a picture.
+                if let Paint::Image { image: id, .. } = &*paint {
+                    let image = editor.image(*id)?;
+                    let Renderer { images, textures, .. } = self;
+                    images.entry(*id).or_insert_with(|| image_texture(textures, image));
+                }
+                paint
+            }
+            word if look.backdrop_strength > 0 => {
+                let (name, _) = word.shader()?;
+                let file = font::runtime_dir().join("shaders").join(format!("{name}.metal"));
+                let source = Source::File(file.to_string_lossy().into());
+                self.shader(&source)?;
+                // Only the last two have anything sharp in them.
+                let (fps, detail) = match word {
+                    Backdrop::Aurora | Backdrop::Haze => (20, 40),
+                    Backdrop::Water => (24, 60),
+                    Backdrop::Stars => (12, 100),
+                    Backdrop::Crt => (24, 100),
+                    _ => (10, 100),
+                };
+                Arc::new(Paint::Shader(Shader {
+                    source,
+                    args: vec![(look.backdrop_strength as f32 / 100.0).into()],
+                    inks: Vec::new(),
+                    fps,
+                    speed: 1.into(),
+                    detail,
+                    fallback: Box::default(),
+                }))
+            }
+            _ => return None,
+        };
+        let around = Around::new(editor).kept();
+        let live = self.now(&*paint, None, u64::MAX, None, &around);
+        Some((Arc::new(live), around))
+    }
+
+    /// Draw the part of `sheet` that is in `at` of what [`Renderer::ground_paint`]
+    /// answered.
+    pub(crate) fn draw_ground_paint(&mut self, at: Area, sheet: Area, paint: &Paint, around: &Around) {
+        let page = rgb(around.ground());
+        self.within(at, |r| {
+            r.fill(at.x, at.y, at.w, at.h, page);
+            let (hand, frame) = r.over_sheet(sheet);
+            r.fill_with(&Geo::Box(frame, [0.0; 4]), paint, frame, hand, around);
+        });
+    }
+
+    /// The same, where a round corner of radius `r` leaves a square of the ground to
+    /// be seen: [`Renderer::notch`].
+    pub(crate) fn notch_ground_paint(&mut self, (x, y): (i32, i32), r: i32, (h, v): (i32, i32), sheet: Area, paint: &Paint, around: &Around) {
+        self.notch(x, y, r, (h, v), rgb(around.ground()));
+        let (hand, frame) = self.over_sheet(sheet);
+        let k = self.density;
+        let (x, y, r) = ((x - sheet.x) as f32 / k, (y - sheet.y) as f32 / k, r as f32 / k);
+        let geo = Geo::Notch([x, y, r, r], [x - h as f32 * r, y - v as f32 * r, 2.0 * r, 2.0 * r], r);
+        self.fill_with(&geo, paint, frame, hand, around);
+    }
+
+    /// Points from the corner of a sheet, and how many of them it is.
+    fn over_sheet(&self, sheet: Area) -> (Hand, [f32; 4]) {
+        let k = self.density;
+        let out = Affine::shift(sheet.x as f32, sheet.y as f32).then_inside(Affine::scale(k));
+        (Hand { out, alpha: self.alpha }, [0.0, 0.0, sheet.w as f32 / k, sheet.h as f32 / k])
     }
 
     /// The program a source compiles to, or nothing on a machine that has no card or
@@ -933,6 +1100,10 @@ impl Renderer {
 /// The second at which a shader is shown that is not to move: not its first, which
 /// for many is a blank.
 const AT_REST: f32 = 12.0;
+
+/// How long a shader goes on after the last thing that happened in the editor. A
+/// picture that moves behind a page nobody is reading is a warm lap for nothing.
+const AWAKE: Duration = Duration::from_secs(90);
 
 /// Everywhere.
 const FULL: Area = Area { x: -100_000, y: -100_000, w: 200_000, h: 200_000 };

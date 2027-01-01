@@ -67,6 +67,9 @@ pub(crate) struct Grounds {
     pub fg: [f32; 3],
     pub accent: [f32; 3],
     plates: Vec<Plate>,
+    /// What is drawn there in place of a picture of ours: an author's paint or a
+    /// shader, `art.rs`'s business, and the colours of this frame for it.
+    pub paint: Option<(std::sync::Arc<zemacs_paint::Paint>, art::Around<'static>)>,
     /// The size a sheet has just changed to, and when.
     changed: Option<((i32, i32), Instant)>,
 }
@@ -84,6 +87,11 @@ impl Renderer {
     /// these pictures without a caller knowing.
     pub(crate) fn draw_ground(&mut self, at: Area, sheet: Area) {
         if at.w <= 0 || at.h <= 0 {
+            return;
+        }
+        if let Some((paint, around)) = self.grounds.paint.take() {
+            self.draw_ground_paint(at, sheet, &paint, &around);
+            self.grounds.paint = Some((paint, around));
             return;
         }
         let Some((recipe, i)) = self.recipe(sheet).and_then(|r| Some((r, self.plate(r)?))) else {
@@ -129,7 +137,10 @@ impl Renderer {
 
     /// What the look puts on `sheet`, or `None` for a plain page.
     fn recipe(&self, sheet: Area) -> Option<Recipe> {
-        let (kind, strength) = (self.look.backdrop, self.look.backdrop_strength);
+        // One that a graphics card draws, without one, is the nearest of ours.
+        let kind = self.look.backdrop.shader().map_or(self.look.backdrop, |(_, near)| near);
+        let kind = if kind == Backdrop::Paint { Backdrop::Plain } else { kind };
+        let strength = self.look.backdrop_strength;
         (kind != Backdrop::Plain && strength > 0 && sheet.w > 0 && sheet.h > 0).then(|| Recipe {
             kind,
             strength,
@@ -148,6 +159,19 @@ impl Renderer {
             Some(r) => light_at(&r, (x - sheet.x, y - sheet.y)),
             None => self.grounds.bg,
         }
+    }
+
+    /// The ground under a round corner of radius `r`, in the square it leaves:
+    /// [`Renderer::notch`], for something that was painted square over the page.
+    pub(crate) fn notch_ground(&mut self, (x, y): (i32, i32), r: i32, (h, v): (i32, i32), sheet: Area) {
+        if let Some((paint, around)) = self.grounds.paint.take() {
+            self.notch_ground_paint((x, y), r, (h, v), sheet, &paint, &around);
+            self.grounds.paint = Some((paint, around));
+            return;
+        }
+        let tip = (x + h * (r - 1), y + v * (r - 1));
+        let color = rgb(self.ground_at(tip, sheet));
+        self.notch(x, y, r, (h, v), color);
     }
 
     /// Which of the plates has `recipe`, made if there is none.

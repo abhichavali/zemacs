@@ -1528,6 +1528,11 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "theme-frames" => EditorCommand::AddThemeFrames { text: arg, first: n, count: b.max(0) as usize },
         // The game a picture can be: started, a frame of it, over. `%play-theme-art`.
         "theme-play" => EditorCommand::PlayTheme { on: a != 0, frame: arg },
+        "backdrop-paint" if arg.is_empty() => EditorCommand::BackdropPaint(None),
+        "backdrop-paint" => match graphics::paint(&arg) {
+            Ok(paint) => EditorCommand::BackdropPaint(Some(paint.into())),
+            Err(e) => EditorCommand::Message(format!("backdrop: {e}")),
+        },
         "scene-scroll" => EditorCommand::SceneScroll(a.clamp(0, i32::MAX as i64) as i32),
         // A film: what to do in `arg`, how much in `a`. Times in milliseconds, a
         // speed in percent. `b` is the overlay it is on, and 0 the live buffer's

@@ -239,11 +239,16 @@ n-1 gaps, never one around them. `:dir' is `:column' (the default, down) or
 the whole box clickable, padding included.
 
 Children are drawn in the order they are written, and that is also stacking
-order: a child's own background paints over its parent's border."
+order: a child's own background paints over its parent's border.
+
+`:style' is everything CSS puts on a box, as a list: a gradient, shadows, glass, a
+transform, what it is under the pointer. See `docs/graphics.org'."
   (%scene-form "block"
                '(:pad %scene-int :gap %scene-int :dir %scene-word
                  :width %scene-length :height %scene-length :align %scene-word
-                 :background %scene-face :border %scene-face :tag %scene-tag-id)
+                 :background %scene-face :border %scene-face :tag %scene-tag-id
+                 ;; `graphics.lisp'
+                 :style %scene-style)
                nil args))
 
 (defun text (&rest args)

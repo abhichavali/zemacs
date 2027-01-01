@@ -111,7 +111,7 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Current line's mark  | =(set-current-line-style "edge")=      | =(current-line-style)=      | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
 | Indent guides        | =(set-indent-guides "line")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
-| Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
+| Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=, ="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"=, ="grain"=, ="paint"=; default ="plain"=. What is behind the text. |
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |
 | The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | Their size           | =(set-ui-size 90)=                     | =(ui-size)=                 | Percent of the text's, 60–120, default =84=. |
@@ -120,7 +120,20 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 A backdrop lies still behind every window: files, pages, listings, terminals and the
 dashboard. Text stays readable on each of them at 100. ="gradient"=, ="vignette"= and
 ="glow"= are light across the whole window, or across each one where there is a gap
-between them; ="glow"= is in the theme's accent. The others are patterns.
+between them; ="glow"= is in the theme's accent. ="dots"= to ="paper"= are patterns.
+
+="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"= and ="grain"= are drawn by the
+graphics card, and all but ="grain"= move, slowly, while you are at the keyboard; with
+=(set-motion "none")= they lie still. Without a graphics card each is the pattern most
+like it. ="paint"= is one of your own, which =(backdrop-paint ...)= puts there:
+
+#+begin_src lisp
+(backdrop-paint '(linear 160 "accent 14%" page))    ; a gradient
+(backdrop-paint '(shader "mine" :else page))        ; ~/.zemacs.d/shaders/mine.metal
+(backdrop-paint)                                    ; none
+#+end_src
+
+[[file:graphics.org][graphics.org]] is what it can be given.
 
 A cursor left alone starts to blink after half a second and stops, lit, after ten: an
 editor nobody is typing in draws nothing. Indent guides are for code, and stay off

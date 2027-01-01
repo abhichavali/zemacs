@@ -91,7 +91,8 @@ pub(super) enum Op {
     Push { area: Rect },
     /// And back again, within the clip there was before it.
     Pop(Back, Clip),
-    Program { program: Box<Program>, patch: Patch, clip: Clip },
+    /// An author's shader, run on a texture of its own.
+    Run { on: Raw, serial: u64, size: (u32, u32), program: Box<Program> },
 }
 
 /// Everything drawn since the last frame.
@@ -117,6 +118,8 @@ pub(crate) struct WindowCanvas {
     clip: Clip,
     color: Color,
     run: run::Kept,
+    /// Textures that a frame nobody saw was to have been run on.
+    unrun: Vec<u64>,
     /// The last field, because it goes last: a renderer has to be gone before the
     /// window it draws on is.
     window: Window,
@@ -173,6 +176,7 @@ impl WindowCanvas {
             clip: None,
             color: Color::RGB(0, 0, 0),
             run: run::Kept::default(),
+            unrun: Vec::new(),
             window,
         })
     }
@@ -193,6 +197,13 @@ impl WindowCanvas {
         // SAFETY: the window is ours, and lives as long as this.
         let flags = unsafe { v::SDL_GetWindowFlags(self.window.raw()) };
         flags & (v::SDL_WINDOW_HIDDEN | v::SDL_WINDOW_MINIMIZED | v::SDL_WINDOW_OCCLUDED) == v::SDL_WindowFlags(0)
+    }
+
+    /// Whether it can be, and has the keyboard: somebody is at it.
+    pub(crate) fn is_watched(&self) -> bool {
+        use sdl3::sys::video as v;
+        let flags = unsafe { v::SDL_GetWindowFlags(self.window.raw()) };
+        self.can_be_seen() && flags & v::SDL_WINDOW_INPUT_FOCUS != v::SDL_WindowFlags(0)
     }
 
     /// Get an author's shader ready to be drawn with as `id`. A machine without a
@@ -342,8 +353,15 @@ impl WindowCanvas {
 
     /// Forget the frame.
     pub(crate) fn discard(&mut self) {
+        self.unrun.extend(self.list.ops.iter().filter_map(|op| if let Op::Run { serial, .. } = op { Some(*serial) } else { None }));
         self.list.clear();
         self.done();
+    }
+
+    /// The textures [`WindowCanvas::run_on`] was to fill and that were not, their
+    /// frame having been dropped.
+    pub(crate) fn unrun(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.unrun)
     }
 
     /// Everything on the list, drawn into the frame.

@@ -1224,6 +1224,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "libc",
+ "png",
  "sdl3",
  "serde_json",
  "zemacs-core",

@@ -61,6 +61,7 @@ static float along(int kind, float2 p, float4 a, float4 b) {
     if (kind == 1) t = dot(p, a.xy) + a.z;
     else if (kind == 2) t = length((p - a.xy) * a.zw);
     else t = fract(atan2(p.x - a.x, a.y - p.y) / 6.2831853 - a.z);
+    if (b.x > 0) t = (t - b.y) * b.z;
     if (b.x == 1) return fract(t);
     if (b.x == 2) return 1 - abs(fract(t * 0.5) * 2 - 1);
     return clamp(t, 0.0, 1.0);

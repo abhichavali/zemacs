@@ -1149,11 +1149,11 @@ mod tests {
             }
             other => panic!("expected a text run, found {other:?}"),
         }
-        // A third word is a message naming the two there are, rather than a
+        // A word it does not know is a message naming those there are, rather than a
         // silent fall back to prose — the way to write one is a typo, and a
         // listing quietly set in a serif is a bug you find by reading it.
         let e = parse(r#"(text (run "x" :family serif))"#).unwrap_err();
-        assert!(e.contains("mono or prose"), "{e}");
+        assert!(e.contains("mono, prose or ui"), "{e}");
         assert!(parse(r#"(text (run "x" :family 0))"#).is_err());
         assert!(parse(r#"(text (run "x" :family "mono"))"#).is_err());
         // And it is a run's property, not a paragraph's: `text` takes an align

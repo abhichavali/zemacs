@@ -4,7 +4,7 @@
 use super::atlas::{Store, PAGE, WHITE};
 use super::gpu::{Card, State};
 use super::shape::Back;
-use super::{soft, Clip, List, Op, Patch, Quad, Raw};
+use super::{soft, Clip, List, Op, Patch, Program, Quad, Raw};
 use sdl3::rect::Rect;
 use sdl3::sys::blendmode::*;
 use sdl3::sys::{pixels::SDL_PIXELFORMAT_ARGB8888, rect::*, render as r};
@@ -134,17 +134,12 @@ impl<'a> Run<'a> {
                 }
                 Op::Shapes { tex, clip, span } => {
                     self.cut(*clip);
-                    self.shapes(*tex, &self.list.patches[span.clone()], None);
+                    self.shapes(*tex, &self.list.patches[span.clone()]);
                 }
                 Op::Glass { patch, area, blur, matrix, clip } => self.glass(patch, *area, *blur, *matrix, *clip),
                 Op::Push { area } => self.push(*area),
                 Op::Pop(back, clip) => self.pop(back, *clip),
-                Op::Program { program, patch, clip } => {
-                    self.cut(*clip);
-                    if let Some(state) = self.card.as_mut().and_then(|c| c.program(program)) {
-                        self.shapes(self.store.any_page(), std::slice::from_ref(patch), Some(state));
-                    }
-                }
+                Op::Run { on, size, program, .. } => self.program(*on, *size, program),
             }
         }
         while self.on.len() > 1 {
@@ -290,14 +285,31 @@ impl<'a> Run<'a> {
         unsafe { r::SDL_RenderTextureRotated(self.sdl, tex, &from, &to, angle, std::ptr::null(), sdl3::sys::surface::SDL_FLIP_NONE) };
     }
 
-    /// Fill shapes, by our own shader or by an author's.
-    fn shapes(&mut self, tex: Raw, patches: &[Patch], with: Option<State>) {
+    /// An author's shader, over the whole of a texture.
+    fn program(&mut self, on: Raw, (w, h): (u32, u32), program: &Program) {
+        let Some(state) = self.card.as_mut().and_then(|c| c.program(program)) else { return };
+        unsafe {
+            r::SDL_SetRenderTarget(self.sdl, on);
+            r::SDL_SetRenderClipRect(self.sdl, std::ptr::null());
+        }
+        let (w, h) = (w as f32, h as f32);
+        for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            // Which point it is, in the units the size is said in.
+            let ink = [0.0, x * program.uniforms[0], y * program.uniforms[1], 1.0];
+            self.kept.corners.push(Corner { at: [x * w, y * h], ink, uv: [0.0, 0.0] });
+        }
+        self.send(self.store.any_page(), SDL_BLENDMODE_NONE, Some(state));
+        self.aim();
+    }
+
+    /// Fill shapes.
+    fn shapes(&mut self, tex: Raw, patches: &[Patch]) {
         let on = self.here();
         let Some(card) = &self.card else {
             let clip = self.clip.flatten();
             return self.fill_softly(tex, None, patches, clip);
         };
-        let state = with.unwrap_or(card.shape);
+        let state = card.shape;
         for p in patches {
             for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
                 let (px, py) = Affine(p.out).apply(x, y);

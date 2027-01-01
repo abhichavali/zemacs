@@ -28,6 +28,8 @@
 //! - `events.rs` — one SDL event routed ([`App::route_event`]), the mouse and
 //!   divider drags, pointer shapes and the hover box, which frame a window
 //!   is and closing one, and which terminal cell a pixel lands on.
+//! - `drawings.rs` — the pointer on a `canvas`: what a press, a drag and a hover
+//!   tell the Lisp that asked.
 //! - `carry.rs` — files dragged out of a listing, and what a drop on each part
 //!   of a window does.
 //! - `keys.rs` — an SDL keydown to a [`Key`], and text input on or off per
@@ -81,6 +83,7 @@ mod carry;
 mod clipboard;
 mod control;
 mod dired;
+mod drawings;
 #[cfg(target_os = "macos")]
 mod dock;
 mod events;
@@ -731,6 +734,7 @@ fn main() -> anyhow::Result<()> {
         }
 
         app.tell_readers(&mut editor, &highlighter);
+        app.tell_hand();
         app.housekeep(&mut editor, &highlighter)?;
 
         // Park the live cursor and scroll on the focused window, once, so every
@@ -935,6 +939,8 @@ struct App {
     videos: Videos,
     project: Project,
     mouse: Mouse,
+    /// The pointer on a drawing, as Lisp is told of it.
+    hand: drawings::Hand,
     /// A window to go to once the listing that was left has been drawn. See
     /// [`App::follow_drop`].
     follow_drop: Option<carry::Follow>,
@@ -1086,6 +1092,7 @@ impl App {
             videos: Videos::new(video.current_video_driver()),
             project: Project::default(),
             mouse: Mouse::default(),
+            hand: Default::default(),
             follow_drop: None,
             hovered: Default::default(),
             cursors: Cursors::new(),

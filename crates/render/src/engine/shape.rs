@@ -187,6 +187,10 @@ impl WindowCanvas {
         let (list, clip) = self.list();
         list.note_clip(clip);
         let Some((patch, _)) = list.patch(s) else { return };
+        // A picture, all of it, once: `Fill::Picture` says the same of a texture.
+        let row = &mut list.numbers[patch.rec as usize..];
+        row[0][1] = 4.0;
+        (row[4], row[5]) = ([0.0, 0.0, 1.0, 1.0], [0.0; 4]);
         // All that a blurred pixel is made of, which is past the edge of the shape.
         let [x, y, w, h] = Affine(patch.out).bounds([0.0, 0.0, 1.0, 1.0]);
         let more = (blur * 3.0).ceil() + 1.0;
@@ -266,15 +270,18 @@ impl WindowCanvas {
         self.peek().digest
     }
 
-    /// The box `at` of the drawing, filled by a shader of somebody's own.
-    pub(crate) fn program(&mut self, program: Program, at: [f32; 4], radii: [f32; 4], out: Affine, alpha: f32) {
-        let s = Stamp { form: Form::full(at, radii), fill: Fill::Ink([1.0; 4]), out, alpha };
-        let (list, clip) = self.list();
-        list.note_clip(clip);
-        let Some((patch, _)) = list.patch(&s) else { return };
-        list.note(program.id);
-        program.uniforms.iter().for_each(|n| list.note(u64::from(n.to_bits())));
-        list.ops.push(Op::Program { program: Box::new(program), patch, clip });
+    /// Fill a texture of [`super::TextureCreator::sheet`]'s by a shader of somebody's
+    /// own, before anything drawn after this.
+    ///
+    /// On a texture and not on the frame, because most frames are not its: it moves
+    /// twenty times a second and a hand types between them.
+    pub(crate) fn run_on(&mut self, sheet: &Texture, program: Program) {
+        self.list().0.ops.push(Op::Run { on: sheet.raw(), serial: sheet.serial(), size: sheet.size(), program: Box::new(program) });
+    }
+
+    /// A number that is as much of this frame as what is drawn is.
+    pub(crate) fn note(&mut self, word: u64) {
+        self.list().0.note(word);
     }
 }
 
@@ -316,7 +323,8 @@ impl List {
                 Op::Shapes { clip, span, .. } => {
                     self.patches[span.clone()].iter().for_each(|p| take(Affine(p.out).bounds(square), clip));
                 }
-                Op::Glass { patch, clip, .. } | Op::Program { patch, clip, .. } => take(Affine(patch.out).bounds(square), clip),
+                Op::Run { .. } => {}
+                Op::Glass { patch, clip, .. } => take(Affine(patch.out).bounds(square), clip),
             }
         }
         all
@@ -454,14 +462,17 @@ impl List {
                 row[0][1] = kind;
                 row[0][2] = stops.len() as f32;
                 row[4] = geometry;
-                row[5] = [spread, 0.0, 0.0, 0.0];
+                // What is repeated is what lies between the first colour and the last.
+                let (first, end) = (stops[0].at.v(), stops[stops.len() - 1].at.v());
+                let span = if spread > 0.0 && end - first > 1e-4 { (first, 1.0 / (end - first)) } else { (0.0, 1.0) };
+                row[5] = [spread, span.0, span.1, 0.0];
                 self.numbers.extend_from_slice(&row[..6]);
                 self.numbers.extend(stops.iter().map(|s| multiplied(s.ink.v())));
                 let mut last = f32::MIN;
                 let places: Vec<f32> = stops
                     .iter()
                     .map(|s| {
-                        last = last.max(s.at.v());
+                        last = last.max((s.at.v() - span.0) * span.1);
                         last
                     })
                     .collect();

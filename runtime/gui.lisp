@@ -598,7 +598,7 @@ text. With Y, scroll it there; past the end is fine, the draw clamps it."
 (defun scene-table (rows &optional table)
   "Hand over ROWS for `rows' to show, and answer their number. ROWS is a list of lists
 of strings, or one string with a line to a row and a tab between cells. With TABLE, put
-them in the place of those it named."
+them in the place of those it named, on a page that shows it too."
   (flet ((clean (x)
            (substitute-if #\Space (lambda (c) (member c '(#\Tab #\Newline #\Return))) (or x ""))))
     (let ((table (or table (incf *scene-table-next*)))
@@ -970,13 +970,13 @@ a row to light up, counted from 0, and the part called \"mark\" that `scene-goto
   (flet ((lines (rows &optional mark)
            (loop for cells in rows
                  for n from 0
-                 collect (apply #'block :dir :row :gap 24 :width (pct 100) :pad '(5 2)
+                 collect (apply #'block :dir :row :gap 20 :width (pct 100) :pad '(3 4)
                                 :name (when (eql n mark) "mark")
-                                :background (when (eql n mark) "accent") :tint 14
+                                :background (when (eql n mark) "region")
                                 (loop for runs in cells
-                                      collect (block (if runs (apply #'text :leading 20 runs) (rect :height 1)))))
-                 collect (ui-divider))))
-    (apply #'block :table t :width :fill (append (lines head) (butlast (lines rows mark))))))
+                                      collect (block (if runs (apply #'text :leading 16 runs) (rect :height 1))))))))
+    (apply #'block :table t :width :fill
+           (append (lines head) (when head (list (ui-divider))) (lines rows mark)))))
 
 ;;; --- code ----------------------------------------------------------------------
 
@@ -1032,7 +1032,7 @@ does, a function, or NIL."
   "A strip across the top of a page or its foot: ARGS in a row."
   (apply #'block :dir :row :align :center :gap 8 :pad '(10 16) :width :fill args))
 
-(defparameter *ui-aside* 680
+(defparameter *ui-aside* 760
   "How wide a window has to be, in points, for a page to have its `:aside' beside it.")
 
 (defun ui-page (&rest args)
@@ -1061,7 +1061,7 @@ points unless it is said, and `:fill' for a list. `:pad' is the air round it. Th
                                                        :pad pad :gap gap body))
                                          (when aside (block :width 1 :height :fill :above *ui-aside* :background "line"))
                                          (when aside
-                                           (apply #'block :scroll t :width 224 :height :fill :above *ui-aside*
+                                           (apply #'block :scroll t :width 248 :height :fill :above *ui-aside*
                                                   :pad '(12 8 24 8) :gap 1 aside)))
                                   (when footer (ui-divider))
                                   footer)))))))

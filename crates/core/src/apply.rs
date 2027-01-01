@@ -450,6 +450,10 @@ impl Editor {
             }
             EditorCommand::SceneEdit(edit) => self.edit_scene(edit),
             EditorCommand::SceneTable(id, rows) => {
+                // A page that is up has them too: one may go up with the little that is
+                // known at once and be given the rest when that has been read.
+                let buffers = std::iter::once(&mut self.buffer).chain(self.others.iter_mut());
+                buffers.filter_map(|b| b.scene.as_mut()).for_each(|s| s.set_rows(id, &rows));
                 self.tables.insert(id, rows);
             }
             EditorCommand::ReadFromMinibuffer {

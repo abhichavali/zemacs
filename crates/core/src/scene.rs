@@ -768,6 +768,13 @@ mod tests {
         ed.run_action("scene-search");
         ed.handle_key(Key::Esc);
         assert_eq!((ed.typing_in_scene(), ed.buffer.scene.as_ref().unwrap().tally()), (false, 2));
+        let drawn = ed.buffer.scene.as_ref().unwrap().built();
+        // More rows for the table while the page of it is up, and the same words typed.
+        let more = format!("{PAGE}\ntwo\ttwo\ttwo");
+        ed.apply(EditorCommand::SceneTable(7, std::sync::Arc::new(zemacs_gui::Rows::new(more))));
+        let scene = ed.buffer.scene.as_ref().unwrap();
+        assert_eq!(scene.tally(), 3);
+        assert_ne!(scene.built(), drawn, "and what was drawn of the old ones is not kept");
     }
 
     #[test]

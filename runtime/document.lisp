@@ -370,9 +370,9 @@ that is never closed goes on to the end, which is what one that is still arrivin
   "What a link does while `doc-nodes' draws: a function of its target that answers a
 function to call when it is clicked, or NIL for a link that is only words.")
 
-(defvar *doc-press* nil
-  "The same for words in the coding font: a function of them, for a key a click can say
-something about.")
+(defvar *doc-code* (constantly nil)
+  "How words written as code look: a function of them that answers a plist of a `run''s
+keywords, or NIL for the ordinary way. What is a key and not code is for the page to say.")
 
 (defun doc-runs (inlines &rest style)
   "INLINES as `run's in STYLE, a plist of a `run''s keywords."
@@ -384,11 +384,10 @@ something about.")
                (if (stringp x)
                    (push (apply #'run x style) out)
                    (case (first x)
-                     (:code (let ((does (and *doc-press* (funcall *doc-press* (second x)))))
-                              (push (apply #'run (second x)
-                                           (apply #'with style :family :mono :ground :code
-                                                  (when does (list :tag (scene-tag does)))))
-                                    out)))
+                     (:code (push (apply #'run (second x)
+                                         (apply #'with style :family :mono
+                                                (or (funcall *doc-code* (second x)) '(:ground :code))))
+                                  out))
                      (:bold (dolist (y (rest x)) (walk y (with style :bold t))))
                      (:italic (dolist (y (rest x)) (walk y (with style :italic t))))
                      (:link (let ((does (and *doc-follow* (funcall *doc-follow* (second x)))))
@@ -428,7 +427,10 @@ the number MARK or, MARK being (BLOCK . N), the Nth row of a table or item of a 
            (destructuring-bind (level inlines) (rest block)
              (block :name (doc-words inlines) :width :fill :pad (list (if (<= level 2) 8 4) 0 0 0)
                     (apply #'text :fit t
-                           (doc-runs inlines :bold t :size (case level (1 180) (2 120) (t 108)))))))
+                           (case level
+                             (1 (doc-runs inlines :bold t :size 120 :face "heading-1"))
+                             (2 (doc-runs inlines :bold t :size 110 :face "heading-2"))
+                             (t (doc-runs inlines :bold t :face "heading-3")))))))
           (:para (apply #'ui-text (doc-runs (second block))))
           (:code (%doc-listing (second block) (third block)))
           (:rule (ui-divider))
@@ -440,7 +442,7 @@ the number MARK or, MARK being (BLOCK . N), the Nth row of a table or item of a 
                               for i from 0
                               collect (block :dir :row :gap 9 :width :fill
                                              :name (when (eql i inside) "mark")
-                                             (ui-text (run marker :face "tertiary"))
+                                             (ui-text (run (if (string= marker "-") "•" marker) :face "tertiary"))
                                              (apply #'block :width :fill :gap 5 (doc-nodes words))))))
           (:table (destructuring-bind (head rows) (rest block)
                     (flet ((cells (row &rest style) (mapcar (lambda (c) (apply #'doc-runs c style)) row)))

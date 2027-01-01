@@ -495,7 +495,9 @@ impl Renderer {
         }
         if b.goes.is_some() && b.goes.as_ref() == page.reading {
             let radius = self.corner(Corners::Control, r);
-            self.fill_rounded(r.x, r.y, r.w, r.h, radius, rgba(page.inks.accent, (255.0 * CHOSEN) as u8));
+            let bar = chosen_ground(page.editor, page.inks.ink(ink::PAGE));
+            self.fill_rounded(r.x, r.y, r.w, r.h, radius, rgb(bar));
+            page.grounds.push((r, bar));
         }
         if b.item && page.chosen.is_some_and(|(id, _)| id == f.node) {
             let corners = if corners == Corners::Square { Corners::Control } else { corners };

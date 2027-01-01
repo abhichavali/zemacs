@@ -76,6 +76,10 @@ that KNOWN, a list of them, has already."
         (if group (push topic (cdr group)) (push (list (second topic) topic) groups))))
     (loop for (group . topics) in (nreverse groups) collect (cons group (reverse topics)))))
 
+(defun %help-in-order ()
+  "The topics as the contents have them, which is where `]' and `[' go."
+  (loop for (nil . topics) in (%help-groups) append topics))
+
 (defun %help-find (words)
   "The topic WORDS is the name of, or the first with them in its name, or NIL."
   (let ((topics (%help-topics)))
@@ -126,7 +130,6 @@ scrolled by TO."
     ;; What was typed would be carried over to the next page's field.
     (when (eq *help-view* :search) (scene-set))
     (setf *help-topic* (first topic) *help-view* :topic *help-from* nil)
-    (rename-buffer (format nil "*help: ~a*" *help-topic*))
     (with-inhibited-read-only (replace-region 0 (point-max) (cdddr topic)))
     (goto-char 0)
     (unless (derived-mode-p 'help-mode) (help-mode))
@@ -134,7 +137,11 @@ scrolled by TO."
     (scene-scroll to)
     (scene-goto (%help-entry *help-topic*))
     (cond (mark (scene-goto "mark" 6))
-          (part (scene-goto part))))
+          (part (scene-goto part)))
+    ;; Last, so that the buffer is never called after a topic it does not show yet.
+    (rename-buffer (format nil "*help: ~a*" *help-topic*))
+    ;; Typed while the page before this one was still up, which told that page of it.
+    (%help-typed (or (scene-text) "")))
   nil)
 
 (defun %help-visit (name &rest where)
@@ -149,9 +156,11 @@ words that are somewhere in the text. Without one, type what you are looking for
 j/k and C-d/C-u scroll, / searches, ] and [ go to the next topic and the one before, l goes
 back, and q closes it. SPC m z shows the text."
   (cond ((null (%help-topics)) (message "help: cannot find docs/guide.org"))
-        ((or (null topic) (string= topic "")) (%help-open) (%help-search ""))
-        ((%help-find topic) (%help-open) (%help-visit topic))
-        (t (%help-open) (%help-search topic))))
+        (t (%help-open)
+           (cond ((or (null topic) (string= topic "")) (%help-search ""))
+                 ((%help-find topic) (%help-visit topic))
+                 (t (%help-search topic)))
+           (message "/ search  ] next  q close"))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; A topic, as a page
@@ -163,7 +172,7 @@ back, and q closes it. SPC m z shows the text."
 (defun %help-contents (current)
   "The nodes of the list of every topic, CURRENT with its parts under it."
   (loop for (group . topics) in (%help-groups)
-        collect (block :pad '(12 8 3 8) (ui-label group :size 88 :bold t :face "tertiary"))
+        collect (block :pad '(12 8 3 8) (ui-label group :bold t :face "heading-3"))
         append (loop for topic in topics
                      collect (if (eq topic current)
                                  ;; One part of the page, so that all of it is in sight.
@@ -177,13 +186,12 @@ back, and q closes it. SPC m z shows the text."
 
 (defun %help-line (name does)
   "The line of the contents for the topic NAME, which the reader is on when it DOES nothing."
-  (block :width :fill :pad '(3 8) :corners :control :tag does
-         :background (unless does "accent") :tint 16
+  (block :width :fill :pad '(3 8) :corners :control :tag does :background (unless does "region")
          (ui-label name :bold (not does) :face (if does "secondary" "accent"))))
 
 (defun %help-beside (topic by)
   "The topic BY places after TOPIC in the contents, or NIL."
-  (let* ((topics (mapcan (lambda (group) (copy-list (rest group))) (%help-groups)))
+  (let* ((topics (%help-in-order))
          (at (+ by (position topic topics :test #'eq))))
     (when (<= 0 at (1- (length topics))) (nth at topics))))
 
@@ -195,21 +203,28 @@ see `ui-keys'."
           (ui-space)
           (when *help-back*
             (ui-button nil :icon "chevron-left" :kind :quiet :help "Back (l)" :tag #'help-back))
-          (block :width 220 (ui-field))
+          (block :width 220 :above 480 (ui-field))
+          (block :width :fill :below 480 (ui-field))
           (ui-button nil :icon "cross" :kind :quiet :help "Close (q)" :tag #'help-quit)))
 
 (defun %help-page (topic mark)
   "TOPIC as a page, with MARK of it lit."
   (let* ((*doc-follow* #'%help-follow)
          (keys (%help-keys))
-         (*doc-press* (lambda (key)
-                        (let ((does (gethash key keys)))
-                          (when does (lambda () (%help-say-key key does))))))
+         (*doc-code* (lambda (words)
+                       (when (%help-key-p words)
+                         (let ((command (gethash words keys)))
+                           (list* :ground :key :bold t
+                                  (when command
+                                    (list :tag (scene-tag (lambda () (%help-say-key words command))))))))))
          (before (%help-beside topic -1)) (after (%help-beside topic 1)))
     (apply #'ui-page
-           :header (%help-bar (ui-label (second topic) :face "tertiary")
-                              (ui-label "›" :face "tertiary")
-                              (ui-label (first topic) :bold t))
+           :header (%help-bar (block :dir :row :gap 8 :above 640
+                                     (ui-label (second topic) :face "tertiary")
+                                     (ui-label "›" :face "tertiary"))
+                              ;; The tab and the page's own title say it where there is
+                              ;; no room here.
+                              (block :above 480 (ui-label (first topic) :bold t)))
            :placeholder "Search help" :on-type #'%help-typed
            :aside (%help-contents topic)
            (append (doc-nodes (%help-blocks topic) :mark mark)
@@ -249,6 +264,19 @@ see `ui-keys'."
                    ;; A document that is not help, for somebody working on the editor.
                    (t (let ((path (ignore-errors (probe-file (runtime-file (concatenate 'string "../docs/" file))))))
                         (when path (lambda () (find-file (namestring path))))))))))))
+
+(defun %help-key-p (words)
+  "Whether WORDS, written as code, are the name of a key: `SPC f f', `C-x s', `<tab>', `g'."
+  (and (string/= words "")
+       (every (lambda (key)
+                (or (= (length key) 1)
+                    (member key '("SPC" "RET" "TAB" "S-TAB" "ESC" "Esc" "DEL" "Enter" "Backspace") :test #'string=)
+                    (and (char= (char key 0) #\<) (char= (char key (1- (length key))) #\>))
+                    ;; A modifier and a key: `M-x', `C-<up>'.
+                    (and (> (length key) 2) (find (char key 0) "CMSA") (char= (char key 1) #\-)
+                         (%help-key-p (subseq key 2)))
+                    (char= (char key 0) (code-char #x2318))))
+              (remove "" (split-string words #\Space) :test #'string=))))
 
 (defun %help-keys ()
   "What each key of Normal runs, by the way help writes it."
@@ -315,14 +343,14 @@ once, so that there is somewhere to type, and the rest as soon as it has been re
   (let ((topics (%help-topics)))
     (unless (eq *help-indexed* topics)
       (setf *help-indexed* nil
-            *help-table* (scene-table (mapcar (lambda (topic) (%help-row topic "")) topics) *help-table*)))
+            *help-table* (scene-table (mapcar (lambda (topic) (%help-row topic "")) (%help-in-order)) *help-table*)))
     *help-table*))
 
 (defun %help-fill ()
   "Read the rest of the index, if that has not been done."
   (let ((topics (%help-topics)))
     (unless (eq *help-indexed* topics)
-      (scene-table (let ((rows (mapcar #'%help-rows topics)))
+      (scene-table (let ((rows (mapcar #'%help-rows (%help-in-order))))
                      (append (mapcar #'first rows) (mapcan #'rest rows)))
                    *help-table*)
       (setf *help-indexed* topics))))

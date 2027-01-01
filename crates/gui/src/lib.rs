@@ -926,6 +926,24 @@ impl Scene {
         }
     }
 
+    /// The rows of table `id` are these now: whichever list shows it has them.
+    pub fn set_rows(&mut self, id: i64, rows: &Arc<Rows>) {
+        let mut mine = false;
+        for node in &mut self.nodes {
+            if let Node::List(list) = node {
+                if list.table == id {
+                    list.rows = rows.clone();
+                    mine = true;
+                }
+            }
+        }
+        if mine {
+            self.filter();
+            // The rows that were drawn say what the old ones did.
+            self.built = self.stamp;
+        }
+    }
+
     /// How many rows the lists show.
     pub fn tally(&self) -> usize {
         self.nodes.iter().map(|n| if let Node::List(l) = n { l.shown.len() } else { 0 }).sum()

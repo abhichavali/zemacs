@@ -1163,7 +1163,7 @@ What it adds:
 - **Mathematics is typeset.** `$x_1$` in a sentence is an =image-run= — a bitmap
   that wraps like a word and hangs below the baseline — and =\[ … \]= alone on
   its lines is a centred figure. Which of the two it is, is the =DISPLAY= flag
-  [[*LaTeX][=latex-fragments=]] has always answered and every caller before this threw away.
+  [[*LaTeX previews][=latex-fragments=]] has always answered and every caller before this threw away.
   =latex-preview= keys its id on the source, the size *and the foreground
   colour*, so an equation matches the text around it, follows =load-theme= and
   =C-+=, and costs a hash lookup rather than a TeX run the second time. A machine

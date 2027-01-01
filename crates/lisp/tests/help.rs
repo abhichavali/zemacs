@@ -103,10 +103,10 @@ fn help_shows_the_guide_first_and_every_heading_is_reachable() {
     press(&shared, &lisp, [Key::Char(']')]);
     on(&shared, "Videos");
     press(&shared, &lisp, [Key::Char('l')]);
-    on(&shared, "Org");
 
     // What is typed straight after the `/` is typed in the page's own field, before Lisp
-    // has heard of any of it, and is not lost when the page of what was found goes up.
+    // has heard of any of it, and is not lost when the page of what was found goes up. Nor
+    // when it is typed before the topic gone back to is even there, as it is here.
     press(&shared, &lisp, "/whole hunk".chars().map(Key::Char));
     wait(&shared, "what was found", |ed| {
         let scene = ed.buffer.scene.as_ref()?;

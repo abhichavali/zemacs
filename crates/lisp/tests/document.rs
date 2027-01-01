@@ -86,5 +86,5 @@ fn markdown_and_org_are_read_into_the_same_blocks_and_drawn() {
     let text = "# T\n\np **b** `c` [l](http://x)\n\n> q\n\n- i\n\n| h |\n|---|\n| r |\n\n***\n\n```lisp\n(car x)\n```";
     lisp.eval(format!("(let ((*doc-follow* (constantly (lambda () nil)))) (scene-set (apply #'ui-page (doc-nodes (doc-blocks {} :markdown)))))", quote(text)));
     wait(&shared, "the page", |ed| ed.buffer.scene.is_some().then_some(()));
-    assert_eq!(value(&shared, &lisp, "words", "(scene-words)"), "\"T\np b c l\nq\n-\ni\nh\nr\nlisp\nCopy\n(car x)\n\"");
+    assert_eq!(value(&shared, &lisp, "words", "(scene-words)"), "\"T\np b c l\nq\n•\ni\nh\nr\nlisp\nCopy\n(car x)\n\"");
 }

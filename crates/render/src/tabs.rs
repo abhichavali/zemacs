@@ -165,7 +165,8 @@ impl Renderer {
         self.strip.current = None;
         let shown = frame.window(frame.current).and_then(|w| editor.buffer_by_id(w.buffer));
         let Some(buf) = shown.filter(|b| b.kind != BufferKind::Dashboard) else { return };
-        let quiet = rgb(Letters::on(editor, chrome(editor), true).quiet);
+        let on = Letters::on(editor, chrome(editor), true);
+        let quiet = rgb(on.quiet);
         let tab = editor.tab(buf);
         let ui = Ui::body();
         let edge = (self.strip.lights + self.pt(12)).max(self.pt(12));
@@ -174,7 +175,7 @@ impl Renderer {
         let (x, y) = (bar.x + (bar.w - w) / 2, bar.y + (bar.h - self.ui_h(ui)) / 2);
         let after = self.ui_text(&name, x, y, quiet, ui);
         if tab.unsaved {
-            self.draw_dot(after + self.pt(7), bar, quiet);
+            self.draw_dot(after + self.pt(7), bar, rgb(on.unsaved(editor)));
         }
     }
 
@@ -313,7 +314,8 @@ impl Renderer {
             let a = place(xs[i], widths[i]);
             let here = Some(i) == at;
             let shown = here || frame.windows.iter().any(|w| w.buffer == tab.buffer);
-            let Letters { ground: base, strong, quiet } = if here { paper } else { on };
+            let letters = if here { paper } else { on };
+            let Letters { ground: base, strong, quiet } = letters;
             let ink = rgb(if shown { strong } else { quiet });
             let middle = |h: i32| a.y + (a.h - h) / 2;
             let mut x = a.x + pad;
@@ -346,7 +348,7 @@ impl Renderer {
                 self.stamp(Stamp::Cross(px), None, c.x + (cross - px) / 2, c.y + (cross - px) / 2, rgb(ink));
             } else if tab.unsaved {
                 let d = self.pt(6);
-                self.draw_dot(c.x + (cross - d) / 2, a, rgb(legible(accent(editor), base, 3.0)));
+                self.draw_dot(c.x + (cross - d) / 2, a, rgb(letters.unsaved(editor)));
             }
             // All of the strip's height, so that the top edge of the screen is a tab.
             let tab_area = Area { y: 0, h: bar.h, ..a };

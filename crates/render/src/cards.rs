@@ -304,7 +304,7 @@ impl Renderer {
         x = self.ui_text(&name, x, mid(self.ui_h(ui)), ink, ui) + self.pt(6);
         if tab.unsaved {
             let d = self.pt(6);
-            self.fill_rounded(x, mid(d), d, d, d / 2, rgb(accent(editor)));
+            self.fill_rounded(x, mid(d), d, d, d / 2, rgb(on.unsaved(editor)));
         }
 
         for button in BUTTONS {

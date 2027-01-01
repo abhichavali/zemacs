@@ -95,12 +95,18 @@ fn held(bar: [f32; 3], page: [f32; 3]) -> [f32; 3] {
 /// What a modeline stands on: the chrome, sunk towards the page in a window without the
 /// keyboard. `modeline-inactive` is for a config that wants to say what that is: a
 /// theme's was chosen to go with a bar that the rest of the window did not match.
+///
+/// Half way is the middle of the grey where the bar is inverse video, and a grey slab
+/// is what that is least like: it goes as far as the widest of the others would.
 pub(crate) fn modeline_bg(editor: &Editor, is_active: bool) -> [f32; 3] {
     let bar = chrome(editor);
-    match is_active {
-        true => bar,
-        false => editor.theme.own(HlKind::ModelineInactive).unwrap_or_else(|| mix(editor.settings.background, bar, 0.45)),
+    if is_active {
+        return bar;
     }
+    let page = editor.settings.background;
+    let far = (oklab(bar)[0] - oklab(page)[0]).abs();
+    let idle = || mix(page, bar, 0.45 * (0.25 / far).min(1.0));
+    editor.theme.own(HlKind::ModelineInactive).unwrap_or_else(idle)
 }
 
 /// What stands on one ground of the chrome: the part that matters, and the rest.
@@ -123,15 +129,26 @@ impl Letters {
             Some(c) => c,
             None => legible(fg, ground, 4.5),
         };
-        let quiet = editor.theme.color(HlKind::Comment, mix(ground, text, 0.6));
+        let quiet = quiet(editor, ground);
         match active {
-            true => Letters { ground, strong: text, quiet: legible(quiet, ground, 4.5) },
+            true => Letters { ground, strong: text, quiet },
             false => Letters {
                 ground,
                 strong: legible(mix(ground, text, 0.68), ground, 4.0),
                 quiet: legible(mix(ground, quiet, 0.85), ground, 3.0),
             },
         }
+    }
+
+    /// The ground a little nearer what is written on it.
+    pub(crate) fn lifted(&self, by: f32) -> [f32; 3] {
+        let to = if oklab(self.strong)[0] > oklab(self.ground)[0] { by } else { -by };
+        lit(self.ground, to)
+    }
+
+    /// The dot of work that is not on disk, which is one colour wherever it is.
+    pub(crate) fn unsaved(&self, editor: &Editor) -> [f32; 3] {
+        legible(editor.theme.color(HlKind::Warning, accent(editor)), self.ground, 3.0)
     }
 
     /// Knocked out of a solid block of `block`: in the page's colour, as if the block had
@@ -191,28 +208,36 @@ pub fn panel_colors(editor: &Editor) -> [[f32; 3]; 3] {
     [popup_bg(editor, 0.03), popup_border(editor, 0.35), accent(editor)]
 }
 
-/// The lit edge: the strip's background pushed toward white.
+/// `c` a share `by` of the way to the lightest it could be, or to the darkest where
+/// `by` is less than nothing, and its hue the same: a purple bar has purple edges.
+pub(crate) fn lit(c: [f32; 3], by: f32) -> [f32; 3] {
+    let [light, a, b] = oklab(c);
+    let light = if by < 0.0 { light * (1.0 + by) } else { light + (1.0 - light) * by };
+    from_oklab([light, a, b])
+}
+
+/// The lit edge: the strip's background pushed toward the light.
 ///
-/// Toward *white* rather than by a fixed amount, because a light theme's
+/// By a share of what is left rather than a fixed amount, because a light theme's
 /// modeline is already near the top of the range and adding a constant would
 /// clip both edges to the same colour, flattening the bevel. And further the
 /// lighter it is: what is an edge on a grey bar is a white wire on a black one.
 /// ponytail: hardcoded; wants a settable highlight shade.
 pub(crate) fn highlight_shade(base: [f32; 3]) -> [f32; 3] {
-    mix(base, [1.0; 3], 0.18 + 0.60 * lightness(base))
+    lit(base, 0.18 + 0.60 * lightness(base))
 }
 
-/// The shadowed edge — [`highlight_shade`] toward black, by the same measure the
+/// The shadowed edge — [`highlight_shade`] toward the dark, by the same measure the
 /// other way about: a dark bar has little further down to go, and half of black on
 /// a white one is a rule drawn round it. ponytail: hardcoded; wants a settable
 /// shadow shade.
 pub(crate) fn shadow_shade(base: [f32; 3]) -> [f32; 3] {
-    mix(base, [0.0; 3], 0.55 - 0.27 * lightness(base))
+    lit(base, 0.27 * lightness(base) - 0.45)
 }
 
 /// The floor of a well in a raised bar.
 pub(crate) fn sunk(ground: [f32; 3]) -> [f32; 3] {
-    mix(ground, [0.0; 3], 0.14 - 0.09 * lightness(ground))
+    lit(ground, 0.06 * lightness(ground) - 0.10)
 }
 
 fn lightness(c: [f32; 3]) -> f32 {

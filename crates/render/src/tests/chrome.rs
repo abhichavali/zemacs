@@ -110,12 +110,80 @@ fn bevel_shades_straddle_the_strip_background() {
 
         // A Lisp `(set-syntax-color "modeline" ...)` overrides the derived
         // shade; leaving it unset is what keeps the strip tracking the theme.
-        ed.apply(zemacs_core::EditorCommand::SetSyntaxColor(
-            "modeline".into(),
-            [0.5, 0.0, 0.0],
-        ));
+        let say = |ed: &mut Editor, face: &str, c| {
+            ed.apply(zemacs_core::EditorCommand::SetSyntaxColor(face.into(), c));
+        };
+        say(&mut ed, "modeline", [0.5, 0.0, 0.0]);
         assert_eq!(modeline_bg(&ed, true), [0.5, 0.0, 0.0]);
-        assert_eq!(modeline_bg(&ed, false), idle, "inactive is its own face");
+        assert_eq!(chrome(&ed), [0.5, 0.0, 0.0], "and the tabs stand on it too");
+        // The idle one is that colour, sunk, until it is given one of its own.
+        let sunk = modeline_bg(&ed, false);
+        assert!(sunk != idle && sunk[0] - sunk[1] > 0.05, "{sunk:?}");
+        say(&mut ed, "modeline-inactive", [0.1, 0.2, 0.3]);
+        assert_eq!(modeline_bg(&ed, false), [0.1, 0.2, 0.3]);
+        assert_eq!(modeline_bg(&ed, true), [0.5, 0.0, 0.0]);
+    }
+}
+
+/// An editor in a theme of these three colours, as `load-theme` leaves it.
+fn themed(page: [f32; 3], text: [f32; 3], bar: [f32; 3]) -> Editor {
+    let mut ed = Editor::new();
+    ed.settings.background = page;
+    ed.settings.foreground = text;
+    ed.apply(zemacs_core::EditorCommand::SetSyntaxColor("modeline".into(), bar));
+    ed.apply(zemacs_core::EditorCommand::ThemeStated);
+    ed
+}
+
+const ARCADE: [[f32; 3]; 3] = [[0.04, 0.04, 0.07], [0.95, 0.93, 1.0], [0.149, 0.125, 0.251]];
+const PAPER: [[f32; 3]; 3] = [[0.98, 0.94, 0.78], [0.24, 0.22, 0.21], [0.70, 0.60, 0.45]];
+const INVERSE: [[f32; 3]; 3] = [[0.97, 0.97, 0.95], [0.06, 0.06, 0.06], [0.06, 0.06, 0.06]];
+
+/// A theme's bar is the chrome, hue and all, and only a slab is held back: lighter, and
+/// still of its own hue.
+#[test]
+fn the_chrome_is_the_themes_own_bar_and_only_a_slab_is_held_back() {
+    let at = |[page, text, bar]: [[f32; 3]; 3]| chrome(&themed(page, text, bar));
+    assert_eq!(at(ARCADE), ARCADE[2]);
+    assert_eq!(at(INVERSE), INVERSE[2], "inverse video is meant");
+    let held = at(PAPER);
+    assert!(luma(held) > luma(PAPER[2]) && luma(held) < luma(PAPER[0]), "{held:?}");
+    assert!(held[0] > held[1] && held[1] > held[2], "a tan bar is tan: {held:?}");
+}
+
+/// A window without the keyboard has the same bar sunk towards its page, and never a slab
+/// of the grey half way between the two.
+#[test]
+fn the_idle_bar_is_between_the_page_and_the_bar_and_nearer_the_page() {
+    for [page, text, bar] in [ARCADE, PAPER, INVERSE] {
+        let ed = themed(page, text, bar);
+        let (idle, bar) = (modeline_bg(&ed, false), modeline_bg(&ed, true));
+        let (to_page, to_bar) = ((luma(idle) - luma(page)).abs(), (luma(idle) - luma(bar)).abs());
+        assert!(to_page > 0.02 && to_page < to_bar, "{idle:?} between {page:?} and {bar:?}");
+    }
+    let ed = themed(INVERSE[0], INVERSE[1], INVERSE[2]);
+    assert!(luma(modeline_bg(&ed, false)) > 2.2, "a light grey on a white page");
+}
+
+/// Everything on the chrome can be read: on its ground, on an idle one's, and knocked out
+/// of a block of any colour a theme may have for a mode.
+#[test]
+fn what_stands_on_the_chrome_can_be_read() {
+    for [page, text, bar] in [ARCADE, PAPER, INVERSE] {
+        let ed = themed(page, text, bar);
+        let on = Letters::on(&ed, chrome(&ed), true);
+        assert!(contrast(on.strong, on.ground) >= 4.5 && contrast(on.quiet, on.ground) >= 4.5, "{on:?}");
+        let idle = Letters::on(&ed, modeline_bg(&ed, false), false);
+        assert!(contrast(idle.strong, idle.ground) >= 4.0 && contrast(idle.quiet, idle.ground) >= 3.0, "{idle:?}");
+        for r in 0..=4 {
+            for g in 0..=4 {
+                for b in 0..=4 {
+                    let block = [r, g, b].map(|v| v as f32 / 4.0);
+                    let cut = Letters::cut(&ed, block);
+                    assert!(contrast(cut.strong, block) >= 4.5, "{cut:?}");
+                }
+            }
+        }
     }
 }
 

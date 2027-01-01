@@ -108,6 +108,43 @@ fn a_long_message_is_cut_and_not_what_is_beside_it() {
     assert!(parts[1].w >= 200 && parts[1].x + parts[1].w + GAPS.block <= parts[2].x, "{parts:?}");
 }
 
+/// A message goes between the two groups and moves neither, however long it is. Where
+/// there is no room for even a little of it, it has the right group's until it is read;
+/// the mode and the name are never what gives way.
+#[test]
+fn a_message_goes_between_the_groups_and_moves_neither() {
+    let (left, right) = shipped();
+    let quiet: Vec<_> = left.into_iter().filter(|p| !p.is('s')).collect();
+    let at = |room: i32, text: &str| {
+        let (mut parts, mut blocks) = lay_strip(quiet.clone(), right.clone(), room, GAPS);
+        let before = parts.clone();
+        let said = parts_of(&[seg("  %s", &format!("  {text}"), false)]).remove(0);
+        say(&mut parts, &mut blocks, said, room, 60, GAPS);
+        (before, parts, blocks)
+    };
+    for text in ["ok", "wrote 12 lines", &"word ".repeat(60)] {
+        for room in 0..=900 {
+            let (before, parts, blocks) = at(room, text);
+            let rest: Vec<_> = parts.iter().filter(|p| !p.is('s')).cloned().collect();
+            let left = before.iter().filter(|p| p.is('m') || p.is('b') || p.is('+')).count();
+            assert!(rest == before || rest == before[..left], "{room}: {rest:?}");
+            assert_eq!(blocks.iter().map(|b| b.parts.len()).sum::<usize>(), parts.len());
+            for b in blocks.windows(2) {
+                assert!(b[0].x + b[0].w <= b[1].x && b[0].parts.end == b[1].parts.start, "{room}: {b:?}");
+            }
+            if let Some(i) = parts.iter().position(|p| p.is('s')) {
+                assert!(parts[i].w >= parts[i].full.min(60) && parts[i].x + parts[i].w <= room, "{room}");
+                // A click on it is a click on the message.
+                let hit = part_at(&parts, &blocks, parts[i].x + 1).map(|p| p.template);
+                assert_eq!(hit, Some("  %s"));
+            }
+        }
+    }
+    assert!(at(900, "ok").1.iter().any(|p| p.is('p')), "a wide window has both");
+    let narrow = at(330, "wrote 12 lines").1;
+    assert!(narrow.iter().any(|p| p.is('s')) && !narrow.iter().any(|p| p.is('l')), "{narrow:?}");
+}
+
 /// The boundary between two parts, the end of a chip past its words, and the empty
 /// middle of a strip: what a click says it hit is what was drawn there.
 #[test]

@@ -218,7 +218,13 @@ impl Renderer {
                 !message
             });
         }
-        let said = said.filter(|_| up && st.active);
+        // One line, whatever it was told in; and not what a part says already, which is
+        // how `recording @a' comes to be there.
+        let said = said.filter(|_| up && st.active).and_then(|(template, mut segment)| {
+            segment.text = format!("  {}", segment.text.split_whitespace().collect::<Vec<_>>().join(" "));
+            let twice = left.iter().chain(&right).any(|(_, part)| part.text.trim() == segment.text.trim());
+            (!twice).then_some((template, segment))
+        });
         if said.is_some() {
             // Where a file is stands in the same place, and is there again after it.
             left.retain(|(template, _)| !codes(template).eq("d".chars()));
@@ -445,7 +451,7 @@ impl Renderer {
                         _ => 0.0,
                     };
                     let passing = "skNd".chars().any(|c| first.is(c));
-                    Letters::on(st.editor, mix(st.ink.ground, st.ink.strong, if passing { 0.0 } else { step }), st.active)
+                    Letters::on(st.editor, st.ink.lifted(if passing { 0.0 } else { step }), st.active)
                 });
                 self.draw_slanted(st, b, ink.ground, ends);
                 ink
@@ -601,7 +607,7 @@ impl Renderer {
         let (from, to) = if p.filled { (b.x, b.x + b.w) } else { (from, to) };
         let a = Area { x: from, y: st.inner.y, w: to - from, h: st.inner.h };
         if !p.filled {
-            self.fill(a.x, a.y, a.w, a.h, rgb(mix(ground, st.ink.strong, 0.08)));
+            self.fill(a.x, a.y, a.w, a.h, rgb(Letters { ground, ..st.ink }.lifted(0.07)));
         }
         self.draw_bevel(a, self.pt(1), ground);
     }

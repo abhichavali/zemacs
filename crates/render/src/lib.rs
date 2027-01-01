@@ -93,7 +93,7 @@
 //!   branch) and the logo made small.
 //! - `dashboard.rs` — the dashboard: the theme's picture, the menu, and what to
 //!   drop when the window is short.
-//! - `popup.rs` — the floating surfaces: what they share (their colours, keycaps,
+//! - `popup.rs` — the floating surfaces: what they share (their colours, names of keys,
 //!   the chosen row, what of them can be pressed), and the small ones, which are
 //!   completion at the cursor and its documentation, the right-click menu, the
 //!   hover box and the notice.

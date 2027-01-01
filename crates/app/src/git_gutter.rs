@@ -268,7 +268,12 @@ impl Gutter {
         // Typed over since the text was sent. `None` is more edits than the log
         // holds, and those edits have already made the next question due.
         let Some(later) = buffer.changes_since(answer.version) else { return };
-        let root = seen.at.as_ref().map(|at| at.repo.clone());
+        // As the file was opened and not as git spells it, which has followed every link
+        // on the way there.
+        let root = seen.at.as_ref().filter(|at| seen.path.ends_with(&at.path)).and_then(|at| {
+            let up = at.path.components().count();
+            seen.path.ancestors().nth(up).map(Path::to_path_buf)
+        });
         let mut marks = GitMarks { hunks: answer.hunks, branch: answer.branch, root, blame: None };
         for c in later {
             marks.adjust(c.start, c.old_end - c.start, c.new_end - c.start);

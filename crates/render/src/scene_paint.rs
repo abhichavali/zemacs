@@ -418,12 +418,13 @@ impl Renderer {
     /// what is in the box may be faded and turned with it.
     fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area, down: bool) {
         let radius = self.corner(skin.corners, r);
-        // A square control is Emacs' `:box' whatever the look; in a bevelled one
-        // everything with a line is. What is written in, or read out of, is sunk.
+        // A square control is Emacs' `:box' whatever the look; in a bevelled one what is
+        // read out of a page is sunk, and a card stands out by `framed`.
         let control = skin.corners == Corners::Control && radius == 0 && skin.background.is_some();
+        let sunken = skin.background == Some(ink::SUNKEN);
         let edge = match skin.bevel {
-            None if skin.border.is_some() && (control || self.bevelled()) => {
-                Some(if skin.background == Some(ink::SUNKEN) { Bevel::Sunken } else { Bevel::Raised })
+            None if skin.border.is_some() && (control || (sunken && self.bevelled())) => {
+                Some(if sunken { Bevel::Sunken } else { Bevel::Raised })
             }
             edge => edge,
         };

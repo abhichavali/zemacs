@@ -800,8 +800,8 @@ init changes it, and =(set-smart-keys nil)= turns the typing half off.
 Stop a Python, C or C++ program where you want to look, see its variables, and go on
 a line at a time. =SPC d b= marks a line with a red dot, =SPC d d= saves the file and
 runs it, and it stops *before* that line is run. Beside the code come two windows:
-the panel, with the call stack and the variables, and the console, with what the
-program prints.
+the panel, which says how things stand and has the variables, the call stack and the
+breakpoints, and the console, with what the program prints.
 
 | Keys                | Does                                                      |
 |---------------------+-----------------------------------------------------------|
@@ -809,7 +809,7 @@ program prints.
 | =SPC d d=, =F5=         | Debug this file; when stopped, go on to the next breakpoint |
 | =F10=, =F11=, =F12=       | Step over this line, into the function it calls, out of this one (also =SPC d n=, =s=, =o=) |
 | =SPC d h=             | Run to the cursor                                         |
-| =SPC d p=             | Pause a program that is running                           |
+| =SPC d p=, =F6=         | Pause a program that is running                           |
 | =SPC d r=, =SPC d q=    | Start over; stop. =SPC d q= again closes the windows        |
 | =SPC d k=             | The value of the name under the cursor, or of the selection |
 | =SPC d e=, =SPC d w=    | Evaluate an expression; keep one in the panel             |
@@ -829,24 +829,66 @@ program prints.
 | =SPC d B=             | Stop only when something is true: =i == 40=                 |
 | =SPC d l=             | Print and do not stop: =i is {i}=                           |
 | =SPC d x=             | Stop where an exception is raised even if it is caught, or no longer |
+| =SPC d O=             | This one off without forgetting it, or on again            |
 | =SPC d X=             | Every breakpoint away                                     |
 
 An exception that nothing catches stops the program where it was raised and says what
 it is; so does a test that fails.
 
-*In the panel*, =RET= goes to a stack frame, opens a value or goes to a breakpoint; =a=
-watches an expression, =x= takes a watch or breakpoint away, =q= closes. A value the
-last step changed is lit up. *In the console*, type an expression after =❯= and =RET=:
+*In the panel*, every button says its key, and one with nothing to do is grey. =j= and =k=
+go from row to row and =RET= or a click does what a row is for: opens a value, goes to a
+stack frame or a breakpoint, or closes a part of the panel. =a= watches an expression, =t=
+turns a breakpoint off or on, =x= takes a watch or a breakpoint away, =q= closes. A value the
+last step changed is marked. *In the console*, type an expression after =❯= and =RET=:
 it is worked out where the program is stopped, and may change it (=total = 0=). =i= starts
 typing, =C-p= and =C-n= bring back earlier ones. In C++ a line that starts with =`= is a
 command for lldb.
 
 *The first time*, Python needs =debugpy=: =SPC d d= offers to install it, in
-=~/.zemacs.d/debugpy= and not in your project (=M-x debug-setup=). Your program runs with
+=~/.zemacs.d/debugpy= and not in your project, and so does a button in the panel
+(=M-x debug-setup=). Your program runs with
 its project's =.venv=. C and C++ need Xcode's command line tools, and macOS asks for your
 password when lldb first debugs something; to be asked no more, run
 =sudo DevToolsSecurity -enable= once in a terminal. What there is to set is in
 [[file:config.org][config.org]].
+
+* Notebooks
+
+A Jupyter notebook (=.ipynb=) opens as its cells, in one buffer you edit like any other.
+=In [3]:= is a cell of code and =Out[3]:= what it answered, with a rule over each cell and a
+bar down the side of the one you are in. =S-RET= runs it and goes to the next. The first
+run starts a Jupyter server and the notebook's own kernel, which needs =jupyter= installed.
+
+| Keys (Normal)       | Does                                                      |
+|---------------------+-----------------------------------------------------------|
+| =C-c C-c=, =SPC m c=    | Run this cell; what it prints arrives under it as it is printed |
+| =S-RET=, =SPC m n=      | Run it and go to the next one, making one at the end      |
+| =SPC m a=             | Run them all                                              |
+| =SPC m A=, =SPC m B=    | Run all above; run this one and all below                 |
+| =SPC m i=, =SPC m 0=    | Interrupt the kernel; start it over                       |
+| =SPC m k=             | Another kernel: on this machine, a server's URL, or =ssh HOST= |
+| =] ]=, =[ [=            | The next cell, the one before                             |
+| =SPC m o=, =SPC m O=    | A new cell below, above                                   |
+| =M-j=, =M-k=            | Move this cell down, up, with its output                  |
+| =SPC m m=             | Code to prose, or prose to code                           |
+| =SPC m d=             | Delete it; =u= brings it back                               |
+| =TAB=, =z a=            | Show all of a long output, or its first lines             |
+| =SPC m x=             | Clear every output                                        |
+| =SPC m ?=             | This page                                                 |
+
+- *How a cell stands* is beside its number: =queued=, =running 12 s=, how long it took when it
+  has run, =failed=, or =not run= when one before it failed. The modeline has the kernel, and
+  how many cells it has to run.
+- *An error* shows its traceback with the code in its colours, and the line it came from is
+  marked there and in the cell, until you change the cell.
+- *A table of pandas'* is laid out from its values, as wide as it has to be. What is left
+  out of a wide one is a column of =…=.
+- *Prose is org*: headings, lists, links and =$x^2$= are drawn as in an org file, and org's keys
+  work while you are in it.
+- =:w= writes the file as Jupyter would have, so =git diff= shows the cells you changed.
+
+What there is to set is in [[file:config.org][config.org]], and everything about kernels, servers and remote
+machines in the [[file:reference.org][reference]], under Notebooks.
 
 * Writing Lisp
 

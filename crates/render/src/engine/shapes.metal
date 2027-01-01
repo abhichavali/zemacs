@@ -226,7 +226,14 @@ fragment float4 screen(In in [[stage_in]], texture2d<float> tex [[texture(0)]], 
     float3 col = k > 0 ? sharp(tex, mixing, s, size) : tex.read(uint2(p)).rgb;
     // Not past the middle of the light's last pixel: its texture goes on, with nothing in it.
     float2 last = 2 * ceil(size * 0.5) - 1;
-    if (glow > 0) col += max(lit.sample(mixing, min(s, last) * in.v.yz).rgb - r[2].rgb, 0.0) * (1.3 * glow) * (1 - 0.6 * col);
+    if (glow > 0) {
+        // It falls on what is darker than it is: a bar that is one colour all over stays
+        // that colour. And the thicker the light the less of it, or the letters cut out
+        // of a bright block would fill up with it.
+        float3 e = max(lit.sample(mixing, min(s, last) * in.v.yz).rgb - max(col, r[2].rgb), 0.0);
+        float thin = 1 - min(max(e.r, max(e.g, e.b)), 1.0);
+        col += e * (2.0 * glow * thin * thin);
+    }
     if (scan > 0) {
         // A bright row is a wide one, and fills more of the gap beside it.
         float beam = 0.5 + 0.5 * cos(6.2831853 * s.y / r[1].z);

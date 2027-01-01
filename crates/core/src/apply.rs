@@ -196,6 +196,7 @@ impl Editor {
                 // which runs in whichever buffer is live by the time it does.
                 if self.buffer.major_mode != name {
                     self.buffer.video = None;
+                    self.buffer.mode_process.clear();
                 }
                 self.buffer.major_mode = name.clone();
                 self.buffer.line_numbers = Some(self.gutter_for_mode(&name));
@@ -404,6 +405,12 @@ impl Editor {
             // be typeset rather than edited.
             EditorCommand::SetReadOnly(on) => self.buffer.read_only = on,
             EditorCommand::SetCodec(codec) => self.buffer.codec = codec,
+            EditorCommand::SetModeProcess { buffer, text } => {
+                let id = buffer.unwrap_or(self.buffer.id);
+                if let Some(b) = self.buffer_by_id_mut(id) {
+                    b.mode_process = text;
+                }
+            }
             EditorCommand::LoadText { buffer, text } => {
                 if self.revert_buffer(buffer, &text) {
                     if let Some(b) = self.buffer_by_id_mut(buffer) {

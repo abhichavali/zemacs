@@ -102,6 +102,9 @@ fn an_overlay_hides_frames_places_and_measures() {
     field("(overlay-put *o* 'underline t)", |o| o.underline);
     field("(overlay-put *o* 'underline nil)", |o| !o.underline);
     field("(overlay-put *o* 'strike t)", |o| o.strike);
+    field("(overlay-put *o* 'line-rule t)", |o| o.line_rule);
+    field("(overlay-put *o* 'line-rule nil)", |o| !o.line_rule);
+    field("(overlay-put *o* 'line-bar \"accent\")", |o| o.line_bar == Some(HlKind::Accent));
     field("(overlay-put *o* 'badge \"keyword\")", |o| o.badge == Some(HlKind::Keyword));
     field("(overlay-put *o* 'badge nil)", |o| o.badge.is_none());
     field("(overlay-put *o* 'wave 'error)", |o| o.wave == Some(HlKind::Error));

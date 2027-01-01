@@ -578,7 +578,9 @@ pub(super) fn screen(to: &mut Pixels, r: &[V4], spill: f32) {
             let mut col = if k > 0.0 { sharp(&from, s) } else { seen(*px) };
             if let Some(lit) = &lit {
                 let l = lit.at(s[0] / (2 * lit.w) as f32, s[1] / (2 * lit.h) as f32);
-                col = std::array::from_fn(|i| col[i] + (l[i] - page[i]).max(0.0) * 1.3 * glow * (1.0 - 0.6 * col[i]));
+                let e = [0, 1, 2].map(|i| (l[i] - col[i].max(page[i])).max(0.0));
+                let thin = 1.0 - e[0].max(e[1]).max(e[2]).min(1.0);
+                (0..3).for_each(|i| col[i] += e[i] * 2.0 * glow * thin * thin);
             }
             let mut light = 1.0;
             if scan > 0.0 {

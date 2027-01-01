@@ -299,7 +299,13 @@ impl Renderer {
             return self.fill_rounded(a.x, a.y, a.w, a.h, r, fill);
         }
         if self.bevelled() {
-            return self.relief(a, r, b, fill);
+            // The two tones are of the ground, and on a page as light as it is the lit
+            // one is not there to be seen. So the line is outside them, as it was round
+            // a workstation's windows.
+            let n = self.pt(1);
+            self.fill_rounded(a.x, a.y, a.w, a.h, r, line);
+            let a = Area { x: a.x + n, y: a.y + n, w: a.w - 2 * n, h: a.h - 2 * n };
+            return self.relief(a, (r - n).max(0), b, fill);
         }
         // The ground stops half way under a solid line: at the outer edge both are
         // only partly there, and the ground would show round the line as a hair.

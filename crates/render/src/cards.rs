@@ -183,11 +183,15 @@ impl Renderer {
     /// What is round a pane that is a card, and a float, over what is in it.
     fn card_edge(&mut self, editor: &Editor, a: Area, r: i32, active: bool) {
         let b = self.pt(self.look.border);
-        if self.bevelled() && r == 0 {
-            return self.relief_edges(a, b, rgb(editor.settings.background));
-        }
+        // The line says which pane has the keyboard, which two tones cannot.
         let line = self.card_line(editor, active);
-        self.outline(a, r, b, line);
+        if !self.bevelled() || r > 0 {
+            return self.outline(a, r, b, line);
+        }
+        let n = self.pt(1);
+        self.outline(a, 0, n, line);
+        let a = Area { x: a.x + n, y: a.y + n, w: a.w - 2 * n, h: a.h - 2 * n };
+        self.relief_edges(a, b, rgb(editor.settings.background));
     }
 
     /// The line between two panes that touch, and what says that it can be moved: a

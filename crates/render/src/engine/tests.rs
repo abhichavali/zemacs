@@ -145,6 +145,16 @@ fn a_tube_does_what_its_dials_say_and_nothing_else() {
     let at = |p: &Pixels, x: usize, y: usize| i32::from(p.px[y * W + x][1]);
     assert!(at(&glow, 11, 45) > 60 && at(&glow, 14, 45) > at(&glow, 18, 45), "{} {}", at(&glow, 11, 45), at(&glow, 14, 45));
     assert!((at(&glow, 100, 45) - 16).abs() <= 1, "the page does not glow");
+    // A letter cut out of a bright block, 4 pixels wide, is still to be read there: 4.5
+    // to 1, which is what everything written on a block is held to.
+    let mut block = Pixels { w: W, h: 90, px: vec![[90, 220, 250, 255]; W * 90] };
+    (0..90).for_each(|y| (60..64).for_each(|x| block.px[y * W + x] = page));
+    let t = Tube { glow: 0.6, page: [page[2], page[1], page[0]].map(|v| f32::from(v) / 255.0), density: 1.0, ..Tube::default() };
+    soft::screen(&mut block, &t.rows((W as u32, 90)), t.spill());
+    assert!((at(&block, 20, 45) - 220).abs() <= 1, "a bar all of one colour stays that colour: {}", at(&block, 20, 45));
+    let seen_at = |x: usize| [2, 1, 0].map(|i| f32::from(block.px[45 * W + x][i]) / 255.0);
+    let told = crate::mode_line::contrast(seen_at(20), seen_at(62));
+    assert!(told > 4.5, "the letter filled up: {told}");
     let rows = seen(Tube { scanlines: 1.0, ..Tube::default() });
     let dark = (1..89).filter(|&y| at(&rows, 5, y) < at(&rows, 5, y - 1) && at(&rows, 5, y) <= at(&rows, 5, y + 1)).count();
     assert!((28..=31).contains(&dark), "{dark} rows of three pixels");

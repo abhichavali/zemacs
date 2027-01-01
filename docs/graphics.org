@@ -17,7 +17,7 @@ alike. Four dials, each a percentage and 0 when a theme says nothing, for a conf
 theme's =theme-look=:
 
 | =(set-screen-scanlines 25)= | the dark between the rows; a bright row fills more of it |
-| =(set-screen-glow 35)=      | light that text and blocks spill round them, as phosphor does |
+| =(set-screen-glow 35)=      | light that text and blocks spill on what is darker beside them, as phosphor does; on a light page there is nothing to see |
 | =(set-screen-curve 20)=     | the bulge of the glass; the pointer follows it |
 | =(set-screen-vignette 30)=  | the corners, darker |
 

@@ -8,6 +8,9 @@
 //! of three things they are to each other. None, and the second goes on where the
 //! first ended. One, and they are a word apart, in one block: a file's name and the
 //! dot that says it is not saved. Two or more, and they are different matters.
+//!
+//! A message is no part of either group. It is put into what they leave between them
+//! once they are in their places ([`say`]), and so it cannot move one of them.
 
 use super::*;
 
@@ -17,6 +20,10 @@ pub(crate) struct Piece<'a> {
     pub template: &'a str,
     /// What it says, with no blanks at its ends.
     pub text: String,
+    /// The file of an icon in front of that, or with none of it.
+    pub icon: Option<std::sync::Arc<str>>,
+    /// Which of its buffer's facts it is, when it is one.
+    pub fact: Option<usize>,
     pub face: Option<HlKind>,
     pub bold: bool,
     pub filled: bool,
@@ -60,8 +67,10 @@ impl<'a> Piece<'a> {
     pub(crate) fn new(template: &'a str, seg: &modeline::Segment) -> Option<Self> {
         let text = seg.text.trim();
         let blanks = |s: &str| s.chars().count();
-        (!text.is_empty()).then(|| Piece {
+        (!text.is_empty() || seg.icon.is_some()).then(|| Piece {
             template,
+            icon: seg.icon.clone(),
+            fact: seg.fact,
             before: blanks(&seg.text) - blanks(seg.text.trim_start()),
             after: blanks(&seg.text) - blanks(seg.text.trim_end()),
             text: text.to_string(),
@@ -104,16 +113,17 @@ fn worth(template: &str) -> u8 {
         .map(|c| match c {
             'b' | 'f' => 12,
             'm' => 11,
-            '+' => 10,
+            '+' | 'q' => 10,
             'k' => 9,
             'l' | 'c' => 8,
             's' => 7,
-            'r' => 6,
+            'r' | 'i' => 6,
             'M' => 5,
             'B' => 4,
-            'p' => 3,
-            'N' => 3,
+            'p' | 'N' | 'L' => 3,
             'n' => 2,
+            // Where a file is fills what nothing else wants.
+            'd' => 0,
             _ => 1,
         })
         .max()
@@ -263,6 +273,34 @@ pub(crate) fn lay_strip<'a>(
     }
     left.append(&mut right);
     (left, blocks)
+}
+
+/// Put a message between the two groups, `few` pixels of it at the least: cut to what is
+/// there, and neither group moves. Where there is not even that much, it takes the right
+/// group's room for as long as it is up, and the name and the mode stay where they are.
+pub(crate) fn say<'a>(parts: &mut Vec<Piece<'a>>, blocks: &mut Vec<Block>, mut said: Piece<'a>, room: i32, few: i32, g: Gaps) {
+    let split = blocks.partition_point(|b| !b.right);
+    let from = blocks[..split].last().map_or(0, |b| b.x + b.w + g.block);
+    let to = blocks.get(split).map_or(room, |b| b.x - g.block);
+    let round = 2 * ends(&said, g);
+    let least = said.full.min(few);
+    let at = blocks.get(split).map_or(parts.len(), |b| b.parts.start);
+    let to = match to - from - round >= least {
+        true => to,
+        false if room - from - round < least => return,
+        false => {
+            parts.truncate(at);
+            blocks.truncate(split);
+            room
+        }
+    };
+    said.w = said.full.min(to - from - round);
+    said.x = from + round / 2;
+    parts.insert(at, said);
+    for b in &mut blocks[split..] {
+        b.parts = b.parts.start + 1..b.parts.end + 1;
+    }
+    blocks.insert(split, Block { x: from, w: parts[at].w + round, parts: at..at + 1, right: false });
 }
 
 /// The part at `x`, out to the ends of its block and halfway to its neighbours.

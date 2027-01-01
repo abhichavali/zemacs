@@ -180,6 +180,7 @@ pub use dashboard::Stage;
 pub use font::monospace_fonts;
 pub use hit::LineOnScreen;
 pub use lines::gutter_on;
+pub use mode_line::StripHit;
 pub use popup::Spot;
 pub use scroll_bar::BarId;
 use boxes::*;
@@ -463,6 +464,11 @@ pub struct Renderer {
     /// Typing puts it away, or the row it was left on would stay lit under a list
     /// that is changing.
     pointer: Option<(i32, i32)>,
+    /// What the modeline remembers, and the heights of the frame's own and of the head
+    /// over each pane, which are nothing where every window has a modeline.
+    modeline: Kept,
+    foot_h: i32,
+    head_h: i32,
 }
 
 /// The caret's rectangle in window coordinates, and the cell size it was drawn

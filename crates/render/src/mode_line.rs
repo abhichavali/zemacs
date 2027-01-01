@@ -1,12 +1,15 @@
-//! The modeline: the seven things it can be made of, what stands on it, the
-//! prompt that is typed there, and the chrome colours (strip, accent, panels,
-//! divider) derived from the theme.
+//! The modeline: the seven things it can be made of, what stands on it, the message
+//! that comes and goes between its two groups, and the prompt that is typed there.
 //!
-//! Which parts there is room for and where each goes is `strip.rs`, which a click
-//! asks as well. Here is only how they look.
+//! Which parts there is room for and where each goes is `strip.rs`, which a click asks
+//! as well, and the colours are `chrome.rs`. Here is only how they look: the theme's
+//! own bar, a solid block of the mode's colour at the end of it with the letters cut
+//! out, and words.
 
 use super::*;
-use zemacs_core::look::ModelineStyle as Made;
+use super::scene_paint::REST;
+use std::time::Instant;
+use zemacs_core::look::{ModelineScope, ModelineStyle as Made};
 
 /// What the strip is set in. Smaller than a panel's words: it is on screen all day
 /// and read a few times an hour.
@@ -15,25 +18,31 @@ const WORDS: Ui = Ui::small();
 /// What a prompt is typed in there, which *is* being read.
 const TYPED: Ui = Ui::body();
 
-/// What stands on one ground: the part that matters, and the rest.
-#[derive(Clone, Copy)]
-struct Ink {
-    ground: [f32; 3],
-    strong: [f32; 3],
-    quiet: [f32; 3],
+/// What a modeline remembers from one frame to the next.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// The message: which it is, since when, whether it is still up, and whether it is
+    /// about something that went wrong.
+    message: u64,
+    since: Option<Instant>,
+    up: bool,
+    trouble: bool,
+    /// The part the pointer is on, and since when it has been.
+    rest: Option<(u64, Instant)>,
+    rested: Option<(u64, Instant)>,
 }
 
-impl Ink {
-    fn on(ground: [f32; 3], text: [f32; 3], active: bool) -> Self {
-        // A window that has not got the keyboard has a strip that steps back: the
-        // same words, all of them nearer the ground.
-        let (strong, quiet) = if active { (1.0, 0.66) } else { (0.62, 0.48) };
-        Ink {
-            ground,
-            strong: legible(mix(ground, text, strong), ground, if active { 5.0 } else { 3.0 }),
-            quiet: legible(mix(ground, text, quiet), ground, if active { 3.6 } else { 2.4 }),
-        }
-    }
+/// What of a modeline is under the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripHit {
+    pub window: zemacs_core::frame::WindowId,
+    /// The template it was drawn from and what it said, which is what a click is told.
+    pub template: String,
+    pub text: String,
+    /// The command a fact was given, or nothing.
+    pub command: String,
+    /// Whether a click on it does anything.
+    pub clicks: bool,
 }
 
 /// Everything about one strip that its parts are drawn from.
@@ -44,25 +53,42 @@ struct Strip<'a> {
     /// The bar, and what is inside its edges.
     bar: Area,
     inner: Area,
-    ink: Ink,
-    /// Its bottom corners are the window's own, and the window is a card.
-    round: bool,
+    ink: Letters,
 }
 
 impl Renderer {
-    /// How tall a modeline is in this window: the one number everything above it
-    /// starts from. See [`modeline_h`].
+    /// How tall a pane's own modeline is in this window: the one number everything above
+    /// it starts from. Nothing, where the frame has one for all of them.
     pub(crate) fn status_h(&self, set: &Settings) -> i32 {
-        modeline_h(self.ui_h(WORDS), self.density, set)
+        match set.look.modeline_scope {
+            ModelineScope::Window => modeline_h(self.ui_h(WORDS), self.density, set),
+            ModelineScope::Frame => 0,
+        }
     }
 
-    /// One window's modeline, drawn into `rect`.
+    /// How much of the window the frame's own modeline takes, and how much a pane's head
+    /// does: nothing of either, where every pane has a modeline.
+    pub(crate) fn measure_foot(&mut self, set: &Settings) {
+        self.foot_h = match set.look.modeline_scope {
+            ModelineScope::Window => 0,
+            ModelineScope::Frame => modeline_h(self.ui_h(WORDS), self.density, set),
+        };
+        self.head_h = if self.foot_h == 0 { 0 } else { self.ui_h(WORDS) + 2 * self.air(4) };
+    }
+
+    /// Where the frame's own modeline is, when it has one.
+    pub(crate) fn foot_area(&self) -> Option<Area> {
+        let whole = area_of(self.window_area());
+        (self.foot_h > 0).then(|| modeline_rect(whole, self.foot_h))
+    }
+
+    /// One modeline, drawn into `rect`.
     ///
-    /// Takes its rectangle rather than deriving one from the window because
-    /// Emacs draws a modeline per *window*, not per frame: this is called once
-    /// per pane with the rect the layout hands it. `is_active` is the
-    /// mode-line / mode-line-inactive distinction: only the window holding the
-    /// cursor gets the bright face.
+    /// Takes its rectangle rather than deriving one from the window because Emacs draws
+    /// a modeline per *window*: this is called once per pane with the rect the layout
+    /// hands it, or once with the frame's. `is_active` is the mode-line /
+    /// mode-line-inactive distinction: only the window holding the cursor gets the
+    /// bright face.
     pub(crate) fn draw_modeline(&mut self, editor: &Editor, buf: &Buffer, rect: Area, is_active: bool) {
         if rect.w <= 0 || rect.h <= 0 {
             return;
@@ -73,25 +99,65 @@ impl Renderer {
         //
         // ponytail: it lands on the *focused* pane's modeline, which may be at
         // the top of the window while the popup grows from the bottom. Ceiling:
-        // a split with the prompt open. Upgrade path: an echo area of its own,
-        // reserved out of `content_area`.
+        // a split with the prompt open. Upgrade path: `modeline-scope' "frame",
+        // whose one strip is where Emacs has its echo area.
         let prompt = editor.prompt.as_ref().filter(|_| is_active && !popup_draws_input(editor));
         self.draw_strip_bar(&st);
         if let Some(p) = prompt {
             return self.draw_strip_prompt(&st, p);
         }
         let (parts, blocks) = self.strip_parts(editor, buf, &st);
+        let over = self.part_under(&st, &parts, &blocks);
         // From the middle out, so that a slope lies over the block it leans on.
         let split = blocks.partition_point(|b| !b.right);
         for i in (0..split).rev().chain(split..blocks.len()) {
             let ink = self.draw_strip_block(&st, &parts, &blocks, i);
-            for p in &parts[blocks[i].parts.clone()] {
-                self.draw_part(&st, p, ink);
+            for n in blocks[i].parts.clone() {
+                if over == Some(n) && does_something(buf, &parts[n]) {
+                    self.raise(&st, &parts[n], &blocks[i], ink.ground);
+                }
+                self.draw_part(&st, &parts[n], ink);
             }
+        }
+        if let Some(n) = over {
+            self.rest_on_part(&st, buf, &parts[n]);
         }
     }
 
-    /// The strip in the room `rect` a pane keeps for it.
+    /// What is over a pane in place of a modeline of its own: whose it is, and whether
+    /// that is saved. They are the config's own parts for it, on the same ground.
+    pub(crate) fn draw_pane_head(&mut self, editor: &Editor, buf: &Buffer, rect: Area, is_active: bool) {
+        let st = self.head_of(editor, rect, is_active);
+        self.fill(rect.x, rect.y, rect.w, rect.h, rgb(st.ink.ground));
+        let line = self.pt(1);
+        self.fill(rect.x, rect.y + rect.h - line, rect.w, line, rgb(divider_shade(editor)));
+        let (parts, blocks) = self.head_parts(editor, buf, &st);
+        let over = self.part_under(&st, &parts, &blocks);
+        for (i, p) in parts.iter().enumerate() {
+            if over == Some(i) && does_something(buf, p) {
+                let b = blocks.iter().find(|b| b.parts.contains(&i)).expect("every part is in one");
+                self.raise(&st, p, b, st.ink.ground);
+            }
+            self.draw_part(&st, p, st.ink);
+        }
+        if let Some(n) = over {
+            self.rest_on_part(&st, buf, &parts[n]);
+        }
+    }
+
+    fn head_of<'a>(&self, editor: &'a Editor, rect: Area, active: bool) -> Strip<'a> {
+        let ink = Letters::on(editor, modeline_bg(editor, active), active);
+        Strip { editor, made: Made::Flat, active, bar: rect, inner: rect, ink }
+    }
+
+    fn head_parts<'a>(&self, editor: &'a Editor, buf: &Buffer, st: &Strip) -> (Vec<Piece<'a>>, Vec<Block>) {
+        let (left, right) = modeline::drawn(editor, buf, false);
+        let names = |t: &str| codes(t).next().is_some() && codes(t).all(|c| "bf+r".contains(c));
+        let said: Said = left.into_iter().chain(right).filter(|(t, _)| names(t)).collect();
+        self.lay_parts(st, &said, &[], None)
+    }
+
+    /// The strip in the room `rect` is.
     fn strip_of<'a>(&self, editor: &'a Editor, rect: Area, active: bool) -> Strip<'a> {
         let set = &editor.settings;
         let made = set.look.modeline;
@@ -103,52 +169,118 @@ impl Renderer {
             _ => (0, room.edge + relief),
         };
         let inner = Area { x: bar.x + all, y: bar.y + top + all, w: bar.w - 2 * all, h: bar.h - top - 2 * all };
-        let ink = match made {
-            // Words on the page are written in the page's ink. The theme's colour
-            // for them was chosen against a bar that is not there.
-            Made::Line | Made::Bare => Ink::on(set.background, mix(set.background, set.foreground, 0.92), active),
-            _ => {
-                let bg = modeline_bg(editor, active);
-                // The active bar's text and not the idle one's, which is dimmed
-                // already: `Ink` does that for every colour on the strip alike.
-                Ink::on(bg, modeline_fg(editor), active)
-            }
+        let ground = match made {
+            Made::Line | Made::Bare => set.background,
+            _ => modeline_bg(editor, active),
         };
-        let round = set.look.pane_gap > 0;
-        Strip { editor, made, active, bar, inner, ink, round }
+        Strip { editor, made, active, bar, inner, ink: Letters::on(editor, ground, active) }
+    }
+
+    // --- the message ------------------------------------------------------
+
+    /// Look at the message before a frame is drawn: whether it is a new one, and whether
+    /// this one has had its time. Asks for the frame that takes it down.
+    pub(crate) fn read_message(&mut self, editor: &Editor) {
+        let said = &editor.status;
+        // Where the string is as well as what it says, and how many there have been, so
+        // that saying the same thing again starts its time again.
+        let all = fnv(said.as_bytes()) ^ (said.as_ptr() as u64) ^ ((editor.messages.len() as u64) << 48);
+        let now = self.motions.now();
+        if self.modeline.since.is_none() || self.modeline.message != all {
+            (self.modeline.message, self.modeline.since) = (all, Some(now));
+            self.modeline.trouble = modeline::is_trouble(said);
+        }
+        let had = self.modeline.since.map_or(std::time::Duration::ZERO, |at| now.duration_since(at));
+        let left = modeline::message_time(editor).map(|time| time.saturating_sub(had));
+        self.modeline.up = !said.trim().is_empty() && left.is_none_or(|left| !left.is_zero());
+        if let Some(left) = left.filter(|_| self.modeline.up) {
+            self.wake_in(left);
+        }
+        self.modeline.rested = self.modeline.rest.take();
     }
 
     /// What of the strip there is room for, placed in pixels of the window. The
     /// pointer asks for the same thing, so neither can be wrong about the other.
     fn strip_parts<'a>(&self, editor: &'a Editor, buf: &Buffer, st: &Strip) -> (Vec<Piece<'a>>, Vec<Block>) {
         let (mut left, mut right) = modeline::drawn(editor, buf, st.active);
+        let mut up = self.modeline.up;
         if st.active && self.panel_says_it(editor) {
             only_what_was_typed(&mut left, &mut right, &editor.typed_keys());
+            up = true;
         }
+        let mut said = None;
+        for side in [&mut left, &mut right] {
+            side.retain_mut(|(template, segment)| {
+                let message = codes(template).next().is_some() && codes(template).all(|c| c == 's');
+                if message && said.is_none() {
+                    said = Some((*template, std::mem::take(segment)));
+                }
+                !message
+            });
+        }
+        let said = said.filter(|_| up && st.active);
+        if said.is_some() {
+            // Where a file is stands in the same place, and is there again after it.
+            left.retain(|(template, _)| !codes(template).eq("d".chars()));
+        }
+        self.lay_parts(st, &left, &right, said)
+    }
+
+    /// Both groups and a message, measured and put in their places.
+    fn lay_parts<'a>(&self, st: &Strip, left: &[(&'a str, modeline::Segment)], right: &[(&'a str, modeline::Segment)], said: Option<(&'a str, modeline::Segment)>) -> (Vec<Piece<'a>>, Vec<Block>) {
         let gaps = self.strip_gaps(st.made);
-        let (from, room) = self.strip_span(st);
-        let few = self.air(100).min(room * 3 / 10);
+        let (mut from, mut room) = self.strip_span(st);
+        // A name at the end of the bar starts where the letters of a block there would.
+        let in_from_end = (gaps.chip - gaps.pad).max(0);
+        if matches!(st.made, Made::Flat | Made::Line | Made::Island) {
+            let lead = if left.first().is_some_and(|(_, s)| s.filled) { 0 } else { in_from_end };
+            (from, room) = (from + lead, (room - lead - in_from_end).max(0));
+        }
+        let few = self.air(120).min(room * 3 / 10);
         let mut measure = |p: &Piece| {
             let w = self.part_w(p);
-            let least = if p.is('b') || p.is('f') {
-                w.min(self.air(80))
-            } else if p.is('s') {
-                w.min(few)
-            } else {
-                w
-            };
+            let least = if p.is('b') || p.is('f') || p.is('d') { w.min(self.air(80)) } else { w };
             (w, least)
         };
-        let (left, right) = (parts(&left, &mut measure), parts(&right, &mut measure));
+        let message = said.and_then(|(template, segment)| {
+            let mut p = Piece::new(template, &segment)?;
+            (p.full, _) = measure(&p);
+            p.face = p.face.or(Some(HlKind::Error).filter(|_| self.modeline.trouble));
+            Some(p)
+        });
+        let (left, right) = (parts(left, &mut measure), parts(right, &mut measure));
         let (mut parts, mut blocks) = lay_strip(left, right, room, gaps);
+        if let Some(p) = message {
+            say(&mut parts, &mut blocks, p, room, few, gaps);
+        }
+        if st.made == Made::Bevel {
+            // What is between the groups is one well from one to the other, and what is
+            // said in it comes and goes without the strip changing its shape.
+            let split = blocks.partition_point(|b| !b.right);
+            let to = blocks.get(split).map_or(room, |b| b.x - gaps.block);
+            if let Some(b) = split.checked_sub(1).and_then(|i| blocks.get_mut(i)) {
+                if parts[b.parts.start].is('s') || parts[b.parts.start].is('d') {
+                    b.w = to - b.x;
+                }
+            }
+        }
         for p in &mut parts {
             p.x += from;
             if p.w < p.full {
-                p.text = self.ui_fit(&p.text, p.w, self.part_ui(p));
+                let icon = self.part_icon(p).map_or(0, |w| w);
+                let cut = if p.is('d') { self.fit_dir(&p.text, p.w - icon, self.part_ui(p)) } else { self.ui_fit(&p.text, p.w - icon, self.part_ui(p)) };
+                p.text = cut;
             }
         }
         blocks.iter_mut().for_each(|b| b.x += from);
         (parts, blocks)
+    }
+
+    /// As much of the end of a directory as there is room for: the last of it says which
+    /// one, and the first of it is the same for every file there is.
+    fn fit_dir(&self, dir: &str, w: i32, ui: Ui) -> String {
+        let cuts = dir.match_indices('/').map(|(i, _)| format!("…{}", &dir[i..]));
+        cuts.into_iter().find(|s| self.ui_w(s, ui) <= w).unwrap_or_else(|| self.ui_fit(dir, w, ui))
     }
 
     /// Whether the message is the one which-key sends with its rows, for a window with
@@ -169,10 +301,9 @@ impl Renderer {
     fn strip_gaps(&self, made: Made) -> Gaps {
         let word = self.air(5);
         let (block, pad, chip) = match made {
-            Made::Flat | Made::Island => (14, 0, 7),
-            Made::Line => (16, 0, 0),
+            Made::Flat | Made::Line | Made::Island => (2, 8, 12),
             Made::Bare => (18, 0, 0),
-            Made::Bevel => (3, 8, 8),
+            Made::Bevel => (3, 8, 10),
             Made::Pills => (5, 9, 9),
             // The slope is in the block it ends.
             Made::Slant => return Gaps { word, block: 0, pad: self.air(9) + self.slope() / 2, chip: self.air(9) + self.slope() / 2 },
@@ -183,11 +314,9 @@ impl Renderer {
     /// Where the parts may be: the x they start at, and how wide.
     fn strip_span(&self, st: &Strip) -> (i32, i32) {
         let inset = match st.made {
-            Made::Flat => self.air(8),
-            Made::Line | Made::Bare => self.air(12),
+            Made::Bare => self.air(12),
             Made::Bevel => self.air(3),
-            Made::Island => self.air(6),
-            Made::Pills | Made::Slant => 0,
+            Made::Flat | Made::Line | Made::Island | Made::Pills | Made::Slant => 0,
         };
         (st.inner.x + inset, (st.inner.w - 2 * inset).max(0))
     }
@@ -204,20 +333,14 @@ impl Renderer {
         let (set, bar) = (&st.editor.settings, st.bar);
         let ground = rgb(st.ink.ground);
         let relief = set.modeline_relief;
+        let line = divider_shade(st.editor);
         match st.made {
             Made::Bare | Made::Pills => {}
-            Made::Line => {
-                let line = mix(set.background, divider_shade(st.editor), if st.active { 1.0 } else { 0.55 });
-                self.fill(bar.x, bar.y, bar.w, st.inner.y - bar.y - bevel_width(bar, relief), rgb(line));
-                self.draw_bevel(bar, relief, set.background);
-            }
-            Made::Flat | Made::Slant => {
-                let r = if st.round { self.radius() } else { 0 };
-                self.fill_round_ends(bar.x, bar.y, bar.w, bar.h, r, ground, (false, true));
-                if st.made == Made::Flat {
-                    // The least that separates two grounds that are nearly one.
+            Made::Flat | Made::Line | Made::Slant => {
+                self.fill(bar.x, bar.y, bar.w, bar.h, ground);
+                if st.made != Made::Slant {
                     let edge = st.inner.y - bar.y - bevel_width(bar, relief);
-                    self.fill(bar.x, bar.y, bar.w, edge, rgb(mix(st.ink.ground, set.foreground, 0.09)));
+                    self.fill(bar.x, bar.y, bar.w, edge, rgb(if st.active { line } else { mix(set.background, line, 0.6) }));
                 }
                 self.draw_bevel(bar, relief, st.ink.ground);
             }
@@ -231,7 +354,6 @@ impl Renderer {
                 if st.active {
                     self.cast(bar, r, 5);
                 }
-                let line = mix(st.ink.ground, set.foreground, if st.active { 0.16 } else { 0.08 });
                 self.framed(bar, r, ground, rgb(line));
                 let b = self.pt(self.look.border);
                 let within = Area { x: bar.x + b, y: bar.y + b, w: bar.w - 2 * b, h: bar.h - 2 * b };
@@ -245,7 +367,7 @@ impl Renderer {
     /// a background lighter than the buffer's. Two tones on opposite edges read
     /// as a light source above-left, which is the whole trick; see [`bevel`]
     /// for the sunken case.
-    fn draw_bevel(&mut self, a: Area, relief: i32, ground: [f32; 3]) {
+    pub(crate) fn draw_bevel(&mut self, a: Area, relief: i32, ground: [f32; 3]) {
         let (lit, dark) = (rgb(highlight_shade(ground)), rgb(shadow_shade(ground)));
         for (e, is_lit) in bevel(a, relief) {
             self.fill(e.x, e.y, e.w, e.h, if is_lit { lit } else { dark });
@@ -271,96 +393,60 @@ impl Renderer {
     // --- its parts --------------------------------------------------------
 
     /// What block `i` stands on, drawn, and the ink for what is written on it.
-    fn draw_strip_block(&mut self, st: &Strip, parts: &[Piece], blocks: &[Block], i: usize) -> Ink {
-        let (b, set) = (&blocks[i], &st.editor.settings);
+    fn draw_strip_block(&mut self, st: &Strip, parts: &[Piece], blocks: &[Block], i: usize) -> Letters {
+        let (b, page) = (&blocks[i], st.editor.settings.background);
         let first = &parts[b.parts.start];
-        // The colour a filled part was given: the mode's, nearly always.
-        let hue = first.filled.then(|| part_hue(st.editor, first)).flatten();
-        // How tall a chip is, and a pill: the row of words and a little.
+        // The colour a filled part was given, which is the mode's. Solid, with the
+        // letters cut out of it: it is there to be seen from the corner of an eye.
+        let hue = first.filled.then(|| part_hue(st.editor, first).unwrap_or(st.ink.strong));
+        let hue = hue.map(|c| if st.active { c } else { mix(page, c, 0.35) });
+        let solid = hue.map(|c| Letters::cut(st.editor, c));
         let fresh = self.freshness(&parts[b.parts.clone()]);
-        // Tinted with it, and written in it: a block of the colour itself was the
-        // loudest thing in the window. The tint is of the page and not of the bar,
-        // which has a hue of its own in many themes: yellow in purple is mud.
-        let tinted = |c: [f32; 3]| {
-            let fill = mix(set.background, c, if st.active { 0.22 } else { 0.10 });
-            let ink = legible(mix(c, set.foreground, 0.08), fill, 4.5);
-            Ink { ground: fill, strong: ink, quiet: ink }
-        };
         match st.made {
-            Made::Flat | Made::Island => {
-                let Some(c) = hue else { return st.ink };
-                let (ink, h) = (tinted(c), (self.ui_h(WORDS) + 2 * self.air(2)).min(st.inner.h));
-                let a = Area { x: b.x, y: st.inner.y + (st.inner.h - h) / 2, w: b.w, h };
-                let r = (self.radius() * 5 / 8).min(a.h / 2);
-                self.fill_rounded(a.x, a.y, a.w, a.h, r, rgb(ink.ground));
+            Made::Flat | Made::Line | Made::Island => {
+                let Some(ink) = solid else { return st.ink };
+                // As high as the bar, its line and all, and flush with its end.
+                let top = if st.made == Made::Flat { st.bar.y + st.inner.x - st.bar.x } else { st.inner.y };
+                self.fill(b.x, top, b.w, st.inner.y + st.inner.h - top, rgb(ink.ground));
                 ink
-            }
-            Made::Line => {
-                let Some(c) = hue else { return st.ink };
-                let ink = legible(c, st.ink.ground, 4.0);
-                // A stretch of the line itself in the colour, over the word.
-                if st.active {
-                    let h = self.pt(2).max(st.inner.y - st.bar.y);
-                    self.fill(b.x, st.bar.y, b.w, h, rgb(ink));
-                }
-                Ink { strong: ink, quiet: ink, ..st.ink }
             }
             Made::Bare => {
                 let Some(c) = hue else { return st.ink };
-                let ink = legible(c, st.ink.ground, 4.0);
-                Ink { strong: ink, quiet: ink, ..st.ink }
+                let ink = legible(c, st.ink.ground, 4.5);
+                Letters { strong: ink, quiet: ink, ..st.ink }
             }
             Made::Bevel => {
                 // A well: the same light, falling into the bar instead of on it.
                 let a = Area { x: b.x, y: st.inner.y + self.pt(2), w: b.w, h: st.inner.h - 2 * self.pt(2) };
-                let sunk = sunk(st.ink.ground);
-                let ink = match hue {
-                    Some(c) => tinted(c),
-                    None => Ink { ground: sunk, ..st.ink },
-                };
-                self.faded(fresh, |r| {
-                    r.fill(a.x, a.y, a.w, a.h, rgb(ink.ground));
-                    r.draw_bevel(a, -r.pt(1), st.ink.ground);
-                });
+                let ink = solid.unwrap_or(Letters { ground: sunk(st.ink.ground), ..st.ink });
+                self.fill(a.x, a.y, a.w, a.h, rgb(ink.ground));
+                self.draw_bevel(a, -self.pt(1), st.ink.ground);
                 ink
             }
             Made::Pills => {
-                let (a, r) = (st.inner, self.radius().min(st.inner.h / 2));
-                let ink = match hue {
-                    Some(c) => tinted(c),
-                    None => st.ink,
-                };
-                let line = mix(ink.ground, hue.unwrap_or(set.foreground), if hue.is_some() { 0.35 } else { 0.10 });
-                let a = Area { x: b.x, w: b.w, ..a };
+                let (r, a) = (self.radius().min(st.inner.h / 2), Area { x: b.x, w: b.w, ..st.inner });
+                let ink = solid.unwrap_or(st.ink);
+                let line = hue.unwrap_or_else(|| divider_shade(st.editor));
+                let relief = st.editor.settings.modeline_relief;
                 self.faded(fresh, |s| {
                     s.framed(a, r, rgb(ink.ground), rgb(line));
-                    s.draw_raised(a, r, set.modeline_relief, ink.ground);
+                    s.draw_raised(a, r, relief, ink.ground);
                 });
                 ink
             }
             Made::Slant => {
                 let ends = if b.right { i + 1 == blocks.len() } else { i == 0 };
-                let ink = match hue {
-                    // The one look whose blocks *are* its picture, so the mode's is
-                    // the colour itself.
-                    Some(c) if st.active && ends => {
-                        let ink = legible(set.background, c, 4.5);
-                        Ink { ground: c, strong: ink, quiet: ink }
-                    }
-                    Some(c) => tinted(c),
-                    None => {
-                        // Lighter towards the ends of the strip, and the middle is
-                        // the bar's own: what is there comes and goes.
-                        let near = if b.right { blocks.len() - 1 - i } else { i };
-                        let step = match near {
-                            0 => 0.16,
-                            1 => 0.08,
-                            _ => 0.0,
-                        };
-                        let step = if first.is('s') || first.is('k') || first.is('N') { 0.0 } else { step };
-                        Ink { ground: mix(st.ink.ground, set.foreground, step), ..st.ink }
-                    }
-                };
+                let ink = solid.unwrap_or_else(|| {
+                    // Lighter towards the ends of the strip, and the middle is the
+                    // bar's own: what is there comes and goes.
+                    let step = match if b.right { blocks.len() - 1 - i } else { i } {
+                        0 => 0.16,
+                        1 => 0.08,
+                        _ => 0.0,
+                    };
+                    let passing = "skNd".chars().any(|c| first.is(c));
+                    Letters::on(st.editor, mix(st.ink.ground, st.ink.strong, if passing { 0.0 } else { step }), st.active)
+                });
                 self.draw_slanted(st, b, ink.ground, ends);
                 ink
             }
@@ -376,13 +462,9 @@ impl Renderer {
         }
         let (s, c) = (self.slope(), rgb(ground));
         let (y, h) = (st.inner.y, st.inner.h);
-        // Down into the corner of the window at the strip's own ends.
-        let r = if st.round && ends { self.radius().min(h / 2) } else { 0 };
-        let corner = Area { y, h, x: if b.right { b.x + b.w - 2 * r } else { b.x }, w: 2 * r };
-        self.fill_round_ends(corner.x, corner.y, corner.w, corner.h, r, c, (false, true));
-        // And on under the slope of its neighbour, or the bar would show in the half
-        // of that box the slope leaves clear.
-        let under = if ends { -r } else { s / 2 };
+        // On under the slope of its neighbour, or the bar would show in the half of
+        // that box the slope leaves clear.
+        let under = if ends { 0 } else { s / 2 };
         let half = s / 2;
         if b.right {
             let x = b.x - half;
@@ -406,12 +488,21 @@ impl Renderer {
     }
 
     fn part_ui(&self, p: &Piece) -> Ui {
-        if p.bold { WORDS.bold() } else { WORDS }
+        if p.bold || p.is('k') { WORDS.bold() } else { WORDS }
     }
 
-    /// The sign in front of a part's words, and the room it takes with its gap.
-    fn part_sign(&self, p: &Piece) -> Option<(Shape, i32)> {
-        p.is('B').then(|| (Shape::Branch, self.sign() + self.air(3)))
+    /// The room the picture in front of a part's words takes, with its gap.
+    fn part_icon(&self, p: &Piece) -> Option<i32> {
+        let side = match p.icon {
+            Some(_) => self.strip_icon(),
+            None if p.is('B') => self.sign(),
+            None => return None,
+        };
+        Some(side + if p.text.is_empty() { 0 } else { self.air(4) })
+    }
+
+    fn strip_icon(&self) -> i32 {
+        self.ui_h(WORDS) * 4 / 5
     }
 
     /// The side of a sign: as tall as the words' capitals and a little.
@@ -425,54 +516,126 @@ impl Renderer {
     }
 
     fn part_w(&self, p: &Piece) -> i32 {
+        let ui = self.part_ui(p);
         match p.text.as_str() {
             "●" => self.dot(),
             "◈" => self.sign(),
-            _ if p.is('k') => self.keys_w(pressed(&p.text)),
-            // A place in the file is as wide as its widest digits, so that going
-            // down a line does not move what stands beside it.
-            _ if counts(p) => {
-                let wide: String = p.text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-                self.ui_count_w(&wide, self.part_ui(p)).max(self.ui_count_w(&p.text, self.part_ui(p)))
+            // A place in the file is as wide as its widest digits, and no narrower than
+            // most of them are, so that going down a line does not move what stands
+            // beside it.
+            text if counts(p) => {
+                let wide: String = text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+                let usual = if p.is('p') && !p.is('l') { "000" } else { "00:00" };
+                self.ui_count_w(&wide, ui).max(self.ui_count_w(usual, ui)).max(self.ui_count_w(text, ui))
             }
-            text => self.part_sign(p).map_or(0, |(_, w)| w) + self.ui_w(text, self.part_ui(p)),
+            // Nor is a block that changes its word with every other key.
+            text if p.is('m') && p.filled => self.ui_w(text, ui).max(self.ui_w("NORMAL", ui)),
+            text if p.is('k') => self.ui_w(pressed(text), ui),
+            text => self.part_icon(p).unwrap_or(0) + self.ui_w(text, ui),
         }
     }
 
-    fn draw_part(&mut self, st: &Strip, p: &Piece, ink: Ink) {
-        let color = part_color(st, p, ink);
+    fn draw_part(&mut self, st: &Strip, p: &Piece, ink: Letters) {
+        let color = rgb(part_color(st, p, ink));
         let mid = st.inner.y + st.inner.h / 2;
         let ui = self.part_ui(p);
         let y = st.inner.y + (st.inner.h - self.ui_h(ui)) / 2;
         match p.text.as_str() {
             "●" => {
                 let d = self.dot();
-                self.fill_rounded(p.x, mid - d / 2, d, d, d / 2, rgb(color));
+                self.fill_rounded(p.x, mid - d / 2, d, d, d / 2, color);
             }
             "◈" => {
                 let d = self.sign();
-                self.draw_shape(Shape::Padlock, Area { x: p.x, y: mid - d / 2 - self.pt(1) / 2, w: d, h: d }, rgb(color));
+                self.draw_shape(Shape::Padlock, Area { x: p.x, y: mid - d / 2 - self.pt(1) / 2, w: d, h: d }, color);
             }
-            _ if p.is('k') => {
-                let tones = Tones::on(st.editor, ink.ground);
-                self.draw_keys(pressed(&p.text), p.x, st.inner.y, st.inner.h, rgb(ink.strong), &tones);
+            text if p.is('k') => {
+                self.ui_text(pressed(text), p.x, y, color, ui);
             }
             text if counts(p) => {
-                // In the middle of the room its widest digits would have.
-                let x = p.x + (p.w - self.ui_count_w(text, ui)) / 2;
-                self.ui_count(text, x, y, rgb(color), ui);
+                // At the end of the room its widest digits would have.
+                let x = p.x + p.w - self.ui_count_w(text, ui);
+                self.ui_count(text, x, y, color, ui);
+            }
+            text if p.filled => {
+                let x = p.x + (p.w - self.ui_w(text, ui)) / 2;
+                self.ui_text(text, x, y, color, ui);
             }
             text => {
                 let mut x = p.x;
-                if let Some((shape, w)) = self.part_sign(p) {
-                    let d = self.sign();
-                    self.draw_shape(shape, Area { x, y: mid - d / 2, w: d, h: d }, rgb(color));
+                if let Some(w) = self.part_icon(p) {
+                    match &p.icon {
+                        Some(path) => {
+                            let d = self.strip_icon();
+                            self.draw_icon(path, x, mid - d / 2, d, color);
+                        }
+                        None => {
+                            let d = self.sign();
+                            self.draw_shape(Shape::Branch, Area { x, y: mid - d / 2, w: d, h: d }, color);
+                        }
+                    }
                     x += w;
                 }
                 let fresh = self.freshness(std::slice::from_ref(p));
-                self.faded(fresh, |r| r.ui_text(text, x, y, rgb(color), ui));
+                self.faded(fresh, |r| r.ui_text(text, x, y, color, ui));
             }
         }
+    }
+
+    // --- the pointer ------------------------------------------------------
+
+    /// Which part the pointer is on, when it is on this strip and on nothing over it.
+    fn part_under(&self, st: &Strip, parts: &[Piece], blocks: &[Block]) -> Option<usize> {
+        let (x, y) = self.pointer.filter(|_| !self.scenes.covered)?;
+        let on = y >= st.bar.y && y < st.bar.y + st.bar.h;
+        let p = on.then(|| part_at(parts, blocks, x)).flatten()?;
+        parts.iter().position(|q| std::ptr::eq(p, q))
+    }
+
+    /// A part that a click does something to comes up out of the bar under the pointer,
+    /// as Emacs' does: `mode-line-highlight` is a button's `:box`.
+    fn raise(&mut self, st: &Strip, p: &Piece, b: &Block, ground: [f32; 3]) {
+        // As far as the block goes, or halfway to the part beside it.
+        let pad = self.air(5);
+        let (from, to) = ((p.x - pad).max(b.x), (p.x + p.w + pad).min(b.x + b.w));
+        let (from, to) = if p.filled { (b.x, b.x + b.w) } else { (from, to) };
+        let a = Area { x: from, y: st.inner.y, w: to - from, h: st.inner.h };
+        if !p.filled {
+            self.fill(a.x, a.y, a.w, a.h, rgb(mix(ground, st.ink.strong, 0.08)));
+        }
+        self.draw_bevel(a, self.pt(1), ground);
+    }
+
+    /// The pointer stays on a part, which then says what it is in words.
+    fn rest_on_part(&mut self, st: &Strip, buf: &Buffer, p: &Piece) {
+        let key = fnv(p.template.as_bytes()) ^ p.fact.unwrap_or(0) as u64 ^ ((st.bar.x as u64) << 32) ^ ((st.bar.y as u64) << 48);
+        let now = self.motions.now();
+        let since = self.modeline.rested.filter(|(was, _)| *was == key).map_or(now, |(_, at)| at);
+        self.modeline.rest = Some((key, since));
+        match REST.checked_sub(now.duration_since(since)) {
+            Some(left) if !left.is_zero() => self.wake_in(left),
+            _ => {
+                let Some(help) = modeline::help(st.editor, buf, st.active, p.template, p.fact) else { return };
+                self.scenes.tip = Some((help.into(), Area { x: p.x, y: st.bar.y, w: p.w, h: st.bar.h }));
+            }
+        }
+    }
+
+    /// The part of `buf`'s strip in `rect` at `x`. `head` is whether it is the strip over
+    /// a pane and not the one under it.
+    pub(crate) fn strip_part_at(&self, editor: &Editor, buf: &Buffer, rect: Area, active: bool, head: bool, x: i32) -> Option<StripHit> {
+        let (parts, blocks) = match head {
+            true => self.head_parts(editor, buf, &self.head_of(editor, rect, active)),
+            false => self.strip_parts(editor, buf, &self.strip_of(editor, rect, active)),
+        };
+        let p = part_at(&parts, &blocks, x)?;
+        Some(StripHit {
+            window: 0,
+            template: p.template.to_string(),
+            text: p.text.clone(),
+            command: p.fact.and_then(|i| buf.facts.get(i)).map_or_else(String::new, |f| f.command.clone()),
+            clicks: does_something(buf, p),
+        })
     }
 
     // --- the prompt -------------------------------------------------------
@@ -484,37 +647,39 @@ impl Renderer {
     fn draw_strip_prompt(&mut self, st: &Strip, p: &zemacs_core::Prompt) {
         let accent = accent(st.editor);
         let (mut from, mut room) = self.strip_span(st);
-        let mut ink = Ink::on(st.ink.ground, st.editor.settings.foreground, true);
+        let mut ink = st.ink;
         match st.made {
             Made::Pills => {
                 let r = self.radius().min(st.inner.h / 2);
-                let line = mix(ink.ground, accent, 0.55);
-                self.framed(st.inner, r, rgb(ink.ground), rgb(line));
-                (from, room) = (from + self.air(12), room - 2 * self.air(12));
+                self.framed(st.inner, r, rgb(ink.ground), rgb(accent));
             }
             Made::Bevel => {
                 let a = Area { y: st.inner.y + self.pt(2), h: st.inner.h - 2 * self.pt(2), x: from, w: room };
                 ink.ground = sunk(ink.ground);
                 self.fill(a.x, a.y, a.w, a.h, rgb(ink.ground));
                 self.draw_bevel(a, -self.pt(1), st.ink.ground);
-                (from, room) = (from + self.air(8), room - 2 * self.air(8));
+                let lip = self.pt(1);
+                (from, room) = (from + lip, room - 2 * lip);
             }
-            Made::Slant => (from, room) = (from + self.air(12), room - 2 * self.air(12)),
             _ => {}
         }
-        // One character that asks is a key, and is set as what was typed. A
-        // question is words.
-        let label = p.label.trim();
-        let hue = legible(accent, ink.ground, 4.0);
+        // What asks stands where the mode does, in a block like its.
+        let label = p.label.trim().trim_end_matches(':').trim_end();
+        let label = if label.is_empty() { p.label.trim() } else { label };
         let code_y = st.inner.y + (st.inner.h - self.code_h(TYPED)) / 2;
+        let hue = legible(accent, ink.ground, 3.0);
         let mut x = from;
-        if label.chars().count() == 1 {
-            x = self.code_text(label, x, code_y, rgb(hue), TYPED.bold()) + self.pt(3);
-        } else if !label.is_empty() {
+        if !label.is_empty() {
+            let (pad, cut) = (self.air(12), Letters::cut(st.editor, accent));
+            let label = self.ui_fit(label, room / 2, TYPED.bold());
+            let w = self.ui_w(&label, TYPED.bold()) + 2 * pad;
+            let (y, h) = if st.made == Made::Bevel { (st.inner.y + self.pt(3), st.inner.h - 2 * self.pt(3)) } else { (st.inner.y, st.inner.h) };
+            self.fill(x, y, w, h, rgb(cut.ground));
             let y = st.inner.y + (st.inner.h - self.ui_h(TYPED)) / 2;
-            let label = self.ui_fit(label, room / 2, TYPED);
-            x = self.ui_text(&label, x, y, rgb(ink.quiet), TYPED) + self.air(8);
+            self.ui_text(&label, x + pad, y, rgb(cut.strong), TYPED.bold());
+            x += w;
         }
+        x += self.air(8);
         let cell = self.code_cell(TYPED).max(1);
         let cols = ((from + room - x) / cell).max(1) as usize;
         let typed: Vec<char> = p.text.chars().collect();
@@ -535,14 +700,6 @@ impl Renderer {
         self.fill_rounded(at - w / 2, code_y, w, self.code_h(TYPED), w / 2, rgb(hue));
     }
 
-    // --- the pointer ------------------------------------------------------
-
-    /// The part of `buf`'s strip in `rect` at `x`: its template and what it says.
-    pub(crate) fn strip_part_at(&self, editor: &Editor, buf: &Buffer, rect: Area, active: bool, x: i32) -> Option<(String, String)> {
-        let st = self.strip_of(editor, rect, active);
-        let (parts, blocks) = self.strip_parts(editor, buf, &st);
-        part_at(&parts, &blocks, x).map(|p| (p.template.to_string(), p.text.clone()))
-    }
 }
 
 /// Take the message off a strip whose message is which-key's list, and leave the keys
@@ -569,7 +726,7 @@ fn counts(p: &Piece) -> bool {
     p.is('l') || p.is('c') || p.is('p')
 }
 
-/// The keys in what `%k` says, which has them in brackets: a cap says as much.
+/// The keys in what `%k` says, which has them in brackets: their colour says as much.
 fn pressed(text: &str) -> &str {
     text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).unwrap_or(text)
 }
@@ -581,15 +738,32 @@ fn part_hue(editor: &Editor, p: &Piece) -> Option<[f32; 3]> {
 
 /// What a part is written in. The theme says the hue and not the weight: a bold
 /// `type` is a claim about code, and here it made every word shout.
-fn part_color(st: &Strip, p: &Piece, ink: Ink) -> [f32; 3] {
-    let Some(hue) = part_hue(st.editor, p).filter(|_| !p.filled) else {
-        return if p.bold || p.filled { ink.strong } else { ink.quiet };
+fn part_color(st: &Strip, p: &Piece, ink: Letters) -> [f32; 3] {
+    // A key is in the colour keys have everywhere.
+    let key = || p.is('k').then(|| st.editor.theme.color(HlKind::Constant, accent(st.editor)));
+    let Some(hue) = part_hue(st.editor, p).filter(|_| !p.filled).or_else(key) else {
+        // A message is there to be read, and where a file is can wait.
+        return if p.bold || p.filled || p.is('s') { ink.strong } else { ink.quiet };
     };
     match (st.active, p.text.as_str()) {
-        (true, "●") => hue,
-        (true, _) => legible(hue, ink.ground, 3.6),
-        // Work that is not on disk is worth a glance from the next window over.
-        (false, "●") => mix(ink.ground, hue, 0.8),
-        (false, _) => ink.quiet,
+        (true, "●") => legible(hue, ink.ground, 3.0),
+        (true, _) => legible(hue, ink.ground, 4.5),
+        // Work that is not on disk is worth a glance from the next window over, and so
+        // is what a mode thought worth a colour.
+        (false, _) => legible(mix(ink.ground, hue, 0.8), ink.ground, 3.0),
     }
+}
+
+/// Whether a click on a part is answered, which is what makes it a thing to press. What
+/// the answer is, `%modeline-click` has in Lisp; a part with no code in it is a word.
+fn does_something(buf: &Buffer, p: &Piece) -> bool {
+    match p.fact {
+        Some(i) => buf.facts.get(i).is_some_and(|f| !f.command.is_empty()),
+        None => codes(p.template).any(|c| "bdf+rsqBMnlcp".contains(c)),
+    }
+}
+
+/// A string as a number, to tell two of them apart.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(FNV_SEED, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }

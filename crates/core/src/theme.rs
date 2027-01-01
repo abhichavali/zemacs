@@ -294,8 +294,8 @@ pub struct Theme {
     pub(crate) ground: [f32; 3],
     /// The faces coloured since the theme was loaded. A theme colours the modeline to
     /// go with seventy-four others and a person colours it to have it that colour, and
-    /// this is how the chrome tells them apart. With what the theme had said of each.
-    own: HashMap<HlKind, Option<[f32; 3]>>,
+    /// this is how the chrome tells them apart.
+    own: Vec<HlKind>,
 }
 
 impl Default for Theme {
@@ -319,7 +319,7 @@ impl Default for Theme {
             map,
             styles: HashMap::new(),
             ground: [0.0; 3],
-            own: HashMap::new(),
+            own: Vec::new(),
         }
     }
 }
@@ -354,8 +354,10 @@ impl Theme {
     }
 
     pub fn set(&mut self, kind: HlKind, rgb: [f32; 3]) {
-        let was = self.map.insert(kind, clamp3(rgb));
-        self.own.entry(kind).or_insert(was);
+        self.map.insert(kind, clamp3(rgb));
+        if !self.own.contains(&kind) {
+            self.own.push(kind);
+        }
     }
 
     /// The theme has said all it has to say: what is coloured from here on is the
@@ -366,12 +368,7 @@ impl Theme {
 
     /// The colour a config gave a face, whatever theme is under it.
     pub fn own(&self, kind: HlKind) -> Option<[f32; 3]> {
-        self.own.contains_key(&kind).then(|| self.map.get(&kind).copied()).flatten()
-    }
-
-    /// The colour the theme gave a face, whatever a config has made of it since.
-    pub fn first(&self, kind: HlKind) -> Option<[f32; 3]> {
-        self.own.get(&kind).copied().unwrap_or_else(|| self.map.get(&kind).copied())
+        self.own.contains(&kind).then(|| self.map.get(&kind).copied()).flatten()
     }
 
     /// No fallback argument, unlike [`Theme::color`]: there is a right answer
@@ -426,17 +423,14 @@ mod tests {
     fn a_colour_set_after_the_theme_is_the_configs_own() {
         let mut theme = Theme::default();
         theme.reset();
-        let (theirs, mine) = ([0.1, 0.2, 0.3], [0.5, 0.0, 0.0]);
-        theme.set(HlKind::Modeline, theirs);
+        theme.set(HlKind::Modeline, [0.1, 0.2, 0.3]);
         theme.stated();
         assert_eq!(theme.own(HlKind::Modeline), None);
-        theme.set(HlKind::Modeline, mine);
-        theme.set(HlKind::Modeline, mine);
-        theme.set(HlKind::ModelineText, mine);
-        assert_eq!((theme.own(HlKind::Modeline), theme.first(HlKind::Modeline)), (Some(mine), Some(theirs)));
-        assert_eq!((theme.own(HlKind::ModelineText), theme.first(HlKind::ModelineText)), (Some(mine), None));
+        theme.set(HlKind::Modeline, [0.5, 0.0, 0.0]);
+        assert_eq!(theme.own(HlKind::Modeline), Some([0.5, 0.0, 0.0]));
+        assert_eq!(theme.own(HlKind::ModelineText), None);
         theme.reset();
-        assert_eq!((theme.own(HlKind::Modeline), theme.first(HlKind::Modeline)), (None, None));
+        assert_eq!(theme.own(HlKind::Modeline), None);
     }
 
     #[test]

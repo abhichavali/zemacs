@@ -279,6 +279,42 @@ pub fn help(editor: &Editor, buf: &Buffer, active: bool, template: &str, fact: O
     Some(said.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// Whether a message is about something that went wrong, which is worth a colour and a
+/// little longer.
+///
+/// ponytail: by its words, since a message is a string and a hundred places send one.
+/// Ceiling: one that fails without any of these looks like the rest. Upgrade path: a
+/// severity on `EditorCommand::Message`.
+pub fn is_trouble(message: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "error", "failed", "failure", "cannot", "can't", "could not", "no such", "not found", "not loaded", "unknown",
+        "unbound", "undefined", "refused", "denied", "invalid", "bad ", "is not of type", "timed out",
+    ];
+    let said = message.to_lowercase();
+    // A count of none of them is good news.
+    let said = ["no errors", "0 errors", "0 failed", "0 failures"].iter().fold(said, |s, none| s.replace(none, ""));
+    SIGNS.iter().any(|sign| said.contains(sign))
+}
+
+/// How long the message on the modeline is there for: `None` is until the next one.
+///
+/// Long enough to be read, and then it gives back the room: a message that stays says
+/// "wrote lib.rs" an hour after it was true. Nothing is lost with it, since every
+/// message is in the log. One that ends in an ellipsis is about something still going
+/// on, and a question or a list of keys waits for an answer.
+pub fn message_time(editor: &Editor) -> Option<std::time::Duration> {
+    let said = editor.status.trim_end();
+    let waits = said.ends_with('…') || said.ends_with("...") || said.ends_with('?');
+    let asks = editor.grab_key.is_some() || !editor.which_key.is_empty();
+    let secs = editor.settings.message_seconds;
+    if waits || asks || secs == 0 {
+        return None;
+    }
+    // A reader gets through some twenty-five characters a second.
+    let long = secs + said.chars().count() as u32 / 25;
+    Some(std::time::Duration::from_secs(u64::from(if is_trouble(said) { long * 2 } else { long })))
+}
+
 /// Everything a code can name, gathered once per pane rather than once per
 /// segment — `%l` and `%c` come off the same cursor lookup, and a format is
 /// free to mention either of them twice.
@@ -610,7 +646,7 @@ mod tests {
         ed.show_special(BufferKind::Dired, "listing\nof two");
         assert!(said(&ed).is_empty(), "{:?}", said(&ed));
         let of = Of::Buffer(ed.buffer.id);
-        let mut say = |ed: &mut Editor, key: &str, text: Option<&str>| {
+        let say = |ed: &mut Editor, key: &str, text: Option<&str>| {
             let fact = text.map(|t| Fact { text: t.into(), help: format!("{t}, all told"), ..Fact::default() });
             ed.apply(EditorCommand::Fact { of: of.clone(), key: key.into(), fact });
         };
@@ -641,6 +677,27 @@ mod tests {
         ed.modeline.push(true, Spec { help: "Line %l of %L".into(), ..Spec::text("%p") });
         assert_eq!(help(&ed, &ed.buffer, true, "%p", None).as_deref(), Some("Line 1 of 2"));
         assert_eq!(help(&ed, &ed.buffer, true, "%q", None), None);
+    }
+
+    #[test]
+    fn a_message_stays_as_long_as_it_takes_to_read_and_one_that_waits_stays() {
+        let mut ed = Editor::new();
+        let secs = |ed: &mut Editor, said: &str| {
+            ed.status = said.into();
+            message_time(ed).map(|t| t.as_secs())
+        };
+        assert_eq!(secs(&mut ed, "wrote lib.rs"), Some(5));
+        assert_eq!(secs(&mut ed, &"word ".repeat(20)), Some(8));
+        assert_eq!(secs(&mut ed, "no such buffer: x"), Some(10), "trouble is worth twice as long");
+        assert_eq!(secs(&mut ed, "12 passed, 0 failed"), Some(5), "and that is not trouble");
+        for waiting in ["pushing to origin…", "delete it?"] {
+            assert_eq!(secs(&mut ed, waiting), None, "{waiting}");
+        }
+        ed.grab_key = Some("avy-pick".into());
+        assert_eq!(secs(&mut ed, "avy"), None, "the next key is what it is about");
+        ed.grab_key = None;
+        ed.settings.message_seconds = 0;
+        assert_eq!(secs(&mut ed, "wrote lib.rs"), None);
     }
 
     #[test]

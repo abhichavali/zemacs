@@ -17,7 +17,7 @@ use zemacs_core::look::TabStyle;
 use zemacs_gui::{ink, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
 
 /// How long the pointer rests on a thing before it is told what the thing is.
-const REST: Duration = Duration::from_millis(550);
+pub(crate) const REST: Duration = Duration::from_millis(550);
 
 /// What the scenes on screen remember from one frame to the next.
 #[derive(Default)]
@@ -38,7 +38,7 @@ pub(crate) struct Scenes {
     /// Whether the pointer is on something that floats over the panes, by the last
     /// frame: they are painted after the pages.
     pub(crate) covered: bool,
-    tip: Option<(std::sync::Arc<str>, Area)>,
+    pub(crate) tip: Option<(std::sync::Arc<str>, Area)>,
 }
 
 impl Scenes {

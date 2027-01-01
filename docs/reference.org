@@ -2053,6 +2053,7 @@ default disagrees with its row below or in [[file:config.org][config.org]].
 | =(set-completion-style style)=          | =(completion-style)=          | ="minibuffer"=, ="bottom"=, ="center"=; default ="bottom"=. Also takes =echo= / =none=, =consult=, =centre= / =telescope= / =popup=, and reads back the canonical word. |
 | =(set-modeline-relief n)=               | =(modeline-relief)=           | Emacs' =:box :line-width=. Signed: positive raises, negative *sinks*. Clamped -16–16; default =0=, which leaves the edges to =modeline-style=. |
 | =(set-modeline-pad n)=                  | =(modeline-pad)=              | Pixels. Clamped 0–64; default =8=. |
+| =(set-message-seconds n)=               | =(message-seconds)=           | Seconds a message is on the modeline. Clamped 0–600; default =5=. One second more for every 25 characters, and twice as long for one about an error; 0 keeps each until the next. |
 | =(set-git-gutter on)=                   | =(git-gutter-p)=              | The marks of [[*Changed lines][Changed lines]]; default =t=. Off, git is not run for them either. |
 | =(set-inline-blame on)=                 | =(inline-blame-p)=            | Who last changed the cursor's line, drawn after its end once the cursor has rested there; default =nil=. |
 | =(set-commit-diff on)=                  | =(commit-diff-p)=             | The diff that a commit message is about, in a window beside it while it is written; default =t=. |
@@ -2079,6 +2080,7 @@ theme may say besides its colours.
 | =(set-tab-bar word)=                    | =(tab-bar)=                   | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
 | =(set-tab-style word)=                  | =(tab-style)=                 | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
 | =(set-modeline-style word)=             | =(modeline-style)=            | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
+| =(set-modeline-scope word)=             | =(modeline-scope)=            | ="window"=, ="frame"=; default ="window"=. ="frame"= draws one modeline along the foot of the frame, for the window with the keyboard, and a head with its name over each of several windows. |
 | =(set-cursor-style word)=               | =(cursor-style)=              | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="soft"=. Its shape in Normal state. Insert's is always a bar. |
 | =(set-cursor-animation n)=              | =(cursor-animation)=          | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
 | =(set-cursor-blink word)=               | =(cursor-blink)=              | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |

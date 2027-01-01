@@ -246,6 +246,9 @@ pub struct Frame {
     /// How far inside a float its window starts, at the sides and the bottom:
     /// written with it too, since a rounded float keeps its window off its corners.
     pub rim: i32,
+    /// What a pane has along its top with its name on, where the frame has one
+    /// modeline for all of them: written with it as well, and 0 for none.
+    pub head: i32,
     /// The title bar button under the pointer.
     pub hover: Option<(WindowId, Button)>,
     /// The divider under the pointer, or in hand: the route to its split.
@@ -287,6 +290,7 @@ impl Frame {
             docking: None,
             seam: DIVIDER,
             rim: 1,
+            head: 0,
             hover: None,
             hover_divider: None,
             tabs: Vec::new(),
@@ -455,12 +459,42 @@ impl Frame {
     pub fn panes(&self, area: Rect) -> Vec<Pane> {
         let raised = self.floats.iter().position(|f| Some(f.window) == self.full);
         let mut out = match self.full {
-            None => self.tiles(&self.layout, area),
+            None => self.tiles(&self.layout, area).into_iter().map(|p| self.under_head(p)).collect(),
             Some(_) if raised.is_some() => Vec::new(),
             Some(window) => vec![Pane { window, rect: area }],
         };
         out.extend(self.floats[raised.unwrap_or(0)..].iter().map(|f| self.float_pane(f, area)));
         out
+    }
+
+    /// How much of a tile of this height its head takes. None of the only one, which
+    /// the frame's modeline is about, and never so much that there is no pane.
+    fn head_of(&self, h: i32) -> i32 {
+        if matches!(self.layout, Layout::Leaf(_)) { 0 } else { self.head.min(h / 2).max(0) }
+    }
+
+    /// What is left of a tile for its window, under its head.
+    fn under_head(&self, Pane { window, rect: r }: Pane) -> Pane {
+        let head = self.head_of(r.h);
+        Pane { window, rect: Rect::new(r.x, r.y + head, r.w, r.h - head) }
+    }
+
+    /// The heads over the panes of `area`, in the order of [`Frame::panes`]. None
+    /// while there are none, or while a window is over all of them.
+    pub fn heads(&self, area: Rect) -> Vec<Pane> {
+        if self.head <= 0 || self.full.is_some() || matches!(self.layout, Layout::Leaf(_)) {
+            return Vec::new();
+        }
+        let tiles = self.tiles(&self.layout, area).into_iter();
+        tiles.map(|p| Pane { rect: Rect::new(p.rect.x, p.rect.y, p.rect.w, self.head_of(p.rect.h)), ..p }).collect()
+    }
+
+    /// The window whose head is under a point.
+    pub fn head_at(&self, area: Rect, x: i32, y: i32) -> Option<Pane> {
+        if self.head <= 0 || self.float_at(area, x, y).is_some() {
+            return None;
+        }
+        self.heads(area).into_iter().find(|p| p.rect.contains(x, y))
     }
 
     /// The panes `layout` makes of `area`, which need not be how it is now.
@@ -804,6 +838,33 @@ mod tests {
         // one more step wraps back to where the cycle started
         f.focus_next();
         assert_eq!(f.current, start);
+    }
+
+    /// With one modeline for the frame each of several panes has its name over it, and
+    /// what is measured and clicked as the pane is what is under that.
+    #[test]
+    fn a_head_is_over_every_pane_of_several_and_over_no_only_one() {
+        let area = Rect::new(0, 30, 800, 600);
+        let mut f = Frame::new(1);
+        f.head = 20;
+        assert!(f.heads(area).is_empty());
+        assert_eq!(f.panes(area)[0].rect, area);
+        f.split(Split::Columns);
+        let (heads, panes) = (f.heads(area), f.panes(area));
+        assert_eq!(heads.len(), 2);
+        for (h, p) in heads.iter().zip(&panes) {
+            assert_eq!((h.window, h.rect.x, h.rect.w), (p.window, p.rect.x, p.rect.w));
+            assert_eq!((h.rect.y, h.rect.h), (30, 20));
+            assert_eq!((p.rect.y, p.rect.h), (50, 580));
+            assert_eq!(f.head_at(area, h.rect.x + 4, 35).map(|p| p.window), Some(p.window));
+            assert_eq!(f.window_at(area, h.rect.x + 4, 35), None);
+        }
+        assert!(f.head_at(area, 4, 60).is_none());
+        // Nothing of it is left once one window is over them all, and none by default.
+        f.full = Some(panes[0].window);
+        assert!(f.heads(area).is_empty());
+        (f.full, f.head) = (None, 0);
+        assert!(f.heads(area).is_empty());
     }
 
     #[test]

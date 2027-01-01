@@ -100,6 +100,17 @@ words! {
 }
 
 words! {
+    /// What has a modeline.
+    ModelineScope {
+        /// Every window, as in Emacs.
+        Window = "window",
+        /// The frame, for the window with the keyboard. Where there are several each
+        /// has its name over it.
+        Frame = "frame",
+    }
+}
+
+words! {
     /// The cursor's shape in Normal state. Insert's is a bar whatever this says.
     CursorStyle {
         Block = "block",
@@ -211,6 +222,7 @@ pub struct Look {
     pub tab_bar: TabBar,
     pub tab_style: TabStyle,
     pub modeline: ModelineStyle,
+    pub modeline_scope: ModelineScope,
     pub cursor: CursorStyle,
     pub cursor_ms: u32,
     pub cursor_blink: CursorBlink,
@@ -239,6 +251,7 @@ impl Default for Look {
             tab_bar: TabBar::Always,
             tab_style: TabStyle::Flat,
             modeline: ModelineStyle::Flat,
+            modeline_scope: ModelineScope::Window,
             cursor: CursorStyle::Soft,
             // Two or three frames: enough to be seen going, too short to be
             // waited for.

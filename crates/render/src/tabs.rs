@@ -129,7 +129,7 @@ impl Renderer {
         // Joined to the page by a line, unless the page is a card with a gap of its own.
         let joined = self.look.pane_gap == 0;
         if joined {
-            let line = rgb(hairline(editor));
+            let line = rgb(divider_shade(editor));
             self.fill(bar.x, h - self.pt(1), bar.w, self.pt(1), line);
         }
         self.strip.tabs.clear();
@@ -165,17 +165,16 @@ impl Renderer {
         self.strip.current = None;
         let shown = frame.window(frame.current).and_then(|w| editor.buffer_by_id(w.buffer));
         let Some(buf) = shown.filter(|b| b.kind != BufferKind::Dashboard) else { return };
-        let ground = chrome(editor);
-        let fg = editor.settings.foreground;
+        let quiet = rgb(Letters::on(editor, chrome(editor), true).quiet);
         let tab = editor.tab(buf);
         let ui = Ui::body();
         let edge = (self.strip.lights + self.pt(12)).max(self.pt(12));
         let name = self.ui_fit(&tab.label, bar.w - 2 * edge, ui);
         let w = self.ui_w(&name, ui);
         let (x, y) = (bar.x + (bar.w - w) / 2, bar.y + (bar.h - self.ui_h(ui)) / 2);
-        let after = self.ui_text(&name, x, y, rgb(mix(ground, fg, 0.62)), ui);
+        let after = self.ui_text(&name, x, y, quiet, ui);
         if tab.unsaved {
-            self.draw_dot(after + self.pt(7), bar, rgb(mix(ground, fg, 0.62)));
+            self.draw_dot(after + self.pt(7), bar, quiet);
         }
     }
 
@@ -188,8 +187,16 @@ impl Renderer {
     fn draw_tabs(&mut self, editor: &Editor, frame_index: usize, bar: Area, tabs: &[Tab]) {
         let frame = &editor.frames[frame_index];
         let style = self.look.tab_style;
-        let (ground, page, fg) = (chrome(editor), editor.settings.background, editor.settings.foreground);
-        let hue = accent(editor);
+        let (ground, page) = (chrome(editor), editor.settings.background);
+        // What is written on the strip, and on a tab that is the page come up into it.
+        let on = Letters::on(editor, ground, true);
+        let fg = on.strong;
+        let paper = match style {
+            TabStyle::Flat | TabStyle::Box | TabStyle::Folder => Letters::on(editor, page, true),
+            TabStyle::Underline | TabStyle::Pill => on,
+        };
+        let hue = legible(accent(editor), paper.ground, 3.0);
+        let rule = divider_shade(editor);
         let current = frame.window(frame.current).map(|w| w.buffer);
         let joined = self.look.pane_gap == 0;
 
@@ -291,7 +298,7 @@ impl Renderer {
             let touching = matches!(style, TabStyle::Flat | TabStyle::Folder) && Some(i) != at && Some(i + 1) != at;
             if touching && i + 1 < tabs.len() {
                 let tall = self.ui_h(ui);
-                self.fill(a.x + a.w + apart / 2, (top + foot - tall) / 2, line, tall, rgb(mix(ground, fg, 0.14)));
+                self.fill(a.x + a.w + apart / 2, (top + foot - tall) / 2, line, tall, rgb(mix(ground, fg, 0.18)));
             }
         }
 
@@ -299,19 +306,19 @@ impl Renderer {
         if let Some(i) = at {
             let x = left + self.toward(Moving::TabMark(0), starts[i] as f32).round() as i32;
             let w = self.toward(Moving::TabMark(1), widths[i] as f32).round() as i32;
-            self.draw_mark(style, place(x, w), radius, [ground, page, fg, hue], joined);
+            self.draw_mark(style, place(x, w), radius, [ground, page, rule, hue], joined);
         }
 
         for (i, tab) in tabs.iter().enumerate() {
             let a = place(xs[i], widths[i]);
-            let on = Some(i) == at;
-            let shown = on || frame.windows.iter().any(|w| w.buffer == tab.buffer);
-            let base = if on { page } else { ground };
-            let ink = rgb(mix(base, fg, if on { 1.0 } else if shown { 0.78 } else { 0.55 }));
+            let here = Some(i) == at;
+            let shown = here || frame.windows.iter().any(|w| w.buffer == tab.buffer);
+            let Letters { ground: base, strong, quiet } = if here { paper } else { on };
+            let ink = rgb(if shown { strong } else { quiet });
             let middle = |h: i32| a.y + (a.h - h) / 2;
             let mut x = a.x + pad;
             if let Some(path) = &tab.icon {
-                let c = if on { rgb(hue) } else { rgb(mix(base, fg, 0.5)) };
+                let c = rgb(if here { hue } else { quiet });
                 self.draw_icon(path, x, middle(icon), icon, c);
                 x += icon + gap;
             }
@@ -324,22 +331,22 @@ impl Renderer {
                 let detail = self.ui_fit(&tab.detail, end - x, small);
                 // On the same line as the name, which is what `y` is the top of.
                 let y = y + (self.ui_h(ui) - self.ui_h(small)) * 3 / 4;
-                self.ui_text(&detail, x, y, rgb(mix(base, fg, 0.45)), small);
+                self.ui_text(&detail, x, y, rgb(quiet), small);
             }
 
             // The dot, which becomes the cross that would lose what it is about.
             let hover = frame.hover_tab.filter(|(b, _)| *b == tab.buffer);
             let c = Area { x: end + gap, y: middle(cross), w: cross, h: cross };
             if hover.is_some_and(|(_, close)| close) {
-                self.fill_rounded(c.x, c.y, c.w, c.h, self.radius_in(self.pt(4)).min(cross / 2), rgb(mix(base, fg, 0.16)));
+                self.fill_rounded(c.x, c.y, c.w, c.h, self.radius_in(self.pt(4)).min(cross / 2), rgb(mix(base, strong, 0.16)));
             }
-            if hover.is_some() || (on && !tab.unsaved) {
+            if hover.is_some() || (here && !tab.unsaved) {
                 let px = self.pt(8);
-                let strong = if hover.is_some_and(|(_, close)| close) { 1.0 } else { 0.5 };
-                self.stamp(Stamp::Cross(px), None, c.x + (cross - px) / 2, c.y + (cross - px) / 2, rgb(mix(base, fg, strong)));
+                let ink = if hover.is_some_and(|(_, close)| close) { strong } else { quiet };
+                self.stamp(Stamp::Cross(px), None, c.x + (cross - px) / 2, c.y + (cross - px) / 2, rgb(ink));
             } else if tab.unsaved {
                 let d = self.pt(6);
-                self.draw_dot(c.x + (cross - d) / 2, a, rgb(mix(base, hue, 0.9)));
+                self.draw_dot(c.x + (cross - d) / 2, a, rgb(legible(accent(editor), base, 3.0)));
             }
             // All of the strip's height, so that the top edge of the screen is a tab.
             let tab_area = Area { y: 0, h: bar.h, ..a };
@@ -361,12 +368,12 @@ impl Renderer {
     }
 
     /// The current tab's ground, in each of the five ways there are.
-    fn draw_mark(&mut self, style: TabStyle, a: Area, radius: i32, [ground, page, fg, hue]: [[f32; 3]; 4], joined: bool) {
+    fn draw_mark(&mut self, style: TabStyle, a: Area, radius: i32, [ground, page, rule, hue]: [[f32; 3]; 4], joined: bool) {
         match style {
             // The page itself, come up into the strip: over the line between them.
             TabStyle::Flat if joined => {
                 self.fill(a.x, a.y, a.w, a.h, rgb(page));
-                let line = rgb(mix(page, fg, 0.13));
+                let line = rgb(rule);
                 self.fill(a.x - self.pt(1), a.y, self.pt(1), a.h, line);
                 self.fill(a.x + a.w, a.y, self.pt(1), a.h, line);
             }
@@ -377,7 +384,7 @@ impl Renderer {
             }
             TabStyle::Pill => self.fill_rounded(a.x, a.y, a.w, a.h, radius, rgb(mix(ground, hue, 0.22))),
             TabStyle::Box => {
-                let (fill, line) = (rgb(page), rgb(mix(ground, fg, 0.22)));
+                let (fill, line) = (rgb(page), rgb(rule));
                 self.fill_rounded(a.x, a.y, a.w, a.h, radius, fill);
                 self.outline(a, radius, self.pt(self.look.border.max(1)), line);
             }

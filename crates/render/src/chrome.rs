@@ -1,12 +1,13 @@
-//! The colours of the editor's own furniture, all of them taken or derived from the
-//! theme's: the one ground of it, the line at its edge, the accent, the panels, and
-//! the two shades of a raised edge.
+//! The colours of the editor's own furniture, all of them the theme's: the one ground
+//! of it, what is written there, the accent, the panels, and the two shades of a raised
+//! edge.
 //!
-//! **The chrome is one material.** The strip of tabs, the modeline of every window,
-//! the bar of one that floats and the ground behind cards are all [`chrome`], so
-//! that the window is a page in a frame and not a page between four strips that each
-//! chose a colour. The modeline of the window with the keyboard is one small step
-//! further from the page, and the same step in every theme.
+//! **The chrome is one material.** The strip of tabs, the modeline of every window, the
+//! bar of one that floats and the ground between cards all stand on [`chrome`], so that
+//! the window is a page in a frame and not a page between four strips that each chose a
+//! colour. It is the theme's own modeline colour and not a grey: a purple theme has
+//! purple furniture. The modeline of a window without the keyboard is the same ground
+//! sunk towards the page.
 
 use super::*;
 
@@ -64,56 +65,84 @@ fn from_oklab([light, a, b]: [f32; 3]) -> [f32; 3] {
     rgb.map(|v| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }.clamp(0.0, 1.0))
 }
 
-/// The one ground of the chrome: the page's own colour, a held step away from it.
+/// The one ground of the chrome: the theme's `modeline` face, hue and all.
 ///
-/// Held, because that is what makes it look intended in seventy-five themes. Each
-/// chose two colours for a modeline, and they are from two hundredths of the way to
-/// white from its page to all of the way: beside a strip of tabs in a third, one of
-/// them was a slab and another could not be seen. What is taken from the theme's is
-/// its say: which side of the page the chrome is on, how far within the limits, and
-/// what hue.
+/// Its lightness alone is held, and only against the page. Seventy-five themes chose
+/// their bars for a strip one row tall, and from two hundredths of the way to black to
+/// a fifth of it: on tabs, bars and modelines together the one is a slab and the other
+/// cannot be seen. Most are left as they are. So is a bar of the other kind, which is
+/// black on a white page: that is inverse video, and what the theme is about.
+///
+/// A colour that a config gives the face after its theme is used exactly.
 pub(crate) fn chrome(editor: &Editor) -> [f32; 3] {
-    chrome_by(editor, 0.0)
-}
-
-/// [`chrome`], `more` lightness further from the page than it is.
-fn chrome_by(editor: &Editor, more: f32) -> [f32; 3] {
+    if let Some(own) = editor.theme.own(HlKind::Modeline) {
+        return own;
+    }
     let (page, ink) = (editor.settings.background, editor.settings.foreground);
-    let bar = oklab(editor.theme.first(HlKind::Modeline).unwrap_or(mix(page, ink, 0.14)));
-    let idle = oklab(editor.theme.first(HlKind::ModelineInactive).unwrap_or(mix(page, ink, 0.06)));
-    let [light, a, b] = oklab(page);
-    let by = match light {
-        // Nothing is darker than a page with no dark left under it, and nothing to
-        // be seen lighter than a white one.
-        l if l < 0.2 => (idle[0] - light).abs().clamp(0.045, 0.06),
-        l if l > 0.85 => -(idle[0] - light).abs().clamp(0.032, 0.05),
-        _ => (idle[0] - light).abs().clamp(0.035, 0.05) * if idle[0] >= light { 1.0 } else { -1.0 },
-    };
-    // Some of the bar's own hue, and no more than a trace: on a surface this size
-    // that is enough for a purple theme to have purple chrome.
-    let (da, db) = (bar[1] - a, bar[2] - b);
-    let much = (0.014 / da.hypot(db).max(1e-6)).min(0.6);
-    from_oklab([light + by + more.copysign(by), a + da * much, b + db * much])
+    held(editor.theme.color(HlKind::Modeline, mix(page, ink, 0.14)), page)
 }
 
-/// What a modeline stands on: the chrome, and one step more of it in the window with
-/// the keyboard. Unless a config has coloured it since the theme was loaded, which is
-/// somebody saying just this: `(set-face "modeline" …)` is then that window's and
-/// `"modeline-inactive"` every other's.
+fn held(bar: [f32; 3], page: [f32; 3]) -> [f32; 3] {
+    let ([light, a, b], [under, ..]) = (oklab(bar), oklab(page));
+    let by = light - under;
+    let (least, most) = if under > 0.8 { (0.04, 0.13) } else { (0.05, 0.25) };
+    match by.abs() {
+        d if d >= least && d <= most || d > 0.5 => bar,
+        d => from_oklab([under + d.clamp(least, most).copysign(by), a, b]),
+    }
+}
+
+/// What a modeline stands on: the chrome, sunk towards the page in a window without the
+/// keyboard. `modeline-inactive` is for a config that wants to say what that is: a
+/// theme's was chosen to go with a bar that the rest of the window did not match.
 pub(crate) fn modeline_bg(editor: &Editor, is_active: bool) -> [f32; 3] {
-    let kind = if is_active { HlKind::Modeline } else { HlKind::ModelineInactive };
-    editor.theme.own(kind).unwrap_or_else(|| chrome_by(editor, if is_active { 0.022 } else { 0.0 }))
+    let bar = chrome(editor);
+    match is_active {
+        true => bar,
+        false => editor.theme.own(HlKind::ModelineInactive).unwrap_or_else(|| mix(editor.settings.background, bar, 0.45)),
+    }
 }
 
-/// What is written on it: the editor's own ink, as on the tabs, unless a config has
-/// said what.
-pub(crate) fn modeline_fg(editor: &Editor) -> [f32; 3] {
-    editor.theme.own(HlKind::ModelineText).unwrap_or(editor.settings.foreground)
+/// What stands on one ground of the chrome: the part that matters, and the rest.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Letters {
+    pub ground: [f32; 3],
+    pub strong: [f32; 3],
+    pub quiet: [f32; 3],
 }
 
-/// The line between the chrome and the page, and round a card.
-pub(crate) fn hairline(editor: &Editor) -> [f32; 3] {
-    mix(editor.settings.background, editor.settings.foreground, 0.13)
+impl Letters {
+    /// On a ground of the chrome. The quiet words are in the colour the theme has for
+    /// what is beside the point, its comments', and not in a grey of its text. In a
+    /// window without the keyboard both are nearer the ground.
+    pub(crate) fn on(editor: &Editor, ground: [f32; 3], active: bool) -> Self {
+        let fg = editor.settings.foreground;
+        // The theme's word for it, where its bar is still the one that was for.
+        let said = editor.theme.color(HlKind::ModelineText, fg);
+        let text = match [said, fg, editor.settings.background].into_iter().find(|&c| contrast(c, ground) >= 4.5) {
+            Some(c) => c,
+            None => legible(fg, ground, 4.5),
+        };
+        let quiet = editor.theme.color(HlKind::Comment, mix(ground, text, 0.6));
+        match active {
+            true => Letters { ground, strong: text, quiet: legible(quiet, ground, 4.5) },
+            false => Letters {
+                ground,
+                strong: legible(mix(ground, text, 0.68), ground, 4.0),
+                quiet: legible(mix(ground, quiet, 0.85), ground, 3.0),
+            },
+        }
+    }
+
+    /// Knocked out of a solid block of `block`: in the page's colour, as if the block had
+    /// been cut, or in whichever of the theme's two can be read there.
+    pub(crate) fn cut(editor: &Editor, block: [f32; 3]) -> Self {
+        let (page, fg) = (editor.settings.background, editor.settings.foreground);
+        let ink = [page, fg].into_iter().find(|&c| contrast(c, block) >= 4.5);
+        // Neither can: one of black and white always does.
+        let ink = ink.unwrap_or_else(|| if contrast([1.0; 3], block) >= 4.5 { [1.0; 3] } else { [0.0; 3] });
+        Letters { ground: block, strong: ink, quiet: ink }
+    }
 }
 
 /// The colour the *editor's own* chrome accents with: the bar down the side of

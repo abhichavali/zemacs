@@ -790,15 +790,18 @@ pub extern "C" fn rs_replace_buffer_range(
 
 /// What the `overlay-put` of a [`zemacs_core::CellLook`]'s property says.
 fn cell_edit(verb: &str, arg: &str, n: i64) -> Option<zemacs_core::CellEdit> {
-    use zemacs_core::page::{Shape, Trim};
+    use zemacs_core::page::{Ink, Shape, Trim};
     use zemacs_core::CellEdit as E;
     let small = n.clamp(0, 255) as u8;
     Some(match verb {
         "overlay-ui" => E::Ui(n.clamp(0, 400) as u16),
-        "overlay-dim" => E::Dim(small.min(100)),
+        "overlay-ink" => E::Ink(match arg {
+            "quiet" => Ink::Quiet,
+            "faint" => Ink::Faint,
+            _ => Ink::Full,
+        }),
         "overlay-shape" => E::Shape(match arg {
             "chip" => Shape::Chip,
-            "key" => Shape::Key,
             "button" => Shape::Button,
             "graph" => Shape::Graph,
             _ => Shape::None,
@@ -1531,7 +1534,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
             EditorCommand::Overlay(OverlayEdit::Badge(a.max(0) as u64, HlKind::from_name(&arg)))
         }
         // How a run of a sheet's line is set: `zemacs_core::CellLook`.
-        "overlay-ui" | "overlay-dim" | "overlay-shape" | "overlay-tint" | "overlay-wide" | "overlay-place"
+        "overlay-ui" | "overlay-ink" | "overlay-shape" | "overlay-tint" | "overlay-wide" | "overlay-place"
         | "overlay-right" | "overlay-cut" | "overlay-click" => {
             EditorCommand::Overlay(OverlayEdit::Cell(a.max(0) as u64, cell_edit(verb, &arg, b)?))
         }

@@ -248,9 +248,9 @@ window splits, the motions and the visual modes all keep working — a listing i
 a buffer you browse, not a room with the door shut.
 
 What a generated page *looks* like is a separate matter, and changes none of this. A
-page may say of each row how high it is, which card it is on and which of its words are
-chips, keys or buttons, as magit's do, and is then drawn as an application's window is
-instead of on the character grid. It is still a buffer: point is a character offset, =/=
+page may say of each row what it is (a heading, an item, a part) and of each word in it (a
+hash, a branch, a key, a button), as magit's do, and its rows then have heights, columns at
+the right edge and places to click. It is still a buffer: point is a character offset, =/=
 searches its text, =v= selects its lines, and what a key acts on is the row point is on.
 While point rests on a row's own place the highlighted row is the cursor; once it is
 taken along the line it is drawn as anywhere else. See "A page of things" in

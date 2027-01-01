@@ -1662,10 +1662,10 @@ static const char *OVERLAY_FORM =
     /* The text on a rounded tab tinted with a face. */
     "       (:badge (zemacs::%do \"overlay-badge\" (zemacs::%overlay-face value) ov 0))"
     /* How a run of a page's line is set, where the page says how its lines are
-     * drawn: `docs/reference.org', "A page that looks like an application". */
-    "       ((:ui :dim :wide :right)"
+     * drawn: `docs/reference.org', "A page of things". */
+    "       ((:ui :wide :right)"
     "        (zemacs::%do (format nil \"overlay-~(~a~)\" key) nil ov (or value 0)))"
-    "       ((:shape :tint :place :cut)"
+    "       ((:ink :shape :tint :place :cut)"
     "        (zemacs::%do (format nil \"overlay-~(~a~)\" key) (zemacs::%overlay-face value) ov 0))"
     "       (:click (zemacs::%do \"overlay-click\" (and value (string value)) ov 0))"
     /* `center' or `right': where the overlay's lines sit between the margins. */

@@ -101,17 +101,6 @@ impl Renderer {
         *UI_STEPS.iter().min_by_key(|s| (*s - want).abs()).expect("there are steps")
     }
 
-    /// Pixels between the edge of a cell's shape and the letters in it.
-    pub(crate) fn shape_pad(&self, shape: Shape) -> i32 {
-        match shape {
-            // A button's ground comes out round it when the pointer does, and until
-            // then it is a word in line with what is over and under it.
-            Shape::None | Shape::Graph | Shape::Button => 0,
-            Shape::Chip => self.pt(6),
-            Shape::Key => self.pt(5),
-        }
-    }
-
     /// How high the ground of a shape round `ui` is.
     pub(crate) fn shape_h(&self, ui: Option<Ui>, line_h: i32) -> i32 {
         ui.map_or(line_h * 9 / 10, |ui| self.ui_h(ui) + self.pt(2))
@@ -195,14 +184,9 @@ impl Renderer {
                 Ui { pct: Self::ui_step(l.ui, zoom), bold, italic }
             });
             let icon = over.and_then(|r| r.2.icon.as_ref());
-            let shape = look.map_or(Shape::None, |l| l.shape);
-            let text = if icon.is_some() { (end - at) as i32 * cw } else { self.cells_w(&cells[at..end], ui, cw) };
-            let pad = self.shape_pad(shape);
-            let mut w = text + 2 * pad;
-            // A key with one letter on it is a square, like a key.
-            if shape == Shape::Key {
-                w = w.max(self.shape_h(ui, self.line_h));
-            }
+            // What is behind the letters goes out into the blanks beside them, so that a
+            // name on a block is in line with the ones that are on none.
+            let w = if icon.is_some() { (end - at) as i32 * cw } else { self.cells_w(&cells[at..end], ui, cw) };
             let mut piece = CellRun {
                 row,
                 from: at,
@@ -211,7 +195,7 @@ impl Renderer {
                 trim: None,
                 x,
                 w,
-                tx: x + (w - text) / 2,
+                tx: x,
                 ui,
                 look,
                 icon,
@@ -241,10 +225,9 @@ impl Renderer {
 
     /// Make `piece` no wider than `room`, or nothing when not a letter would be left.
     fn trim(&self, cells: &[(char, usize)], piece: &mut CellRun, room: i32, cw: i32, trim: Trim) {
-        let pad = self.shape_pad(piece.shape());
         let (a, b) = match piece.icon {
             Some(_) => (0, 0),
-            None => self.trimmed(&cells[piece.from..piece.to], piece.ui, cw, room - 2 * pad, trim),
+            None => self.trimmed(&cells[piece.from..piece.to], piece.ui, cw, room, trim),
         };
         if a == b {
             piece.w = 0;
@@ -254,8 +237,8 @@ impl Renderer {
         piece.shown = (piece.from + a, piece.from + b);
         piece.trim = Some(trim);
         let dots = self.cells_w(&[('…', 0)], piece.ui, cw);
-        piece.w = self.cells_w(&cells[piece.shown.0..piece.shown.1], piece.ui, cw) + dots + 2 * pad;
-        piece.tx = piece.x + pad;
+        piece.w = self.cells_w(&cells[piece.shown.0..piece.shown.1], piece.ui, cw) + dots;
+        piece.tx = piece.x;
     }
 
     /// Fit a row in `w`: what stands at the right edge goes there, or goes, and what

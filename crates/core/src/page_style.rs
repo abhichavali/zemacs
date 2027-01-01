@@ -11,19 +11,8 @@
 //! The strengths and shapes of what is drawn *behind* them are at the top of
 //! `crates/render/src/page.rs`.
 
-use crate::page::{CellEdit, PageCell, PageRow, RowLook, Shape};
+use crate::page::{CellEdit, Ink, PageCell, PageRow, RowLook, Shape};
 use crate::{HlKind, OverlayEdit};
-
-/// Three strengths of the text's own colour and no more: a name is at full strength,
-/// what says something about it is at the first of these, what is there to be looked
-/// up is at the second.
-const QUIET: u8 = 62;
-const FAINT: u8 = 42;
-
-/// Three sizes, in percent of `ui-size`; 0 is the coding font on its grid.
-const TITLE: u16 = 120;
-const TEXT: u16 = 100;
-const SMALL: u16 = 88;
 
 /// Air before the first line of a page and round each card, in percent of a line.
 const AIR: u16 = 30;
@@ -36,18 +25,11 @@ pub enum CellRole {
     Heading,
     /// The name of a thing: a file, a command.
     Name,
-    /// What there is to read: a subject, a task.
+    /// What there is to read: a subject, a task, a paragraph.
     Text,
-    /// A paragraph of it, and the same where its columns matter.
-    Prose,
-    Written,
-    /// What is said about a name, beside it.
+    /// What is said about a name, beside it; the directory it is in.
     Quiet,
-    /// The directory in front of a name, and whatever else only places it.
-    Place,
-    /// The three again, smaller than what they are beside.
-    Small,
-    Note,
+    /// What is only there to be looked up.
     Faint,
     /// The name in a name and a value.
     Label,
@@ -60,9 +42,11 @@ pub enum CellRole {
     Button,
     /// How many there are.
     Count,
-    /// The name of a branch, a tag, a remote.
+    /// The name of a branch, a tag, a remote; and the one of them you are on, or
+    /// whatever else there is only one of and has to be found at once.
     Ref,
-    /// What state a thing is in: modified, pick, running.
+    Current,
+    /// What state a thing is in: modified, squash, running.
     Mark,
     /// How many lines came or went.
     Stat,
@@ -78,7 +62,7 @@ pub enum CellRole {
 pub struct CellStyle {
     /// As the fields of [`crate::CellLook`].
     pub ui: u16,
-    pub dim: u8,
+    pub ink: Ink,
     pub shape: Shape,
     pub bold: bool,
     /// The colour of its text, when the page gives it none.
@@ -87,17 +71,12 @@ pub struct CellStyle {
 
 impl CellRole {
     /// Every role, by the name a page drawn from Lisp has for it.
-    pub const ALL: [(&'static str, CellRole); 24] = [
+    pub const ALL: [(&'static str, CellRole); 20] = [
         ("title", CellRole::Title),
         ("heading", CellRole::Heading),
         ("name", CellRole::Name),
         ("text", CellRole::Text),
-        ("prose", CellRole::Prose),
-        ("written", CellRole::Written),
         ("quiet", CellRole::Quiet),
-        ("place", CellRole::Place),
-        ("small", CellRole::Small),
-        ("note", CellRole::Note),
         ("faint", CellRole::Faint),
         ("label", CellRole::Label),
         ("hash", CellRole::Hash),
@@ -107,6 +86,7 @@ impl CellRole {
         ("button", CellRole::Button),
         ("count", CellRole::Count),
         ("ref", CellRole::Ref),
+        ("current", CellRole::Current),
         ("mark", CellRole::Mark),
         ("stat", CellRole::Stat),
         ("fold", CellRole::Fold),
@@ -118,30 +98,26 @@ impl CellRole {
         Self::ALL.iter().find(|r| r.0.eq_ignore_ascii_case(name)).map(|r| r.1)
     }
 
+    /// All of it in the coding font and on its grid, as an Emacs buffer is: what tells
+    /// one thing from another is its colour and its weight.
     pub const fn style(self) -> CellStyle {
-        const PLAIN: CellStyle = CellStyle { ui: TEXT, dim: 0, shape: Shape::None, bold: false, face: None };
-        const LITTLE: CellStyle = CellStyle { ui: SMALL, ..PLAIN };
+        const PLAIN: CellStyle = CellStyle { ui: 0, ink: Ink::Full, shape: Shape::None, bold: false, face: None };
+        const BOLD: CellStyle = CellStyle { bold: true, ..PLAIN };
+        const QUIET: CellStyle = CellStyle { ink: Ink::Quiet, ..PLAIN };
+        const FAINT: CellStyle = CellStyle { ink: Ink::Faint, ..PLAIN };
         match self {
-            CellRole::Title => CellStyle { ui: TITLE, bold: true, ..PLAIN },
-            CellRole::Heading | CellRole::Name => CellStyle { bold: true, ..PLAIN },
-            CellRole::Text => PLAIN,
-            CellRole::Prose => CellStyle { dim: 80, ..PLAIN },
-            CellRole::Written => CellStyle { ui: 0, dim: 80, ..PLAIN },
-            CellRole::Quiet => CellStyle { dim: QUIET, ..PLAIN },
-            CellRole::Place => CellStyle { dim: FAINT, ..PLAIN },
-            CellRole::Small | CellRole::Stat => LITTLE,
-            CellRole::Note | CellRole::Author => CellStyle { dim: QUIET, ..LITTLE },
-            CellRole::Faint | CellRole::Label | CellRole::Hash | CellRole::When | CellRole::Fold => {
-                CellStyle { dim: FAINT, ..LITTLE }
-            }
-            CellRole::Key => CellStyle { shape: Shape::Key, ..LITTLE },
-            CellRole::Button => CellStyle { shape: Shape::Button, dim: QUIET, ..LITTLE },
-            CellRole::Count => CellStyle { shape: Shape::Chip, dim: QUIET, ..LITTLE },
-            CellRole::Ref => CellStyle { shape: Shape::Chip, ..LITTLE },
-            CellRole::Mark => CellStyle { shape: Shape::Chip, bold: true, ..LITTLE },
+            CellRole::Title => BOLD,
+            CellRole::Heading => CellStyle { face: Some(HlKind::Heading1), ..BOLD },
+            CellRole::Name => BOLD,
+            CellRole::Text | CellRole::Ref | CellRole::Mark | CellRole::Stat => PLAIN,
+            CellRole::Quiet | CellRole::Label | CellRole::Author | CellRole::Count => QUIET,
+            CellRole::Faint | CellRole::Hash | CellRole::When | CellRole::Fold => FAINT,
+            CellRole::Key => CellStyle { face: Some(HlKind::Constant), ..BOLD },
+            CellRole::Button => CellStyle { shape: Shape::Button, ..PLAIN },
+            CellRole::Current => CellStyle { shape: Shape::Chip, face: Some(HlKind::Accent), ..BOLD },
             // Of an icon the size is the share of its cells that it fills.
-            CellRole::Icon => CellStyle { ui: 76, dim: QUIET, ..PLAIN },
-            CellRole::Graph => CellStyle { ui: 0, shape: Shape::Graph, ..PLAIN },
+            CellRole::Icon => CellStyle { ui: 80, ..QUIET },
+            CellRole::Graph => CellStyle { shape: Shape::Graph, ..PLAIN },
         }
     }
 }
@@ -159,7 +135,7 @@ impl PageCell {
         // for a cell that needs none.
         let looks = [
             (s.ui > 0).then_some(CellEdit::Ui(s.ui)),
-            (s.dim > 0).then_some(CellEdit::Dim(s.dim)),
+            (s.ink != Ink::Full).then_some(CellEdit::Ink(s.ink)),
             (s.shape != Shape::None).then_some(CellEdit::Shape(s.shape)),
         ];
         self.looks.extend(looks.into_iter().flatten().map(|e| OverlayEdit::Cell(0, e)));
@@ -198,20 +174,19 @@ pub enum RowRole {
     Item,
     /// A name and a value, a line of a legend.
     Field,
-    /// The first line of a card, and of a part of one.
+    /// The first line of a card; the line over a part of something, such as a hunk.
     Head,
     Part,
-    /// A line in the coding font, as high as in any text, that goes on under itself.
+    /// A line of code, which goes on under itself.
     Code,
-    /// A line of what somebody wrote or git says, and an empty one of it.
+    /// A line of what somebody wrote, and an empty one of it.
     Prose,
     Blank,
-    /// The same where it is being written: the line that is the subject, the rest.
+    /// The first line of it, which is what it is about.
     Subject,
-    Body,
-    /// Where what is written ends, and what is said about it begins.
+    /// Where it ends, and what is said about it begins.
     Remark,
-    /// A row of keys and buttons, a gap, a card that says one thing about the page,
+    /// A row of keys and buttons, a gap, a line that says one thing about the page,
     /// what a graph draws between two rows. The cursor goes past these.
     Actions,
     Gap,
@@ -221,7 +196,7 @@ pub enum RowRole {
 
 impl RowRole {
     /// Every role, by the name a page drawn from Lisp has for it.
-    pub const ALL: [(&'static str, RowRole); 16] = [
+    pub const ALL: [(&'static str, RowRole); 15] = [
         ("title", RowRole::Title),
         ("heading", RowRole::Heading),
         ("item", RowRole::Item),
@@ -232,7 +207,6 @@ impl RowRole {
         ("prose", RowRole::Prose),
         ("blank", RowRole::Blank),
         ("subject", RowRole::Subject),
-        ("body", RowRole::Body),
         ("remark", RowRole::Remark),
         ("actions", RowRole::Actions),
         ("gap", RowRole::Gap),
@@ -254,24 +228,23 @@ impl RowLook {
     /// Drawn the way a `role` is, and on the card, with the numbers and in the place
     /// that were said of it.
     pub fn as_a(self, role: RowRole) -> RowLook {
-        let row = |tall| RowLook { tall, above: 0, below: 0, head: false, rule: false, wrap: false, skip: false, ..self };
+        let row = |tall| RowLook { tall, above: 0, below: 0, head: false, rule: false, wrap: false, skip: false, ground: None, ..self };
+        // What is listed is a line high, as in any buffer, and the air is between the
+        // parts of a page and not between its rows.
         match role {
-            RowRole::Title => RowLook { above: AIR, ..row(150) },
-            RowRole::Heading => row(140),
-            RowRole::Item => row(125),
-            RowRole::Field => row(115),
-            RowRole::Head => RowLook { head: true, ..row(160) },
-            RowRole::Part => RowLook { rule: true, ..row(130) },
-            RowRole::Code => RowLook { wrap: true, ..row(100) },
-            RowRole::Prose => row(105),
-            RowRole::Blank => row(55),
-            RowRole::Subject => RowLook { wrap: true, ..row(140) },
-            RowRole::Body => RowLook { wrap: true, ..row(105) },
-            RowRole::Remark => RowLook { above: 2 * AIR, rule: true, ..row(115) },
-            RowRole::Actions => RowLook { above: 20, skip: true, ..row(170) },
+            RowRole::Title => RowLook { above: AIR, below: AIR, ..row(120) },
+            RowRole::Heading => row(120),
+            RowRole::Item | RowRole::Field => row(100),
+            RowRole::Head => RowLook { head: true, ..row(120) },
+            RowRole::Part => RowLook { ground: Some(HlKind::DiffHunk), ..row(100) },
+            RowRole::Code | RowRole::Prose => RowLook { wrap: true, ..row(100) },
+            RowRole::Blank => row(70),
+            RowRole::Subject => RowLook { wrap: true, ..row(120) },
+            RowRole::Remark => RowLook { above: 3 * AIR, rule: true, ..row(100) },
+            RowRole::Actions => RowLook { above: AIR, skip: true, ..row(120) },
             RowRole::Gap => RowLook { skip: true, ..row(70) },
-            RowRole::Notice => RowLook { skip: true, ..row(200) },
-            RowRole::Trail => RowLook { skip: true, ..row(55) },
+            RowRole::Notice => RowLook { skip: true, ..row(120) },
+            RowRole::Trail => RowLook { skip: true, ..row(60) },
         }
     }
 }

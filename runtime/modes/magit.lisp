@@ -452,12 +452,12 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
 
 ;;; What the list looks like. The text is git's file and nothing is added to it: a
 ;;; line is cut into cells, and each says what it is (`:as', which looks like the same
-;;; thing on every other page). So an action is a mark in its own colour, the hash is out
-;;; of the way at the edge, a commit that is melded into the one before it stands under
-;;; it, and the legend is a list of keys.
+;;; thing on every other page). So an action is a word in its own colour, the hash is
+;;; quieter than the subject, a commit that is melded into the one before it stands in
+;;; under it, and the legend is a list of keys.
 
 (defparameter *rebase-faces*
-  '(("reword" . "function") ("edit" . "warning") ("squash" . "keyword") ("fixup" . "keyword")
+  '(("reword" . "function") ("edit" . "warning") ("squash" . "type") ("fixup" . "type")
     ("drop" . "error") ("exec" . "string") ("break" . "warning"))
   "The colour each action is in. `pick' has none: it is what happens anyway.")
 
@@ -479,16 +479,16 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
          (subject (if end (1+ end) at))
          ;; A newer git writes the subject as a comment.
          (mark (if (eql (search "# " (subseq line subject)) 0) 2 0)))
-    (list* (list n :as "item" :card 1 :inset (if melds 3 0))
-           (list (subseq line 0 word) :as (if face "mark" "count") :weight "bold" :display action
-                 :face face :letters 9)
+    (list* (list n :as "item" :inset (if melds 2 0))
+           (list (subseq line 0 word) :as (if face "mark" "quiet") :weight "bold" :display action
+                 :face face :letters 7)
            (list (subseq line word at) :display "")
            (append
-            (when end (list (list (subseq line at end) :as "hash" :right 3)
-                            (list (subseq line end (+ subject mark)) :display "")))
+            (when end (list (list (subseq line at end) :as "hash")
+                            (list (subseq line end (+ subject mark)) :display " ")))
             (list (list (subseq line (+ subject (if end mark 0)))
                         ;; What is run is code, and every other step says its subject.
-                        :as (when end (if gone "place" "text")) :cut "back" :strike gone))))))
+                        :as (when end (if gone "faint" "text")) :cut "back" :strike gone))))))
 
 (defun %rebase-legend-row (line)
   "The row for LINE, which is one of git's comments."
@@ -507,21 +507,21 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
                   (list (subseq line 0 2) :display "")
                   (list (subseq line 2 3) :as "key" :click command :wide 3)
                   (list (subseq line 3 5) :display "")
-                  (list (subseq line 5 equals) :as "small" :letters (when equals 25) :cut "back" :click command)
+                  (list (subseq line 5 equals) :as "text" :letters (when equals 25) :cut "back" :click command)
                   (when equals
                     (list (list (subseq line equals (+ equals 3)) :display "")
-                          (list (subseq line (+ equals 3)) :as "note" :cut "back")))))
+                          (list (subseq line (+ equals 3)) :as "quiet" :cut "back")))))
           ;; What goes on from the line above goes on under what it said.
           ((> text 4)
            (list '(0 :as "prose")
                  (list (subseq line 0 3) :display " " :wide 3)
-                 (list (subseq line 3 text) :display " " :as "small" :letters 25)
-                 (list (subseq line text) :as "note" :cut "back")))
+                 (list (subseq line 3 text) :display " " :letters 25)
+                 (list (subseq line text) :as "quiet" :cut "back")))
           (t
            (let ((title (eql (search "# Rebase " line) 0)))
              (list (if title '(0 :as "remark") '(0 :as "field"))
                    (list (subseq line 0 text) :display "")
-                   (list (subseq line text) :as (if title "heading" "note") :cut "back")))))))
+                   (list (subseq line text) :as (if title "heading" "quiet") :cut "back")))))))
 
 (defun %rebase-refresh-faces ()
   "Draw the list as it now is: see `%rebase-step-row'."

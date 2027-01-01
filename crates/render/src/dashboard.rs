@@ -255,13 +255,13 @@ impl Renderer {
                 }
                 Dash::Item { key, label, hint, file, nth, selected } => {
                     self.dash_rows.push((window, Area { x, y, w: column, h: item_h }, *nth));
-                    let under = if *selected { mix(ground, accent(editor), 0.17) } else { ground };
+                    let under = if *selected { chosen_ground(editor, ground) } else { ground };
                     let (middle, tones) = (y + item_h / 2, Tones::on(editor, under));
                     let mut buf = [0u8; 4];
                     let key = key.encode_utf8(&mut buf);
                     // In the middle of the room every key has, wide or narrow.
                     let kx = x + inset + (self.cap_h() - self.keys_w(key)) / 2;
-                    self.draw_keys(key, kx, y, item_h, rgb(mix(under, fg, 0.85)), &tones);
+                    self.draw_keys(key, kx, y, item_h, tones.key);
                     let end = x + column - inset;
                     let mut edge = end;
                     if !hint.is_empty() && *file {
@@ -273,7 +273,7 @@ impl Renderer {
                         // The way there from anywhere else, set as what it is: keys,
                         // but not the one to press here.
                         edge = end - self.keys_w(hint);
-                        self.draw_keys(hint, edge, y, item_h, rgb(mix(under, fg, 0.56)), &tones);
+                        self.draw_keys(hint, edge, y, item_h, tones.third);
                         edge -= self.air(12);
                     }
                     let lx = x + self.label_x();

@@ -51,12 +51,13 @@ pub struct RowLook {
     pub above: u16,
     pub below: u16,
     /// Lines next to each other with the same number, other than 0, are on one
-    /// card: a rounded ground, with the look's line round it.
+    /// card: a raised ground, with the look's line round it.
     pub card: u32,
     /// The same of a part of a card, such as a hunk: all of the part the cursor is
     /// in is marked at the card's edge, since that is what a key will act on.
     pub part: u32,
-    /// A ground of its own, from edge to edge of the card: a line that was added.
+    /// A ground of its own, from edge to edge of the window or of the card: a line
+    /// that was added.
     pub ground: Option<HlKind>,
     /// The line's numbers in the file before and after, 0 for none, in a gutter
     /// that is no part of the text. [`RowLook::digits`] is how many digits each of
@@ -73,12 +74,12 @@ pub struct RowLook {
     // renderer knows how wide a word in the editor's face is. It could measure the
     // words of a page as it measures them for a scene, if a page wants a paragraph.
     pub wrap: bool,
-    /// A hairline over it.
+    /// A line over it, in the theme's colour for one.
     pub rule: bool,
-    /// Drawn on a deeper shade of the card, as the name of a file over its lines.
+    /// On the ground of the bars, as the name over what is on a card.
     pub head: bool,
-    /// The colour the card leans to, said by its lines: a rebase that has stopped is
-    /// a card in the theme's warning colour.
+    /// The colour of the line round the card, said by its rows: a rebase that has
+    /// stopped is a box in the theme's warning colour.
     pub tone: Option<HlKind>,
     /// `j` and `k` go past it: a gap, a title, a row of buttons. There is nothing to
     /// do with one, and a highlight that goes out for a key press looks broken.
@@ -106,8 +107,8 @@ pub struct CellLook {
     /// Percent of `ui-size`, in the editor's own face; 0 is the coding font, a cell
     /// to a character. What follows it on the line starts where it ends.
     pub ui: u16,
-    /// Percent of the text's strength: 62 is secondary, 42 tertiary, 0 is full.
-    pub dim: u8,
+    /// How loud it is, when it has no colour of its own.
+    pub ink: Ink,
     pub shape: Shape,
     /// The colour of the shape's ground: the text's own, when there is none.
     pub tint: Option<HlKind>,
@@ -126,16 +127,27 @@ pub struct CellLook {
     pub click: Option<Arc<str>>,
 }
 
+/// The strengths of words that have no colour of their own. The quiet two are made of
+/// the theme's colour for a comment and not of its text and page, so that they have the
+/// theme's hue. A page made of boxes has them by the same names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ink {
+    #[default]
+    Full,
+    /// What is said about a name.
+    Quiet,
+    /// What is only looked for.
+    Faint,
+}
+
 /// What is drawn behind a cell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shape {
     #[default]
     None,
-    /// A tinted block with round corners: a branch, a count.
+    /// A solid block of its colour, the letters knocked out of it.
     Chip,
-    /// A key.
-    Key,
-    /// Nothing until the pointer is over it.
+    /// Emacs' `:box', for the mouse: nothing until the pointer is on its row.
     Button,
     /// A line of a graph: `●`, `│`, `╱`, `╲` and `─` as one curve down the rows.
     Graph,
@@ -152,7 +164,7 @@ pub enum Trim {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CellEdit {
     Ui(u16),
-    Dim(u8),
+    Ink(Ink),
     Shape(Shape),
     Tint(Option<HlKind>),
     Wide(u8),
@@ -166,7 +178,7 @@ impl CellLook {
     pub fn put(&mut self, edit: CellEdit) {
         match edit {
             CellEdit::Ui(n) => self.ui = n,
-            CellEdit::Dim(n) => self.dim = n,
+            CellEdit::Ink(ink) => self.ink = ink,
             CellEdit::Shape(s) => self.shape = s,
             CellEdit::Tint(k) => self.tint = k,
             CellEdit::Wide(n) => self.wide = n,
@@ -198,7 +210,7 @@ pub struct PageCell {
 }
 
 /// What a cell of a sheet is, said one after the other:
-/// `PageCell::new("main").ui(100).chip(Some(HlKind::Function))`.
+/// `PageCell::new("da2a7c1").ink(Ink::Faint).right(1)`.
 impl PageCell {
     pub fn new(text: impl Into<String>) -> PageCell {
         PageCell { text: text.into(), ..Default::default() }
@@ -224,17 +236,12 @@ impl PageCell {
         self.put(CellEdit::Ui(pct))
     }
 
-    /// At `pct` percent of its strength.
-    pub fn dim(self, pct: u8) -> PageCell {
-        self.put(CellEdit::Dim(pct))
+    /// As loud as `ink`.
+    pub fn ink(self, ink: Ink) -> PageCell {
+        self.put(CellEdit::Ink(ink))
     }
 
-    /// On a tinted block, of the text's own colour when `tint` is none.
-    pub fn chip(self, tint: Option<HlKind>) -> PageCell {
-        self.put(CellEdit::Shape(Shape::Chip)).put(CellEdit::Tint(tint))
-    }
-
-    /// As a key, a button, or a line of a graph.
+    /// As a block, a button, or a line of a graph.
     pub fn shape(self, shape: Shape) -> PageCell {
         self.put(CellEdit::Shape(shape))
     }
@@ -815,7 +822,7 @@ mod tests {
             let step = |t: &str| PageRow {
                 key: 1,
                 look: RowLook { tall: 140, ..Default::default() },
-                cells: vec![PageCell::new("pick").chip(None), PageCell::new(t)],
+                cells: vec![PageCell::new("pick").ink(Ink::Quiet), PageCell::new(t)],
             };
             // The last is not what its line says, and so is given its height alone.
             vec![step(" a"), step(" b"), step(" c")]

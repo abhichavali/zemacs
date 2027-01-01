@@ -1,6 +1,6 @@
 //! A sheet drawn: a page whose lines say how they are drawn, as magit's do, with
-//! its cards, its chips and keys, its graph, and one highlight that goes from row to
-//! row where a text has a block cursor.
+//! its bands, blocks and buttons, its graph, and one highlight that goes from row to row
+//! where a text has a block cursor.
 //!
 //! In a file of its own and not in `document.rs` because hardly a line of the two
 //! is the same. A text is a grid, and there a character's place is arithmetic. Here
@@ -9,43 +9,24 @@
 //! words. The keys, the search and the selection are the text's own all the same.
 //!
 //! How the words of each kind of row and cell are set is not said here but in
-//! `crates/core/src/page_style.rs`. What is *behind* them is the block of names under
-//! this one, and the functions that paint with them, one to a shape.
+//! `crates/core/src/page_style.rs`. What is *behind* them is painted in [`Paint`], by
+//! one function to a shape.
 
 use super::*;
 use crate::line_marks::{veil, Chosen};
+use std::cell::RefCell;
 use zemacs_core::look::LineStyle as Mark;
-use zemacs_core::page::{Shape, Trim};
+use zemacs_core::page::{Ink, Shape, Trim};
 use zemacs_core::rows::{line_rows, rows_between, SHEET_PAD};
 
-// What a page is made of, in shares of the text's colour over the ground of the page
-// unless it says otherwise, and in points. What a page has in common with a panel, a
-// key and the strength of a hovered and of a chosen row, is in `popup.rs`.
-
-/// The ground of a card, of the head on one, the line round it, and a line between two
-/// of its parts.
-const CARD: f32 = 0.035;
-const CARD_HEAD: f32 = 0.065;
-const CARD_LINE: f32 = 0.12;
-const PART_LINE: f32 = 0.09;
-/// A card that is about something, in shares of that colour: its ground, its line.
-const TONED: f32 = 0.07;
-const TONED_LINE: f32 = 0.35;
-/// The bar down the part of a card the cursor is in: how much of the accent, how wide.
-const PART_BAR: f32 = 0.8;
-const PART_BAR_W: i32 = 3;
-/// How far a highlight stays from the edge of the card or of the window.
+/// The bar down the edge of the part of a page the cursor is in, in points.
+const PART_BAR: i32 = 3;
+/// How far a highlight with round corners stays from the edge of the window.
 const ROW_GAP: i32 = 4;
-/// The ground of a chip in shares of its own colour, and what either kind gets under
-/// the pointer. One with no colour is as light as a key.
-const CHIP: f32 = 0.15;
-const CHIP_HOT: f32 = 0.28;
-const COUNT_HOT: f32 = 0.16;
-/// What a button gets there, and how far that goes past its word.
-const BUTTON_HOT: f32 = 0.10;
-const BUTTON_PAD: i32 = 4;
-/// The numbers of a diff's lines, in a theme that has no colour for them.
-const NUMBER: f32 = 0.35;
+/// The least contrast of words with what they are on: of what is read, and of code on a
+/// band, and of what is only looked for.
+const READ: f32 = 4.5;
+const SEEN: f32 = 3.0;
 /// A graph's lines, and the dot that is a commit.
 const GRAPH_W: f32 = 1.6;
 const GRAPH_DOT: i32 = 7;
@@ -61,32 +42,88 @@ pub(crate) struct Glide {
     far: f32,
 }
 
-/// The colours of a page, mixed once a frame.
-struct Tones {
+/// What a page is painted in, looked up once a frame. All of it is the theme's, by way
+/// of the names the panels and the pages made of boxes use: see [`Tones`].
+struct Paint {
     bg: [f32; 3],
     fg: [f32; 3],
-    /// The ground of a card, and the line round one.
-    card: [f32; 3],
+    quiet: [f32; 3],
+    faint: [f32; 3],
+    accent: [f32; 3],
+    /// The ground of a card, of the name over it, and a line between two things.
+    raised: [f32; 3],
+    bar: [f32; 3],
     line: [f32; 3],
+    /// The row the cursor is on, as a veil, since a line of a diff has a ground that
+    /// has to be seen through it; and the one the pointer is on.
+    chosen: Color,
+    hover: Color,
+    active: bool,
 }
 
-impl Tones {
-    fn of(editor: &Editor) -> Tones {
+impl Paint {
+    fn of(editor: &Editor, active: bool) -> Paint {
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        Tones { bg, fg, card: mix(bg, fg, CARD), line: mix(bg, fg, CARD_LINE) }
+        let chosen = chosen_ground(editor, bg);
+        Paint {
+            bg,
+            fg,
+            quiet: quiet(editor, bg),
+            faint: faint(editor, bg),
+            accent: accent(editor),
+            raised: mix(bg, popup_bg(editor, 0.0), 0.55),
+            bar: modeline_bg(editor, true),
+            line: divider_shade(editor),
+            chosen: veil(bg, if active { chosen } else { mix(bg, chosen, 0.5) }),
+            hover: Color { a: (255.0 * HOVER) as u8, ..rgb(fg) },
+            active,
+        }
     }
 
-    /// `c` at `pct` of its strength on this page, 0 being all of it.
-    fn at(&self, c: [f32; 3], pct: u8) -> [f32; 3] {
-        if pct == 0 { c } else { mix(self.bg, c, f32::from(pct) / 100.0) }
+    /// What is laid over a row to say that the cursor is on it. A line that came or went
+    /// is lit in its own colour: the theme's for a selection would turn a red line
+    /// purple, and which of the two it is has to be seen on the very line you stage.
+    fn lit(&self, editor: &Editor, look: &zemacs_core::RowLook) -> Color {
+        let more = match look.ground {
+            Some(HlKind::DiffAdded) => HlKind::DiffAddedWord,
+            Some(HlKind::DiffRemoved) => HlKind::DiffRemovedWord,
+            _ => return self.chosen,
+        };
+        let c = rgb(crate::git_marks::face_color(&editor.theme, more, self.fg));
+        // Short of the colour of a word that differs, which is still to stand out on it.
+        Color { a: if self.active { 150 } else { 75 }, ..c }
+    }
+
+    /// The colour of words that are as loud as `ink`, and `own` where they have one.
+    fn word(&self, own: Option<[f32; 3]>, ink: Ink) -> [f32; 3] {
+        own.unwrap_or(match ink {
+            Ink::Full => self.fg,
+            Ink::Quiet => self.quiet,
+            Ink::Faint => self.faint,
+        })
     }
 }
 
-/// The colour of a chip's ground, and how much of it there is over what is behind.
-fn chip_ground(tint: Option<[f32; 3]>, hot: bool, tones: &Tones) -> ([f32; 3], f32) {
-    match tint {
-        Some(c) => (c, if hot { CHIP_HOT } else { CHIP }),
-        None => (tones.fg, if hot { COUNT_HOT } else { CAP }),
+/// `c` with `veil` laid over it.
+fn under(c: [f32; 3], veil: Color) -> [f32; 3] {
+    mix(c, [veil.r, veil.g, veil.b].map(|v| f32::from(v) / 255.0), f32::from(veil.a) / 255.0)
+}
+
+/// Colours made readable on the ground of one row, each worked out once: a row of code
+/// asks a hundred times about five of them.
+struct Readable {
+    ground: [f32; 3],
+    seen: Vec<([f32; 3], f32, [f32; 3])>,
+}
+
+impl Readable {
+    fn of(&mut self, c: [f32; 3], least: f32) -> [f32; 3] {
+        if let Some(s) = self.seen.iter().find(|s| s.0 == c && s.1 == least) {
+            return s.2;
+        }
+        let out = legible(c, self.ground, least);
+        self.seen.push((c, least, out));
+        out
     }
 }
 
@@ -122,7 +159,7 @@ impl Renderer {
         (pane, doc): (Area, Area),
         active: bool,
     ) {
-        let (set, zoom, tones) = (&editor.settings, win.zoom.max(100), Tones::of(editor));
+        let (zoom, paint) = (win.zoom.max(100), Paint::of(editor, active));
         let (cur_line, _) = line_col(buf, win.cursor);
         let selection = if active { editor.selection_ranges() } else { Vec::new() };
         let chosen = self.chosen_on(buf, rows, (pane, doc), m.cell_w, &selection);
@@ -132,37 +169,39 @@ impl Renderer {
             !covered && (doc.x..doc.x + doc.w).contains(&x) && (doc.y..doc.y + doc.h).contains(&y)
         });
 
-        self.draw_cards(editor, buf, rows, doc, &tones);
+        self.draw_cards(editor, buf, rows, doc, &paint);
         for (y, d) in rows {
-            self.draw_line_ground(editor, buf, *y, d, doc, &tones);
-        }
-        // Everything of the part the cursor is in is marked down its edge.
-        let part = rows.iter().find(|r| r.1.line == cur_line).map(|r| (r.1.look.card, r.1.look.part)).filter(|p| p.1 != 0);
-        if let Some(part) = part.filter(|_| active && selection.is_empty()) {
-            let of: Vec<_> = rows.iter().filter(|r| (r.1.look.card, r.1.look.part) == part).collect();
-            if let (Some((top, a)), Some((bottom, b))) = (of.first(), of.last()) {
-                let (y0, y1) = (top + a.above, bottom + b.above + b.body());
-                let edge = self.pt(set.look.border);
-                self.fill(doc.x + edge, y0, self.pt(PART_BAR_W), y1 - y0, rgb(mix(tones.card, accent(editor), PART_BAR)));
-            }
+            self.draw_line_ground(editor, buf, *y, d, (pane, doc), &paint);
         }
         for (y, d) in rows {
             let over = pointer.is_some_and(|(_, py)| (y + d.above..y + d.above + d.body()).contains(&py));
             if over && !d.look.wrap && buf.row_key(d.line) != 0 && d.line != cur_line {
                 let alpha = self.entrance(Moving::Hover("page-row", d.line as u64));
-                let c = rgb(tones.fg);
-                self.row_ground(y + d.above, d.body(), self.row_edge(d, pane, doc), Color { a: (255.0 * HOVER * alpha.clamp(0.0, 1.0)) as u8, ..c });
+                let a = (f32::from(paint.hover.a) * alpha.clamp(0.0, 1.0)) as u8;
+                self.row_ground(y + d.above, d.body(), self.row_edge(d, pane, doc), Color { a, ..paint.hover });
             }
         }
         if selection.is_empty() {
-            self.draw_current(editor, buf, win, rows, cur_line, (pane, doc), active);
+            self.draw_current(editor, buf, win, rows, cur_line, (pane, doc), active, &paint);
+        }
+        // Everything of the part the cursor is in is marked down its edge, and
+        // over the highlight, which would wash a piece of it out.
+        let part = rows.iter().find(|r| r.1.line == cur_line).map(|r| (r.1.look.card, r.1.look.part)).filter(|p| p.1 != 0);
+        if let Some(part) = part.filter(|_| active && selection.is_empty()) {
+            let of: Vec<_> = rows.iter().filter(|r| (r.1.look.card, r.1.look.part) == part).collect();
+            if let (Some((top, a)), Some((bottom, b))) = (of.first(), of.last()) {
+                let (y0, y1) = (top + a.above, bottom + b.above + b.body());
+                let x = if part.0 != 0 { doc.x + self.pt(self.look.border) } else { pane.x };
+                self.fill(x, y0, self.pt(PART_BAR), y1 - y0, rgb(paint.accent));
+            }
         }
         let mut si = 0;
         for (y, d) in rows {
             if active {
                 self.note_row(d.line == cur_line);
             }
-            si = self.draw_row(editor, buf, m, *y, d, doc, &tones, (&chosen, &hits), si, pointer, zoom);
+            let on = self.row_color(editor, buf, d, d.line == cur_line && selection.is_empty(), &paint);
+            si = self.draw_row(editor, buf, m, *y, d, doc, &paint, on, (&chosen, &hits), si, pointer, zoom);
         }
         self.carets.noting = false;
         if active {
@@ -170,25 +209,48 @@ impl Renderer {
         }
     }
 
-    /// From where to where the highlight of a row goes, and how round it is: as wide as
-    /// a card is, or inside of the one it is on, and never against the window's edge.
+    /// What the words of a line are on, to be read against.
+    fn row_color(&self, editor: &Editor, buf: &Buffer, d: &Placed, current: bool, paint: &Paint) -> [f32; 3] {
+        let own = match d.look.ground {
+            Some(k) => crate::git_marks::face_color(&editor.theme, k, paint.fg),
+            None if d.look.head => paint.bar,
+            None if d.look.card != 0 => paint.raised,
+            None => paint.bg,
+        };
+        let lit = current && self.look.line == Mark::Fill && buf.row_key(d.line) != 0 && buf.line_len(d.line) > 0;
+        if lit { under(own, paint.lit(editor, &d.look)) } else { own }
+    }
+
+    /// From where to where the highlight of a row goes, and how round it is. Across the
+    /// window, as a line is lit in any buffer; inside of the card it is on, and clear of
+    /// the edges where the look has round corners to show.
     fn row_edge(&self, d: &Placed, pane: Area, doc: Area) -> (i32, i32, i32) {
+        if self.radius() == 0 {
+            let edge = self.pt(self.look.border);
+            return if d.look.card != 0 { (doc.x + edge, doc.w - 2 * edge, 0) } else { (pane.x, pane.w, 0) };
+        }
         let gap = self.pt(ROW_GAP);
         let inset = if d.look.card != 0 { gap } else { (gap - (doc.x - pane.x)).max(0) };
         (doc.x + inset, doc.w - 2 * inset, self.radius_in(self.pt(3)))
     }
 
-    /// The block behind a name or a count, over whatever it is on, which may be the
-    /// highlight of its row.
-    fn chip(&mut self, at: Area, (c, share): ([f32; 3], f32)) {
-        let c = Color { a: (255.0 * share) as u8, ..rgb(c) };
-        self.fill_rounded(at.x, at.y, at.w, at.h, self.radius().min(at.h / 2), c);
+    /// The block behind a name that is to be found at once.
+    fn chip(&mut self, at: Area, c: [f32; 3]) {
+        self.fill_rounded(at.x, at.y, at.w, at.h, self.radius_in(self.pt(3)).min(at.h / 2), rgb(c));
     }
 
-    /// The same behind what the pointer is over and a click would do.
-    fn button_ground(&mut self, at: Area, tones: &Tones) {
-        let (c, r) = (Color { a: (255.0 * BUTTON_HOT) as u8, ..rgb(tones.fg) }, self.radius_in(self.pt(BUTTON_PAD)));
-        self.fill_rounded(at.x, at.y, at.w, at.h, r.min(at.h / 2), c);
+    /// A button: the ground of the bars with a released button's light on it, as Emacs
+    /// draws a `:box', and round where the look is. Answers the colour it is.
+    fn button(&mut self, at: Area, hot: bool, paint: &Paint) -> [f32; 3] {
+        let ground = if hot { under(paint.bar, Color { a: 2 * paint.hover.a, ..paint.hover }) } else { paint.bar };
+        match self.radius_in(self.pt(3)) {
+            0 => {
+                self.fill(at.x, at.y, at.w, at.h, rgb(ground));
+                self.draw_bevel(at, self.pt(1).max(2), ground);
+            }
+            r => self.framed(at, r.min(at.h / 2), rgb(ground), rgb(paint.line)),
+        }
+        ground
     }
 
     /// The ground of the row the cursor is on, or of the one under the pointer.
@@ -207,6 +269,7 @@ impl Renderer {
         line: usize,
         (pane, doc): (Area, Area),
         active: bool,
+        paint: &Paint,
     ) {
         let key = buf.row_key(line);
         let was = self.glides.get(&win.id).copied().filter(|g| g.buffer == buf.id);
@@ -242,14 +305,11 @@ impl Renderer {
                 self.toward(Moving::PageRow(id, 1), d.body() as f32),
             ),
         };
-        // The strengths of what is chosen in a panel or on any other page.
-        let (accent, fg) = (rgb(accent(editor)), rgb(editor.settings.foreground));
-        let share = if active { CHOSEN } else { CHOSEN / 2.0 };
-        let ground = Color { a: (255.0 * share) as u8, ..accent };
+        let ground = paint.lit(editor, &d.look);
         let (y, h) = (y + d.above + off.round() as i32, h.round() as i32);
         // In the way that this look marks a line of a text, but in the accent: on a
         // page of things it stands for the cursor, and has to be found at once.
-        let line = if active { Color { a: 190, ..accent } } else { Color { a: 60, ..fg } };
+        let line = rgb(if active { paint.accent } else { paint.line });
         let edge = self.row_edge(d, pane, doc);
         let (x, w, r) = edge;
         match self.look.line {
@@ -260,7 +320,7 @@ impl Renderer {
                 self.fill(x, y + h - thick, w, thick, line);
             }
             Mark::Edge => {
-                self.row_ground(y, h, edge, Color { a: ground.a / 3, ..ground });
+                self.row_ground(y, h, edge, Color { a: ground.a / 2, ..ground });
                 let w = self.pt(3);
                 self.fill_rounded(pane.x + if self.radius() > 0 { self.pt(1) } else { 0 }, y, w, h, self.radius().min(w / 2), line);
             }
@@ -307,7 +367,7 @@ impl Renderer {
 
     /// The grounds of the cards that any of `rows` is on. One that runs off the
     /// screen is drawn on past the edge, where the clip takes its corners.
-    fn draw_cards(&mut self, editor: &Editor, buf: &Buffer, rows: &[(i32, Placed)], doc: Area, tones: &Tones) {
+    fn draw_cards(&mut self, editor: &Editor, buf: &Buffer, rows: &[(i32, Placed)], doc: Area, paint: &Paint) {
         let card = |line: Option<usize>| line.and_then(|l| buf.row_look(l)).map_or(0, |l| l.card);
         let far = 4 * self.radius() + self.pt(8);
         let mut i = 0;
@@ -323,32 +383,33 @@ impl Renderer {
             let more_below = card(Some(end.1.line + 1)) == id && end.1.line < buf.last_line();
             let top = if more_above { doc.y - far } else { first.0 + first.1.above };
             let bottom = if more_below { doc.y + doc.h + far } else { end.0 + end.1.above + end.1.body() };
+            // Out a little into the air round it, so that no line of letters is on the edge;
+            // but not past a name over it, whose ground is the top of the card.
+            let room = self.pt(4);
+            let top = if first.1.look.head || more_above { top } else { top - room };
+            let bottom = if more_below { bottom } else { bottom + room };
             let area = Area { x: doc.x, y: top, w: doc.w, h: bottom - top };
             let r = self.radius().min(area.h / 2);
-            // One that is about something leans to its colour.
-            let (ground, line) = match first.1.look.tone {
-                Some(k) => {
-                    let c = crate::git_marks::face_color(&editor.theme, k, tones.fg);
-                    (mix(tones.bg, c, TONED), mix(tones.bg, c, TONED_LINE))
-                }
-                None => (tones.card, tones.line),
-            };
-            self.framed(area, r, rgb(ground), rgb(line));
+            // One that is about something has a line of its colour round it.
+            let line = first.1.look.tone.map_or(paint.line, |k| crate::git_marks::face_color(&editor.theme, k, paint.line));
+            self.framed(area, r, rgb(paint.raised), rgb(line));
         }
     }
 
-    /// The ground a line has of its own: added, removed, or the head of a card.
-    fn draw_line_ground(&mut self, editor: &Editor, buf: &Buffer, y: i32, d: &Placed, doc: Area, tones: &Tones) {
+    /// The ground a line has of its own: added, removed, the head of a card. Across the
+    /// window, or the card it is on.
+    fn draw_line_ground(&mut self, editor: &Editor, buf: &Buffer, y: i32, d: &Placed, (pane, doc): (Area, Area), paint: &Paint) {
         let look = d.look;
         let (top, h) = (y + d.above, d.body());
         let b = if look.card != 0 { self.pt(self.look.border) } else { 0 };
-        let inner = Area { x: doc.x + b, y: top, w: doc.w - 2 * b, h };
+        let (x, w) = if look.card != 0 { (doc.x + b, doc.w - 2 * b) } else { (pane.x, pane.w) };
+        let inner = Area { x, y: top, w, h };
         let on = |l: Option<usize>| look.card != 0 && l.and_then(|l| buf.row_look(l)).is_some_and(|l| l.card == look.card);
         let (above, below) = (on(d.line.checked_sub(1)), d.line < buf.last_line() && on(Some(d.line + 1)));
         if look.head || look.ground.is_some() {
             let ground = match look.ground {
-                Some(k) => crate::git_marks::face_color(&editor.theme, k, tones.fg),
-                None => mix(tones.bg, tones.fg, CARD_HEAD),
+                Some(k) => crate::git_marks::face_color(&editor.theme, k, paint.fg),
+                None => paint.bar,
             };
             let (first, last) = (!above && look.card != 0, !below && look.card != 0);
             // Inside of the card's line, on the sides where it has one.
@@ -356,13 +417,14 @@ impl Renderer {
             let r = (self.radius() - b).max(0).min(h / 2);
             self.fill_round_ends(inner.x, top + up, inner.w, h - up - down, r, rgb(ground), (first, last));
             if look.head && below {
-                self.fill(inner.x, top + h - self.pt(1), inner.w, self.pt(1), rgb(tones.line));
+                self.fill(inner.x, top + h - self.pt(1), inner.w, self.pt(1), rgb(paint.line));
             }
         }
         if look.rule {
             let x = if look.card != 0 { inner.x } else { doc.x + d.x };
             let w = if look.card != 0 { inner.w } else { d.w };
-            self.fill(x, y, w, self.pt(1), rgb(mix(tones.bg, tones.fg, PART_LINE)));
+            // Half way between what it parts.
+            self.fill(x, y + d.above / 2, w, self.pt(1), rgb(paint.line));
         }
     }
 
@@ -377,7 +439,8 @@ impl Renderer {
         y: i32,
         d: &Placed,
         doc: Area,
-        tones: &Tones,
+        paint: &Paint,
+        on: [f32; 3],
         (chosen, hits): (&[Chosen], &[(usize, usize)]),
         si: usize,
         pointer: Option<(i32, i32)>,
@@ -392,12 +455,12 @@ impl Renderer {
         // Where the selection and the search are, under the words. The selection lets
         // through what is on the line's own ground, or it would be hard to say which
         // of the lines about to be staged are the ones that go.
-        let region = veil(tones.bg, theme.color(HlKind::Region, mix(tones.bg, tones.fg, 0.28)));
+        let region = veil(paint.bg, theme.color(HlKind::Region, mix(paint.bg, paint.fg, 0.28)));
         for r in 0..d.laid.breaks.len() {
             self.draw_chosen(chosen, row_y(r), cw, region);
         }
         for &(a, b) in hits.iter().filter(|h| h.1 > start && h.0 < end) {
-            let c = rgb(theme.color(HlKind::Match, mix(tones.bg, accent(editor), 0.38)));
+            let c = rgb(theme.color(HlKind::Match, mix(paint.bg, paint.accent, 0.38)));
             let (from, to) = (visual_col(cells, a.max(start) - start), visual_col(cells, b.min(end) - start));
             for r in 0..d.laid.breaks.len() {
                 let (rs, re) = wrap_row_range(&d.laid.breaks, r, cells.len());
@@ -414,7 +477,7 @@ impl Renderer {
         let after = if old > 0 { (old as i32 + 1) * cw } else { 0 };
         for (n, digits, x) in [(d.look.numbers.0, old, at), (d.look.numbers.1, new, at + after)] {
             if n > 0 && digits > 0 {
-                let c = theme.color(HlKind::LineNumber, mix(tones.bg, tones.fg, NUMBER));
+                let c = theme.color(HlKind::LineNumber, paint.faint);
                 let ty = top + (d.tall - m.line_h) / 2;
                 self.draw_run(&format!("{n:>digits$}"), x, ty, rgb(c), Cut::plain(scale_step(zoom)));
             }
@@ -431,6 +494,8 @@ impl Renderer {
         let base = (d.tall - lead.0) / 2 + lead.1;
 
         let links = buf.links_on(d.line);
+        let read = RefCell::new(Readable { ground: on, seen: Vec::new() });
+        let pointed = pointer.is_some_and(|(_, my)| (top..top + d.body()).contains(&my));
         let mut lit = None;
         for (i, p) in d.pieces.iter().enumerate() {
             if p.w == 0 {
@@ -446,10 +511,10 @@ impl Renderer {
                 let (from, to) = (p.x, of.last().map_or(p.x, |q| q.x + q.w));
                 if (py..py + d.tall).contains(&my) && (x0 + from..x0 + to).contains(&mx) {
                     lit = Some(click);
-                    if p.shape() != Shape::None || of.len() > 1 {
-                        let pad = self.pt(BUTTON_PAD);
-                        let h = (self.shape_h(p.ui, m.line_h) + pad + pad / 2).min(d.tall);
-                        self.button_ground(Area { x: x0 + from - pad, y: mid - h / 2, w: to - from + 2 * pad, h }, tones);
+                    // A key and what it does, which are words until they are pointed at.
+                    if p.shape() == Shape::None && of.len() > 1 {
+                        let pad = self.pt(4);
+                        self.row_ground(py, d.tall, (x0 + from - pad, to - from + 2 * pad, self.radius_in(pad)), paint.hover);
                     }
                 }
             }
@@ -458,70 +523,70 @@ impl Renderer {
             let ink = |cell: usize| {
                 let src = cells[cell].1;
                 let linked = links.iter().any(|l| (l.start..l.end).contains(&src));
-                let (_, over, ground) = overlay_face(&d.runs, src, theme, tones.fg);
+                let (_, over, ground) = overlay_face(&d.runs, src, theme, paint.fg);
                 let kind = spans.iter().find(|s| s.0 <= src && src < s.1).map(|s| s.2);
                 let kind = if linked { Some(HlKind::Link) } else { kind };
-                let own = over.or_else(|| kind.map(|k| crate::git_marks::face_color(theme, k, tones.fg)));
+                let own = over.or_else(|| kind.map(|k| crate::git_marks::face_color(theme, k, paint.fg)));
                 (own, kind.unwrap_or(HlKind::Default), linked, ground)
             };
             let first = ink(p.from);
-            let tint = p.look.and_then(|l| l.tint).map(|k| crate::git_marks::face_color(theme, k, tones.fg)).or(first.0);
-            let dim = p.look.map_or(0, |l| if hot { 0 } else { l.dim });
+            let loud = p.look.map_or(Ink::Full, |l| if hot { Ink::Full } else { l.ink });
 
             if let Some(icon) = p.icon {
                 let pct = p.look.map_or(100, |l| if l.ui > 0 { i32::from(l.ui) } else { 100 });
                 let px = (p.w.min(m.line_h) * 94 / 100 * pct / 100).max(1);
-                let c = rgb(tones.at(first.0.unwrap_or(tones.fg), dim));
+                let c = rgb(read.borrow_mut().of(paint.word(first.0, loud), SEEN));
                 self.draw_icon(icon, x0 + p.x + (p.w - px) / 2, mid - px / 2, px, c);
                 continue;
             }
             let text_w = self.shown_w(cells, p, p.to, cw);
+            // What the letters are on, when it is not the row.
+            let mut block = None;
             match p.shape() {
                 Shape::Graph => {
-                    let c = rgb(tones.at(first.0.unwrap_or(tones.fg), dim));
-                    self.draw_graph(buf, d, p, (x0, py), cw, c);
+                    self.draw_graph(buf, d, p, (x0, py), cw, rgb(paint.word(first.0, loud)));
                     continue;
                 }
-                Shape::Chip | Shape::Key => {
+                // For a mouse, and so there when the mouse is.
+                Shape::Button if !pointed => continue,
+                Shape::Chip | Shape::Button => {
+                    let pad = cw * 2 / 5;
                     let h = self.shape_h(p.ui, m.line_h).min(d.tall);
-                    let key = p.shape() == Shape::Key;
-                    let pad = self.shape_pad(p.shape());
-                    let w = (text_w + 2 * pad).max(if key { h } else { 0 });
-                    let x = x0 + p.tx - (w - text_w) / 2;
                     // About the letters and not about the row, whose line they share
                     // with bigger ones.
                     let letters = p.ui.map_or(mid, |ui| py + base - self.ui_ascent(ui) + self.ui_h(ui) / 2);
-                    let area = Area { x, y: letters - h / 2, w, h };
-                    if key {
-                        let cap = |share| rgb(mix(tones.bg, tones.fg, share));
-                        self.keycap(area, cap(if hot { 2.0 * CAP } else { CAP }), cap(CAP_EDGE));
+                    let area = Area { x: x0 + p.tx - pad, y: letters - h / 2, w: text_w + 2 * pad, h };
+                    let ground = if p.shape() == Shape::Button {
+                        self.button(area, hot, paint)
                     } else {
-                        self.chip(area, chip_ground(tint, hot, tones));
-                    }
+                        let tint = p.look.and_then(|l| l.tint).map(|k| crate::git_marks::face_color(theme, k, paint.fg));
+                        let c = tint.or(first.0).unwrap_or(paint.quiet);
+                        self.chip(area, c);
+                        c
+                    };
+                    block = Some(ground);
                 }
-                Shape::None | Shape::Button => {}
+                Shape::None => {}
             }
 
-            // Letters on a ground of their own colour are nearer to it than the theme
-            // thought when it chose the colour for its page.
-            let chip = p.shape() == Shape::Chip;
-            let plain = match tint.filter(|_| chip) {
-                Some(own) => {
-                    let (c, share) = chip_ground(tint, hot, tones);
-                    tones.at(legible(own, mix(tones.bg, c, share), 4.5), dim)
-                }
-                None => tones.at(tones.fg, dim),
+            let plain = match block {
+                // Knocked out to the page, where that can be read.
+                Some(c) if p.shape() == Shape::Chip => legible(paint.bg, c, READ),
+                Some(c) => legible(paint.fg, c, READ),
+                None => read.borrow_mut().of(paint.word(None, loud), if loud == Ink::Faint { SEEN } else { READ }),
             };
+            // Of code it is the theme that says how loud a colour is, down to where it
+            // is lost on a band.
+            let least = if p.look.is_some() { READ } else { SEEN };
             let color = |own: Option<[f32; 3]>| match own {
-                Some(c) if !chip => tones.at(c, dim),
+                Some(c) if block.is_none() => read.borrow_mut().of(c, least),
                 _ => plain,
             };
             let mut x = x0 + p.tx;
             let dots = |s: &mut Self, x: i32| match p.ui {
                 Some(ui) => s.ui_text("…", x, py + base - s.ui_ascent(ui), rgb(plain), ui),
                 None => {
-                    let c = rgb(tones.at(tones.fg, 42));
-                    s.draw_run("…", x, py + base - scaled(s.ascent, zoom), c, Cut::plain(scale_step(zoom)))
+                    s.draw_run("…", x, py + base - scaled(s.ascent, zoom), rgb(paint.faint), Cut::plain(scale_step(zoom)))
                 }
             };
             if p.trim == Some(Trim::Front) {
@@ -544,6 +609,11 @@ impl Renderer {
                 }
             } else {
                 x = self.draw_code(editor, d, p, (x, py, base), m, zoom, &ink, &color);
+            }
+            // A cell is under a line, or has one through it, as a whole.
+            let (under, through) = overlay_rules(&d.runs, cells[p.from].1);
+            for y in [under.then_some(self.pt(2)), through.then_some(-self.ascent * 3 / 10)].into_iter().flatten() {
+                self.fill(x0 + p.tx, py + base + y, x - x0 - p.tx, self.pt(1), rgb(color(first.0)));
             }
             if p.trim == Some(Trim::Back) {
                 dots(self, x);

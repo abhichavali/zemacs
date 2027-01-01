@@ -698,7 +698,7 @@ fn commit(repo: &Path, name: &str, args: &[String], only: &[String]) -> Result<(
         gap: true,
         ..Default::default()
     });
-    let mut first = vec![cell("Commit ", Face::Dim), cell(hash, Face::Hash), cell(" ", Face::Plain)];
+    let mut first = vec![cell(format!("{:<8}", "Hash:"), Face::Dim), cell(hash, Face::Hash), cell(" ", Face::Plain)];
     first.extend(decorations(names));
     let row = |label: &str, text: &str, face| vec![cell(format!("{label:<8}"), Face::Dim), cell(text, face)];
     let mut rows = vec![{

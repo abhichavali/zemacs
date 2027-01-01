@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::diff::{refine, FileDiff};
+use crate::diff::{mark, marks, refine, FileDiff};
 
 /// What a piece of text is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -257,8 +257,9 @@ impl Tree {
                 let body = &self.diffs[*diff].hunks[*hunk].body;
                 let lines: Vec<&str> = body.lines().skip(1).collect();
                 let words = refine(&lines);
+                let marks = marks(body);
                 out.extend(lines.iter().enumerate().map(|(n, text)| {
-                    let (face, band) = match text.as_bytes().first() {
+                    let (face, band) = match mark(text, marks) {
                         Some(b'+') => (Face::Added, Band::Added),
                         Some(b'-') => (Face::Removed, Band::Removed),
                         _ => (Face::Context, Band::None),

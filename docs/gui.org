@@ -371,11 +371,11 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar= or a list of them, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
 | =(ui-bar ...)=                                  | A strip for a header or a footer: its children in a row |
 | =(ui-row ...)= =(ui-column ...)= =(ui-space)=     | Side by side with their middles in line; down the page; all the room there is, to push what follows to the far end |
-| =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a small quiet one for a group |
+| =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a group: in the theme's =heading-1=, =-2= and =-3= |
 | =(ui-label words ...)=                          | One line, cut with an ellipsis where there is no room. A =run='s keywords |
 | =(ui-text run ...)=                             | A paragraph to be read                   |
-| =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, a keycap for each part of it, as which-key draws them |
-| =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a tint of its tone; several that wrap |
+| =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, in bold and the colour which-key has for one |
+| =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a solid block of its tone with the letters knocked out; several that wrap |
 | =(ui-button words :tag :icon :key :kind :help :busy)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help= |
 | =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key :help)=, and =WORDS= may be =NIL= with an icon, for a narrow window. The mark glides when =CURRENT= changes, and is what =tab-style= says |
 | =(ui-field ...)=                                | The page's filter, for =/=                 |
@@ -390,6 +390,14 @@ its =block= out. None names a colour or a radius. Lengths are points.
 | =(ui-empty icon title words button ...)=        | A designed "nothing here"                |
 | =(ui-notice icon title words node ...)=         | The same with anything under the words   |
 
+They look like an Emacs that somebody has taken care of, and not like a web page: set in
+the font of the text, square, in the theme's own colours. What shouts is a solid block with
+its letters knocked out (the chosen filter, a difficulty, the button a page is for). A
+button is Emacs' =:box=, lit from above left, and what is typed into is the same pressed in.
+Whatever is written on a block is taken towards black or white until it can be read there,
+so a page may put any tone on any ground. =ui-face=, =corner-radius= and =border-width=
+change all of it at once.
+
 A tone is =:good=, =:warn=, =:bad=, =:info= or =:accent=, or the name of a face. Colours are
 faces, and beside the theme's there are =text=, =secondary= and =tertiary= for words,
 =page=, =card=, =sunken= and =control= for grounds, =line= for a hairline and =on-accent= for
@@ -401,7 +409,7 @@ A =:tag= is a function, called when its node is clicked: on letting go, as a but
 not if the pointer has left it by then. Everything with one is lit under the pointer, sinks
 when pressed and shows a hand, all of it drawn by Rust from the tag: no Lisp runs and
 nothing is laid out. =:help= is what a tooltip says after a moment. What floats over a page,
-the palette or a notice, has the pointer to itself. Keycaps, and the grounds of what is
+the palette or a notice, has the pointer to itself. Names of keys, and the grounds of what is
 pointed at and what is chosen, are the panels' own (=crates/render/src/popup.rs=), so a
 button is the same thing in both.
 

@@ -406,20 +406,21 @@ fn of_hunk(language: &str, body: &str) -> Vec<Colours> {
     if lines.len() > COLOURED {
         return out;
     }
+    let marks = git::diff::marks(body);
+    let mark = |l: &str| git::diff::mark(l, marks);
     for gone in [false, true] {
-        let on = |l: &str| match l.as_bytes().first() {
+        let on = |l: &str| match mark(l) {
             Some(b'-') => gone,
-            Some(b'+') => !gone,
-            Some(b'\\') => false,
-            _ => true,
+            Some(_) => !gone,
+            None => !l.starts_with('\\'),
         };
         let mine: Vec<usize> = (0..lines.len()).filter(|&i| on(lines[i])).collect();
-        if gone && !lines.iter().any(|l| l.starts_with('-')) {
+        if gone && !lines.iter().any(|l| mark(l) == Some(b'-')) {
             break;
         }
-        let text: String = mine.iter().map(|&i| format!("{}\n", lines[i].get(1..).unwrap_or(""))).collect();
+        let text: String = mine.iter().map(|&i| format!("{}\n", lines[i].get(marks..).unwrap_or(""))).collect();
         for (i, runs) in mine.into_iter().zip(by_line(language, &text)) {
-            if !gone || lines[i].starts_with('-') {
+            if !gone || mark(lines[i]) == Some(b'-') {
                 out[i] = runs;
             }
         }

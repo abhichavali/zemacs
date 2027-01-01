@@ -163,6 +163,18 @@ fn unquote(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// How many columns of marks the lines of a hunk have, by its text. One; but what a
+/// conflict left is compared with both sides at once, `@@@`, and has one for each.
+pub fn marks(hunk: &str) -> usize {
+    hunk.bytes().take_while(|&b| b == b'@').count().saturating_sub(1).max(1)
+}
+
+/// What a line with `marks` columns of them says happened to it: `+`, `-`, or nothing. A
+/// line that only one side of a conflict has not is one that came.
+pub fn mark(line: &str, marks: usize) -> Option<u8> {
+    line.bytes().take(marks).find(|b| *b != b' ').filter(|b| matches!(b, b'+' | b'-'))
+}
+
 /// Which characters of each changed line are the ones that changed.
 ///
 /// `lines` are a hunk's, without its header. A run of removed lines followed by
@@ -242,6 +254,14 @@ diff --git \"a/q\\\"\\303\\251.txt\" \"b/q\\\"\\303\\251.txt\"\nold mode 100644\
         assert_eq!(d[1].from.as_deref(), Some(std::path::Path::new("old.rs")));
         assert!(d[2].binary);
         assert_eq!(d[0].patch(0).unwrap(), &TWO[..TWO.find("diff --git a/old").unwrap()]);
+    }
+
+    #[test]
+    fn a_conflict_has_a_mark_for_either_side_and_either_makes_a_line_new() {
+        assert_eq!((marks("@@ -1,2 +1,2 @@ fn x\n"), marks("@@@ -1,2 -1,2 +1,3 @@@"), marks("")), (1, 2, 1));
+        let of = |line| mark(line, 2).map(char::from);
+        assert_eq!([of("++<<<<<<< HEAD"), of(" +ours"), of("+ theirs"), of(" -old"), of("  +same"), of("")], [Some('+'), Some('+'), Some('+'), Some('-'), None, None]);
+        assert_eq!(mark(" +x", 1), None, "one mark, and the plus is the line's own");
     }
 
     #[test]

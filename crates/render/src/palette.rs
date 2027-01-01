@@ -241,7 +241,7 @@ impl Renderer {
         let Some(p) = editor.prompt.as_ref().filter(|_| popup_draws_input(editor)) else {
             return;
         };
-        let tones = Tones::of(editor, 0.0);
+        let tones = Tones::of(editor);
         let avail = (h - status_h).max(1);
         match editor.settings.completion_style {
             CompletionStyle::Center => self.draw_palette(editor, p, w, h, avail, &tones),
@@ -411,11 +411,12 @@ impl Renderer {
             self.chosen_row("palette", row_at(i), (top, end), r, tones);
         }
         let skip = p.shared_dir();
-        for (i, &(item, text, _)) in shown.iter().enumerate() {
+        let lit = tones.on_chosen(editor);
+        for (i, &(item, text, on)) in shown.iter().enumerate() {
             let at = row_at(i);
             self.press_row("palette", first + i, at, r, Spot::Candidate(first + i), tones);
             let e = entry(p.kind, text, p.name_of(text).chars().count(), skip, p.prefix);
-            self.draw_entry(editor, p, item, text, &e, at, tones);
+            self.draw_entry(editor, p, item, text, &e, at, if on { &lit } else { tones });
         }
         self.draw_list_bar(b, (top, end), first, shown.len(), p.matches.len(), tones.text);
     }
@@ -427,7 +428,7 @@ impl Renderer {
         let mut end = row.x + row.w - pad;
         if !e.keys.is_empty() {
             let kw = self.keys_w(&e.keys);
-            self.draw_keys(&e.keys, end - kw, row.y, row.h, tones.second, tones);
+            self.draw_keys(&e.keys, end - kw, row.y, row.h, tones.key);
             end -= kw + pad;
         }
         let y = self.mid(row.y, row.h, body);

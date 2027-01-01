@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use zemacs_core::overlay::Align;
-use zemacs_core::page::{CellLook, Shape, Trim};
+use zemacs_core::page::{CellLook, Ink, Shape, Trim};
 use zemacs_core::page_style::{columns, CellRole, RowRole};
 use zemacs_core::{Editor, EditorCommand, HlKind, RowLook, Shared};
 
@@ -48,9 +48,9 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
     let rows = r#"'(((0 :tall 200 :skip t) ("Chores" :ui 160 :weight "bold"))
         ((7 :tall 150 :above 20 :below 40 :card 2 :part 5 :head t :tone "warning" :ground "diff-added" :rule t :inset 2
             :old 12 :new 14 :old-digits 2 :digits 3 :wrap t :colour-of-the-sky "blue")
-         ("sweep" :ui 100 :dim 62 :shape "chip" :tint "type" :wide 8 :place "right" :right 3 :cut "front" :point t
+         ("sweep" :ui 100 :ink "quiet" :shape "chip" :tint "type" :wide 8 :place "right" :right 3 :cut "front" :point t
             :click "chore-done")
-         ("s" :shape "key") ("go" :shape "button" :cut "back") ("*" :shape "graph") ("hidden" :display "")))"#;
+         ("s" :ink "faint") ("go" :shape "button" :cut "back") ("*" :shape "graph") ("hidden" :display "")))"#;
     assert_eq!(ask("drawn", &format!("(%draw-page {here} {rows} t)")), "T");
     {
         let ed = shared.lock().unwrap();
@@ -79,7 +79,7 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
         let cells: Vec<CellLook> = ed.buffer.overlays().iter().filter_map(|o| o.cell.as_deref().cloned()).collect();
         let sweep = CellLook {
             ui: 100,
-            dim: 62,
+            ink: Ink::Quiet,
             shape: Shape::Chip,
             tint: Some(HlKind::Type),
             wide: 8,
@@ -89,14 +89,15 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
             click: Some("chore-done".into()),
         };
         assert_eq!(cells[1], sweep);
-        let rest: Vec<(Shape, Option<Trim>)> = cells[2..].iter().map(|c| (c.shape, c.cut)).collect();
-        assert_eq!(rest, [(Shape::Key, None), (Shape::Button, Some(Trim::Back)), (Shape::Graph, None)]);
+        let rest: Vec<(Ink, Shape, Option<Trim>)> = cells[2..].iter().map(|c| (c.ink, c.shape, c.cut)).collect();
+        let plain = Ink::Full;
+        assert_eq!(rest, [(Ink::Faint, Shape::None, None), (plain, Shape::Button, Some(Trim::Back)), (plain, Shape::Graph, None)]);
         let hidden = ed.buffer.overlays().iter().find(|o| o.display.is_some()).expect("the text that is not shown");
         assert_eq!(hidden.display.as_deref(), Some(""));
     }
 
     // By what it is, and by what it is but for what is said after that.
-    let named = r#"'(((1 :as "heading") ("main" :as "ref" :face "type") ("3" :as "count" :dim 10 :letters 7 :right 2))
+    let named = r#"'(((1 :as "heading") ("main" :as "current" :face "type") ("3" :as "count" :ink "faint" :letters 7 :right 2))
         ((2 :as "item" :tall 300 :card 1) ("x" :as "no-such-thing")))"#;
     assert_eq!(ask("named", &format!("(%draw-page {here} {named} t)")), "T");
     {
@@ -105,9 +106,9 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
         assert_eq!(ed.buffer.row_look(0), Some(RowLook { above: 30, ..heading }));
         assert_eq!(ed.buffer.row_look(1), Some(RowLook { tall: 300, card: 1, above: 30, below: 30, ..item }));
         let cells: Vec<CellLook> = ed.buffer.overlays().iter().filter_map(|o| o.cell.as_deref().cloned()).collect();
-        let (name, count) = (CellRole::Ref.style(), CellRole::Count.style());
-        assert_eq!(cells[0], CellLook { ui: name.ui, dim: name.dim, shape: name.shape, ..Default::default() });
-        assert_eq!(cells[1], CellLook { ui: count.ui, dim: 10, shape: count.shape, wide: columns(7, count.ui) as u8, right: 2, ..Default::default() });
+        let (name, count) = (CellRole::Current.style(), CellRole::Count.style());
+        assert_eq!(cells[0], CellLook { ui: name.ui, ink: name.ink, shape: name.shape, ..Default::default() });
+        assert_eq!(cells[1], CellLook { ui: count.ui, ink: Ink::Faint, shape: count.shape, wide: columns(7, count.ui) as u8, right: 2, ..Default::default() });
         assert_eq!(cells.len(), 2, "a role nobody knows is no look");
     }
 

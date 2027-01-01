@@ -295,7 +295,7 @@ pasting it means the screen says something true about *this* boot:
 (dashboard-item #\q "Quit"                "quit")
 #+end_src
 
-Each row prints the leader sequence for its command in a dim column on the
+Each row shows the leader sequence for its command, on dim keycaps at the
 right, so the startup screen teaches the keymap rather than being a menu you use
 once. It is *looked up*, not typed out: =dashboard-item= defaults the hint to
 whatever =define-leader= bound to that action, so moving a key moves the hint.

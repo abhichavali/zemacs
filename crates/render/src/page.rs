@@ -37,12 +37,20 @@ struct Tones {
 impl Tones {
     fn of(editor: &Editor) -> Tones {
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        Tones { bg, fg, card: mix(bg, fg, 0.03), line: mix(bg, fg, 0.12) }
+        Tones { bg, fg, card: mix(bg, fg, 0.035), line: mix(bg, fg, 0.12) }
     }
 
     /// `c` at `pct` of its strength on this page, 0 being all of it.
     fn at(&self, c: [f32; 3], pct: u8) -> [f32; 3] {
         if pct == 0 { c } else { mix(self.bg, c, f32::from(pct) / 100.0) }
+    }
+}
+
+/// The colour of a chip's ground, and how much of it there is over what is behind.
+fn chip_ground(tint: Option<[f32; 3]>, hot: bool, tones: &Tones) -> ([f32; 3], f32) {
+    match tint {
+        Some(c) => (c, if hot { 0.28 } else { 0.15 }),
+        None => (tones.fg, if hot { 0.16 } else { CAP }),
     }
 }
 
@@ -81,7 +89,7 @@ impl Renderer {
         let (set, zoom, tones) = (&editor.settings, win.zoom.max(100), Tones::of(editor));
         let (cur_line, _) = line_col(buf, win.cursor);
         let selection = if active { editor.selection_ranges() } else { Vec::new() };
-        let chosen = self.chosen_on(buf, rows, doc, m.cell_w, &selection);
+        let chosen = self.chosen_on(buf, rows, (pane, doc), m.cell_w, &selection);
         let hits = editor.search_hits(buf, win.view.scroll, last + 1);
         let covered = self.scenes.covered || editor.context_menu.is_some();
         let pointer = self.pointer.filter(|&(x, y)| {
@@ -107,7 +115,7 @@ impl Renderer {
             if over && !d.look.wrap && buf.row_key(d.line) != 0 && d.line != cur_line {
                 let alpha = self.entrance(Moving::Hover("page-row", d.line as u64));
                 let c = rgb(tones.fg);
-                self.row_ground(y + d.above, d.body(), doc, Color { a: (15.0 * alpha.clamp(0.0, 1.0)) as u8, ..c });
+                self.row_ground(y + d.above, d.body(), self.row_edge(d, pane, doc), Color { a: (255.0 * HOVER * alpha.clamp(0.0, 1.0)) as u8, ..c });
             }
         }
         if selection.is_empty() {
@@ -126,12 +134,17 @@ impl Renderer {
         }
     }
 
-    /// The ground of the row the cursor is on, or of the one under the pointer: a
-    /// rounded block a little in from the edges of the page.
-    fn row_ground(&mut self, y: i32, h: i32, doc: Area, c: Color) {
-        let inset = self.pt(4);
-        let r = self.radius_in(inset).min(h / 2);
-        self.fill_rounded(doc.x + inset, y, doc.w - 2 * inset, h, r, c);
+    /// From where to where the highlight of a row goes, and how round it is: as wide as
+    /// a card is, or inside of the one it is on, and never against the window's edge.
+    fn row_edge(&self, d: &Placed, pane: Area, doc: Area) -> (i32, i32, i32) {
+        let gap = self.pt(4);
+        let inset = if d.look.card != 0 { gap } else { (gap - (doc.x - pane.x)).max(0) };
+        (doc.x + inset, doc.w - 2 * inset, self.radius_in(self.pt(3)))
+    }
+
+    /// The ground of the row the cursor is on, or of the one under the pointer.
+    fn row_ground(&mut self, y: i32, h: i32, (x, w, r): (i32, i32, i32), c: Color) {
+        self.fill_rounded(x, y, w, h, r.min(h / 2), c);
     }
 
     /// The highlight of the row the cursor is on, on its way there.
@@ -180,30 +193,25 @@ impl Renderer {
                 self.toward(Moving::PageRow(id, 1), d.body() as f32),
             ),
         };
-        // As much of it on a title as on a row, and not as much to a pixel.
+        // The strengths of what is chosen in a panel or on any other page.
         let (accent, fg) = (rgb(accent(editor)), rgb(editor.settings.foreground));
-        let ground = match active {
-            true if d.look.tall >= 150 && !d.look.head => Color { a: 24, ..accent },
-            true => Color { a: 40, ..accent },
-            false => Color { a: 14, ..fg },
-        };
+        let share = if active { CHOSEN } else { CHOSEN / 2.0 };
+        let ground = Color { a: (255.0 * share) as u8, ..accent };
         let (y, h) = (y + d.above + off.round() as i32, h.round() as i32);
         // In the way that this look marks a line of a text, but in the accent: on a
         // page of things it stands for the cursor, and has to be found at once.
         let line = if active { Color { a: 190, ..accent } } else { Color { a: 60, ..fg } };
-        let inset = self.pt(4);
+        let edge = self.row_edge(d, pane, doc);
+        let (x, w, r) = edge;
         match self.look.line {
-            Mark::Fill => self.row_ground(y, h, doc, ground),
-            Mark::Outline => {
-                let r = self.radius_in(inset).min(h / 2);
-                self.outline(Area { x: doc.x + inset, y, w: doc.w - 2 * inset, h }, r, self.pt(1), line);
-            }
+            Mark::Fill => self.row_ground(y, h, edge, ground),
+            Mark::Outline => self.outline(Area { x, y, w, h }, r.min(h / 2), self.pt(1), line),
             Mark::Underline => {
-                let w = self.pt(if active { 2 } else { 1 });
-                self.fill(doc.x + inset, y + h - w, doc.w - 2 * inset, w, line);
+                let thick = self.pt(if active { 2 } else { 1 });
+                self.fill(x, y + h - thick, w, thick, line);
             }
             Mark::Edge => {
-                self.row_ground(y, h, doc, Color { a: ground.a / 3, ..ground });
+                self.row_ground(y, h, edge, Color { a: ground.a / 3, ..ground });
                 let w = self.pt(3);
                 self.fill_rounded(pane.x + if self.radius() > 0 { self.pt(1) } else { 0 }, y, w, h, self.radius().min(w / 2), line);
             }
@@ -213,8 +221,8 @@ impl Renderer {
     /// The selection, a row at a time, as [`Renderer::draw_chosen`] wants it: the
     /// width of the page where the newline is in it as well, since whole lines are a
     /// block and not one as ragged as what is on them.
-    fn chosen_on(&self, buf: &Buffer, rows: &[(i32, Placed)], doc: Area, cw: i32, selection: &[(usize, usize)]) -> Vec<Chosen> {
-        let (inset, mut out) = (self.pt(4), Vec::new());
+    fn chosen_on(&self, buf: &Buffer, rows: &[(i32, Placed)], (pane, doc): (Area, Area), cw: i32, selection: &[(usize, usize)]) -> Vec<Chosen> {
+        let mut out = Vec::new();
         for (y, d) in rows.iter().filter(|_| !selection.is_empty()) {
             let (start, end) = (buf.line_start(d.line), buf.line_end(d.line));
             let cells = &d.laid.cells;
@@ -223,7 +231,8 @@ impl Renderer {
                 let mut spans: Vec<(i32, i32)> = Vec::new();
                 for &(a, b) in selection.iter().filter(|&&(a, b)| b > start && a <= end) {
                     if a <= start && b > end {
-                        spans = vec![(doc.x + inset, doc.x + doc.w - inset)];
+                        let (x, w, _) = self.row_edge(d, pane, doc);
+                        spans = vec![(x, x + w)];
                         break;
                     }
                     let (from, to) = (visual_col(cells, a.max(start) - start).max(rs), visual_col(cells, b.min(end) - start).min(re));
@@ -383,7 +392,7 @@ impl Renderer {
             let click = p.look.and_then(|l| l.click.as_ref());
             // Neighbours that do one thing are one button.
             if let (Some(click), true, Some((mx, my))) = (click, lit.is_none(), pointer) {
-                let same = |q: &&Piece| q.w > 0 && q.row == p.row && q.look.is_some_and(|l| l.click.as_ref() == Some(click));
+                let same = |q: &&CellRun| q.w > 0 && q.row == p.row && q.look.is_some_and(|l| l.click.as_ref() == Some(click));
                 let of: Vec<_> = d.pieces[i..].iter().take_while(|q| q.w == 0 || same(q)).collect();
                 let (from, to) = (p.x, of.last().map_or(p.x, |q| q.x + q.w));
                 if (py..py + d.tall).contains(&my) && (x0 + from..x0 + to).contains(&mx) {
@@ -436,14 +445,13 @@ impl Renderer {
                     let letters = p.ui.map_or(mid, |ui| py + base - self.ui_ascent(ui) + self.ui_h(ui) / 2);
                     let area = Area { x, y: letters - h / 2, w, h };
                     if key {
-                        let r = self.radius().min(self.pt(4));
-                        self.framed(area, r, rgb(mix(tones.bg, tones.fg, 0.07)), rgb(mix(tones.bg, tones.fg, 0.2)));
+                        let cap = |share| rgb(mix(tones.bg, tones.fg, share));
+                        self.keycap(area, cap(if hot { 2.0 * CAP } else { CAP }), cap(CAP_EDGE));
                     } else {
-                        let ground = match tint {
-                            Some(c) => mix(tones.bg, c, if hot { 0.28 } else { 0.17 }),
-                            None => mix(tones.bg, tones.fg, if hot { 0.16 } else { 0.1 }),
-                        };
-                        self.fill_rounded(area.x, area.y, area.w, area.h, self.radius().min(h / 2), rgb(ground));
+                        // Over whatever it is on, which may be the highlight.
+                        let (c, share) = chip_ground(tint, hot, tones);
+                        let c = Color { a: (255.0 * share) as u8, ..rgb(c) };
+                        self.fill_rounded(area.x, area.y, area.w, area.h, self.radius().min(h / 2), c);
                     }
                 }
                 Shape::None | Shape::Button => {}
@@ -452,7 +460,13 @@ impl Renderer {
             // Letters on a ground of their own colour are nearer to it than the theme
             // thought when it chose the colour for its page.
             let chip = p.shape() == Shape::Chip;
-            let plain = tones.at(if chip { mix(tint.unwrap_or(tones.fg), tones.fg, 0.2) } else { tones.fg }, dim);
+            let plain = match tint.filter(|_| chip) {
+                Some(own) => {
+                    let (c, share) = chip_ground(tint, hot, tones);
+                    tones.at(legible(own, mix(tones.bg, c, share), 4.5), dim)
+                }
+                None => tones.at(tones.fg, dim),
+            };
             let color = |own: Option<[f32; 3]>| match own {
                 Some(c) if !chip => tones.at(c, dim),
                 _ => plain,
@@ -500,7 +514,7 @@ impl Renderer {
         &mut self,
         editor: &Editor,
         d: &Placed,
-        p: &Piece,
+        p: &CellRun,
         (x0, py, base): (i32, i32, i32),
         m: Metrics,
         zoom: u16,
@@ -580,7 +594,7 @@ impl Renderer {
     /// The part of a graph that is in one row, as lines that go on into the rows
     /// above and below. What git draws with `*`, `|`, `/` and `\` is in the text as
     /// `●`, `│`, `╱` and `╲`, two columns to a line of history.
-    fn draw_graph(&mut self, buf: &Buffer, d: &Placed, p: &Piece, (x0, y): (i32, i32), cw: i32, color: Color) {
+    fn draw_graph(&mut self, buf: &Buffer, d: &Placed, p: &CellRun, (x0, y): (i32, i32), cw: i32, color: Color) {
         let cells = &d.laid.cells;
         let h = d.tall;
         // Counted from where the graph starts on each line, which is behind a hash

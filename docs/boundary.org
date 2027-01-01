@@ -273,6 +273,11 @@ leading space and leaves with it on a buffer that has no file behind it. A forma
 language with conditionals in it is a programming language written in strings,
 and the image is right there.
 
+How far apart two segments are is in the templates too, as the blanks between them:
+the strip is set in a proportional font, where a blank has no useful width, so the
+renderer reads them as "one thing" or "two" and measures the rest
+(=crates/render/src/strip.rs=).
+
 Two ceilings, both marked =ponytail:= in the source. Which face each *mode* takes
 — insert green, visual magenta — is still a table in Rust; a config can move the
 pill, restyle it or delete it, but not recolour =INSERT=. And the codes are a

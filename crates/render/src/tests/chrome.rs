@@ -1,46 +1,6 @@
-//! Chrome: the dashboard's menu, the modeline and its bevel, chrome text.
+//! Chrome: the modeline and its bevel, chrome text.
 
 use super::*;
-
-#[test]
-fn centering_counts_chars_not_bytes() {
-    // 3 chars, 9 bytes. A byte-length assumption gives 1, which is wrong.
-    assert_eq!(center_col("███", 11), 4);
-    assert_eq!(center_col("abc", 11), 4);
-    assert_eq!(center_col("╔═╗", 3), 0);
-    // Wider than the window: clamp to the left edge rather than underflow.
-    assert_eq!(center_col("████████", 4), 0);
-}
-
-/// The block is as wide as the widest thing in it, measured from the left
-/// edge in each case — a heading from the block's edge, an item from the
-/// key column. Get that wrong and either the headings hang out of the block
-/// or the hints overlap the longest label.
-#[test]
-fn the_menu_block_is_as_wide_as_its_widest_row() {
-    let item = |label: &str, hint: &str| Dash::Item {
-        key: 'f',
-        label: label.into(),
-        hint: hint.into(),
-        selected: false,
-    };
-    let (key_w, body, hint) = menu_widths(&[item("Find file", "SPC f f")]);
-    assert_eq!(key_w, 4); // one cell of key, three of gap
-    assert_eq!(body, 4 + 9);
-    assert_eq!(hint, 7 + HINT_PAD);
-
-    // A heading is measured from the block's left edge, not the label's.
-    let (_, body, _) = menu_widths(&[Dash::Heading("a-very-long-heading"), item("f", "")]);
-    assert_eq!(body, 19);
-
-    // Nothing has a hint: no hint column at all, rather than an empty gutter.
-    let (_, _, hint) = menu_widths(&[item("Find file", "")]);
-    assert_eq!(hint, 0);
-
-    // Banners and blanks are prose and air; neither is part of the block.
-    let (_, body, hint) = menu_widths(&[Dash::Banner("a very long tagline indeed".into()), Dash::Blank]);
-    assert_eq!((body, hint), (0, 0));
-}
 
 /// Chrome measures in cells too — a CJK candidate that fit "by character
 /// count" would run off the end of its box.
@@ -52,7 +12,6 @@ fn chrome_measures_wide_text_in_cells() {
     assert_eq!(truncate("日本語", 4), "日…");
     // A wide character that would only half fit is dropped, never halved.
     assert_eq!(truncate("a漢b", 3), "a…");
-    assert_eq!(center_col("日本", 10), 3);
 }
 
 // --- modeline ---------------------------------------------------------
@@ -163,16 +122,17 @@ fn bevel_shades_straddle_the_strip_background() {
 
 #[test]
 fn modeline_hugs_the_bottom_of_its_window() {
-    let set = Settings::default();
-    let mh = modeline_h(LH, &set);
+    let set = Settings { modeline_relief: 2, ..Settings::default() };
+    let mh = modeline_h(LH, 1.0, &set);
     assert!(mh > LH, "the box and padding must add height, not eat the text row");
+    assert_eq!(mh, self::mh() + 2 * 2, "and the box is on both edges");
 
     let frame = Area { x: 0, y: 0, w: 1100, h: 760 };
     let r = modeline_rect(frame, mh);
     assert_eq!(r, Area { x: 0, y: 760 - mh, w: 1100, h: mh });
     assert_eq!(r.y + r.h, frame.h); // flush with the bottom edge
     // Tall enough for the full relief, by construction.
-    assert_eq!(bevel_width(r, relief(&set)), relief(&set).abs());
+    assert_eq!(bevel_width(r, set.modeline_relief), 2);
 
     // A window that is not the frame — the multi-window case.
     let pane = Area { x: 550, y: 100, w: 550, h: 300 };
@@ -182,7 +142,7 @@ fn modeline_hugs_the_bottom_of_its_window() {
 
 #[test]
 fn a_degenerate_window_yields_no_negative_modeline() {
-    let mh = modeline_h(LH, &Settings::default());
+    let mh = mh();
     for h in [-10, 0, 1, 5, mh - 1, mh, mh + 1] {
         for w in [-4, 0, 1, 1100] {
             let area = Area { x: 3, y: 7, w, h };
@@ -218,6 +178,8 @@ fn an_inactive_pane_names_its_own_buffer() {
     // pane says has to say what this one's format is. `%m` is the code that
     // belongs to the *focused* window; `%b` and `%+` belong to whichever
     // buffer the pane is showing.
+    ed.load("text", None, None);
+    ed.apply(zemacs_core::EditorCommand::SetMode(zemacs_core::Mode::Normal));
     ed.modeline.clear();
     ed.modeline
         .push(false, zemacs_core::modeline::Spec::text(" %m "));
@@ -242,9 +204,9 @@ fn an_inactive_pane_names_its_own_buffer() {
     // Nothing about the focused window: the mode, the position and the
     // messages all describe a window this pane is not.
     assert!(!idle.contains(&ed.buffer.name()), "{idle}");
-    assert!(!idle.contains("DASHBOARD"), "{idle}");
+    assert!(!idle.contains("NORMAL"), "{idle}");
     // ...and the active pane is the one that names the mode.
-    assert!(text(&ed.buffer, true).contains("DASHBOARD"));
+    assert!(text(&ed.buffer, true).contains("NORMAL"));
 }
 
 #[test]

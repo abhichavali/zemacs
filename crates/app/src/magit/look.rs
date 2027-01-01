@@ -28,6 +28,8 @@ const FAINT: u8 = 42;
 
 /// The size of what is said beside a name, in percent of `ui-size`.
 const SMALL: u16 = 88;
+/// And of a page's title, which is the one the pages made of scenes have.
+const TITLE: u16 = 120;
 
 /// How many columns the fold marks take, at the left of every line: a chevron, or
 /// nothing. In the text because a page is not a document with a gutter, and on
@@ -141,7 +143,7 @@ impl<'a> Pen<'a> {
             ("sequence" | "bisect", _) => advice(line),
             _ if is_field(line) => field(view, line),
             ("stat", _) => heading(view, line, 100),
-            _ if view.kind() == "diff" && line.depth == 0 => heading(view, line, 160),
+            _ if view.kind() == "diff" && line.depth == 0 => heading(view, line, TITLE),
             _ if line.cells.first().is_some_and(|c| c.face == Face::Heading) => heading(view, line, 100),
             ("branch" | "tag", _) if view.kind() == "refs" => branch(line),
             ("commit", _) if view.kind() == "reflog" => reflog(line),
@@ -165,12 +167,12 @@ impl<'a> Pen<'a> {
             Band::Title => {
                 let mut cells = vec![blank()];
                 cells.extend(line.cells.iter().map(|c| match c.face {
-                    Face::Heading => PageCell::new(&c.text).ui(160).bold().cut(Trim::Back),
+                    Face::Heading => PageCell::new(&c.text).ui(TITLE).bold().cut(Trim::Back),
                     Face::Path => PageCell::new(&c.text).ui(SMALL).dim(FAINT).right(1),
                     Face::Branch => PageCell::new(&c.text).ui(SMALL).chip(Some(HlKind::Function)),
                     _ => PageCell::new(&c.text).ui(100).dim(QUIET),
                 }));
-                row(RowLook { tall: 190, above: 30, ..skip }, cells)
+                row(RowLook { tall: 150, above: 30, ..skip }, cells)
             }
             Band::Actions => {
                 let mut cells = vec![blank()];
@@ -198,8 +200,7 @@ impl<'a> Pen<'a> {
     fn title(&self, line: &Line) -> PageRow {
         let many = line.cells.iter().map(|c| c.text.chars().count()).sum::<usize>();
         let (size, tall) = match many * 100 {
-            n if n * 13 < self.cols * 1000 => (160, 190),
-            n if n * 10 < self.cols * 1000 => (120, 160),
+            n if n * 10 < self.cols * 1000 => (TITLE, 150),
             n if n * 8 < self.cols * 1000 => (100, 140),
             // In the coding font, which goes on under itself.
             _ => (0, 0),
@@ -484,7 +485,7 @@ fn heading(view: &View, line: &Line, size: u16) -> PageRow {
             cells.push(button(label, command));
         }
     }
-    let tall = if size > 100 { 190 } else { 140 };
+    let tall = if size > 100 { 150 } else { 140 };
     row(RowLook { tall, above: if size > 100 { 30 } else { 0 }, ..Default::default() }, cells)
 }
 

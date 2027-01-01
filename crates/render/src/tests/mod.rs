@@ -25,6 +25,7 @@
 
 mod boxes;
 mod chrome;
+mod dashboard;
 mod floating;
 mod git_marks;
 mod hit;
@@ -40,6 +41,7 @@ mod overlays;
 /// hangs off, and its failures are silent rather than loud.
 mod scenes;
 mod slide;
+mod strip;
 mod truncate_invariant;
 mod video;
 mod window;
@@ -115,8 +117,12 @@ const STATUS: i32 = LH + PAD;
 /// The margins the panes here keep: [`PAD`] beside the text and above it.
 const RIM: Rim = Rim { foot: STATUS, side: PAD, top: PAD };
 
+/// The strip a pane reserves with the stock settings, its words a row of `LH`.
+fn mh() -> i32 {
+    modeline_h(LH, 1.0, &Settings::default())
+}
+
 /// What a pane keeps with the settings of a config that says nothing.
 fn stock() -> Rim {
-    let set = Settings::default();
-    Rim::new(&set, 1.0, modeline_h(LH, &set))
+    Rim::new(&Settings::default(), 1.0, mh())
 }

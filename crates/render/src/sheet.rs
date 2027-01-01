@@ -14,7 +14,7 @@ use zemacs_core::rows::{rows_back, sheet_text};
 use zemacs_core::{unit, RowLook};
 
 /// A run of a line's cells that is set in one way.
-pub(crate) struct Piece<'a> {
+pub(crate) struct CellRun<'a> {
     /// The visual row it is on, which is the first unless the line wraps.
     pub row: usize,
     /// Its cells, and those of them that are drawn: fewer, when it was cut.
@@ -35,7 +35,7 @@ pub(crate) struct Piece<'a> {
     right: bool,
 }
 
-impl Piece<'_> {
+impl CellRun<'_> {
     pub(crate) fn shape(&self) -> Shape {
         self.look.map_or(Shape::None, |l| l.shape)
     }
@@ -47,7 +47,7 @@ pub(crate) struct Placed<'a> {
     pub look: RowLook,
     pub laid: Laid<'a>,
     pub runs: Vec<OverlayRun<'a>>,
-    pub pieces: Vec<Piece<'a>>,
+    pub pieces: Vec<CellRun<'a>>,
     /// Its three heights: the air, one visual row of it, the air.
     pub above: i32,
     pub tall: i32,
@@ -175,7 +175,7 @@ impl Renderer {
         cw: i32,
         hang: i32,
         zoom: u16,
-        out: &mut Vec<Piece<'a>>,
+        out: &mut Vec<CellRun<'a>>,
     ) {
         let set = |src: usize| {
             runs.iter().rev().find(|&&(s, e, o)| s <= src && src < e && (o.cell.is_some() || o.icon.is_some()))
@@ -203,7 +203,7 @@ impl Renderer {
             if shape == Shape::Key {
                 w = w.max(self.shape_h(ui, self.line_h));
             }
-            let mut piece = Piece {
+            let mut piece = CellRun {
                 row,
                 from: at,
                 to: end,
@@ -240,7 +240,7 @@ impl Renderer {
     }
 
     /// Make `piece` no wider than `room`, or nothing when not a letter would be left.
-    fn trim(&self, cells: &[(char, usize)], piece: &mut Piece, room: i32, cw: i32, trim: Trim) {
+    fn trim(&self, cells: &[(char, usize)], piece: &mut CellRun, room: i32, cw: i32, trim: Trim) {
         let pad = self.shape_pad(piece.shape());
         let (a, b) = match piece.icon {
             Some(_) => (0, 0),
@@ -260,9 +260,9 @@ impl Renderer {
 
     /// Fit a row in `w`: what stands at the right edge goes there, or goes, and what
     /// is on the left is cut where it said it may be.
-    fn settle_row(&self, cells: &[(char, usize)], pieces: &mut [Piece], w: i32, cw: i32) {
+    fn settle_row(&self, cells: &[(char, usize)], pieces: &mut [CellRun], w: i32, cw: i32) {
         let gap = 2 * cw;
-        let least = |p: &Piece| match p.look.and_then(|l| l.cut) {
+        let least = |p: &CellRun| match p.look.and_then(|l| l.cut) {
             Some(Trim::Front) => 0,
             Some(Trim::Back) => p.w.min(10 * cw),
             None if p.look.is_none() => p.w.min(24 * cw),
@@ -272,9 +272,9 @@ impl Renderer {
         // The left is not asked to go below its least, nor below half of the row when
         // it has that much to say.
         let need = pieces.iter().filter(|p| !p.right).map(least).sum::<i32>().max(left.min(w / 2));
-        let right = |pieces: &[Piece]| pieces.iter().filter(|p| p.right).map(|p| p.w).sum::<i32>();
+        let right = |pieces: &[CellRun]| pieces.iter().filter(|p| p.right).map(|p| p.w).sum::<i32>();
         while right(pieces) > 0 && need + gap + right(pieces) > w {
-            let rank = |p: &Piece| p.look.map_or(0, |l| l.right);
+            let rank = |p: &CellRun| p.look.map_or(0, |l| l.right);
             let Some(out) = pieces.iter().filter(|p| p.right && p.w > 0).map(rank).min() else { break };
             pieces.iter_mut().filter(|p| p.right && rank(p) == out).for_each(|p| (p.w, p.shown) = (0, (p.from, p.from)));
         }
@@ -293,7 +293,7 @@ impl Renderer {
         }
         let (mut x, mut edge) = (0, w - taken);
         // Of a row of buttons the ones that fit, each with all of its label.
-        let ends = |pieces: &[Piece], i: usize| -> i32 {
+        let ends = |pieces: &[CellRun], i: usize| -> i32 {
             let click = pieces[i].look.and_then(|l| l.click.as_ref());
             let of = pieces[i..].iter().take_while(|p| p.look.and_then(|l| l.click.as_ref()) == click);
             if click.is_some() { of.map(|p| p.w).sum() } else { 0 }
@@ -326,7 +326,7 @@ impl Renderer {
     }
 
     /// How far into the letters of `p` its cell `cell` is.
-    pub(crate) fn shown_w(&self, cells: &[(char, usize)], p: &Piece, cell: usize, cw: i32) -> i32 {
+    pub(crate) fn shown_w(&self, cells: &[(char, usize)], p: &CellRun, cell: usize, cw: i32) -> i32 {
         if p.w == 0 {
             return 0;
         }
@@ -352,7 +352,7 @@ impl Renderer {
         row: usize,
         x: i32,
         cw: i32,
-    ) -> (usize, Option<&'p Piece<'a>>) {
+    ) -> (usize, Option<&'p CellRun<'a>>) {
         let cells = &placed.laid.cells;
         let on = placed.pieces.iter().filter(|p| p.row == row && p.w > 0);
         if let Some(p) = on.clone().find(|p| (p.x..p.x + p.w).contains(&x)) {

@@ -79,6 +79,8 @@ impl Renderer {
             images: HashMap::new(),
             corners: HashMap::new(),
             boxes: HashMap::new(),
+            shapes: HashMap::new(),
+            small_mark: None,
             icons: HashMap::new(),
             scenes: Default::default(),
             font_path,
@@ -106,6 +108,7 @@ impl Renderer {
             cell_w,
             line_h,
             stage: None,
+            dash_rows: Vec::new(),
             line_pct: 100,
             lead: 0,
             ascent,
@@ -333,6 +336,7 @@ impl Renderer {
         self.motions.begin(std::time::Instant::now());
         self.bars.begin();
         self.open_ui_faces();
+        self.dash_rows.clear();
         // Per frame, not per session: a caret from the frame before is a caret
         // for a scroll position and a window layout that no longer exist.
         self.caret = None;
@@ -362,7 +366,7 @@ impl Renderer {
         }
 
         let area = area_of(self.content_area());
-        let status_h = modeline_h(self.line_h, &editor.settings);
+        let status_h = self.status_h(&editor.settings);
         let rim = self.rim(&editor.settings);
         let focused = frame_index == editor.focus_frame;
 
@@ -530,7 +534,7 @@ impl Renderer {
         // box. What they keep clear of at its foot is the modeline and, where the panes
         // are cards, the gap under it.
         let whole = area_of(self.window_area());
-        let foot = whole.h - area.y - area.h + status_h;
+        let foot = self.foot(&editor.settings);
         if focused {
             // Under everything else here: it is the one surface that stays up
             // while you work, so whatever you summon next lands on top of it.
@@ -624,7 +628,7 @@ impl Renderer {
                 // narrowing either would be the setting reaching past the
                 // documents it is about.
                 (BufferKind::Dashboard, _) => {
-                    self.draw_dashboard(editor, doc_rect(pane, rim, 0))
+                    self.draw_dashboard(editor, p.window, doc_rect(pane, rim, 0))
                 }
                 // A terminal is drawn from its live grid rather than from
                 // the rope, because per-cell colour and the block cursor are

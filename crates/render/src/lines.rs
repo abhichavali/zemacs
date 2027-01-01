@@ -35,7 +35,7 @@ impl Rim {
 impl Renderer {
     /// The [`Rim`] of every pane under these settings.
     pub(crate) fn rim(&self, set: &Settings) -> Rim {
-        Rim::new(set, self.density, modeline_h(self.line_h, set))
+        Rim::new(set, self.density, self.status_h(set))
     }
 }
 

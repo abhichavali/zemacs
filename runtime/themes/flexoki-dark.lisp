@@ -104,3 +104,9 @@
                 do (art-put c x 4 (if (or (< x 21) (and (< x 38) (not vowel)) (find ch " .")) #\= ch)))
           (roller 17 1 f #\o) (roller 17 5 (- f) #\o) (roller 34 1 f #\n) (roller 34 5 (- f) #\n)
           (art-text c 18 0 "[ooo]") (art-text c 35 0 "[nnn]"))))))
+
+;;; A proof straight off the press: ink, a margin to correct it in, a book face for
+;;; the pages.
+(theme-look :density "roomy" :page-margin 24 :tab-style "underline" :backdrop "paper"
+            :backdrop-strength 15 :font "IBM Plex Mono"
+            :prose-font "/System/Library/Fonts/Palatino.ttc")

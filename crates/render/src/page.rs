@@ -191,7 +191,11 @@ impl Renderer {
             let of: Vec<_> = rows.iter().filter(|r| (r.1.look.card, r.1.look.part) == part).collect();
             if let (Some((top, a)), Some((bottom, b))) = (of.first(), of.last()) {
                 let (y0, y1) = (top + a.above, bottom + b.above + b.body());
-                let x = if part.0 != 0 { doc.x + self.pt(self.look.border) } else { pane.x };
+                // Inside of the line round a window that stands clear of the others,
+                // which is drawn when the page is done and would cover it.
+                let framed = self.look.pane_gap > 0 || editor.frames.iter().any(|f| f.is_floating(win.id));
+                let edge = if part.0 != 0 || framed { self.pt(self.look.border) } else { 0 };
+                let x = edge + if part.0 != 0 { doc.x } else { pane.x };
                 self.fill(x, y0, self.pt(PART_BAR), y1 - y0, rgb(paint.accent));
             }
         }

@@ -186,3 +186,9 @@
             (art-text c (+ 26 (* 13 (art-wave k 60 :laps 2 :offset 1/4))) (+ 2 (* 2 (art-wave k 60 :laps 2)))
                       (if (evenp f) "^o^" "vov"))))
         (art-text c 0 7 "______") (art-text c 44 7 "[###]______")))))
+
+;;; A desk lamp and a book: a wide margin, pages in a book face, the dark kept
+;;; outside the lamp.
+(theme-look :density "roomy" :page-margin 24 :tab-style "underline" :cursor-animation 80
+            :backdrop "vignette" :backdrop-strength 40
+            :prose-font "/System/Library/Fonts/Supplemental/Iowan Old Style.ttc")

@@ -225,3 +225,8 @@
                         ((< 48 f 58) (art-text c (+ mx mw (floor mx 3)) (- shore 3) "AAH"))
                         ((< 110 f 128) (art-text c (+ 2 (floor mx 3)) (- shore 4) "OOOOH") (art-text c (+ mx mw (floor mx 3)) (- shore 4) "AAAAH")))))
               (loop for y from (max 0 my) below (min h (+ my mh)) do (bar c y mx (+ mx mw) #\Space)))))))))
+
+;;; Monokai with fireworks: panels go off with light round them, and overshoot.
+(theme-look :shadow-strength 60 :shadow-style "glow" :tab-style "box"
+            :cursor-animation 70 :motion "springy" :indent-guides "dots"
+            :backdrop "glow" :backdrop-strength 20)

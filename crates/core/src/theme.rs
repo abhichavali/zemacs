@@ -360,7 +360,9 @@ impl Theme {
             // renderer. Here they are also what a diff's own text is written in.
             HlKind::GitAdded => return Some(added),
             HlKind::GitRemoved => return Some(removed),
-            HlKind::GitChanged => return Some(self.nearest(205.0, [0.0, 0.47, 0.83])),
+            // Red and green say something that no other colour does. This one says only
+            // that it is neither, so a theme of one hue has it in its accent.
+            HlKind::GitChanged => return Some(self.nearest(205.0, named(HlKind::Accent, [0.0, 0.47, 0.83]))),
             HlKind::DiffAdded => (added, 0.15),
             HlKind::DiffRemoved => (removed, 0.15),
             HlKind::DiffAddedWord => (added, 0.38),
@@ -428,6 +430,8 @@ mod tests {
         let (pink, mint, ice) = ([1.0, 0.435, 0.812], [0.424, 0.941, 0.541], [0.31, 0.63, 0.96]);
         theme.set(HlKind::Keyword, pink);
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), [0.18, 0.63, 0.26], "it has none");
+        theme.set(HlKind::Accent, pink);
+        assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), pink, "nor a blue, and that one need not be one");
         theme.set(HlKind::String, mint);
         theme.set(HlKind::Type, ice);
         assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), mint);

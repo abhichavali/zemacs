@@ -109,3 +109,8 @@
                        (if (> (art-wave f 40 :offset (+ at 0.25)) 0) #\( #\))))))
         (art-put c 42 4 #\*)
         (art-sprite c 39 5 '("   !" " [===]"))))))
+
+;;; The old alien fruit salad: the raised bar it had in Emacs, folder tabs, soft odd
+;;; letters, and calm.
+(theme-look :density "roomy" :tab-bar "auto" :tab-style "folder" :modeline-style "bevel"
+            :cursor-animation 50 :font "Fantasque Sans Mono")

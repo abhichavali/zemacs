@@ -173,3 +173,9 @@
           (let ((n (floor (* 400 done))))
             (loop for d in '(100 10 1) for x from 28 do (art-put c x 1 (digit-char (mod (floor n d) 10)))))
           (art-text c 39 1 (if play (if (< (mod f 10) 7) "> PLAY" "  PLAY") "<< REW")))))))
+
+;;; The tape of the record: the same machine, and a card in the box to write the
+;;; tracks on.
+(theme-look :border-width 2 :shadow-strength 30 :shadow-style "hard" :tab-style "folder"
+            :cursor-animation 50 :motion "quick" :indent-guides "dots" :backdrop "paper"
+            :backdrop-strength 30 :font "IBM Plex Mono")

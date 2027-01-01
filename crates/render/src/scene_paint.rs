@@ -114,17 +114,18 @@ impl<'e> Inks<'e> {
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
         let accent = accent(editor);
         // Darker than the page where there is anywhere darker to go.
-        let sunken = if light(bg) > 0.012 && light(bg) < 0.4 { mix(bg, [0.0; 3], 0.22) } else { mix(bg, fg, 0.045) };
-        let on = if contrast(accent, [1.0; 3]) >= 2.6 { [1.0; 3] } else { mix([0.0; 3], bg, 0.15) };
+        let sunken = if (0.05..0.66).contains(&luma(bg)) { mix(bg, [0.0; 3], 0.22) } else { mix(bg, fg, 0.045) };
+        // Knocked out to the page, where that can be read.
+        let on = legible(bg, accent, 4.5);
         let inks = [
             fg,
-            mix(bg, fg, 0.66),
-            mix(bg, fg, 0.45),
+            quiet(editor, bg),
+            faint(editor, bg),
             bg,
-            mix(bg, fg, 0.035),
+            mix(bg, popup_bg(editor, 0.0), 0.55),
             sunken,
-            mix(bg, fg, 0.085),
-            mix(bg, fg, 0.13),
+            modeline_bg(editor, true),
+            divider_shade(editor),
             on,
         ];
         Inks { editor, inks, accent }
@@ -150,24 +151,6 @@ impl<'e> Inks<'e> {
             },
         }
     }
-}
-
-/// How much light a colour gives off, 0 to 1, as WCAG has it.
-fn light(c: [f32; 3]) -> f32 {
-    let [r, g, b] = c.map(|v| if v <= 0.04 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/// How well one colour is told from another, 1 to 21.
-fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let (a, b) = (light(a), light(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// `c`, taken towards `fg` as far as it takes to be read on `ground`: a theme's
-/// yellow is chosen for its page and not for a tint of itself.
-fn legible(c: [f32; 3], ground: [f32; 3], fg: [f32; 3]) -> [f32; 3] {
-    (0..=5).map(|n| mix(c, fg, n as f32 * 0.16)).find(|&m| contrast(m, ground) >= 4.2).unwrap_or(fg)
 }
 
 /// One page, while it is painted.
@@ -434,12 +417,20 @@ impl Renderer {
     /// One with a `style` was painted when the box was begun, by `open_style`, since
     /// what is in the box may be faded and turned with it.
     fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area, down: bool) {
+        let radius = self.corner(skin.corners, r);
+        // A square control is Emacs' `:box' whatever the look; in a bevelled one
+        // everything with a line is. What is written in, or read out of, is sunk.
+        let control = skin.corners == Corners::Control && radius == 0 && skin.background.is_some();
         let edge = match skin.bevel {
-            None if skin.border.is_some() && self.bevelled() => Some(Bevel::Raised),
+            None if skin.border.is_some() && (control || self.bevelled()) => {
+                Some(if skin.background == Some(ink::SUNKEN) { Bevel::Sunken } else { Bevel::Raised })
+            }
             edge => edge,
         };
-        // What stands out goes in while it is held down.
-        let edge = edge.map(|e| self.pt(self.look.border.max(1)) * if (e == Bevel::Sunken) || down { -1 } else { 1 });
+        // What stands out goes in while it is held down. Two pixels at the least: one
+        // of them is a line, and says nothing about the light.
+        let n = self.pt(self.look.border.max(1)).max(2);
+        let edge = edge.map(|e| if e == Bevel::Sunken || down { -n } else { n });
         if skin.style.is_some() {
             if let Some(n) = edge {
                 let on = page.under(r.x + r.w / 2, r.y + r.h / 2);
@@ -447,7 +438,6 @@ impl Renderer {
             }
             return;
         }
-        let radius = self.corner(skin.corners, r);
         let under = page.under(r.x + r.w / 2, r.y + r.h / 2);
         let ground = skin.background.map(|face| match skin.tint {
             0 => page.inks.of(Some(face)),
@@ -526,7 +516,7 @@ impl Renderer {
     }
 
     /// The highlight of the item the keyboard is on, gliding from the last.
-    fn chosen_item(&mut self, page: &Page, r: Area, radius: i32) {
+    fn chosen_item(&mut self, page: &mut Page, r: Area, radius: i32) {
         let mut at = r;
         // From page coordinates, so that scrolling under it does not move it.
         let off = page.scrolled.first().copied().unwrap_or(0);
@@ -536,8 +526,11 @@ impl Renderer {
             at.w = self.toward(Moving::Row("scene-w"), r.w as f32).round() as i32;
             at.h = self.toward(Moving::Row("scene-h"), r.h as f32).round() as i32;
         }
-        let share = if page.active { CHOSEN } else { CHOSEN / 2.0 };
-        self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgba(page.inks.accent, (255.0 * share) as u8));
+        let here = page.inks.ink(ink::PAGE);
+        let bar = chosen_ground(page.editor, here);
+        let bar = if page.active { bar } else { mix(here, bar, 0.5) };
+        self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgb(bar));
+        page.grounds.push((r, bar));
     }
 
     /// What tells the current tab or segment from the others, on its way there.
@@ -557,16 +550,14 @@ impl Renderer {
             Strip::Segments => TabStyle::Pill,
             Strip::Tabs => page.editor.settings.look.tab_style,
         };
-        let line = rgb(page.inks.ink(ink::LINE));
         // Tabs stand on the line under them. A mark that is round all the way does not.
         let (up, down) = (self.pt(1), self.pt(6));
         let clear = |to: Area| Area { y: to.y + up, h: (to.h - up - down).max(1), ..to };
         match style {
             TabStyle::Pill if kind == Strip::Segments => {
-                let ground = mix(page.inks.ink(ink::PAGE), [1.0; 3], if light(page.inks.ink(ink::PAGE)) > 0.4 { 1.0 } else { 0.1 });
+                let ground = page.inks.accent;
                 let radius = self.corner(Corners::Control, to);
-                self.cast(to, radius, 2);
-                self.framed(to, radius, rgb(ground), line);
+                self.fill_rounded(to.x, to.y, to.w, to.h, radius, rgb(ground));
                 page.grounds.push((to, ground));
             }
             TabStyle::Flat | TabStyle::Underline => {
@@ -699,7 +690,7 @@ impl Renderer {
         let below = about.y + about.h + gap;
         let y = if below + th > h { about.y - gap - th } else { below };
         let t = self.entrance(Moving::Panel("scene-tip")).clamp(0.0, 1.0);
-        let tones = Tones::of(editor, 0.04);
+        let tones = Tones::of(editor);
         self.faded(t, |s| {
             s.surface(Area { x, y, w: tw, h: th }, tones.ground, tones.edge, 4);
             s.ui_text(&words, x + px, y + py, tones.text, ui);
@@ -791,38 +782,35 @@ impl Renderer {
     /// What is behind a run, and the colour its letters are then in.
     fn run_ground(&mut self, page: &Page, style: Style, r: Area) -> Color {
         let own = page.inks.of(style.face);
-        let (text, faint) = (page.inks.ink(ink::TEXT), page.inks.ink(ink::SECONDARY));
+        let text = page.inks.ink(ink::TEXT);
         let under = |p: &Page| p.under(r.x + r.w / 2, r.y + r.h / 2);
         let small = self.radius().min(self.pt(5));
         match style.ground {
-            Ground::None => rgb(own),
+            // On the chosen row, a card or a button, which the theme did not choose it for.
+            Ground::None => {
+                let ground = under(page);
+                rgb(if ground == page.inks.ink(ink::PAGE) { own } else { legible(own, ground, 4.0) })
+            }
             Ground::Code => {
                 let ground = mix(under(page), text, 0.07);
                 self.fill_rounded(r.x, r.y, r.w, r.h, small.min(self.pt(4)), rgb(ground));
-                rgb(legible(own, ground, text))
+                rgb(legible(own, ground, 4.5))
             }
             Ground::Chip => {
                 let y = self.pt(2);
                 let r = Area { y: r.y - y, h: r.h + 2 * y, ..r };
                 // One with no colour of its own is a tag among many, and quieter.
                 let plain = style.face.is_none_or(|f| f >= ink::TEXT);
-                let ground = mix(under(page), if plain { text } else { own }, if plain { 0.075 } else { 0.15 });
+                let ground = if plain { page.inks.ink(ink::CONTROL) } else { own };
                 self.fill_rounded(r.x, r.y, r.w, r.h, self.radius().min(r.h / 2), rgb(ground));
-                rgb(if plain { mix(faint, text, 0.25) } else { legible(own, ground, text) })
+                rgb(legible(if plain { text } else { page.inks.ink(ink::PAGE) }, ground, 4.5))
             }
             Ground::Mark => {
                 let ground = mix(under(page), own, 0.28);
                 self.fill_rounded(r.x, r.y, r.w, r.h, small.min(self.pt(2)), rgb(ground));
-                rgb(legible(own, ground, text))
+                rgb(legible(own, ground, 4.5))
             }
-            Ground::Key => {
-                let y = self.pt(1);
-                let r = Area { y: r.y - y, h: r.h + 2 * y, ..r };
-                let under = under(page);
-                let on = if contrast(under, text) >= contrast(under, page.inks.ink(ink::PAGE)) { text } else { page.inks.ink(ink::PAGE) };
-                self.keycap(r, rgb(mix(under, on, CAP)), rgb(mix(under, on, CAP_EDGE)));
-                rgb(mix(under, on, 0.72))
-            }
+            Ground::Key => rgb(legible(page.inks.of(Some(HlKind::Constant.face_id())), under(page), 4.5)),
         }
     }
 
@@ -907,18 +895,6 @@ pub(crate) fn scene_area(pane: Area, rim: Rim, scene: &Scene) -> Area {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_chips_word_can_be_read_on_a_tint_of_itself() {
-        let white = [1.0; 3];
-        let yellow = [0.93, 0.76, 0.2];
-        let ground = mix(white, yellow, 0.15);
-        assert!(contrast(yellow, ground) < 2.0, "which it cannot as the theme has it");
-        assert!(contrast(legible(yellow, ground, [0.1; 3]), ground) >= 4.2);
-        // One that can be is left as it is.
-        let blue = [0.0, 0.2, 0.7];
-        assert_eq!(legible(blue, mix(white, blue, 0.15), [0.1; 3]), blue);
-    }
 
     #[test]
     fn a_page_glides_to_where_a_key_sent_it_and_not_to_another_page() {

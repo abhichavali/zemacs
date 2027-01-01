@@ -715,7 +715,7 @@ the one that is shown."
             (list (block :dir :row
                          (ui-button "All submissions" :icon "chevron-left" :kind :quiet :key "h" :tag 'leetcode-history))))
           (list
-           (block :width :fill :corners :card :background face :tint 10 :pad '(18 20) :gap 14
+           (block :width :fill :corners :card :background "card" :border face :pad '(18 20) :gap 14
                   (block :dir :row :gap 12 :align :center :width :fill
                          (text (icon icon :size 180 :face face))
                          (text (run words :size 180 :bold t :face face))
@@ -875,7 +875,7 @@ the one that is shown."
 builds on."
   (append
    (when (jget problem "track")
-     (list (block :width :fill :gap 8 :corners :card :background "accent" :tint 8 :pad '(12 14)
+     (list (block :width :fill :gap 8 :corners :card :background "card" :border "accent" :pad '(12 14)
                   (text (icon "path" :face "accent")
                         (run (format nil "~c~a, step ~a" (code-char 160) (jget problem "track") (jget problem "step")) :bold t)
                         (run (format nil "   ~a" (or (jget problem "concept") "")) :face "secondary"))

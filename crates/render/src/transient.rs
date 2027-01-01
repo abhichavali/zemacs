@@ -5,7 +5,7 @@
 //! A sibling of the which-key panel, in its place and its colours, with one
 //! difference that decides the layout: this is a thing you *read*, with headings,
 //! and it stays up while you do. So a group is kept together, the arguments stand
-//! above the commands as they do in Emacs, each with a switch that is on or off at a
+//! above the commands as they do in Emacs, each with a box that is ticked or not at a
 //! glance, and a list of them that is long folds into columns before it takes the
 //! window.
 
@@ -15,6 +15,10 @@ use super::*;
 
 /// How long a list of arguments may be before it is worth two columns.
 const LONG: usize = 6;
+
+/// An argument that is on and one that is not, as org has them.
+const TICKED: &str = "[x]";
+const UNTICKED: &str = "[ ]";
 
 /// What the layout is made with, in pixels.
 #[derive(Clone, Copy, Debug)]
@@ -85,12 +89,11 @@ impl Renderer {
             return;
         }
         let Some(panel) = editor.transient_panel() else { return };
-        let tones = Tones::of(editor, 0.0);
+        let tones = Tones::of(editor);
         let (ui, small, title_ui) = (Ui::body(), Ui::small(), Ui::body().bold());
         let (px, py, margin) = (self.air(18), self.air(14), self.pt(12));
         let after_key = self.air(10);
-        let (sw, sh) = self.switch_size();
-        let after_switch = self.air(8);
+        let tick = self.ui_w(TICKED, ui) + self.air(8);
         let row_h = self.cap_h().max(self.ui_h(ui)) + self.air(5);
         let grid = Grid {
             w: (w - 2 * margin - 2 * px).max(1),
@@ -102,7 +105,7 @@ impl Renderer {
         let of = |r: &Row| {
             let arg = match r.arg.is_empty() {
                 true => 0,
-                false => sw + after_switch + self.air(10) + self.ui_w(&r.arg, small),
+                false => tick + self.air(10) + self.ui_w(&r.arg, small),
             };
             // A pixel for each piece that is rounded to one.
             (self.keys_w(&key_text(&r.key)) + after_key, self.ui_w(&r.label, ui) + arg + 2)
@@ -138,7 +141,7 @@ impl Renderer {
                 if keeping {
                     let mut x = b.x + b.w - px - keeps_w + me.air(16);
                     for (keys, said) in keeps {
-                        let end = me.draw_keys(keys, x, b.y + py, line_h, tones.third, &tones) + me.air(6);
+                        let end = me.draw_keys(keys, x, b.y + py, line_h, tones.key) + me.air(6);
                         x = me.ui_text(said, end, me.mid(b.y + py, line_h, small), tones.third, small) + me.air(16);
                     }
                 }
@@ -165,7 +168,7 @@ impl Renderer {
                     // Out of reach of the keys typed so far: still there to be read,
                     // but as faint as something that has been put away.
                     me.faded(if r.reachable { 1.0 } else { 0.4 }, |me| {
-                        me.draw_argument(r, at, block.keys, id, (sw, sh), b.x + b.w - px, &tones);
+                        me.draw_argument(r, at, block.keys, id, b.x + b.w - px, &tones);
                     });
                 }
             }
@@ -173,19 +176,19 @@ impl Renderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_argument(&mut self, r: &Row, at: Area, keys: i32, id: usize, (sw, sh): (i32, i32), end: i32, tones: &Tones) {
+    fn draw_argument(&mut self, r: &Row, at: Area, keys: i32, id: usize, end: i32, tones: &Tones) {
         let (ui, small) = (Ui::body(), Ui::small());
         if r.reachable {
             let around = Area { x: at.x - self.air(6), w: at.w + 2 * self.air(6), ..at };
             self.press_row("transient", id, around, self.radius_in(self.air(8)), Spot::Keys(r.key.clone()), tones);
         }
-        self.draw_keys(&key_text(&r.key), at.x, at.y, at.h, tones.text, tones);
+        self.draw_keys(&key_text(&r.key), at.x, at.y, at.h, tones.key);
         let mut x = at.x + keys;
-        if !r.arg.is_empty() {
-            self.draw_switch(r.on, x, at.y + (at.h - sh) / 2, id, tones);
-            x += sw + self.air(8);
-        }
         let y = self.mid(at.y, at.h, ui);
+        if !r.arg.is_empty() {
+            self.ui_text(if r.on { TICKED } else { UNTICKED }, x, y, if r.on { tones.accent } else { tones.third }, ui);
+            x += self.ui_w(TICKED, ui) + self.air(8);
+        }
         let label = self.ui_fit(&r.label, end - x, ui);
         let x = self.ui_text(&label, x, y, tones.text, ui) + self.air(10);
         if !r.arg.is_empty() {
@@ -193,26 +196,6 @@ impl Renderer {
             let ink = if r.on { tones.accent } else { tones.third };
             self.ui_text(&arg, x, self.beside(y, small), ink, small);
         }
-    }
-
-    fn switch_size(&self) -> (i32, i32) {
-        let h = self.ui_h(Ui::body()) * 3 / 4;
-        (h * 7 / 4, h)
-    }
-
-    /// A switch, on or off, whose knob slides over when it is thrown.
-    fn draw_switch(&mut self, on: bool, x: i32, y: i32, id: usize, tones: &Tones) {
-        let (w, h) = self.switch_size();
-        let r = if self.look.radius == 0 { 0 } else { h / 2 };
-        let t = self.toward(Moving::Hover("switch", id as u64), f32::from(u8::from(on))).clamp(0.0, 1.0);
-        self.fill_rounded(x, y, w, h, r, Color { a: 64, ..tones.text });
-        if t > 0.0 {
-            self.faded(t, |me| me.fill_rounded(x, y, w, h, r, tones.accent));
-        }
-        let inset = self.pt(2);
-        let side = h - 2 * inset;
-        let kx = x + inset + ((w - 2 * inset - side) as f32 * t).round() as i32;
-        self.fill_rounded(kx, y + inset, side, side, (r - inset).max(0), tones.ground);
     }
 }
 

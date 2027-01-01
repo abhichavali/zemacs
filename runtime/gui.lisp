@@ -764,40 +764,39 @@ is a `run''s, and `:align'."
   "WORDS as the title of a page (LEVEL 1), of a part of it (2) or of a group (3), which
 is a small one in a quieter colour."
   (ecase level
-    (1 (text (run words :size 180 :bold t)))
-    (2 (text (run words :size 120 :bold t)))
-    (3 (text (run words :size 88 :bold t :face "secondary")))))
+    (1 (text (run words :size 120 :bold t :face "heading-1")))
+    (2 (text (run words :size 110 :bold t :face "heading-2")))
+    (3 (text (run words :bold t :face "heading-3")))))
 
 (defun ui-icon (name &rest style)
   "The icon NAME alone: `ui-label' for a shape."
   (text (apply #'icon name style)))
 
 (defun ui-key (name)
-  "The name of a key, as a keycap: one for each key of `C-c C-c', as which-key and the
-other panels have them."
-  (let ((caps (loop with from = 0
-                    for to = (position #\Space name :start from)
-                    for word = (subseq name from to)
-                    for end = (1- (length word))
-                    ;; `esc' for what a keymap calls `<esc>', and `<' for `<'.
-                    for key = (if (and (> end 1) (char= (char word 0) #\<) (char= (char word end) #\>))
-                                  (subseq word 1 end)
-                                  word)
-                    when (plusp (length key))
-                      collect (text (run key :size 88 :ground :key))
-                    while to do (setf from (1+ to)))))
-    (if (rest caps) (block :dir :row :gap 3 caps) (or (first caps) (text (run name))))))
+  "The name of a key as Emacs writes it, in bold and in a colour of its own: `C-c C-c',
+and `esc' for what a keymap calls `<esc>'."
+  (let ((words (loop with from = 0
+                     for to = (position #\Space name :start from)
+                     for word = (subseq name from to)
+                     for end = (1- (length word))
+                     when (plusp (length word))
+                       collect (if (and (> end 1) (char= (char word 0) #\<) (char= (char word end) #\>))
+                                   (subseq word 1 end)
+                                   word)
+                     while to do (setf from (1+ to)))))
+    (text :lines 1 (run (format nil "~{~a~^ ~}" words) :size 88 :bold t :ground :key))))
 
 (defun ui-chip (words &key tone icon tag help current)
-  "WORDS in a small rounded box: a tag, a difficulty, a count. In a tint of TONE's
-colour, or grey. With TAG it can be clicked, and CURRENT is one that is chosen."
-  (let ((face (%ui-tone (if current :accent tone))))
-    (block :tag tag :help (or help "") :corners :pill :pad '(3 9) :background (or face "text")
-           :tint (cond (current 22) (face 14) (t 8))
+  "WORDS in a small solid box: a tag, a difficulty, a count. In TONE's colour with the
+letters knocked out of it, or in the chrome's. With TAG it can be clicked, and CURRENT is
+one that is chosen."
+  (let* ((face (%ui-tone (if current :accent tone)))
+         (ink (if face "page" "text")))
+    (block :tag tag :help (or help "") :corners :pill :pad '(2 8) :background (or face "control")
            (text :lines 1
-                 (when icon (icon icon :size 88 :face (or face "secondary")))
+                 (when icon (icon icon :size 88 :face ink))
                  (when icon (run (string (code-char 160)) :size 88))
-                 (run words :size 88 :bold (and face t) :face (or face "secondary"))))))
+                 (run words :size 88 :bold (and face t) :face ink)))))
 
 (defun ui-chips (&rest chips)
   "CHIPS in a row that wraps."
@@ -840,7 +839,7 @@ what that does."
   "BODY set apart, for something the reader should not go past. TONE is `:info', `:good',
 `:warn' or `:bad', and TITLE its first line, or NIL."
   (let ((face (%ui-tone tone)))
-    (block :dir :row :gap 10 :pad '(12 14) :width :fill :corners :card :background face :tint 9
+    (block :dir :row :gap 10 :pad '(12 14) :width :fill :corners :card :background "card" :border face
            (text (icon (ecase tone (:info "info") (:good "check") (:warn "warning") (:bad "warning"))
                        :face face))
            (apply #'block :width :fill :gap 4
@@ -885,9 +884,7 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
     (block :dir :row :align :center :gap 7 :corners :control
            :pad (if words '(6 12) '(6 7))
            :background (ecase kind (:primary "accent") (:secondary "control") (:quiet nil))
-           :border (when (eq kind :secondary) "line")
-           ;; It has no line of its own to be given the two edges by.
-           :bevel (when (and (eq kind :primary) (string= (border-style) "bevel")) :raised)
+           :border (unless (eq kind :quiet) "line")
            :tag (unless busy tag) :help (or help "")
            (cond (busy (text (icon "spinner" :spin t :face face)))
                  (icon (text (icon icon :face face))))
@@ -895,12 +892,16 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
            (when key (ui-key key)))))
 
 (defun %ui-choice (choice current face)
-  "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON TONE COUNT KEY HELP)."
+  "One of CHOICES in `ui-tabs' or `ui-segments': (WORDS TAG &key ICON TONE COUNT KEY HELP).
+FACE is for the words of the CURRENT one."
   (destructuring-bind (words tag &key icon tone count key (help key)) choice
     (values (list (when icon
-                    (text (icon icon :face (cond (tone (%ui-tone tone)) (current face) (t "tertiary")))))
+                    (text (icon icon :face (cond ((and current (equal face "on-accent")) face)
+                                                 (tone (%ui-tone tone))
+                                                 (current "accent")
+                                                 (t "tertiary")))))
                   (when words
-                    (text :lines 1 (run words :bold current :face (if current "text" "secondary"))))
+                    (text :lines 1 (run words :bold current :face (if current face "secondary"))))
                   (when count (text (run (princ-to-string count) :size 80 :ground :chip))))
             tag help)))
 
@@ -911,7 +912,7 @@ which its tooltip says unless there is a `:help'. WORDS may be NIL where there i
 The theme says what marks the current one."
   (apply #'block :dir :row :gap 2 :strip (list :tabs current)
          (loop for choice in choices for n from 0
-               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "accent")
+               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "text")
                          (block :dir :row :align :center :gap 6 :pad '(8 11 10 11) :corners :control
                                 ;; Where there is no room, what is not looked at
                                 ;; is cut short first.
@@ -919,10 +920,11 @@ The theme says what marks the current one."
                                 words)))))
 
 (defun ui-segments (current choices)
-  "One of a few, side by side in one control: CURRENT and CHOICES as `ui-tabs' has them."
+  "One of a few, side by side in one control: CURRENT, which is a solid block of the
+accent, and CHOICES as `ui-tabs' has them."
   (apply #'block :dir :row :corners :control :background "control" :pad 2 :strip (list :segments current)
          (loop for choice in choices for n from 0
-               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "accent")
+               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "on-accent")
                          (block :dir :row :align :center :gap 6 :pad '(4 11) :corners :control
                                 :tag tag :help (or help "")
                                 words)))))
@@ -931,9 +933,7 @@ The theme says what marks the current one."
   "The page's filter, which `/' goes into: a box with what is typed. The page has to be
 given a `:placeholder'."
   (apply #'block :dir :row :align :center :gap 8 :pad '(6 10) :width :fill :corners :control
-         :background "control" :border "line" :tag 'scene-search
-         ;; What is written in goes into the page where what is pressed stands out.
-         :bevel (when (string= (border-style) "bevel") :sunken)
+         :background "sunken" :border "line" :tag 'scene-search
          (text (icon "search" :face "tertiary"))
          (block :width :fill (text :lines 1 (field-run)))
          args))

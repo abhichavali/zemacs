@@ -619,7 +619,11 @@ pub fn line_rows(
     // on it are a fifth of a frame when every row is asked, so only one that could
     // go on is.
     if let Some(look) = buf.row_look(l) {
-        let len = if look.wrap { buf.line_len(l) } else { 0 };
+        let len = match look.wrap {
+            true if l < buf.last_line() => buf.line_start(l + 1) - 1 - start,
+            true => buf.line_len(l),
+            false => 0,
+        };
         let on = buf.overlays_on(start, start + len);
         if fold_hiding(on.iter().copied(), start).is_some() {
             return 0;

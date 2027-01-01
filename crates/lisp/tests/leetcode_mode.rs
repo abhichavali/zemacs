@@ -221,6 +221,8 @@ fn a_problem_opens_beside_its_page_and_a_result_lands_without_taking_the_cursor(
         let page = page(&shared.lock().unwrap());
         assert!(page.contains("\"2 ≤ nums.length ≤ 10⁴\"") && page.contains("\"-10⁹ ≤ nums[i] ≤ 10⁹\""), "{page}");
     }
+    // The page is there a moment before the file's own mode is.
+    wait(&shared, "the mode of a solution", |ed| (!ed.buffer.minor_modes.is_empty()).then_some(()));
     let id = {
         let ed = shared.lock().unwrap();
         assert_eq!(ed.buffer.path.as_deref(), Some(&*dir.join("solutions/0001-two-sum.py")));

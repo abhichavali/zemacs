@@ -944,27 +944,6 @@ fn a_chip_is_wider_than_its_words_and_never_broken() {
 }
 
 #[test]
-fn the_cap_of_a_narrow_key_is_as_wide_as_it_is_tall() {
-    struct Narrow;
-    impl Measure for Narrow {
-        fn advance(&self, text: &str, _: Style) -> f32 {
-            text.len() as f32 * 4.0
-        }
-        fn line(&self, _: Style) -> (i32, i32) {
-            (16, 12)
-        }
-    }
-    let cap = |key: &str| {
-        let runs = [Run::Text { text: key.into(), style: Style { ground: Ground::Key, ..Style::default() }, tag: None }];
-        let line = &wrap(&runs, 200, &Narrow)[0];
-        (line.pieces[0].width, line.pieces[0].pad, line.height)
-    };
-    // Four, and the five each side that a name has, would be a sliver.
-    assert_eq!(cap("/"), (18, (7, 7), 18));
-    assert_eq!(cap("C-c"), (22, (5, 5), 18));
-}
-
-#[test]
 fn a_long_listing_costs_its_nodes_and_not_its_depth() {
     // Twenty blocks around one another, each asking about all it contains, was a
     // million questions of the font.

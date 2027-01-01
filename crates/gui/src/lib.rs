@@ -343,10 +343,9 @@ impl Ground {
     /// Points of air on each side of the words, and above and below them.
     pub(crate) fn pad(self) -> (i32, i32) {
         match self {
-            Ground::None | Ground::Mark => (0, 0),
+            Ground::None | Ground::Mark | Ground::Key => (0, 0),
             Ground::Code => (3, 0),
             Ground::Chip => (7, 2),
-            Ground::Key => (5, 1),
         }
     }
 }

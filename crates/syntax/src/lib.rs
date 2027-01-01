@@ -144,7 +144,10 @@ pub fn highlight(lang: &str, text: &str) -> Vec<Span> {
     thread_local! {
         static ANON: RefCell<Session> = RefCell::new(Session::new());
     }
-    ANON.with(|s| s.borrow_mut().highlight(None, lang, text, None))
+    // A file's extension is as good as the name: who has a line of some file to
+    // colour knows what the file is called, and not what its grammar is.
+    let named = if languages().contains(&lang) { None } else { language_for_path(Path::new(&format!("x.{lang}"))) };
+    ANON.with(|s| s.borrow_mut().highlight(None, named.as_deref().unwrap_or(lang), text, None))
 }
 
 /// Every structural range in `text` worth folding, as **1-based inclusive line
@@ -1724,6 +1727,13 @@ mod tests {
         assert_eq!(third_line, (12, Point { row: 2, column: 0 }));
         // past the end clamps rather than panicking
         assert_eq!(locate(text, [999])[0].0, text.len());
+    }
+
+    #[test]
+    fn a_string_is_highlighted_by_the_extension_of_its_file_too() {
+        assert!(!highlight("rust", "pub fn x() {}").is_empty());
+        assert_eq!(highlight("rs", "pub fn x() {}"), highlight("rust", "pub fn x() {}"));
+        assert!(highlight("nothing", "pub fn x() {}").is_empty());
     }
 
     #[test]

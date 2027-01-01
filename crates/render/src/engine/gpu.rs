@@ -29,9 +29,14 @@ pub(super) struct Card {
     /// The frame, and how large it is.
     frame: Raw,
     size: (u32, u32),
+    /// The same seen through the glass of a tube, in an editor that has one, and
+    /// whether that is what this frame ends as. 13 MB, so only then.
+    glass: Raw,
+    behind: bool,
     source: *mut SDL_GPUShader,
     blur: *mut SDL_GPUShader,
     put: *mut SDL_GPUShader,
+    screen: *mut SDL_GPUShader,
     pub(super) shape: State,
     pub(super) smear: State,
     /// One for each layer put back this frame, since each looks at another picture
@@ -82,9 +87,12 @@ impl Card {
                 raw,
                 frame: std::ptr::null_mut(),
                 size: (0, 0),
+                glass: std::ptr::null_mut(),
+                behind: false,
                 source: std::ptr::null_mut(),
                 blur: std::ptr::null_mut(),
                 put: std::ptr::null_mut(),
+                screen: std::ptr::null_mut(),
                 shape: std::ptr::null_mut(),
                 smear: std::ptr::null_mut(),
                 puts: Vec::new(),
@@ -108,9 +116,9 @@ impl Card {
             return Err(failed("the renderer"));
         }
         let text = include_str!("shapes.metal");
-        for (to, entry, samplers, buffers) in [(0, c"shape", 1, 1), (1, c"blur", 1, 0), (2, c"put", 2, 1)] {
+        for (to, entry, samplers, buffers) in [(0, c"shape", 1, 1), (1, c"blur", 1, 0), (2, c"put", 2, 1), (3, c"screen", 2, 1)] {
             let made = compile(self.device, text, entry, samplers, buffers, 0).map_err(|e| anyhow::anyhow!("{e}"))?;
-            *[&mut self.source, &mut self.blur, &mut self.put][to] = made;
+            *[&mut self.source, &mut self.blur, &mut self.put, &mut self.screen][to] = made;
         }
         let info = SDL_GPUSamplerCreateInfo {
             min_filter: SDL_GPU_FILTER_LINEAR,
@@ -177,20 +185,17 @@ impl Card {
         }
         self.programs.values_mut().for_each(|p| p.used = 0);
         if self.size != size || self.frame.is_null() {
+            self.drop_glass();
             unsafe {
                 if !self.frame.is_null() {
                     r::SDL_DestroyTexture(self.frame);
                 }
-                self.frame = r::SDL_CreateTexture(
-                    self.raw,
-                    SDL_PIXELFORMAT_ARGB8888,
-                    r::SDL_TEXTUREACCESS_TARGET,
-                    size.0.max(1) as c_int,
-                    size.1.max(1) as c_int,
-                );
-                r::SDL_SetTextureBlendMode(self.frame, sdl3::sys::blendmode::SDL_BLENDMODE_NONE);
             }
             self.size = size;
+            self.frame = self.picture();
+        } else if !std::mem::take(&mut self.behind) {
+            // Not wanted in the last frame either.
+            self.drop_glass();
         }
         let bytes = std::mem::size_of_val(numbers) as u32;
         if bytes > 0 {
@@ -212,6 +217,39 @@ impl Card {
             }
         }
         self.frame
+    }
+
+    /// A picture as large as the frame.
+    fn picture(&self) -> Raw {
+        let (w, h) = (self.size.0.max(1) as c_int, self.size.1.max(1) as c_int);
+        unsafe {
+            let raw = r::SDL_CreateTexture(self.raw, SDL_PIXELFORMAT_ARGB8888, r::SDL_TEXTUREACCESS_TARGET, w, h);
+            r::SDL_SetTextureBlendMode(raw, sdl3::sys::blendmode::SDL_BLENDMODE_NONE);
+            raw
+        }
+    }
+
+    fn drop_glass(&mut self) {
+        self.behind = false;
+        if !self.glass.is_null() {
+            unsafe { r::SDL_DestroyTexture(self.glass) };
+            self.glass = std::ptr::null_mut();
+        }
+    }
+
+    /// What the frame is to be drawn on once more, and with what, `lit` being the
+    /// light that spills from it. The window is shown this one.
+    pub(super) fn glass(&mut self, lit: Raw) -> Option<(Raw, State)> {
+        if self.glass.is_null() {
+            self.glass = self.picture();
+        }
+        let state = self.state(self.screen, Some(texture_of(lit)), true);
+        if self.glass.is_null() || state.is_null() {
+            return None;
+        }
+        self.puts.push(state);
+        self.behind = true;
+        Some((self.glass, state))
     }
 
     /// The state that puts a layer back, looking at `under` for what is there.
@@ -292,7 +330,7 @@ impl Card {
                 // screen's picture is not yet the size the window says it is.
                 let (w, h) = (w.min(self.size.0), h.min(self.size.1));
                 let info = SDL_GPUBlitInfo {
-                    source: SDL_GPUBlitRegion { texture: texture_of(self.frame), w, h, ..Default::default() },
+                    source: SDL_GPUBlitRegion { texture: texture_of(if self.behind { self.glass } else { self.frame }), w, h, ..Default::default() },
                     destination: SDL_GPUBlitRegion { texture: screen, w, h, ..Default::default() },
                     load_op: SDL_GPU_LOADOP_CLEAR,
                     filter: SDL_GPU_FILTER_NEAREST,
@@ -313,7 +351,7 @@ impl Card {
             for (_, p) in self.programs.drain() {
                 p.free(self.device);
             }
-            for shader in [self.source, self.blur, self.put] {
+            for shader in [self.source, self.blur, self.put, self.screen] {
                 if !shader.is_null() {
                     SDL_ReleaseGPUShader(self.device, shader);
                 }

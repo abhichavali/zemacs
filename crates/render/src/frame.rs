@@ -266,8 +266,26 @@ impl Renderer {
     /// twice the window and the two spaces are a factor of two apart. Skipping
     /// this puts every divider grab and pane click in the wrong half of the
     /// window.
+    ///
+    /// And where the window has the curved glass of an old screen, the pixel of the
+    /// flat picture that is seen there.
     pub fn to_pixels(&self, x: i32, y: i32) -> (i32, i32) {
-        scale_point(dpi_scale(&self.canvas), x, y)
+        let at = scale_point(dpi_scale(&self.canvas), x, y);
+        self.tube().behind(at, self.canvas.window().size_in_pixels())
+    }
+
+    /// The look's glass in front of the window.
+    fn tube(&self) -> engine::Tube {
+        let share = |n: i32| n as f32 / 100.0;
+        let l = &self.look;
+        engine::Tube {
+            scanlines: share(l.scanlines),
+            glow: share(l.phosphor),
+            curve: share(l.curve),
+            vignette: share(l.vignette),
+            page: self.grounds.bg,
+            density: self.density,
+        }
     }
 
     /// Draw frame `frame_index` of the editor. Writes `viewport_lines` and
@@ -541,6 +559,12 @@ impl Renderer {
         self.draw_scene_tip(editor, whole.w, whole.h);
 
         self.end_art();
+        // After all of it: the tabs and the menus are behind the same glass.
+        let tube = self.tube();
+        if tube.is_on() {
+            self.canvas.screen(&tube);
+            self.mark([TAG_TUBE, pack(self.look.scanlines, self.look.phosphor), pack(self.look.curve, self.look.vignette), bits(rgb(tube.page))]);
+        }
         self.motions.end();
         self.bars.end();
         let placed = &self.placed;

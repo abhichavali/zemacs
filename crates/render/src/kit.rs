@@ -298,11 +298,52 @@ impl Renderer {
         if b == 0 {
             return self.fill_rounded(a.x, a.y, a.w, a.h, r, fill);
         }
+        if self.bevelled() {
+            return self.relief(a, r, b, fill);
+        }
         // The ground stops half way under a solid line: at the outer edge both are
         // only partly there, and the ground would show round the line as a hair.
         let half = if line.a == 255 { b as f32 / 2.0 } else { 0.0 };
         self.boxed(a, r, (-FAR, -half), fill);
         self.boxed(a, r, (-b as f32, 0.0), line);
+    }
+
+    /// Whether the look has the edges of an old workstation's buttons for its lines.
+    pub(crate) fn bevelled(&self) -> bool {
+        self.look.border_style == zemacs_core::look::BorderStyle::Bevel
+    }
+
+    /// `fill` between a lit edge and a dark one `n` pixels wide: standing out of the
+    /// page, or sunk into it where `n` is less than nothing, which is how Emacs has a
+    /// `:box`. The tones are those of the modeline's.
+    pub(crate) fn relief(&mut self, a: Area, r: i32, n: i32, fill: Color) {
+        let n = bevel_width(a, n) * n.signum();
+        if n == 0 || r == 0 {
+            self.fill_rounded(a.x, a.y, a.w, a.h, r, fill);
+            return self.relief_edges(a, n, fill);
+        }
+        // Round, it is three boxes: the far edge, the near one short of it on two
+        // sides, and the ground on both.
+        let (lit, dark) = tones_of(fill);
+        let (near, far) = if n > 0 { (lit, dark) } else { (dark, lit) };
+        let n = n.abs();
+        self.fill_rounded(a.x, a.y, a.w, a.h, r, far);
+        self.fill_rounded(a.x, a.y, a.w - n, a.h - n, r, near);
+        self.fill_rounded(a.x + n, a.y + n, a.w - 2 * n, a.h - 2 * n, (r - n).max(0), fill);
+    }
+
+    /// The two edges alone, of something square that is already there on `ground`. A
+    /// staircase where they meet, a pixel to a step.
+    pub(crate) fn relief_edges(&mut self, a: Area, n: i32, ground: Color) {
+        let (lit, dark) = tones_of(ground);
+        let (near, far) = if n > 0 { (lit, dark) } else { (dark, lit) };
+        for i in 0..bevel_width(a, n) {
+            let (x, y, w, h) = (a.x + i, a.y + i, a.w - 2 * i, a.h - 2 * i);
+            self.fill(x, y, w, 1, near);
+            self.fill(x, y + 1, 1, h - 1, near);
+            self.fill(x + 1, y + h - 1, w - 1, 1, far);
+            self.fill(x + w - 1, y + 1, 1, h - 2, far);
+        }
     }
 
     /// The part of a rounded box between two distances from its edge, which are
@@ -566,4 +607,11 @@ mod tests {
         }
         assert!((0..100).any(|i| spring(i as f32 / 100.0) > 1.01), "a spring goes past");
     }
+}
+
+/// The edge of something this colour that faces the light, and the one that does not.
+fn tones_of(ground: Color) -> (Color, Color) {
+    let c = [ground.r, ground.g, ground.b].map(|v| f32::from(v) / 255.0);
+    let like = |c: Color| Color { a: ground.a, ..c };
+    (like(rgb(highlight_shade(c))), like(rgb(shadow_shade(c))))
 }

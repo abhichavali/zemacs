@@ -38,8 +38,8 @@
 //! reader agreed to build.
 
 use zemacs_gui::{
-    Align, Block, Corners, Dir, Edges, FaceId, Family, Field, Ground, ImageId, Justify, Length, List,
-    Node, NodeId, Run, Scene, Skin, Strip, Style, Tag,
+    Align, Bevel, Block, Corners, Dir, Edges, FaceId, Family, Field, Ground, ImageId, Justify, Length,
+    List, Node, NodeId, Run, Scene, Skin, Strip, Style, Tag,
 };
 
 /// How deep a form may nest before the reader refuses it.
@@ -429,6 +429,9 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                     ])?
                 }
                 "lift" => skin.lift = ranged(value, ":lift", 0, 64)? as u8,
+                "bevel" => {
+                    skin.bevel = one_of(value, ":bevel", &[("nil", None), ("raised", Some(Bevel::Raised)), ("sunken", Some(Bevel::Sunken))])?
+                }
                 "strip" => skin.strip = strip(value)?,
                 "style" => skin.style = style(value)?,
                 "item" => b.item = boolean(value, ":item")?,

@@ -508,6 +508,8 @@ pub struct Skin {
     /// takes no part in layout: `pad` is what keeps the children clear of it.
     pub border: Option<FaceId>,
     pub corners: Corners,
+    /// Edges lit on one side and dark on the other, whatever the look's lines are.
+    pub bevel: Option<Bevel>,
     /// How far off the page it stands, in points, which is what its shadow says.
     pub lift: u8,
     /// This is a strip of tabs or segments, and the child by this number is the
@@ -518,6 +520,15 @@ pub struct Skin {
     /// it too, and not above, so that a hover may change any of them. The renderer's
     /// `art.rs` draws it.
     pub style: Option<Arc<zemacs_paint::Style>>,
+}
+
+/// Which way a box with two-toned edges goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Bevel {
+    /// Out of the page, as something to press does.
+    Raised,
+    /// Into it, as something to write in does.
+    Sunken,
 }
 
 /// How round a box is, by what it is: the theme's look has the number.

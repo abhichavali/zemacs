@@ -189,11 +189,31 @@ it shows', and is one form that answers a node.")
                   (eval (read-from-string source)))
     (error (e) (text (run (format nil "~a" e) :face "error")))))
 
+(defvar *gallery-tubes*
+  '(("Flat" 0 0 0 0) ("Rows" 30 0 0 0) ("Glow" 0 50 0 0) ("Curve" 0 0 35 30) ("All of it" 25 35 20 30))
+  "What the buttons on the gallery set: their words, and `screen-scanlines',
+`screen-glow', `screen-curve' and `screen-vignette'.")
+
+(defun %gallery-tube (dials)
+  (destructuring-bind (rows glow curve corners) dials
+    (set-screen-scanlines rows)
+    (set-screen-glow glow)
+    (set-screen-curve curve)
+    (set-screen-vignette corners)))
+
 (defun %gallery-page (examples &aux (wide (< (points 820) (first (window-pixel-size)))))
   (apply #'block :pad (points 28) :gap (points 34) :width (pct 100)
          (block :gap (points 6)
            (text (run "Graphics" :size 200 :bold t))
-           (text (run "What a page can draw, and the Lisp that drew it." :face "comment")))
+           (text (run "What a page can draw, and the Lisp that drew it." :face "comment"))
+           (rect :height (points 6))
+           (block :dir :row :wrap t :gap (points 8) :align :center
+             (loop for (words . dials) in *gallery-tubes*
+                   collect (let ((dials dials))
+                             (block :background "control" :bevel :raised :pad (list (points 4) (points 10))
+                                    :tag (lambda () (%gallery-tube dials))
+                               (text (run words :size 84 :family :mono)))))
+             (text (run "the window behind the glass of a tube" :face "comment"))))
          (loop for (title note source) in examples
                collect
                (block :gap (points 10) :width (pct 100)

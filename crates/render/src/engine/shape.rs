@@ -15,7 +15,7 @@
 
 use super::{List, Op, Patch, Texture, WindowCanvas};
 use sdl3::rect::Rect;
-use zemacs_paint::{fit_radii, Affine, Blend, Paint, Rgba, Spread, Stop};
+use zemacs_paint::{fit_radii, Affine, Blend, Paint, Print, Rgba, Spread, Stop, F};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Form<'a> {
@@ -128,10 +128,22 @@ fn spread_of(s: Spread) -> f32 {
     }
 }
 
+/// How large the squares of a dithered gradient are in the drawing's units, and less
+/// than nothing for a printed one's dots. A whole number of pixels at the size it is
+/// drawn, or some squares would be larger than others.
+fn cell_of(print: Print, scale: f32) -> f32 {
+    let whole = |f: F| (f.0 * scale).round().max(1.0) / scale.max(1e-6);
+    match print {
+        Print::Smooth => 0.0,
+        Print::Dither(f) => whole(f),
+        Print::Halftone(f) => -whole(f),
+    }
+}
+
 /// A gradient's two rows of geometry, on the box `[x, y, w, h]`.
-fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32, &[Stop])> {
+fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32, &[Stop], Print)> {
     match paint {
-        Paint::Linear { angle, line, stops, spread } => {
+        Paint::Linear { angle, line, stops, spread, print } => {
             let (from, to) = match line {
                 Some([a, b]) => ((x + w * a[0].v(), y + h * a[1].v()), (x + w * b[0].v(), y + h * b[1].v())),
                 None => {
@@ -145,9 +157,9 @@ fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32
             };
             let (dx, dy) = (to.0 - from.0, to.1 - from.1);
             let long = (dx * dx + dy * dy).max(1e-12);
-            Some((1.0, [dx / long, dy / long, -(from.0 * dx + from.1 * dy) / long, 0.0], spread_of(*spread), stops))
+            Some((1.0, [dx / long, dy / long, -(from.0 * dx + from.1 * dy) / long, 0.0], spread_of(*spread), stops, *print))
         }
-        Paint::Radial { at, radius, fit, stops, spread } => {
+        Paint::Radial { at, radius, fit, stops, spread, print } => {
             let (cx, cy) = (w * at[0].v(), h * at[1].v());
             let (dx, dy) = (cx.max(w - cx), cy.max(h - cy));
             let (rx, ry) = match fit {
@@ -155,10 +167,10 @@ fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32
                 false => (dx.hypot(dy), dx.hypot(dy)),
             };
             let k = radius.v().max(1e-6);
-            Some((2.0, [x + cx, y + cy, 1.0 / (rx * k).max(1e-6), 1.0 / (ry * k).max(1e-6)], spread_of(*spread), stops))
+            Some((2.0, [x + cx, y + cy, 1.0 / (rx * k).max(1e-6), 1.0 / (ry * k).max(1e-6)], spread_of(*spread), stops, *print))
         }
-        Paint::Conic { at, from, stops, spread } => {
-            Some((3.0, [x + w * at[0].v(), y + h * at[1].v(), from.v() / 360.0, 0.0], spread_of(*spread), stops))
+        Paint::Conic { at, from, stops, spread, print } => {
+            Some((3.0, [x + w * at[0].v(), y + h * at[1].v(), from.v() / 360.0, 0.0], spread_of(*spread), stops, *print))
         }
         _ => None,
     }
@@ -323,7 +335,7 @@ impl List {
                 Op::Shapes { clip, span, .. } => {
                     self.patches[span.clone()].iter().for_each(|p| take(Affine(p.out).bounds(square), clip));
                 }
-                Op::Run { .. } => {}
+                Op::Run { .. } | Op::Screen { .. } => {}
                 Op::Glass { patch, clip, .. } => take(Affine(patch.out).bounds(square), clip),
             }
         }
@@ -455,7 +467,7 @@ impl List {
             }
             Fill::Paint(Paint::Solid(ink), _) => row[4] = multiplied(ink.v()),
             Fill::Paint(paint, frame) => {
-                let (kind, geometry, spread, stops) = gradient(paint, *frame)?;
+                let (kind, geometry, spread, stops, print) = gradient(paint, *frame)?;
                 if stops.is_empty() {
                     return None;
                 }
@@ -465,7 +477,7 @@ impl List {
                 // What is repeated is what lies between the first colour and the last.
                 let (first, end) = (stops[0].at.v(), stops[stops.len() - 1].at.v());
                 let span = if spread > 0.0 && end - first > 1e-4 { (first, 1.0 / (end - first)) } else { (0.0, 1.0) };
-                row[5] = [spread, span.0, span.1, 0.0];
+                row[5] = [spread, span.0, span.1, cell_of(print, s.out.size())];
                 self.numbers.extend_from_slice(&row[..6]);
                 self.numbers.extend(stops.iter().map(|s| multiplied(s.ink.v())));
                 let mut last = f32::MIN;

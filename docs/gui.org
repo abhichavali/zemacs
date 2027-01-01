@@ -475,6 +475,7 @@ blockarg  := ":pad" edges | ":gap" i32 | ":dir" ("row"|"column") | ":wrap" bool
            | ":above" i32 | ":below" i32 | ":when-empty" bool | ":scroll" bool
            | ":background" face | ":tint" 0..=100 | ":border" face
            | ":corners" ("nil"|"card"|"control"|"pill") | ":lift" 0..=64
+           | ":bevel" ("raised"|"sunken")
            | ":strip" "(" ("tabs"|"segments") u16 ")"
            | ":item" bool | ":help" string | ":tag" tag | node
 edges     := i32 | "(" i32 i32 ")" | "(" i32 i32 i32 i32 ")"

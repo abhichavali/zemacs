@@ -48,12 +48,12 @@ pub enum Paint {
     /// Along a line: by `angle` across the shape's own box, as CSS has it (0 is up,
     /// 90 to the right), or from one point of that box to another when `line` says
     /// so, each a share of it both ways.
-    Linear { angle: Num, line: Option<[Point; 2]>, stops: Vec<Stop>, spread: Spread },
+    Linear { angle: Num, line: Option<[Point; 2]>, stops: Vec<Stop>, spread: Spread, print: Print },
     /// Out from `at`, a share of the shape's box each way, to `radius` of the way
     /// to its farthest corner. Round however long the box is, unless `fit`.
-    Radial { at: Point, radius: Num, fit: bool, stops: Vec<Stop>, spread: Spread },
+    Radial { at: Point, radius: Num, fit: bool, stops: Vec<Stop>, spread: Spread, print: Print },
     /// Round `at`, clockwise from `from` degrees, 0 being up.
-    Conic { at: Point, from: Num, stops: Vec<Stop>, spread: Spread },
+    Conic { at: Point, from: Num, stops: Vec<Stop>, spread: Spread, print: Print },
     Image { image: ImageId, fit: Fit, opacity: Num },
     /// Whatever a program for the graphics card says, at every pixel.
     Shader(Shader),
@@ -81,6 +81,21 @@ pub enum Spread {
     Repeat,
     /// The same backwards, and forwards again.
     Reflect,
+}
+
+/// How the colours between two stops are made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Print {
+    /// By mixing them.
+    #[default]
+    Smooth,
+    /// Out of the two and nothing between, in squares this many units a side, as on a
+    /// machine with four colours: more and more of the second, in the order a 4 by 4
+    /// matrix has.
+    Dither(F),
+    /// The same in round dots, on lines this many units apart that slope as a
+    /// newspaper's do.
+    Halftone(F),
 }
 
 /// How a picture fills a box it is not the shape of.

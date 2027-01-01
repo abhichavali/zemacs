@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use zemacs_core::look::Backdrop;
 use zemacs_core::{Editor, Shared};
-use zemacs_gui::Node;
+use zemacs_gui::{Bevel, Node};
 use zemacs_paint::{ink, Ink, Kind, Paint, Shape, Side};
 
 fn wait<T>(shared: &Shared, what: &str, f: impl Fn(&Editor) -> Option<T>) -> T {
@@ -123,8 +123,9 @@ fn a_drawing_written_as_a_list_arrives_as_a_drawing() {
     said(&shared, "GALLERY ");
     let nodes = page(&shared.lock().unwrap()).expect("a page");
     let drawn = nodes.iter().filter(|n| matches!(n, Node::Canvas { .. })).count();
+    let bevelled = usize::from(nodes.iter().any(|n| matches!(n, Node::Block(b) if b.skin.as_ref().is_some_and(|s| s.bevel == Some(Bevel::Sunken)))));
     let styled = nodes.iter().filter(|n| matches!(n, Node::Block(b) if b.skin.as_ref().and_then(|s| s.style.as_ref()).is_some())).count();
-    assert_eq!(drawn + styled, examples, "an example that draws nothing: {:?}", shared.lock().unwrap().messages.last());
+    assert_eq!(drawn + styled + bevelled, examples, "an example that draws nothing: {:?}", shared.lock().unwrap().messages.last());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2,6 +2,37 @@
 ;;;; its title and a note, and is one form, exactly as it would be typed. It is read
 ;;;; from here each time (`g r' on the page), so change one and look.
 
+;;; Bevels -- lit from above on the left, and pressed in
+(block :dir :row :gap (points 10) :width (points 320)
+  (block :background "control" :bevel :raised :pad (points 8)
+         :tag (lambda () (message "pressed"))
+    (text (run "Released" :family :mono)))
+  (block :background "control" :bevel :sunken :pad (points 8)
+    (text (run "Pressed" :family :mono)))
+  (block :background "accent" :bevel :raised :pad (points 8)
+    (text (run " OK " :family :mono :face "on-accent"))))
+
+;;; Dithering -- two colours and nothing between, in squares or in dots
+(canvas :width (points 320) :units '(320 104)
+  '(rect 4 4 152 40 :fill (linear 90 accent page :dither 2))
+  '(rect 4 52 152 48 :fill (linear keyword accent page :dither 4))
+  '(circle 212 52 48 :fill (radial text ("text 20%" 100)
+                                   :at (34 30) :dither 2))
+  '(rect 268 4 48 96 :fill (linear accent page :halftone 6)))
+
+;;; Phosphor -- a light round words and blocks, and the rows of a tube
+(canvas :width (points 320) :units '(320 104)
+  '(rect 0 0 320 104 :fill "#04120a")
+  (loop for words in '("READY." "LOAD \"ZEMACS\",8,1") for y in '(30 56)
+        collect `(text ,words 16 ,y :family mono :size 17
+                       :fill "#5dff9b" :glow (9 "#2bff7a / 75%")))
+  '(rect 16 66 10 19 :fill "#5dff9b" :glow (12 "#2bff7a / 80%")
+         :opacity (animate 0 (at 49 0) (at 50 1) 1 :ms 1100 :repeat t))
+  (loop for y from 2 below 104 by 3
+        collect `(rect 0 ,y 320 1 :fill "#000 / 40%"))
+  '(rect 0 0 320 104
+         :fill (radial ("#000 / 0%" 45) ("#000 / 55%" 100))))
+
 ;;; Shapes -- a box has a radius for every corner
 (canvas :width (points 320) :units '(320 96)
   '(rect 4 8 80 80 :radius 16 :fill accent)

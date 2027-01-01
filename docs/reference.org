@@ -2092,6 +2092,7 @@ theme may say besides its colours.
 |---------------------------------------+-----------------------------+-----------------------------------|
 | =(set-corner-radius n)=                 | =(corner-radius)=             | Points, 0–24, default =8=. How round panels, tabs, selections and panes are. 0 is square. |
 | =(set-border-width n)=                  | =(border-width)=              | Points, 0–4, default =1=. The line round a panel. 0 draws none. |
+| =(set-border-style word)=               | =(border-style)=              | ="line"=, ="bevel"=; default ="line"=. One line round a panel or a button, or the light and the dark edge of an old workstation's, which change places while it is pressed. |
 | =(set-shadow-strength n)= | =(shadow-strength)= | Percent, 0–100, default =50=. How strong a panel's shadow is. 0 casts none. |
 | =(set-shadow-style word)=               | =(shadow-style)=              | ="soft"=, ="hard"=, ="glow"=; default ="soft"=. Blurred, solid and down to the right, or the accent's light. |
 | =(set-density word)=                    | =(density)=                   | ="compact"=, ="normal"=, ="roomy"=; default ="normal"=. Air round text, in the document and the chrome. It adds to =line-spacing= and does not replace it. |
@@ -2107,8 +2108,12 @@ theme may say besides its colours.
 | =(set-current-line-style word)=         | =(current-line-style)=        | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
 | =(set-indent-guides word)=              | =(indent-guides)=             | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | =(set-scroll-bar word)=                 | =(scroll-bar)=                | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
-| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=, ="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"=, ="grain"=, ="paint"=; default ="plain"=. What is behind the text. |
+| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="scanlines"=, ="dither"=, ="halftone"=, ="pixels"=, ="paper"=, ="grid"=, ="dots"=, ="crt"=, ="grain"=, ="gradient"=, ="vignette"=, ="glow"=, ="haze"=, ="stars"=, ="aurora"=, ="water"=, ="paint"=; default ="plain"=. What is behind the text. |
 | =(set-backdrop-strength n)=             | =(backdrop-strength)=         | Percent, 0–100, default =50=. How much of it there is. |
+| =(set-screen-scanlines n)=              | =(screen-scanlines)=          | Percent, 0–100, default =0=. How dark it is between the rows an old screen draws the window in. |
+| =(set-screen-glow n)=                   | =(screen-glow)=               | Percent, 0–100, default =0=. How much light text and blocks spill on the glass round them. |
+| =(set-screen-curve n)=                  | =(screen-curve)=              | Percent, 0–100, default =0=. How far the glass of the window bulges. What is pointed at follows it. |
+| =(set-screen-vignette n)=               | =(screen-vignette)=           | Percent, 0–100, default =0=. How much darker the window is towards its corners. |
 | =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
 | =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |

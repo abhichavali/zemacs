@@ -334,7 +334,8 @@ the children scroll inside it and is how a header stays put. `:when-empty' is fo
 a page says when its lists have no row left to show.
 
 How it looks: `:corners' is `:card', `:control' or `:pill', and the theme says how
-round that is; `:lift' is how many points it stands off the page; `:tint' is what
+round that is; `:bevel' is `:raised' or `:sunken', for the lit edge and the dark one
+of an old workstation's button, whatever lines the theme has; `:lift' is how many points it stands off the page; `:tint' is what
 percentage of `:background' is laid on. `:strip (tabs N)' or `(segments N)' marks
 child N as the current one. `:help' is what a tooltip says, and `:item' makes it
 one of the things `j', `k' and `RET' go between: see `ui-item'.
@@ -355,7 +356,7 @@ to another. See `docs/graphics.org'."
                  :grow %scene-int :shrink %scene-bool :place %scene-ints
                  :above %scene-int :below %scene-int :when-empty %scene-bool :scroll %scene-bool
                  :background %scene-face :tint %scene-int :border %scene-face
-                 :corners %scene-word :lift %scene-int :strip %scene-strip
+                 :corners %scene-word :bevel %scene-word :lift %scene-int :strip %scene-strip
                  :item %scene-bool :help %scene-string :tag %scene-tag-id
                  ;; What `%block-args' made of the keys that are not above.
                  :style %scene-style)
@@ -885,6 +886,8 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
            :pad (if words '(6 12) '(6 7))
            :background (ecase kind (:primary "accent") (:secondary "control") (:quiet nil))
            :border (when (eq kind :secondary) "line")
+           ;; It has no line of its own to be given the two edges by.
+           :bevel (when (and (eq kind :primary) (string= (border-style) "bevel")) :raised)
            :tag (unless busy tag) :help (or help "")
            (cond (busy (text (icon "spinner" :spin t :face face)))
                  (icon (text (icon icon :face face))))
@@ -929,6 +932,8 @@ The theme says what marks the current one."
 given a `:placeholder'."
   (apply #'block :dir :row :align :center :gap 8 :pad '(6 10) :width :fill :corners :control
          :background "control" :border "line" :tag 'scene-search
+         ;; What is written in goes into the page where what is pressed stands out.
+         :bevel (when (string= (border-style) "bevel") :sunken)
          (text (icon "search" :face "tertiary"))
          (block :width :fill (text :lines 1 (field-run)))
          args))

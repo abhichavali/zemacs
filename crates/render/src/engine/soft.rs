@@ -171,7 +171,27 @@ fn along(kind: i32, p: [f32; 2], a: V4, b: V4) -> f32 {
     }
 }
 
-fn stops(s: &[V4], count: usize, t: f32) -> V4 {
+/// How much of the second of two colours there is at `p`: see the shader's.
+fn printed(f: f32, p: [f32; 2], cell: f32, px: f32) -> f32 {
+    if cell == 0.0 {
+        return f;
+    }
+    if cell > 0.0 {
+        const ORDER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+        let [x, y] = p.map(|v| (v / cell + 1e-3).floor() as i32 & 3);
+        return f32::from(u8::from(f > (f32::from(ORDER[(y * 4 + x) as usize]) + 0.5) / 16.0));
+    }
+    let k = std::f32::consts::PI * std::f32::consts::SQRT_2 / -cell;
+    let high = 0.5 + 0.25 * (((p[0] + p[1]) * k).cos() + ((p[0] - p[1]) * k).cos());
+    let soft = (2.2 * px / -cell).min(0.5);
+    match f {
+        f if f <= 0.0 => 0.0,
+        f if f >= 1.0 => 1.0,
+        _ => ((high - (1.0 - f)) / soft + 0.5).clamp(0.0, 1.0),
+    }
+}
+
+fn stops(s: &[V4], count: usize, t: f32, p: [f32; 2], cell: f32, px: f32) -> V4 {
     let at = |i: usize| s[count + (i >> 2)][i & 3];
     if t <= at(0) {
         return s[0];
@@ -179,7 +199,7 @@ fn stops(s: &[V4], count: usize, t: f32) -> V4 {
     for i in 1..count {
         let hi = at(i);
         if t < hi {
-            return lerp(s[i - 1], s[i], (t - at(i - 1)) / (hi - at(i - 1)).max(1e-6));
+            return lerp(s[i - 1], s[i], printed((t - at(i - 1)) / (hi - at(i - 1)).max(1e-6), p, cell, px));
         }
     }
     s[count - 1]
@@ -263,8 +283,9 @@ pub(super) fn fill(to: &mut Pixels, at: (i32, i32), on: (i32, i32), p: &Patch, n
                 times(t, c)
             }
             kind => {
-                let s = stops(&r[6..], count, along(kind, [lx, ly], r[4], r[5]));
-                let g = grain(gx, gy) * s[3] * c;
+                let px = 1.0 / if r[0][3] > 0.0 { r[0][3] } else { 1.0 };
+                let s = stops(&r[6..], count, along(kind, [lx, ly], r[4], r[5]), [lx, ly], r[5][3], px);
+                let g = if r[5][3] == 0.0 { grain(gx, gy) * s[3] * c } else { 0.0 };
                 times(s, c).map(|v| v + g)
             }
         };
@@ -507,4 +528,69 @@ pub(super) fn put(to: &mut Pixels, at: (i32, i32), layer: &Pixels, from: (i32, i
             });
         }
     }
+}
+
+/// The picture as sharp between its pixels as on them: `sharp` in the shader, with the
+/// sixteen looks that the card makes in nine.
+fn sharp(px: &Pixels, s: [f32; 2]) -> V4 {
+    let (x, y) = ((s[0] - 0.5).floor(), (s[1] - 0.5).floor());
+    let weigh = |f: f32| {
+        [f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f), f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f)]
+    };
+    let (wx, wy) = (weigh(s[0] - 0.5 - x), weigh(s[1] - 0.5 - y));
+    let on = |v: f32, d: usize, n: usize| (v as i32 + d as i32 - 1).clamp(0, n as i32 - 1) as usize;
+    let mut sum = [0.0; 4];
+    for (j, wy) in wy.iter().enumerate() {
+        let row = on(y, j, px.h) * px.w;
+        for (i, wx) in wx.iter().enumerate() {
+            sum = add(sum, times(seen(px.px[row + on(x, i, px.w)]), wx * wy));
+        }
+    }
+    sum.map(|v| v.clamp(0.0, 1.0))
+}
+
+/// The finished frame behind the glass of a tube: `screen` in the shader, whose light
+/// falls off by `spill` pixels.
+///
+/// ponytail: all of the window on every frame, 30 ms and more of a large one, where a
+/// card has it done in one. It is here so that a picture taken without a window is of
+/// what the theme looks like; somebody who works without a card turns the dials down.
+pub(super) fn screen(to: &mut Pixels, r: &[V4], spill: f32) {
+    let ([scan, glow, k, dim], [w, h, period, _], page) = (r[0], r[1], r[2]);
+    let lit = (glow > 0.0).then(|| {
+        let (hw, hh) = (to.w.div_ceil(2), to.h.div_ceil(2));
+        let mut half = Pixels { w: hw, h: hh, px: Vec::with_capacity(hw * hh) };
+        for y in 0..hh {
+            half.px.extend((0..hw).map(|x| stored(to.at((2 * x + 1) as f32 / w, (2 * y + 1) as f32 / h))));
+        }
+        half.blur(spill / 2.0);
+        half
+    });
+    let from = Pixels { w: to.w, h: to.h, px: to.px.clone() };
+    let wide = to.w;
+    shared_out(&mut to.px, wide, wide, |first, rows| {
+        for (i, px) in rows.iter_mut().enumerate() {
+            let p = [(i % wide) as f32 + 0.5, (first + i / wide) as f32 + 0.5];
+            let c = [p[0] / w * 2.0 - 1.0, p[1] / h * 2.0 - 1.0];
+            let s = super::tube::bent(p, [w, h], k);
+            let mut col = if k > 0.0 { sharp(&from, s) } else { seen(*px) };
+            if let Some(lit) = &lit {
+                let l = lit.at(s[0] / (2 * lit.w) as f32, s[1] / (2 * lit.h) as f32);
+                col = std::array::from_fn(|i| col[i] + (l[i] - page[i]).max(0.0) * 1.3 * glow * (1.0 - 0.6 * col[i]));
+            }
+            let mut light = 1.0;
+            if scan > 0.0 {
+                let beam = 0.5 + 0.5 * (std::f32::consts::TAU * s[1] / period).cos();
+                let deep = 0.62 * scan * (1.0 - 0.45 * (0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2]));
+                light *= (1.0 - deep * (1.0 - beam)) * (1.0 + 0.3 * deep);
+            }
+            let t = ((c[0] * c[0] + c[1] * c[1] - 0.45) / 1.55).clamp(0.0, 1.0);
+            light *= 1.0 - 0.6 * dim * t * t * (3.0 - 2.0 * t);
+            let edge = |s: f32, size: f32| (s.min(size - s) + 0.5).clamp(0.0, 1.0);
+            light *= edge(s[0], w) * edge(s[1], h);
+            let g = grain(p[0] as i32, p[1] as i32);
+            let [r, g, b] = [0, 1, 2].map(|i| col[i] * light + g);
+            *px = stored([r, g, b, 1.0]);
+        }
+    });
 }

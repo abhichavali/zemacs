@@ -140,6 +140,7 @@ impl<'a> Run<'a> {
                 Op::Push { area } => self.push(*area),
                 Op::Pop(back, clip) => self.pop(back, *clip),
                 Op::Run { on, size, program, .. } => self.program(*on, *size, program),
+                Op::Screen { rec, spill } => self.screen(*rec, *spill),
             }
         }
         while self.on.len() > 1 {
@@ -468,9 +469,9 @@ impl<'a> Run<'a> {
             (cw, ch) = half;
             wide /= 2.0;
         }
-        let ink = [1.0 / from.2 .0 as f32, 0.0, wide, 1.0];
+        let ink = [1.0 / from.2 .0 as f32, 0.0, wide, (cw as f32 - 0.5) / from.2 .0 as f32];
         step(self, &mut from, (cw, ch), (cw, ch), Some(ink));
-        let ink = [0.0, 1.0 / from.2 .1 as f32, wide, 1.0];
+        let ink = [0.0, 1.0 / from.2 .1 as f32, wide, (ch as f32 - 0.5) / from.2 .1 as f32];
         step(self, &mut from, (cw, ch), (cw, ch), Some(ink));
         if (cw, ch) != (w, h) {
             step(self, &mut from, (cw, ch), (w, h), None);
@@ -591,6 +592,44 @@ impl<'a> Run<'a> {
         let rows = &self.list.numbers[back.rec as usize..back.rec as usize + 6];
         soft::put(&mut below, (x0, y0), &layer, (top.x, top.y), back, rows);
         self.write(area, &below);
+    }
+
+    /// The frame through the glass of a tube, which goes on a picture of its own: no
+    /// pixel of it is where it was.
+    fn screen(&mut self, rec: u32, spill: f32) {
+        self.cut(None);
+        let on = self.here();
+        if self.card.is_none() {
+            let all = [0, 0, on.w as i32, on.h as i32];
+            let Some(mut px) = self.read(all) else { return };
+            soft::screen(&mut px, &self.list.numbers[rec as usize..rec as usize + 3], spill);
+            return self.write(all, &px);
+        }
+        // The light is made of a copy half the size. It has no detail to lose, and is
+        // a quarter of the work.
+        let mut lit = (None, on.raw, on.size);
+        if spill > 0.0 {
+            let half = (on.w.div_ceil(2), on.h.div_ceil(2));
+            let (which, raw, size) = self.kept.take(self.sdl, half.0, half.1);
+            unsafe { r::SDL_SetRenderTarget(self.sdl, raw) };
+            self.blank();
+            let (from, to) = ([0.0, 0.0, on.w as f32, on.h as f32], [0.0, 0.0, half.0 as f32, half.1 as f32]);
+            self.over(on.raw, on.size, from, to, SDL_BLENDMODE_NONE, None, [1.0; 4]);
+            let (blurred, raw, size) = self.blurred(raw, size, half, spill / 2.0);
+            self.kept.give(which);
+            lit = (Some(blurred), raw, size);
+        }
+        let Some((glass, state)) = self.card.as_mut().and_then(|c| c.glass(lit.1)) else { return };
+        unsafe { r::SDL_SetRenderTarget(self.sdl, glass) };
+        let all = [0.0, 0.0, on.w as f32, on.h as f32];
+        // What a pixel of the picture is of the light's texture goes along.
+        let ink = [rec as f32, 0.5 / lit.2 .0 as f32, 0.5 / lit.2 .1 as f32, 1.0];
+        self.over(on.raw, on.size, all, all, SDL_BLENDMODE_NONE, Some(state), ink);
+        if let Some(which) = lit.0 {
+            self.kept.give(which);
+        }
+        // What is read back from here on is this.
+        self.on[0].raw = glass;
     }
 
     fn glass_softly(&mut self, patch: &Patch, area: [i32; 4], blur: f32, matrix: Option<u32>) {

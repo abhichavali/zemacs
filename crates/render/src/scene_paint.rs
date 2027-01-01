@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use zemacs_core::frame::WindowId;
 use zemacs_core::look::TabStyle;
-use zemacs_gui::{ink, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
+use zemacs_gui::{ink, Bevel, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
 
 /// How long the pointer rests on a thing before it is told what the thing is.
 const REST: Duration = Duration::from_millis(550);
@@ -433,8 +433,18 @@ impl Renderer {
     ///
     /// One with a `style` was painted when the box was begun, by `open_style`, since
     /// what is in the box may be faded and turned with it.
-    fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area) {
+    fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area, down: bool) {
+        let edge = match skin.bevel {
+            None if skin.border.is_some() && self.bevelled() => Some(Bevel::Raised),
+            edge => edge,
+        };
+        // What stands out goes in while it is held down.
+        let edge = edge.map(|e| self.pt(self.look.border.max(1)) * if (e == Bevel::Sunken) || down { -1 } else { 1 });
         if skin.style.is_some() {
+            if let Some(n) = edge {
+                let on = page.under(r.x + r.w / 2, r.y + r.h / 2);
+                self.relief_edges(r, n, rgb(on));
+            }
             return;
         }
         let radius = self.corner(skin.corners, r);
@@ -446,6 +456,12 @@ impl Renderer {
         });
         if skin.lift > 0 {
             self.cast(r, radius, i32::from(skin.lift));
+        }
+        if let Some(n) = edge {
+            let on = ground.unwrap_or(under);
+            self.relief(r, radius, n, rgb(on));
+            page.grounds.push((r, on));
+            return;
         }
         match (ground, skin.border) {
             (None, None) if skin.lift == 0 => {}
@@ -467,13 +483,14 @@ impl Renderer {
     fn draw_block(&mut self, page: &mut Page, b: &Block, f: &SceneFrame, r: Area) {
         let skin = b.skin.as_ref();
         if let Some(skin) = skin {
-            self.draw_skin(page, skin, r);
+            let held = |h: Option<Hit>| b.tag.is_some() && h.is_some_and(|h| h.tag == b.tag);
+            self.draw_skin(page, skin, r, held(page.hot) && held(page.pressed));
         }
         let corners = skin.map_or(Corners::Square, |s| s.corners);
         if let Some(tag) = b.tag {
             // A box with a look is lit to its edges. One that is only a place to
             // click has its words at its edge, so the light goes a little past.
-            let bare = skin.is_none_or(|s| s.background.is_none() && s.border.is_none() && s.style.is_none()) && b.pad.x() == 0;
+            let bare = skin.is_none_or(|s| s.background.is_none() && s.border.is_none() && s.bevel.is_none() && s.style.is_none()) && b.pad.x() == 0;
             let out = if bare { self.pt(6) } else { 0 };
             let lit = Area { x: r.x - out, w: r.w + 2 * out, ..r };
             let radius = match corners {

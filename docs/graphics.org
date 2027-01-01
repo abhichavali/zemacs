@@ -10,6 +10,28 @@ There are three ways in, and they share one vocabulary of colours, fills and eff
 | =(block :shadow ... :hover ...)= | how a box of a page looks: its ground, line, shadows, what a hover does |
 | =(backdrop-paint ...)= | a fill behind the text of every window                               |
 
+* An old screen
+
+The whole window can be behind the glass of a tube: text, panels, pages and pictures
+alike. Four dials, each a percentage and 0 when a theme says nothing, for a config or a
+theme's =theme-look=:
+
+| =(set-screen-scanlines 25)= | the dark between the rows; a bright row fills more of it |
+| =(set-screen-glow 35)=      | light that text and blocks spill round them, as phosphor does |
+| =(set-screen-curve 20)=     | the bulge of the glass; the pointer follows it |
+| =(set-screen-vignette 30)=  | the corners, darker |
+
+Around 25 is a screen one works at all day, and 100 is a photograph of one. They cost
+nothing while nothing changes, and a millisecond of a graphics card's time when something
+does. Without a card the processor does it, and a large window is then slow to scroll:
+leave them at 0 there.
+
+Three more things belong with it. =(set-border-style "bevel")= gives every panel and
+button the light edge and the dark one of an old workstation, which change places while
+one is pressed, as Emacs's =:box= has them; =:bevel :raised= or =:sunken= does it to one
+=block=. The backdrops =scanlines=, =dither=, =halftone=, =pixels= and =paper= are still
+patterns. And a gradient takes =:dither N= or =:halftone N=, below.
+
 * A first drawing
 
 #+begin_src lisp
@@ -86,7 +108,9 @@ A colour is a word of the theme, so a drawing follows it, or a literal one.
 
 A stop is a colour, or =(COLOUR PERCENT)=. Those that say no place are spread between
 those that do. =:spread repeat= or =reflect= does again what lies between the first and
-the last, which is how stripes are made.
+the last, which is how stripes are made. =:dither N= makes a gradient out of its colours
+alone with none mixed between, in squares of N units, and =:halftone N= in dots on lines
+N apart.
 
 * How a thing looks
 
@@ -208,8 +232,8 @@ after the last key, click or movement, so an editor left alone does not use the 
 (backdrop-paint)                                   ; none
 #+end_src
 
-=(set-backdrop WORD)= has the ones that ship. Six of its words are shaders: =aurora=,
-=haze=, =water=, =stars=, =crt= and =grain=. Each has a plain relation it becomes on a
+=(set-backdrop WORD)= has the ones that ship. Six of its words are shaders: =crt=,
+=grain=, =haze=, =stars=, =aurora= and =water=. Each has a plain relation it becomes on a
 machine without a graphics card. Keep one of your own quiet: words are read on it.
 
 * With and without a graphics card

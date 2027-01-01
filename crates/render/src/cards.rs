@@ -182,8 +182,17 @@ impl Renderer {
     pub(crate) fn finish_card(&mut self, editor: &Editor, a: Area, active: bool) {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
         self.round_off(a, r, CARD_LIFT, [Under::Ink(rgb(frame_ground(editor))); 2], (true, true));
+        self.card_edge(editor, a, r, active);
+    }
+
+    /// What is round a pane that is a card, and a float, over what is in it.
+    fn card_edge(&mut self, editor: &Editor, a: Area, r: i32, active: bool) {
+        let b = self.pt(self.look.border);
+        if self.bevelled() && r == 0 {
+            return self.relief_edges(a, b, rgb(editor.settings.background));
+        }
         let line = self.card_line(editor, active);
-        self.outline(a, r, self.pt(self.look.border), line);
+        self.outline(a, r, b, line);
     }
 
     /// The line between two panes that touch, and what says that it can be moved: a
@@ -287,8 +296,7 @@ impl Renderer {
         let r = self.radius().min(a.w / 2).min(a.h / 2);
         let ground = [a.x, a.x + a.w - 1].map(|x| self.behind_float(editor, frame, x, a.y + a.h - 1));
         self.round_off(a, r, FLOAT_LIFT, ground, (false, true));
-        let line = self.card_line(editor, active);
-        self.outline(a, r, self.pt(self.look.border), line);
+        self.card_edge(editor, a, r, active);
     }
 
     fn behind_float(&self, editor: &Editor, frame: &Frame, x: i32, y: i32) -> Under {

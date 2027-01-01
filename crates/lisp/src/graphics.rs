@@ -530,10 +530,18 @@ impl Reader<'_> {
             Some(f) => self.one_of(f, &[("pad", Spread::Pad), ("repeat", Spread::Repeat), ("reflect", Spread::Reflect)]),
             None => Ok(Spread::Pad),
         };
+        let print = || -> Read<Print> {
+            let size = |f: &Form| -> Read<F> { Ok(self.num(f)?.v().max(0.0).into()) };
+            Ok(match (key("dither"), key("halftone")) {
+                (Some(f), _) => Print::Dither(size(f)?),
+                (None, Some(f)) => Print::Halftone(size(f)?),
+                (None, None) => Print::Smooth,
+            })
+        };
         let middle = |name: &str| key(name).map_or(Ok([0.5.into(), 0.5.into()]), |f| self.shares(f));
         match head {
             "linear" => {
-                known(&["from", "to", "spread"])?;
+                known(&["from", "to", "spread", "dither", "halftone"])?;
                 // Down, unless it says: which is CSS's.
                 let turns = args.first().is_some_and(|a| self.num(a).is_ok());
                 let angle = if turns { self.num(args[0])? } else { 180.0.into() };
@@ -542,18 +550,18 @@ impl Reader<'_> {
                     (None, None) => None,
                     _ => return self.wrong(form, "a line needs both :from and :to"),
                 };
-                Ok(Paint::Linear { angle, line, stops: self.stops(form, &args[usize::from(turns)..])?, spread: spread()? })
+                Ok(Paint::Linear { angle, line, stops: self.stops(form, &args[usize::from(turns)..])?, spread: spread()?, print: print()? })
             }
             "radial" => {
-                known(&["at", "radius", "fit", "spread"])?;
+                known(&["at", "radius", "fit", "spread", "dither", "halftone"])?;
                 let radius = key("radius").map_or(Ok(1.0.into()), |f| self.share(f))?;
                 let fit = key("fit").map_or(Ok(false), |f| self.flag(f))?;
-                Ok(Paint::Radial { at: middle("at")?, radius, fit, stops: self.stops(form, &args)?, spread: spread()? })
+                Ok(Paint::Radial { at: middle("at")?, radius, fit, stops: self.stops(form, &args)?, spread: spread()?, print: print()? })
             }
             "conic" => {
-                known(&["at", "from", "spread"])?;
+                known(&["at", "from", "spread", "dither", "halftone"])?;
                 let from = key("from").map_or(Ok(0.0.into()), |f| self.num(f))?;
-                Ok(Paint::Conic { at: middle("at")?, from, stops: self.stops(form, &args)?, spread: spread()? })
+                Ok(Paint::Conic { at: middle("at")?, from, stops: self.stops(form, &args)?, spread: spread()?, print: print()? })
             }
             "image" => {
                 known(&["fit", "opacity"])?;
@@ -1066,6 +1074,19 @@ mod tests {
         assert_eq!((s.fx.shadows[1].spread.v(), s.fx.shadows[2].inset), (-4.0, true));
         assert!(!s.holds());
         assert!(style("(:opacity 0.5)").unwrap().holds());
+    }
+
+    #[test]
+    fn a_gradient_can_be_printed_in_squares_or_in_dots() {
+        let fill = |s: &str| match style(&format!("(:fill {s})")).unwrap().fill.pop() {
+            Some(Paint::Linear { print, .. } | Paint::Radial { print, .. } | Paint::Conic { print, .. }) => print,
+            other => panic!("{s} is {other:?}"),
+        };
+        assert!(matches!(fill("(linear accent page)"), Print::Smooth));
+        assert!(matches!(fill("(linear 90 accent page :dither 2)"), Print::Dither(n) if n == F::from(2.0)));
+        assert!(matches!(fill("(radial accent page :at (30 30) :halftone 6)"), Print::Halftone(n) if n == F::from(6.0)));
+        assert!(matches!(fill("(conic accent page :dither -3)"), Print::Dither(n) if n == F::from(0.0)), "never less than nothing");
+        assert!(style("(:fill (linear accent page :dither \"red\"))").is_err());
     }
 
     #[test]

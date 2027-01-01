@@ -96,6 +96,7 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 |----------------------+--------------------------------------+---------------------------+-----------------------------------------|
 | Corners              | =(set-corner-radius 12)=               | =(corner-radius)=           | Points, 0–24, default =8=. How round panels, tabs, selections and panes are. 0 is square. |
 | Panel edge           | =(set-border-width 2)=                 | =(border-width)=            | Points, 0–4, default =1=. The line round a panel. 0 draws none. |
+| Panel bevels         | =(set-border-style "bevel")=           | =(border-style)=            | ="line"=, ="bevel"=; default ="line"=. One line round a panel or a button, or the light and the dark edge of an old workstation's, which change places while it is pressed. |
 | Shadow strength      | =(set-shadow-strength 70)= | =(shadow-strength)= | Percent, 0–100, default =50=. How strong a panel's shadow is. 0 casts none. |
 | Shadow style         | =(set-shadow-style "hard")=            | =(shadow-style)=            | ="soft"=, ="hard"=, ="glow"=; default ="soft"=. Blurred, solid and down to the right, or the accent's light. |
 | Density              | =(set-density "compact")=              | =(density)=                 | ="compact"=, ="normal"=, ="roomy"=; default ="normal"=. Air round text, in the document and the chrome. It adds to =line-spacing= and does not replace it. |
@@ -111,8 +112,12 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Current line's mark  | =(set-current-line-style "edge")=      | =(current-line-style)=      | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
 | Indent guides        | =(set-indent-guides "line")=           | =(indent-guides)=           | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | Scroll bar           | =(set-scroll-bar "never")=             | =(scroll-bar)=              | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. A long list in a prompt has the same one, unless it is ="never"=. |
-| Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=, ="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"=, ="grain"=, ="paint"=; default ="plain"=. What is behind the text. |
+| Backdrop             | =(set-backdrop "paper")=               | =(backdrop)=                | ="plain"=, ="scanlines"=, ="dither"=, ="halftone"=, ="pixels"=, ="paper"=, ="grid"=, ="dots"=, ="crt"=, ="grain"=, ="gradient"=, ="vignette"=, ="glow"=, ="haze"=, ="stars"=, ="aurora"=, ="water"=, ="paint"=; default ="plain"=. What is behind the text. |
 | Backdrop strength    | =(set-backdrop-strength 30)=           | =(backdrop-strength)=       | Percent, 0–100, default =50=. How much of it there is. |
+| Screen rows          | =(set-screen-scanlines 25)=            | =(screen-scanlines)=        | Percent, 0–100, default =0=. How dark it is between the rows an old screen draws the window in. |
+| Screen glow          | =(set-screen-glow 30)=                 | =(screen-glow)=             | Percent, 0–100, default =0=. How much light text and blocks spill on the glass round them. |
+| Screen curve         | =(set-screen-curve 20)=                | =(screen-curve)=            | Percent, 0–100, default =0=. How far the glass of the window bulges. What is pointed at follows it. |
+| Screen corners       | =(set-screen-vignette 30)=             | =(screen-vignette)=         | Percent, 0–100, default =0=. How much darker the window is towards its corners. |
 | The editor's own words | =(set-ui-face "mono")=                 | =(ui-face)=                 | ="sans"=, ="serif"=, ="mono"=; default ="sans"=. Tabs, panels, the strip under a window. ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | Their size           | =(set-ui-size 90)=                     | =(ui-size)=                 | Percent of the text's, 60–120, default =84=. |
 | Font scale           | =(set-font-scale 110)=                 | =(font-scale)=              | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
@@ -120,9 +125,14 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 A backdrop lies still behind every window: files, pages, listings, terminals and the
 dashboard. Text stays readable on each of them at 100. ="gradient"=, ="vignette"= and
 ="glow"= are light across the whole window, or across each one where there is a gap
-between them; ="glow"= is in the theme's accent. ="dots"= to ="paper"= are patterns.
+between them; ="glow"= is in the theme's accent. ="scanlines"= to ="dots"= are patterns,
+of which ="dither"= and ="halftone"= get thicker down the window.
 
-="aurora"=, ="haze"=, ="water"=, ="stars"=, ="crt"= and ="grain"= are drawn by the
+The four screen settings are not behind the text but in front of all there is, the tabs
+and the menus too: the window as the glass of an old terminal shows it. Around 25 they can
+be worked with all day. On a machine without a graphics card they slow a large window down.
+
+="crt"=, ="grain"=, ="haze"=, ="stars"=, ="aurora"= and ="water"= are drawn by the
 graphics card, and all but ="grain"= move, slowly, while you are at the keyboard; with
 =(set-motion "none")= they lie still. Without a graphics card each is the pattern most
 like it. ="paint"= is one of your own, which =(backdrop-paint ...)= puts there:

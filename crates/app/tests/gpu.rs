@@ -6,6 +6,8 @@
 //! started twice, each puts up every example of `runtime/graphics-gallery.lisp`, and the
 //! pictures are compared. The card's editor draws in a window that is never shown.
 //!
+//! What the two should draw is looked at here too, where it is not plain from the gallery.
+//!
 //! A machine without a card has nothing to compare, and the test says so and passes. It
 //! finds out as an author would: by a shader that answers one colour and has another to
 //! fall back on.
@@ -18,6 +20,9 @@ use std::time::{Duration, Instant};
 /// How far apart a channel of a pixel may be, of 255: rounding, and the noise a
 /// gradient is given so that it has no steps in it.
 const CLOSE: u8 = 3;
+/// The same behind a curved glass, where every pixel is made of sixteen others that the
+/// card mixes with fewer bits than we do.
+const CLOSE_BENT: u8 = 8;
 /// How many pixels may be further apart than that. An edge at a slant is measured by
 /// two kinds of arithmetic, and a few of its pixels fall either side of a step.
 const ODD_ONES: usize = 400;
@@ -109,15 +114,16 @@ impl Picture {
         &self.bytes[i..i + 3]
     }
 
-    /// How many pixels are further from OTHER's than `CLOSE`, and the furthest of them.
+    /// How many pixels are further from OTHER's than `close`, and the furthest of them.
     /// Without the strip along the top: a real window keeps room there for its buttons.
-    fn odd_ones(&self, other: &Picture) -> (usize, u8, Option<(usize, usize)>) {
+    fn odd_ones(&self, other: &Picture, close: u8) -> (usize, u8, Option<(usize, usize)>) {
         assert_eq!(self.size, other.size);
         let (mut many, mut worst, mut place) = (0, 0, None);
-        for y in 80..self.size.1 {
+        // And the light that falls from it.
+        for y in 110..self.size.1 {
             for x in 0..self.size.0 {
                 let far = self.at(x, y).iter().zip(other.at(x, y)).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
-                many += usize::from(far > CLOSE);
+                many += usize::from(far > close);
                 if far > worst {
                     (worst, place) = (far, Some((x, y)));
                 }
@@ -175,12 +181,52 @@ fn a_card_and_the_processor_draw_the_same_picture() {
     let mut wrong = Vec::new();
     for (title, source) in &examples {
         let (a, b) = (home.join("card.png"), home.join("plain.png"));
-        let (many, worst, place) = card.picture(source, &a).odd_ones(&plain.picture(source, &b));
+        let (many, worst, place) = card.picture(source, &a).odd_ones(&plain.picture(source, &b), CLOSE);
         eprintln!("{title}: {many} pixels apart, by {worst} at most, at {place:?}");
         if many > ODD_ONES {
-            wrong.push(title);
+            wrong.push(title.clone());
+        }
+    }
+    // The whole window behind the glass of a tube, flat and curved. The page is one that
+    // the two draw alike: what they differ by already, the glow would make more of.
+    let shapes = &examples.iter().find(|(title, _)| title == "Shapes").expect("an example of shapes").1;
+    for (dials, close) in [("40 60 0 50", CLOSE), ("40 60 50 50", CLOSE_BENT)] {
+        let set = format!("(%gallery-tube '({dials}))");
+        for z in [&mut card, &mut plain] {
+            z.ask("eval", serde_json::json!({ "form": set }));
+        }
+        let (a, b) = (home.join("card.png"), home.join("plain.png"));
+        let (many, worst, place) = card.picture(shapes, &a).odd_ones(&plain.picture(shapes, &b), close);
+        eprintln!("The tube, {dials}: {many} pixels apart, by {worst} at most, at {place:?}");
+        if many > ODD_ONES {
+            wrong.push(format!("the tube, {dials}"));
         }
     }
     assert!(wrong.is_empty(), "drawn in two ways: {wrong:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Two tones and no blur: the light is above on the left of what stands out, and what
+/// is pressed in has it the other way about. A rounded one has the same.
+#[test]
+fn a_bevel_is_lit_above_when_it_stands_out_and_below_when_it_is_pressed_in() {
+    let home: PathBuf = std::env::temp_dir().join(format!("zbev-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let mut z = Zemacs::start(&home, None);
+    z.ask("eval", serde_json::json!({ "form": "(progn (create-buffer \"*drawing*\") (set-motion \"none\") (set-corner-radius 0))" }));
+    let light = |p: &Picture, x: usize, y: usize| p.at(x, y).iter().map(|&v| i32::from(v)).sum::<i32>();
+    for (way, sign) in [(":raised", 1), (":sunken", -1)] {
+        let form = format!("(block :width 400 :height 300 :background \"control\" :bevel {way} :corners :control)");
+        let p = z.picture(&form, &home.join("bevel.png"));
+        // Its middle is the ground; from there out to each side is the first other tone.
+        let (x, y) = (200, 260);
+        let ground = light(&p, x, y);
+        let first = |dx: isize, dy: isize| {
+            let step = |i: isize| (x.wrapping_add_signed(dx * i), y.wrapping_add_signed(dy * i));
+            (1..400).map(step).map(|(x, y)| light(&p, x, y)).find(|&l| l != ground).expect("an edge") - ground
+        };
+        let edges = [first(-1, 0), first(0, -1), first(1, 0), first(0, 1)];
+        assert!(edges[..2].iter().all(|e| e * sign > 0) && edges[2..].iter().all(|e| e * sign < 0), "{way}: {edges:?}");
+    }
     let _ = std::fs::remove_dir_all(&home);
 }

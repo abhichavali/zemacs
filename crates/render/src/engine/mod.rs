@@ -27,6 +27,7 @@
 //! - `shape.rs`: a shape written down as numbers
 //! - `soft.rs`: those numbers drawn without a card
 //! - `trace.rs`: outlines filled in, and blurred, once each
+//! - `tube.rs`: the finished frame behind the glass of an old screen
 
 mod atlas;
 mod gpu;
@@ -36,11 +37,13 @@ mod soft;
 #[cfg(test)]
 mod tests;
 mod trace;
+mod tube;
 
 pub(crate) use atlas::{Texture, TextureCreator};
 pub(crate) use sdl3::render::BlendMode;
 pub(crate) use shape::{Back, Fill, Form, Program, Stamp, FAR};
 pub(crate) use trace::{Pen, Traces};
+pub(crate) use tube::Tube;
 
 use atlas::Store;
 use sdl3::pixels::Color;
@@ -91,6 +94,9 @@ pub(super) enum Op {
     Push { area: Rect },
     /// And back again, within the clip there was before it.
     Pop(Back, Clip),
+    /// The finished picture, seen through the glass of a tube: its three rows of
+    /// numbers, and how far its light spills.
+    Screen { rec: u32, spill: f32 },
     /// An author's shader, run on a texture of its own.
     Run { on: Raw, serial: u64, size: (u32, u32), program: Box<Program> },
 }
@@ -326,6 +332,15 @@ impl WindowCanvas {
         let tex = page.unwrap_or_else(|| self.store.any_page());
         self.list.ops.push(Op::Quads { tex, blend, clip: self.clip, span: at..at + 1 });
         self.list.quads.push(quad);
+    }
+
+    /// The last thing in a frame: the whole of it, as it is behind the glass of a tube.
+    pub(crate) fn screen(&mut self, tube: &Tube) {
+        let rows = tube.rows(self.window.size_in_pixels());
+        let rec = self.list.numbers.len() as u32;
+        self.list.numbers.extend(rows);
+        self.list.ops.push(Op::Screen { rec, spill: if tube.glow > 0.0 { tube.spill() } else { 0.0 } });
+        rows.iter().flatten().for_each(|n| self.list.note(u64::from(n.to_bits())));
     }
 
     /// Put the frame on the screen. Blocks until the display is ready for it.

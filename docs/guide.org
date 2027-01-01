@@ -1059,7 +1059,18 @@ graphics-gallery= shows each one beside the Lisp that made it.
 | =?=, =SPC m ?=     | This                                         |
 
 The examples are in =runtime/graphics-gallery.lisp=: change one, press =gr=, and see.
-To put something of your own behind the text, in your init:
+The buttons at its top put the window behind the glass of an old screen: its rows, its
+glow, its curve and its dark corners each have a setting, and a theme can ask for them.
+In your init:
+
+#+begin_src lisp
+(set-screen-scanlines 25)
+(set-screen-glow 35)
+(set-border-style "bevel")      ; buttons and panels with a lit edge and a dark one
+(set-backdrop "dither")
+#+end_src
+
+To put something of your own behind the text:
 
 #+begin_src lisp
 (backdrop-paint '(linear 160 "accent 14%" page))

@@ -181,6 +181,13 @@ down in order, and carried out in one go when the frame is finished:
 - *Without one* (=soft.rs=): the same table read by the same arithmetic in Rust, onto
   SDL's software renderer. This is what a bare =--control= and the tests have.
 
+When a theme asks for an old screen (=screen-scanlines= and its three siblings, =tube.rs=)
+there is one pass more, over the finished frame: it is drawn once into a second texture
+through a shader, and that one is shown. It is why the rows and the curve go over the tabs,
+the panels and the menus as evenly as over the text. With the four at 0 there is no such
+pass and no such texture. The pointer is put through the same curve before anything is
+looked for under it (=Renderer::to_pixels=).
+
 =Renderer::mark= still decides whether a frame is presented at all: a frame's drawing is
 summed up in one number, and one that adds up to the last is dropped.
 

@@ -3,7 +3,7 @@
 
 use super::soft::{self, Pixels};
 use super::*;
-use zemacs_paint::{Affine, Ink, Paint, Spread, Stop};
+use zemacs_paint::{Affine, Ink, Paint, Print, Spread, Stop};
 
 /// `stamps` over a picture all of one colour.
 fn drawn(stamps: &[Stamp], (w, h): (usize, usize), ground: [u8; 4]) -> Pixels {
@@ -84,14 +84,14 @@ fn a_gradient_goes_the_way_css_says() {
         let p = drawn(&[Stamp { form: Form::full(at, [0.0; 4]), fill: Fill::Paint(paint, at), out: Affine::ID, alpha: 1.0 }], (40, 20), NOTHING);
         move |x: usize, y: usize| i32::from(p.px[y * 40 + x][0])
     };
-    let right = fill(&Paint::Linear { angle: 90.into(), line: None, stops: stops.clone(), spread: Spread::Pad });
+    let right = fill(&Paint::Linear { angle: 90.into(), line: None, stops: stops.clone(), spread: Spread::Pad, print: Print::Smooth });
     assert!(right(0, 10) < 6 && right(39, 10) > 249 && (right(20, 10) - 131).abs() < 4);
     assert!((right(20, 0) - right(20, 19)).abs() < 3);
-    let up = fill(&Paint::Linear { angle: 0.into(), line: None, stops: stops.clone(), spread: Spread::Pad });
+    let up = fill(&Paint::Linear { angle: 0.into(), line: None, stops: stops.clone(), spread: Spread::Pad, print: Print::Smooth });
     assert!(up(5, 19) < 12 && up(5, 0) > 243);
-    let out = fill(&Paint::Radial { at: [0.5.into(), 0.5.into()], radius: 1.into(), fit: false, stops: stops.clone(), spread: Spread::Pad });
+    let out = fill(&Paint::Radial { at: [0.5.into(), 0.5.into()], radius: 1.into(), fit: false, stops: stops.clone(), spread: Spread::Pad, print: Print::Smooth });
     assert!(out(20, 10) < 12 && out(0, 0) > 240 && (out(10, 10) - out(20, 0)).abs() < 8, "as round as a circle in a box that is not square");
-    let round = fill(&Paint::Conic { at: [0.5.into(), 0.5.into()], from: 0.into(), stops, spread: Spread::Pad });
+    let round = fill(&Paint::Conic { at: [0.5.into(), 0.5.into()], from: 0.into(), stops, spread: Spread::Pad, print: Print::Smooth });
     assert!(round(20, 0) < 12 && (round(39, 10) - 64).abs() < 6 && (round(0, 10) - 191).abs() < 6);
 }
 
@@ -104,4 +104,50 @@ fn a_box_turned_a_quarter_is_the_same_as_one_that_was_never_turned() {
     let b = drawn(&[standing], (40, 40), NOTHING);
     let off = a.px.iter().zip(&b.px).map(|(a, b)| a[3].abs_diff(b[3])).max();
     assert!(off <= Some(1), "{off:?}");
+}
+
+/// A dithered gradient has the colours it was given and no others, more and more of the
+/// second along it, in squares that are all the same size.
+#[test]
+fn a_dithered_gradient_has_two_colours_and_nothing_between() {
+    let stop = |at: f32, v: f32| Stop { at: at.into(), ink: Ink::rgba([v, v, v, 1.0]) };
+    let paint = Paint::Linear { angle: 90.into(), line: None, stops: vec![stop(0.0, 0.0), stop(1.0, 1.0)], spread: Spread::Pad, print: Print::Dither(2.0.into()) };
+    let at = [0.0, 0.0, 64.0, 16.0];
+    let p = drawn(&[Stamp { form: Form::full(at, [0.0; 4]), fill: Fill::Paint(&paint, at), out: Affine::ID, alpha: 1.0 }], (64, 16), NOTHING);
+    assert!(p.px.iter().all(|c| c[0] == 0 || c[0] == 255));
+    let lit = |from: usize| (0..16 * 16).filter(|i| p.px[i / 16 * 64 + from + i % 16][0] == 255).count();
+    let quarters: Vec<usize> = (0..4).map(|q| lit(q * 16)).collect();
+    assert!(quarters.windows(2).all(|w| w[0] < w[1]), "{quarters:?}");
+    for (x, y) in (0..16).step_by(2).flat_map(|y| (0..64).step_by(2).map(move |x| (x, y))) {
+        let c = p.px[y * 64 + x];
+        assert!([(1, 0), (0, 1), (1, 1)].iter().all(|(dx, dy)| p.px[(y + dy) * 64 + x + dx] == c), "half a square at {x}, {y}");
+    }
+}
+
+/// Behind the glass: what is lit lights what is beside it and not the far side of the
+/// page, the rows are as many as they should be, and a dial at 0 does nothing.
+#[test]
+fn a_tube_does_what_its_dials_say_and_nothing_else() {
+    const W: usize = 120;
+    let page = [20u8, 16, 12, 255];
+    let mut before = Pixels { w: W, h: 90, px: vec![page; W * 90] };
+    (0..90 * 10).for_each(|i| before.px[i / 10 * W + i % 10] = [255; 4]);
+    let seen = |dials: Tube| {
+        let mut p = Pixels { w: W, h: 90, px: before.px.clone() };
+        let ground = [page[2], page[1], page[0]].map(|v| f32::from(v) / 255.0);
+        let t = Tube { page: ground, density: 1.0, ..dials };
+        soft::screen(&mut p, &t.rows((W as u32, 90)), if t.glow > 0.0 { t.spill() } else { 0.0 });
+        p
+    };
+    let off = seen(Tube::default());
+    assert!(off.px.iter().zip(&before.px).all(|(a, b)| (0..3).all(|i| a[i].abs_diff(b[i]) <= 1)));
+    let glow = seen(Tube { glow: 1.0, ..Tube::default() });
+    let at = |p: &Pixels, x: usize, y: usize| i32::from(p.px[y * W + x][1]);
+    assert!(at(&glow, 11, 45) > 60 && at(&glow, 14, 45) > at(&glow, 18, 45), "{} {}", at(&glow, 11, 45), at(&glow, 14, 45));
+    assert!((at(&glow, 100, 45) - 16).abs() <= 1, "the page does not glow");
+    let rows = seen(Tube { scanlines: 1.0, ..Tube::default() });
+    let dark = (1..89).filter(|&y| at(&rows, 5, y) < at(&rows, 5, y - 1) && at(&rows, 5, y) <= at(&rows, 5, y + 1)).count();
+    assert!((28..=31).contains(&dark), "{dark} rows of three pixels");
+    let curved = seen(Tube { curve: 1.0, ..Tube::default() });
+    assert!(at(&curved, 0, 0) == 0 && at(&curved, 0, 45) > 200, "nothing past the corner, and the side where it was");
 }

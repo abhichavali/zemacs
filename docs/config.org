@@ -104,6 +104,7 @@ it. =(setf *theme-looks* nil)= before =load-theme= keeps every theme to its colo
 | Tabs                 | =(set-tab-bar "auto")=                 | =(tab-bar)=                 | ="always"=, ="auto"=, ="never"=; default ="always"=. The open files along the top of the frame. ="auto"= is once there are two. |
 | Tab style            | =(set-tab-style "pill")=               | =(tab-style)=               | ="flat"=, ="underline"=, ="pill"=, ="box"=, ="folder"=; default ="flat"=. How the current tab is told from the others. |
 | Modeline style       | =(set-modeline-style "island")=        | =(modeline-style)=          | ="flat"=, ="line"=, ="bevel"=, ="pills"=, ="island"=, ="slant"=, ="bare"=; default ="flat"=. What the strip under a window is made of. |
+| Dashboard style      | =(set-dashboard-style "card")=         | =(dashboard-style)=         | ="text"=, ="card"=; default ="text"=. The startup screen's menu: in the coding font on its grid, as Emacs would have it, or on one of the editor's panels, as square or as round as the theme has them. |
 | Cursor               | =(set-cursor-style "block")=           | =(cursor-style)=            | ="block"=, ="soft"=, ="bar"=, ="underline"=, ="outline"=; default ="block"=. Its shape in Normal state. Insert's is always a bar. |
 | Cursor travel        | =(set-cursor-animation 0)=             | =(cursor-animation)=        | Milliseconds, 0–500, default =60=. How long the cursor takes to get to where a key put it. 0 jumps. |
 | Cursor blink         | =(set-cursor-blink "fade")=            | =(cursor-blink)=            | ="steady"=, ="blink"=, ="fade"=; default ="steady"=. What a cursor left alone does. |
@@ -444,8 +445,10 @@ Lisp as you. See "The control server" in reference.org.
 (dashboard-item #\f "Find file" "find-file")     ; key, label, command
 #+end_src
 
-A banner of words is set in the editor's own font; one drawn with characters keeps to
-the coding font's grid. Recent files are a section of their own, and are not items.
+Recent files are a section of their own, and are not items. =(set-dashboard-style "card")=
+puts the menu on a panel, and ="text"=, the default, in the coding font
+on its grid; a theme may choose either. A banner drawn with characters keeps to that grid
+in both, and is left out of a window too narrow for it.
 
 * What a config cannot do
 

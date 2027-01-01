@@ -977,6 +977,61 @@ fn a_click_on_a_dashboard_row_does_what_the_row_is_for() {
     assert!(!through, "a click on the float went through it");
 }
 
+/// The dashboard is set as text or as a card, and a row of it is found by the pointer
+/// and opened by a click in both, and where it was before is no row once the style has
+/// changed under it. There is a picture over the menu too, for what the menu is under.
+#[test]
+fn a_dashboard_row_is_where_it_is_drawn_in_either_style() {
+    let home = std::env::temp_dir().join(format!("zdashes-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("a scratch home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zemacs"));
+    command.env("HOME", &home);
+    let mut z = Zemacs::launch(command);
+    z.until("ready", |f| (f["event"] == "ready").then_some(()));
+    let said = |z: &mut Zemacs, form: &str, text: &str| {
+        let form = format!("(progn {form} (message {text:?}))");
+        z.send(&serde_json::json!({"id": 1, "op": "eval", "form": form}).to_string());
+        z.until(text, |f| (f["event"] == "message" && f["text"] == text).then_some(()));
+    };
+    said(
+        &mut z,
+        "(load-theme \"gruvbox-dark\") (clear-dashboard-items)
+         (defun say-one () (message \"one\")) (defun say-two () (message \"two\"))
+         (dashboard-item #\\x \"Say one\" \"say-one\" \"SPC x x\") (dashboard-item #\\y \"Say two\" \"say-two\")",
+        "two rows",
+    );
+    // The heights down the middle of the window where the pointer is on each row.
+    let rows = |z: &mut Zemacs| -> [Vec<i64>; 2] {
+        // Rows are where the last frame drew them, and a picture is a frame drawn.
+        let shot = home.join("shot.png").display().to_string();
+        z.send(&serde_json::json!({"id": 2, "op": "screenshot", "path": shot}).to_string());
+        z.until("a frame", |f| (f["id"] == 2).then_some(()));
+        let mut found = [vec![], vec![]];
+        for y in (0..760).step_by(4) {
+            z.send(&serde_json::json!({"id": 3, "op": "mouse", "x": 550, "y": y}).to_string());
+            let over = z.until("the pointer", |f| (f["id"] == 3).then(|| f["result"]["over"]["dashboard"].clone()));
+            if let Some(row) = over.as_u64() {
+                found[row as usize].push(y);
+            }
+        }
+        found
+    };
+    let mut before = None;
+    for style in ["text", "card"] {
+        said(&mut z, &format!("(set-dashboard-style {style:?})"), &format!("as a {style}"));
+        let found = rows(&mut z);
+        for (ys, what) in found.iter().zip(["one", "two"]) {
+            let (first, last) = (ys.first().expect("a row under the pointer"), ys.last().unwrap());
+            assert!(last - first > 10 && last - first < 40, "{style}: {found:?}");
+            z.send(&serde_json::json!({"id": 4, "op": "drag", "points": [[550, (first + last) / 2]]}).to_string());
+            z.until("what the row is for", |f| (f["event"] == "message" && f["text"] == what).then_some(()));
+        }
+        assert!(found[0].last() < found[1].first(), "{style}: one over the other, {found:?}");
+        assert_ne!(before.replace(found.clone()), Some(found), "the two styles are not one");
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A file by its row, from the press to every place it can be let go in the editor.
 /// Nothing leaves the window here: with no `NSWindow` there is nothing for macOS to
 /// drag out of, and `crates/drag/tests/drag.rs` has what it would have been given.

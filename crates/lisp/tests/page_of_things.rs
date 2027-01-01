@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use zemacs_core::overlay::Align;
 use zemacs_core::page::{CellLook, Shape, Trim};
-use zemacs_core::page_style::{CellRole, RowRole};
+use zemacs_core::page_style::{columns, CellRole, RowRole};
 use zemacs_core::{Editor, EditorCommand, HlKind, RowLook, Shared};
 
 fn wait<T>(shared: &Shared, what: &str, f: impl Fn(&Editor) -> Option<T>) -> T {
@@ -96,7 +96,7 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
     }
 
     // By what it is, and by what it is but for what is said after that.
-    let named = r#"'(((1 :as "heading") ("main" :as "ref" :face "type") ("3" :as "count" :dim 10 :right 2))
+    let named = r#"'(((1 :as "heading") ("main" :as "ref" :face "type") ("3" :as "count" :dim 10 :letters 7 :right 2))
         ((2 :as "item" :tall 300 :card 1) ("x" :as "no-such-thing")))"#;
     assert_eq!(ask("named", &format!("(%draw-page {here} {named} t)")), "T");
     {
@@ -107,7 +107,7 @@ fn a_page_says_how_its_rows_and_cells_are_drawn() {
         let cells: Vec<CellLook> = ed.buffer.overlays().iter().filter_map(|o| o.cell.as_deref().cloned()).collect();
         let (name, count) = (CellRole::Ref.style(), CellRole::Count.style());
         assert_eq!(cells[0], CellLook { ui: name.ui, dim: name.dim, shape: name.shape, ..Default::default() });
-        assert_eq!(cells[1], CellLook { ui: count.ui, dim: 10, shape: count.shape, right: 2, ..Default::default() });
+        assert_eq!(cells[1], CellLook { ui: count.ui, dim: 10, shape: count.shape, wide: columns(7, count.ui) as u8, right: 2, ..Default::default() });
         assert_eq!(cells.len(), 2, "a role nobody knows is no look");
     }
 

@@ -906,6 +906,7 @@ pub extern "C" fn rs_page_prop(name: *const c_char, text: *const c_char, n: c_lo
                     *cell = std::mem::take(cell).as_a(role);
                 }
             }
+            "letters" => *cell = std::mem::take(cell).letters(n.clamp(0, 255) as usize),
             // An empty one is nothing on the screen for text that is there, where an
             // overlay's own would be the text again: leaving it out says that here.
             "display" => cell.looks.push(OverlayEdit::Display(0, Some(text))),

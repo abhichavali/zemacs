@@ -481,7 +481,7 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
          (mark (if (eql (search "# " (subseq line subject)) 0) 2 0)))
     (list* (list n :as "item" :card 1 :inset (if melds 3 0))
            (list (subseq line 0 word) :as (if face "mark" "count") :weight "bold" :display action
-                 :face face :wide 8)
+                 :face face :letters 9)
            (list (subseq line word at) :display "")
            (append
             (when end (list (list (subseq line at end) :as "hash" :right 3)
@@ -507,14 +507,15 @@ one-letter spellings a hand-edited file is full of can be recognised by them.")
                   (list (subseq line 0 2) :display "")
                   (list (subseq line 2 3) :as "key" :click command :wide 3)
                   (list (subseq line 3 5) :display "")
-                  (list (subseq line 5 equals) :as "small" :wide (when equals 20) :cut "back" :click command)
+                  (list (subseq line 5 equals) :as "small" :letters (when equals 25) :cut "back" :click command)
                   (when equals
                     (list (list (subseq line equals (+ equals 3)) :display "")
                           (list (subseq line (+ equals 3)) :as "note" :cut "back")))))
           ;; What goes on from the line above goes on under what it said.
           ((> text 4)
            (list '(0 :as "prose")
-                 (list (subseq line 0 text) :display " " :wide 23)
+                 (list (subseq line 0 3) :display " " :wide 3)
+                 (list (subseq line 3 text) :display " " :as "small" :letters 25)
                  (list (subseq line text) :as "note" :cut "back")))
           (t
            (let ((title (eql (search "# Rebase " line) 0)))

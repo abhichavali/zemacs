@@ -517,7 +517,7 @@ A row's =KEY= may be a list, with how the row is drawn after it:
      ("water the plants" :as "text" :point t :cut "back") " "
      ("garden" :as "ref" :face "type")
      ("Done" :as "button" :right 3 :click "chore-done")
-     ("2 days" :as "when" :right 1 :wide 9 :place "right"))
+     ("2 days" :as "when" :right 1 :letters 10 :place "right"))
     ((0 :as "gap")))
   t)
 #+end_src
@@ -581,7 +581,8 @@ Everything those stand for can be said by itself too, and after an =:as= it wins
 | =:shape "button"=   | Nothing until the pointer is over it                                        |
 | =:shape "graph"=    | =●│╱╲─= as lines that run on from row to row                                |
 | =:tint FACE=        | The colour of the ground, when it is not the text's own                     |
-| =:wide 8=           | As wide as this many characters whatever it says, so that a column is one   |
+| =:letters 10=       | A column with room for this many of its own letters, in whatever face =:as= has set it; after that |
+| =:wide 8=           | As wide as this many characters of the coding font, whatever it says        |
 | =:place "right"=    | Where in that it is; or ="center"=                                          |
 | =:right 3=          | Against the right edge. Where there is no room for all of a row, the cells with the least go first |
 | =:cut "back"=       | What gives way when a row is too long, with an ellipsis; ="front"= for the directories of a path, which go first |
@@ -614,7 +615,7 @@ text is: files, commits, results, tasks. A scene for what is not lines: columns 
 another, pictures, fields to type in.
 
 Two things to know. A cell in the coding font is a character to a column, and one in the
-editor's face is as wide as the font says, so what lines up has =:wide=. And the page is
+editor's face is as wide as the font says, so what lines up has =:letters=. And the page is
 drawn again on a refresh and not on a resize: say with =:right= and =:cut= what gives way,
 and it does in every window by itself.
 

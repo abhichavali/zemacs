@@ -169,6 +169,23 @@ impl PageCell {
         self.face = self.face.or(s.face);
         self
     }
+
+    /// A column with room for `n` letters, set as this cell so far is. Not a number of
+    /// columns, which would be right for one face and cut a hash short in another.
+    pub fn letters(self, n: usize) -> PageCell {
+        let ui = self.looks.iter().rev().find_map(|l| if let OverlayEdit::Cell(_, CellEdit::Ui(ui)) = l { Some(*ui) } else { None });
+        self.wide(columns(n, ui.unwrap_or(0)))
+    }
+}
+
+/// Columns of the page that `letters` of a cell take, as a row's width is counted: one
+/// more on the grid, so that the next column is not against it. A letter of the
+/// editor's own face at its full size is nine tenths of one, or a little less.
+pub fn columns(letters: usize, ui: u16) -> usize {
+    match usize::from(ui) {
+        0 => letters + 1,
+        ui => (letters * ui * 9).div_ceil(1000),
+    }
 }
 
 /// What a row is.
@@ -291,6 +308,15 @@ mod tests {
             assert_eq!((RowRole::from_name(name), role as usize), (Some(role), n), "{name}");
         }
         assert_eq!((CellRole::Graph as usize + 1, RowRole::Trail as usize + 1), (CellRole::ALL.len(), RowRole::ALL.len()));
+    }
+
+    #[test]
+    fn a_column_has_room_for_its_letters_in_either_face() {
+        let wide = |c: PageCell| c.looks.iter().find_map(|l| if let OverlayEdit::Cell(_, CellEdit::Wide(n)) = l { Some(*n) } else { None });
+        let hash = "da2a7c1";
+        assert_eq!(wide(PageCell::new(hash).letters(7)), Some(8), "on the grid all seven, and a blank");
+        assert_eq!(wide(PageCell::new(hash).ui(88).letters(7)), Some(6));
+        assert_eq!(wide(PageCell::new(hash).ui(88).ui(0).letters(7)), Some(8), "by what was said last");
     }
 
     #[test]

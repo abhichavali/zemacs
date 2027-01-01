@@ -19,7 +19,7 @@ use std::path::Path;
 
 use zemacs_core::overlay::Align;
 use zemacs_core::page::Trim;
-use zemacs_core::page_style::{CellRole as Is, RowRole as Row};
+use zemacs_core::page_style::{columns, CellRole as Is, RowRole as Row};
 use zemacs_core::{FileKinds, HlKind, OverlayEdit, PageCell, PageRow, RowLook};
 use zemacs_git::tree::TRAIL;
 use zemacs_git::{Band, Body, Cell, Face, Line};
@@ -192,10 +192,8 @@ impl<'a> Pen<'a> {
     /// Whether `many` letters of a `role` are all there on a line of this page. On the
     /// grid they always are, as the line goes on under itself.
     fn fits(&self, many: usize, role: Is) -> bool {
-        // A letter of the editor's own face at full size is nine tenths of a column,
-        // or a little less.
-        let ui = usize::from(role.style().ui);
-        ui == 0 || many * ui * 9 < self.cols * 1000
+        let ui = role.style().ui;
+        ui == 0 || columns(many, ui) < self.cols
     }
 
     /// What a page is of, when that is a line of git's and may be long: as big as it
@@ -395,8 +393,8 @@ fn edge(margin: &[Cell]) -> impl Iterator<Item = PageCell> + '_ {
         // And one that is copied, or searched, is a word of its own.
         let cell = PageCell::new(format!("  {}", c.text.trim())).shown(if blank { " " } else { c.text.trim() });
         match c.face {
-            Face::Author => cell.as_a(Is::Author).wide(14).right(5),
-            _ => cell.as_a(Is::When).wide(7).place(Align::Right).right(9),
+            Face::Author => cell.as_a(Is::Author).letters(17).right(5),
+            _ => cell.as_a(Is::When).letters(10).place(Align::Right).right(9),
         }
     })
 }
@@ -418,14 +416,14 @@ fn commit(line: &Line, role: Is, is: Row) -> PageRow {
                 hashed = true;
                 // A blame's are longer than a log's, and the column is as wide.
                 let short: String = c.text.trim().chars().take(7).collect();
-                PageCell::of(Is::Hash, &c.text).shown(short).wide(6).right(3)
+                PageCell::of(Is::Hash, &c.text).shown(short).letters(7).right(3)
             }
             Face::Graph(_) => PageCell::of(Is::Graph, &c.text).face(ink(c.face)),
             // What was between the hash and the rest.
             _ if blank && hashed && cells.iter().filter(|c| c.text.trim().is_empty()).count() == 1 => hidden(&c.text),
             _ if blank => PageCell::of(Is::Text, &c.text),
             f if is_name(f) => chip(&c.text, f),
-            Face::Changed => chip(&c.text, Face::Changed).wide(8),
+            Face::Changed => chip(&c.text, Face::Changed).letters(9),
             Face::Added | Face::Removed => PageCell::of(Is::Name, &c.text).face(ink(c.face)).wide(2),
             _ => said(c, role),
         };
@@ -507,7 +505,7 @@ fn field(view: &View, line: &Line) -> PageRow {
         let next = match c.face {
             Face::Dim if i == 0 => {
                 let label = c.text.trim_end().trim_end_matches(':');
-                PageCell::of(Is::Label, &c.text).shown(label).wide(6)
+                PageCell::of(Is::Label, &c.text).shown(label).letters(7)
             }
             Face::Hash => {
                 let short: String = c.text.trim().chars().take(8).collect();
@@ -668,11 +666,10 @@ fn branch(line: &Line) -> PageRow {
             (0, _) if c.text.trim().is_empty() => PageCell::new(&c.text),
             (0, _) => PageCell::new(&c.text).face(Some(HlKind::Accent)).icon(zemacs_lisp::icon_file("check")),
             (1, f) => {
-                let wide = (c.text.chars().count() * 4 / 5).max(14);
-                let cell = PageCell::of(Is::Text, &c.text).shown(c.text.trim_end()).wide(wide);
+                let cell = PageCell::of(Is::Text, &c.text).shown(c.text.trim_end()).letters(c.text.chars().count().max(15));
                 if f == Face::Current { cell.bold() } else { cell }
             }
-            (_, Face::Hash) => PageCell::of(Is::Hash, &c.text).shown(c.text.trim()).wide(6).right(3),
+            (_, Face::Hash) => PageCell::of(Is::Hash, &c.text).shown(c.text.trim()).letters(7).right(3),
             (_, f) if is_name(f) => chip(&c.text, f),
             (_, Face::Error) => chip(&c.text, Face::Error),
             (_, Face::Changed) => {
@@ -692,9 +689,9 @@ fn reflog(line: &Line) -> PageRow {
     for (i, c) in line.cells.iter().enumerate() {
         let shown = c.text.trim();
         let next = match i {
-            0 => PageCell::of(Is::Hash, &c.text).shown(shown).wide(6).right(3),
-            1 => PageCell::of(Is::Faint, &c.text).shown(shown).wide(11),
-            2 => chip(&c.text, c.face).wide(15),
+            0 => PageCell::of(Is::Hash, &c.text).shown(shown).letters(7).right(3),
+            1 => PageCell::of(Is::Faint, &c.text).shown(shown).letters(13),
+            2 => chip(&c.text, c.face).letters(18),
             _ => said(c, Is::Text),
         };
         cells.push(next);

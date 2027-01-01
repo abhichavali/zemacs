@@ -69,6 +69,9 @@ pub struct RowLook {
     pub inset: u8,
     /// Whether a line too long for the page goes on under itself, which only one
     /// that is all in the coding font can. The others are cut with an ellipsis.
+    // ponytail: core counts a wrapped line's rows by its characters, and only the
+    // renderer knows how wide a word in the editor's face is. It could measure the
+    // words of a page as it measures them for a scene, if a page wants a paragraph.
     pub wrap: bool,
     /// A hairline over it.
     pub rule: bool,

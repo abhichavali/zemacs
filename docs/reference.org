@@ -576,6 +576,10 @@ given its height and no more. Call it again from =*after-change-functions*= when
 has changed; lines typed in between look like their neighbours until then. Rows of =()=
 undress it. =%rebase-refresh-faces= in =runtime/modes/magit.lisp= is the example.
 
+This or a [[file:gui.org][scene]]? This for a list that is moved through, searched, selected and folded as
+text is: files, commits, results, tasks. A scene for what is not lines: columns beside one
+another, pictures, fields to type in.
+
 Two things to know. A cell in the coding font is a character to a column, and one in the
 editor's face is as wide as the font says, so what lines up has =:wide=. And the page is
 drawn again on a refresh and not on a resize: say with =:right= and =:cut= what gives way,

@@ -183,7 +183,8 @@ impl Pending {
         if let Some(op) = self.op {
             s.push_str(op.label());
         }
-        s.push_str(&self.keys.join(""));
+        // Apart, as they are pressed: `SPC f` is two keys.
+        s.push_str(&self.keys.join(" "));
         if let Some(f) = self.find {
             s.push(f);
         }

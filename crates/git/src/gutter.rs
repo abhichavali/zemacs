@@ -79,6 +79,19 @@ pub fn locate(file: &Path) -> Option<Tracked> {
     })
 }
 
+/// The branch checked out where `at` is, or the start of the commit's name when
+/// none is. Read from the file git keeps it in, which stands beside the index in a
+/// linked worktree and a submodule as well: a process for one line of text would
+/// cost more than everything else this module does for a file that has not changed.
+pub fn branch(at: &Tracked) -> Option<String> {
+    let head = std::fs::read_to_string(at.index.with_file_name("HEAD")).ok()?;
+    let head = head.trim();
+    Some(match head.strip_prefix("ref: ") {
+        Some(name) => name.strip_prefix("refs/heads/").unwrap_or(name).to_string(),
+        None => head.get(..7)?.to_string(),
+    })
+}
+
 /// The index's text of a file, as a checkout would write it.
 ///
 /// `--filters` and not the bare blob, so a file whose line endings git converts

@@ -186,6 +186,15 @@ impl Editor {
         Tab { buffer: b.id, label, detail, icon, unsaved: b.unsaved() }
     }
 
+    /// What `b`'s major mode is called where there is room for a word: what its pages
+    /// are, when Lisp has said, and else the mode without its last word.
+    pub(crate) fn mode_label(&self, b: &Buffer) -> String {
+        match self.tab_types.modes.get(&b.major_mode) {
+            Some(t) if !t.label.is_empty() => t.label.clone(),
+            _ => spoken(b.major_mode.strip_suffix("-mode").unwrap_or(&b.major_mode)),
+        }
+    }
+
     /// The tabs of a frame, in order. Two of one name each carry what tells them
     /// apart, and the rest nothing more than their name.
     pub fn tabs(&self, frame: &Frame) -> Vec<Tab> {

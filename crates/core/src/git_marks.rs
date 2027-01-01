@@ -72,6 +72,9 @@ pub struct GitMarks {
     pub hunks: Vec<GitHunk>,
     /// Who last changed the line holding this char offset.
     pub blame: Option<(usize, String)>,
+    /// The branch checked out where the file is, or the start of a commit's name
+    /// when none is. `%B` on the modeline.
+    pub branch: Option<String>,
 }
 
 impl GitMarks {
@@ -103,6 +106,7 @@ impl GitMarks {
     pub fn clear(&mut self) {
         self.hunks.clear();
         self.blame = None;
+        self.branch = None;
     }
 }
 

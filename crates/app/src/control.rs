@@ -1176,6 +1176,7 @@ fn dashboard_row(row: &Row) -> String {
             label,
             hint,
             selected,
+            ..
         } => format!(
             "{} {key}  {label}  {hint}",
             if *selected { '>' } else { ' ' }

@@ -21,14 +21,15 @@
 //! | Code | Expands to                                          |
 //! |------|-----------------------------------------------------|
 //! | `%m` | The modal state — `NORMAL`, `INSERT ×3` with three cursors. Active pane only. |
-//! | `%b` | The buffer's name.                                  |
-//! | `%f` | Its path, or the name again when it has none.       |
-//! | `%+` | `●` when the buffer has unsaved changes.            |
+//! | `%b` | What its tab is called: a file's name, `Magit`, `LeetCode`. |
+//! | `%f` | Its path, or the buffer's own name when it has none: `*magit*`. |
+//! | `%+` | `●` when there are changes that could be lost, as on its tab. |
 //! | `%r` | `◈` when it is read-only *and* unmodified.          |
 //! | `%s` | The last message. Active pane only.                 |
 //! | `%k` | The half-typed key sequence. Active pane only.      |
 //! | `%P` | Unix permissions, when there is a file behind it.   |
-//! | `%M` | The major mode, as a word: `Rust`.                  |
+//! | `%B` | The git branch the file is on, once git has said.    |
+//! | `%M` | The major mode, as a word: `Rust`. Nothing on a page that is named after it. |
 //! | `%n` | The minor modes, `+each` in turn.                   |
 //! | `%l` | The line number, 1-based.                           |
 //! | `%c` | The column, 1-based.                                |
@@ -248,6 +249,13 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// Whether there is work here to lose: what the dot on a tab says, and of a file
+    /// also when a mode has frozen it since it was typed in. A page that Lisp wrote
+    /// into is `modified` too, and there is nothing in it to save.
+    fn unsaved(&self) -> bool {
+        self.buf.unsaved() || (self.buf.modified && self.buf.path.is_some())
+    }
+
     /// What one code stands for. `""` means "nothing to say", which is what
     /// [`Fields::expand`] counts to decide whether a segment survives.
     fn code(&self, c: char) -> Option<String> {
@@ -262,6 +270,13 @@ impl<'a> Fields<'a> {
             // Beside the mode, because it changes what the next key does as
             // much as the mode does, and may be off the screen: `NORMAL ×3`.
             'm' => live(match self.editor.other_cursors().count() {
+                // A state that belongs to one kind of page, on the page of that name:
+                // `MAGIT Magit` is one word said twice.
+                0 if matches!(self.editor.mode, Mode::Magit | Mode::Dired | Mode::Dashboard)
+                    && self.editor.mode.label().eq_ignore_ascii_case(&self.editor.tab(self.buf).label) =>
+                {
+                    String::new()
+                }
                 0 => self.editor.mode.label().to_string(),
                 n => format!("{} ×{}", self.editor.mode.label(), n + 1),
             }),
@@ -271,7 +286,7 @@ impl<'a> Fields<'a> {
             // note repeated down every pane is the same sentence N times.
             'N' => live(self.editor.modeline_note.clone()),
             'k' => live(self.editor.pending_hint().to_string()),
-            'b' => self.buf.name(),
+            'b' => self.editor.tab(self.buf).label,
             'f' => match &self.buf.path {
                 Some(p) => p.display().to_string(),
                 None => self.buf.name(),
@@ -280,16 +295,21 @@ impl<'a> Fields<'a> {
             // so the two rarely compete, and a buffer a mode froze *can* have
             // been edited before it was frozen — which is the case where they
             // do, and unsaved work is the more urgent fact.
-            '+' => match self.buf.modified {
+            '+' => match self.unsaved() {
                 true => "●".into(),
                 false => String::new(),
             },
-            'r' => match !self.buf.modified && self.buf.read_only() != crate::ReadOnly::No {
+            'r' => match !self.unsaved() && self.buf.read_only() != crate::ReadOnly::No {
                 true => "◈".into(),
                 false => String::new(),
             },
             'P' => self.buf.file_mode.map(permissions).unwrap_or_default(),
-            'M' => major_mode_label(self.buf),
+            'B' => self.buf.git.branch.clone().unwrap_or_default(),
+            // A page that is called what its mode is has said so once already.
+            'M' => match self.editor.mode_label(self.buf) {
+                mode if self.buf.path.is_none() && mode == self.editor.tab(self.buf).label => String::new(),
+                mode => mode,
+            },
             'n' => self.buf.minor_modes.iter().map(|m| format!("+{m} ")).collect(),
             'l' => (self.line + 1).to_string(),
             'c' => (self.col + 1).to_string(),
@@ -513,7 +533,44 @@ mod tests {
         assert_eq!(f.expand("%m"), None);
         assert_eq!(f.expand("%s"), None);
         // ...but the buffer's own facts are the pane's own and stay.
-        assert_eq!(f.expand("%b").as_deref(), Some(ed.buffer.name().as_str()));
+        assert_eq!(f.expand("%b"), Some(ed.tab(&ed.buffer).label));
+    }
+
+    /// The strip and the tab over it are read together, so they use one word, and a
+    /// page whose mode has the same one does not say it twice.
+    #[test]
+    fn a_page_is_named_as_its_tab_is_and_a_file_by_its_file() {
+        use crate::tabs::TabEdit;
+        let mut ed = Editor::new();
+        for (mode, label) in [("leetcode-page-mode", "LeetCode"), ("magit-log-mode", "Log")] {
+            ed.apply(EditorCommand::Tabs(TabEdit::Mode {
+                mode: mode.into(),
+                label: label.into(),
+                icon: None,
+                passing: false,
+            }));
+        }
+        let said = |ed: &Editor| ["%b", "%M", "%f"].map(|code| only(ed, code));
+        let some = |s: &str| Some(s.to_string());
+        ed.show_named(BufferKind::Text, Some("*leetcode*"), "");
+        ed.buffer.major_mode = "leetcode-page-mode".into();
+        assert_eq!(said(&ed), [some("LeetCode"), None, some("*leetcode*")]);
+        ed.show_named(BufferKind::Text, Some("magit-log: zemacs"), "");
+        ed.buffer.major_mode = "magit-log-mode".into();
+        assert_eq!(said(&ed), [some("Log"), None, some("magit-log: zemacs")]);
+
+        // The state of a page goes the same way, and a page Lisp wrote has no dot.
+        ed.show_special(BufferKind::Magit, "Head: main");
+        ed.apply(EditorCommand::SetMode(Mode::Magit));
+        assert_eq!(["%b", "%m"].map(|code| only(&ed, code)), [some("Magit"), None]);
+        ed.show_named(BufferKind::Text, Some("*help: Magit*"), "");
+        ed.buffer.modified = true;
+        assert_eq!(["%b", "%+"].map(|code| only(&ed, code)), [some("Magit"), None]);
+
+        // A file keeps its mode, even one that is called what the mode is.
+        ed.load("all:", Some("/src/Makefile".into()), None);
+        ed.buffer.major_mode = "Makefile-mode".into();
+        assert_eq!(said(&ed), [some("Makefile"), some("Makefile"), some("/src/Makefile")]);
     }
 
     /// The mode's colour is the one face a format cannot name, because it is a
@@ -550,7 +607,7 @@ mod tests {
         ed.load("hello", None, None);
         ed.apply(EditorCommand::InsertChar('x'));
         let text = joined(&ed, true);
-        assert!(text.contains(&ed.buffer.name()), "{text}");
+        assert!(text.contains("Untitled"), "{text}");
         assert!(text.contains('●'), "{text}");
         assert!(text.contains("1:2"), "{text}");
     }

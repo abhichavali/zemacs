@@ -178,9 +178,9 @@
   :border "text / 14%"
   :shadow '((0 2 4 "shade / 40%") (0 16 32 -8 "accent / 45%"))
   :transition 180 :hover '(:move (0 -3) :border "accent / 80%")
-  (text (run "A card" :bold t :size 120))
+  (text (run "A card" :bold t :family :mono))
   (text (run "Its ground, its line and its shadows are a list, and the
-pointer lifts it.")))
+pointer lifts it." :size 88 :family :mono)))
 
 ;;; Charts -- a loop that makes shapes
 (let ((at (loop for x in '(12 19 15 28 24 37 33 46 41 58) for i from 0

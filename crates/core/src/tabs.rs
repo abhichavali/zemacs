@@ -186,10 +186,19 @@ impl Editor {
         Tab { buffer: b.id, label, detail, icon, unsaved: b.unsaved() }
     }
 
+    /// Whether `b` is something Lisp made out of plain text and a mode of its own, and
+    /// has named: the debugger's two.
+    pub(crate) fn is_panel(&self, b: &Buffer) -> bool {
+        matches!(b.major_mode.as_str(), "text-mode" | "fundamental-mode")
+            && b.given_name.as_ref().is_some_and(|name| self.tab_types.modes.contains_key(name))
+    }
+
     /// What `b`'s major mode is called where there is room for a word: what its pages
-    /// are, when Lisp has said, and else the mode without its last word.
+    /// are, when Lisp has said, and else the mode without its last word. A panel in
+    /// plain text is what its tab says, which "Text" is no news about.
     pub(crate) fn mode_label(&self, b: &Buffer) -> String {
-        match self.tab_types.modes.get(&b.major_mode) {
+        let of = if self.is_panel(b) { self.tab_types.mode(b) } else { self.tab_types.modes.get(&b.major_mode) };
+        match of {
             Some(t) if !t.label.is_empty() => t.label.clone(),
             _ => spoken(b.major_mode.strip_suffix("-mode").unwrap_or(&b.major_mode)),
         }
@@ -321,6 +330,19 @@ mod tests {
             icon: Some(format!("{mode}.svg").into()),
             passing,
         }));
+    }
+
+    #[test]
+    fn a_panel_in_plain_text_is_what_its_tab_says_and_a_file_of_it_is_text() {
+        let mut ed = Editor::new();
+        mode(&mut ed, "*debug*", "Debugger", true);
+        named(&mut ed, BufferKind::Text, "*debug*", "text-mode");
+        assert_eq!(ed.mode_label(&ed.buffer), "Debugger");
+        ed.buffer.major_mode = "lisp-mode".into();
+        assert_eq!(ed.mode_label(&ed.buffer), "Lisp");
+        open(&mut ed, "/x/notes.txt");
+        ed.buffer.major_mode = "text-mode".into();
+        assert_eq!(ed.mode_label(&ed.buffer), "Text");
     }
 
     #[test]

@@ -615,9 +615,11 @@ pub fn line_rows(
     let start = buf.line_start(l);
     // Nor of a sheet, unless the line goes on under itself. Asked of a screenful of
     // lines several times a frame, so whether it does is told by counting its
-    // characters, and only one that does is laid out.
+    // characters, and only one that does is laid out. How long a line is and what is
+    // on it are a fifth of a frame when every row is asked, so only one that could
+    // go on is.
     if let Some(look) = buf.row_look(l) {
-        let len = buf.line_len(l);
+        let len = if look.wrap { buf.line_len(l) } else { 0 };
         let on = buf.overlays_on(start, start + len);
         if fold_hiding(on.iter().copied(), start).is_some() {
             return 0;

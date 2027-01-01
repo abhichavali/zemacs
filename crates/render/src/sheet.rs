@@ -457,8 +457,9 @@ pub(crate) fn doc_rows(pane: Area, rim: Rim, buf: &Buffer, line_h: i32) -> usize
 }
 
 /// How much of a sheet of which `at` lines are above the window is in it, for its
-/// scroll bar, the window having room for `shown` rows of the view. In lines, as of a text, and the last of them that can be at the top
-/// is found from the end: a window full of titles has fewer in it than one of code.
+/// scroll bar, the window having room for `shown` rows of the view. In lines, as of a
+/// text, and the last of them that can be at the top is found from the end: a window
+/// full of titles has fewer in it than one of code.
 pub(crate) fn sheet_extent(buf: &Buffer, at: f32, shown: usize, rows_of: impl Fn(usize) -> usize) -> Option<Extent> {
     let last = buf.last_line();
     let (line, row) = rows_back(&rows_of, (last, rows_of(last).max(1) - 1), shown.max(1) - 1);

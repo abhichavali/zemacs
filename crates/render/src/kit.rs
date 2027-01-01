@@ -458,8 +458,6 @@ pub(crate) enum Moving {
     Row(&'static str),
     /// The chosen row of a dashboard: in which window, and whether across or down.
     Chosen(usize, bool),
-    /// The cursor of a window: which, and which of its four numbers.
-    Cursor(usize, u8),
     /// A scroll bar, by its window and which one there.
     Bar(crate::BarId),
     /// A tab's place, by its buffer, and the mark under the current one.

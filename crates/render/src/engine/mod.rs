@@ -112,6 +112,8 @@ pub(super) struct List {
     /// The layers not yet put back: where each began, and the masks of it that are
     /// to be as large as it.
     open: Vec<(usize, Vec<usize>)>,
+    /// How many layers and glasses there have been: see [`shape::MOST_LAYERS`].
+    layers: u32,
     digest: u64,
 }
 
@@ -419,6 +421,7 @@ impl List {
         self.numbers.clear();
         self.open.clear();
         self.digest = 0;
+        self.layers = 0;
     }
 }
 

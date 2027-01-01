@@ -248,5 +248,8 @@ tests hold the two to it. =ZEMACS_RENDERER=software= draws without one, and
 - A shadow's SPREAD is for the same ones. Around anything else, use a wider blur.
 - =:clip= takes one shape. A group of them is a =:mask=.
 - Words do not follow a path, and a =text= is one line.
+- A frame has 64 things that are faded, blurred, blended, masked, turned as a whole or seen
+  through (=:opacity=, =:filter=, =:blend=, =:mask=, =:backdrop=, the shadow of a path). Any
+  more are drawn plainly. A group is one, however much is in it.
 - Shaders are Metal's, so on another system =:else= is what is drawn.
 - There is no 3D, and no canvas that Lisp draws on pixel by pixel.

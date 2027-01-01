@@ -176,6 +176,34 @@ fn gradient(paint: &Paint, [x, y, w, h]: [f32; 4]) -> Option<(f32, [f32; 4], f32
     }
 }
 
+/// Layers, and things seen through glass, in one frame.
+///
+/// ponytail: what is past them is drawn without its blur, its fade or its turn. Every one
+/// is a change of what the card draws on, and with each of those SDL takes buffers as
+/// large as the largest it ever needed, which it keeps: 4 MB for a blurred shape beside a
+/// page of text, and several hundred of them the memory of the machine. The way out is to
+/// keep a blurred picture from one frame to the next.
+pub(super) const MOST_LAYERS: u32 = 64;
+
+impl List {
+    /// Take the layer that began at `at` out again and leave what is on it, but for the
+    /// `masks` of it, which would be masks of what is under it.
+    pub(super) fn flatten(&mut self, at: usize, masks: &[usize]) {
+        let mut depth = 0;
+        let mut kept = Vec::new();
+        for (i, op) in self.ops.split_off(at).into_iter().enumerate().skip(1) {
+            let masking = depth > 0 || masks.contains(&(at + i));
+            match op {
+                Op::Push { .. } if masking => depth += 1,
+                Op::Pop(..) if masking => depth -= 1,
+                _ if masking => {}
+                op => kept.push(op),
+            }
+        }
+        self.ops.extend(kept);
+    }
+}
+
 impl WindowCanvas {
     /// Write one shape down.
     pub(crate) fn stamp(&mut self, s: &Stamp) {
@@ -198,6 +226,10 @@ impl WindowCanvas {
     pub(crate) fn glass(&mut self, s: &Stamp, blur: f32, colours: Option<&[f32; 20]>) {
         let (list, clip) = self.list();
         list.note_clip(clip);
+        list.layers += 1;
+        if list.layers > MOST_LAYERS {
+            return;
+        }
         let Some((patch, _)) = list.patch(s) else { return };
         // A picture, all of it, once: `Fill::Picture` says the same of a texture.
         let row = &mut list.numbers[patch.rec as usize..];
@@ -260,6 +292,10 @@ impl WindowCanvas {
                 // Nothing on it that shows.
                 return list.ops.truncate(at);
             };
+            list.layers += 1;
+            if list.layers > MOST_LAYERS {
+                return list.flatten(at, &masks);
+            }
             for i in masks.into_iter().chain([at]) {
                 list.ops[i] = Op::Push { area };
             }

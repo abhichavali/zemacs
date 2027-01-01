@@ -566,10 +566,17 @@ pub(super) fn code(c: &Cell, runs: &Colours, mark: usize) -> Vec<PageCell> {
     cuts.retain(|&at| at <= chars.len());
     cuts.sort_unstable();
     cuts.dedup();
+    // The runs are in order and so are the cuts. A line of a minified file has fifty
+    // thousand of each, and to look from the first run every time was six seconds.
+    let mut past = 0;
     cuts.windows(2)
         .map(|w| {
             let (a, b) = (w[0], w[1]);
-            let kind = if a < mark { ink(c.face) } else { runs.iter().find(|r| r.0 + mark <= a && a < r.1 + mark).map(|r| r.2) };
+            while runs.get(past).is_some_and(|r| r.1 + mark <= a) {
+                past += 1;
+            }
+            let mut here = runs[past..].iter().take_while(|r| r.0 + mark <= a);
+            let kind = if a < mark { ink(c.face) } else { here.find(|r| a < r.1 + mark).map(|r| r.2) };
             let changed = c.words.is_some_and(|(x, y)| x <= a && a < y);
             PageCell {
                 text: chars[a..b].iter().collect(),

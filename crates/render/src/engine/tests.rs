@@ -161,3 +161,24 @@ fn a_tube_does_what_its_dials_say_and_nothing_else() {
     let curved = seen(Tube { curve: 1.0, ..Tube::default() });
     assert!(at(&curved, 0, 0) == 0 && at(&curved, 0, 45) > 200, "nothing past the corner, and the side where it was");
 }
+
+/// What is past the most layers a frame has is drawn as it would be on none. A mask has
+/// to go with the layer it is a mask of: on what is under that it would be a hole.
+#[test]
+fn a_layer_taken_out_leaves_what_is_on_it_and_takes_its_masks_along() {
+    let area = Rect::new(0, 0, 9, 9);
+    let shapes = |n: usize| Op::Shapes { tex: std::ptr::null_mut(), clip: None, span: n..n + 1 };
+    let pop = |mask| Op::Pop(super::shape::Back { mask, ..Default::default() }, None);
+    let push = || Op::Push { area };
+    // Under it; the layer; a thing; its mask, which has a layer of its own; a layer on it.
+    let ops = vec![shapes(0), push(), shapes(1), push(), shapes(2), push(), shapes(3), pop(false), pop(true), push(), shapes(4), pop(false)];
+    let mut list = List { ops, ..Default::default() };
+    list.flatten(1, &[3]);
+    let said: Vec<String> = list.ops.iter().map(|op| match op {
+        Op::Shapes { span, .. } => span.start.to_string(),
+        Op::Push { .. } => "(".into(),
+        Op::Pop(..) => ")".into(),
+        _ => "?".into(),
+    }).collect();
+    assert_eq!(said.concat(), "01(4)");
+}

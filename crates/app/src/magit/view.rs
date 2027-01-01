@@ -13,9 +13,11 @@ use zemacs_git::{self as git, Band, Body, Face, Line, Open, Page, Tree};
 
 use super::look::Pen;
 
-/// Past this many lines a hunk keeps the plain colours of a diff. Its language
-/// is not worth the parse: nobody reads two thousand generated lines for it.
+/// Past this many lines, or bytes, a hunk keeps the plain colours of a diff. Its language
+/// is not worth the parse: nobody reads two thousand generated lines for it, or one line
+/// of a hundred thousand letters.
 const COLOURED: usize = 800;
+const COLOURED_BYTES: usize = 100_000;
 
 /// A buffer of magit's.
 pub struct View {
@@ -403,7 +405,7 @@ fn by_line(language: &str, text: &str) -> Vec<Colours> {
 fn of_hunk(language: &str, body: &str) -> Vec<Colours> {
     let lines: Vec<&str> = body.lines().skip(1).collect();
     let mut out = vec![Colours::new(); lines.len()];
-    if lines.len() > COLOURED {
+    if lines.len() > COLOURED || body.len() > COLOURED_BYTES {
         return out;
     }
     let marks = git::diff::marks(body);

@@ -703,9 +703,9 @@ is a `run''s, and `:align'."
   "WORDS as the title of a page (LEVEL 1), of a part of it (2) or of a group (3), which
 is a small one in a quieter colour."
   (ecase level
-    (1 (text (run words :size 180 :bold t)))
-    (2 (text (run words :size 120 :bold t)))
-    (3 (text (run words :size 88 :bold t :face "secondary")))))
+    (1 (text (run words :size 120 :bold t :face "heading-1")))
+    (2 (text (run words :size 110 :bold t :face "heading-2")))
+    (3 (text (run words :bold t :face "heading-3")))))
 
 (defun ui-icon (name &rest style)
   "The icon NAME alone: `ui-label' for a shape."
@@ -731,12 +731,12 @@ other panels have them."
   "WORDS in a small rounded box: a tag, a difficulty, a count. In a tint of TONE's
 colour, or grey. With TAG it can be clicked, and CURRENT is one that is chosen."
   (let ((face (%ui-tone (if current :accent tone))))
-    (block :tag tag :help (or help "") :corners :pill :pad '(3 9) :background (or face "text")
-           :tint (cond (current 22) (face 14) (t 8))
+    (block :tag tag :help (or help "") :corners :pill :pad '(3 9) :background (or face "control")
+           :tint 0
            (text :lines 1
-                 (when icon (icon icon :size 88 :face (or face "secondary")))
+                 (when icon (icon icon :size 88 :face (if face "page" "type")))
                  (when icon (run (string (code-char 160)) :size 88))
-                 (run words :size 88 :bold (and face t) :face (or face "secondary"))))))
+                 (run words :size 88 :bold (and face t) :face (if face "page" "type"))))))
 
 (defun ui-chips (&rest chips)
   "CHIPS in a row that wraps."
@@ -779,7 +779,7 @@ what that does."
   "BODY set apart, for something the reader should not go past. TONE is `:info', `:good',
 `:warn' or `:bad', and TITLE its first line, or NIL."
   (let ((face (%ui-tone tone)))
-    (block :dir :row :gap 10 :pad '(12 14) :width :fill :corners :card :background face :tint 9
+    (block :dir :row :gap 10 :pad '(12 14) :width :fill :corners :card :background "card" :border face
            (text (icon (ecase tone (:info "info") (:good "check") (:warn "warning") (:bad "warning"))
                        :face face))
            (apply #'block :width :fill :gap 4
@@ -824,7 +824,7 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
     (block :dir :row :align :center :gap 7 :corners :control
            :pad (if words '(6 12) '(6 7))
            :background (ecase kind (:primary "accent") (:secondary "control") (:quiet nil))
-           :border (when (eq kind :secondary) "line")
+           :border (unless (eq kind :quiet) "line")
            :tag (unless busy tag) :help (or help "")
            (cond (busy (text (icon "spinner" :spin t :face face)))
                  (icon (text (icon icon :face face))))
@@ -837,7 +837,7 @@ BUSY is while it is doing it: a wheel turns in the place of the icon."
     (values (list (when icon
                     (text (icon icon :face (cond (tone (%ui-tone tone)) (current face) (t "tertiary")))))
                   (when words
-                    (text :lines 1 (run words :bold current :face (if current "text" "secondary"))))
+                    (text :lines 1 (run words :bold current :face (cond ((not current) "secondary") ((equal face "on-accent") face) (t "text")))))
                   (when count (text (run (princ-to-string count) :size 80 :ground :chip))))
             tag help)))
 
@@ -859,7 +859,7 @@ The theme says what marks the current one."
   "One of a few, side by side in one control: CURRENT and CHOICES as `ui-tabs' has them."
   (apply #'block :dir :row :corners :control :background "control" :pad 2 :strip (list :segments current)
          (loop for choice in choices for n from 0
-               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "accent")
+               collect (multiple-value-bind (words tag help) (%ui-choice choice (= n current) "on-accent")
                          (block :dir :row :align :center :gap 6 :pad '(4 11) :corners :control
                                 :tag tag :help (or help "")
                                 words)))))
@@ -868,7 +868,7 @@ The theme says what marks the current one."
   "The page's filter, which `/' goes into: a box with what is typed. The page has to be
 given a `:placeholder'."
   (apply #'block :dir :row :align :center :gap 8 :pad '(6 10) :width :fill :corners :control
-         :background "control" :border "line" :tag 'scene-search
+         :background "sunken" :border "line" :tag 'scene-search
          (text (icon "search" :face "tertiary"))
          (block :width :fill (text :lines 1 (field-run)))
          args))

@@ -31,6 +31,10 @@ pub(crate) struct Tones {
     /// A keycap, and the line round that.
     pub cap: Color,
     pub cap_edge: Color,
+    /// What which-key writes a key, a command and a group of more keys in.
+    pub key: Color,
+    pub does: Color,
+    pub group: Color,
 }
 
 /// How much of the text's colour is in the ground of what the pointer is on, in a
@@ -58,16 +62,35 @@ impl Tones {
             ground: rgb(ground),
             edge: rgb(editor.theme.color(HlKind::PopupBorder, mix(ground, fg, 0.16))),
             text: rgb(fg),
-            second: at(0.62),
-            third: at(0.42),
+            second: rgb(quiet(editor, ground, 1.0)),
+            third: rgb(quiet(editor, ground, 0.72)),
             accent: rgb(accent),
-            rule: at(0.12),
-            chosen: rgb(mix(ground, accent, CHOSEN)),
+            rule: rgb(mix(ground, divider_shade(editor), 0.9)),
+            chosen: rgb(chosen_ground(editor, ground)),
             hover: at(HOVER),
             cap: at(CAP),
             cap_edge: at(CAP_EDGE),
+            key: rgb(editor.theme.color(HlKind::Constant, fg)),
+            does: rgb(editor.theme.color(HlKind::Function, fg)),
+            group: rgb(editor.theme.color(HlKind::Keyword, fg)),
         }
     }
+}
+
+/// The bar under the chosen row: the theme's own selection, as far from `ground` as it
+/// takes to be seen on it.
+pub(crate) fn chosen_ground(editor: &Editor, ground: [f32; 3]) -> [f32; 3] {
+    let accent = accent(editor);
+    let bar = editor.theme.color(HlKind::Region, mix(ground, accent, CHOSEN));
+    let far: f32 = (0..3).map(|i| (bar[i] - ground[i]).abs()).sum();
+    if far < 0.16 { mix(bar, accent, 0.16) } else { bar }
+}
+
+/// Words that are not what is being read: the theme's own colour for a comment, as
+/// far towards the text as it takes to be read on `ground`.
+pub(crate) fn quiet(editor: &Editor, ground: [f32; 3], t: f32) -> [f32; 3] {
+    let fg = editor.settings.foreground;
+    mix(ground, editor.theme.color(HlKind::Comment, mix(ground, fg, 0.62)), t)
 }
 
 /// Something in a floating surface that the pointer can be on.
@@ -214,9 +237,8 @@ impl Renderer {
         let mut at = x;
         for key in caps(keys) {
             let w = self.cap_w(key);
-            self.keycap(Area { x: at, y: top, w, h: tall }, tones.cap, tones.cap_edge);
             let tx = at + (w - self.ui_w(key, small)) / 2;
-            self.ui_text(key, tx, self.mid(top, tall, small), ink, small);
+            self.ui_text(key, tx, self.mid(top, tall, small), if ink == tones.text { tones.key } else { ink }, small.bold());
             at += w + self.pt(3);
         }
         (at - self.pt(3)).max(x)

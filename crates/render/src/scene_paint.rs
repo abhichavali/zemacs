@@ -117,13 +117,13 @@ impl<'e> Inks<'e> {
         let on = if contrast(accent, [1.0; 3]) >= 2.6 { [1.0; 3] } else { mix([0.0; 3], bg, 0.15) };
         let inks = [
             fg,
-            mix(bg, fg, 0.66),
-            mix(bg, fg, 0.45),
+            crate::popup::quiet(editor, bg, 1.0),
+            crate::popup::quiet(editor, bg, 0.72),
             bg,
-            mix(bg, fg, 0.035),
+            mix(bg, popup_bg(editor, 0.0), 0.55),
             sunken,
-            mix(bg, fg, 0.085),
-            mix(bg, fg, 0.13),
+            modeline_bg(editor, true),
+            mix(bg, divider_shade(editor), 1.0),
             on,
         ];
         Inks { editor, inks, accent }
@@ -400,6 +400,12 @@ impl Renderer {
                 self.stroke(r.x, r.y, r.w, r.h, rgb(page.inks.of(Some(line))));
             }
             (ground, None) => self.fill_rounded(r.x, r.y, r.w, r.h, radius, rgb(ground.unwrap_or(under))),
+            // Emacs' `:box' with a released button's light on it.
+            (Some(ground), Some(_)) if skin.corners == Corners::Control && radius == 0 => {
+                self.fill(r.x, r.y, r.w, r.h, rgb(ground));
+                let relief = self.pt(1).max(2);
+                self.draw_bevel(r, if skin.background == Some(ink::SUNKEN) { -relief } else { relief }, ground);
+            }
             (ground, Some(line)) => {
                 let line = rgb(page.inks.of(Some(line)));
                 self.framed(r, radius, rgb(ground.unwrap_or(under)), line);
@@ -466,7 +472,9 @@ impl Renderer {
             at.h = self.toward(Moving::Row("scene-h"), r.h as f32).round() as i32;
         }
         let share = if page.active { CHOSEN } else { CHOSEN / 2.0 };
-        self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgba(page.inks.accent, (255.0 * share) as u8));
+        let _ = share;
+        let bar = crate::popup::chosen_ground(page.editor, page.inks.ink(ink::PAGE));
+        self.fill_rounded(at.x, at.y, at.w, at.h, radius, rgb(if page.active { bar } else { mix(page.inks.ink(ink::PAGE), bar, 0.5) }));
     }
 
     /// What tells the current tab or segment from the others, on its way there.
@@ -492,10 +500,10 @@ impl Renderer {
         let clear = |to: Area| Area { y: to.y + up, h: (to.h - up - down).max(1), ..to };
         match style {
             TabStyle::Pill if kind == Strip::Segments => {
-                let ground = mix(page.inks.ink(ink::PAGE), [1.0; 3], if light(page.inks.ink(ink::PAGE)) > 0.4 { 1.0 } else { 0.1 });
+                let ground = page.inks.accent;
                 let radius = self.corner(Corners::Control, to);
-                self.cast(to, radius, 2);
-                self.framed(to, radius, rgb(ground), line);
+                let _ = line;
+                self.fill_rounded(to.x, to.y, to.w, to.h, radius, rgb(ground));
                 page.grounds.push((to, ground));
             }
             TabStyle::Flat | TabStyle::Underline => {
@@ -742,8 +750,9 @@ impl Renderer {
                 let r = Area { y: r.y - y, h: r.h + 2 * y, ..r };
                 let under = under(page);
                 let on = if contrast(under, text) >= contrast(under, page.inks.ink(ink::PAGE)) { text } else { page.inks.ink(ink::PAGE) };
-                self.keycap(r, rgb(mix(under, on, CAP)), rgb(mix(under, on, CAP_EDGE)));
-                rgb(mix(under, on, 0.72))
+                let _ = r;
+                let key = page.inks.of(Some(HlKind::Constant.face_id()));
+                if contrast(under, key) >= 4.0 { rgb(key) } else { rgb(mix(under, on, 0.72)) }
             }
         }
     }

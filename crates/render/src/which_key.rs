@@ -166,7 +166,7 @@ impl Renderer {
                     }
                     me.draw_keys(key, x, at.y, row_h, tones.text, &tones);
                     let ty = me.mid(at.y, row_h, ui);
-                    let end = me.ui_text(label, x + key_w, ty, if *group { tones.text } else { tones.second }, ui);
+                    let end = me.ui_text(label, x + key_w, ty, if *group { tones.group } else { tones.does }, ui);
                     if *group {
                         me.ui_text(" ›", end, ty, tones.third, ui);
                     }

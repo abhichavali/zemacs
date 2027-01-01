@@ -169,7 +169,7 @@ impl Renderer {
     fn strip_gaps(&self, made: Made) -> Gaps {
         let word = self.air(5);
         let (block, pad, chip) = match made {
-            Made::Flat | Made::Island => (14, 0, 7),
+            Made::Flat | Made::Island => (2, 8, 12),
             Made::Line => (16, 0, 0),
             Made::Bare => (18, 0, 0),
             Made::Bevel => (3, 8, 8),
@@ -183,7 +183,7 @@ impl Renderer {
     /// Where the parts may be: the x they start at, and how wide.
     fn strip_span(&self, st: &Strip) -> (i32, i32) {
         let inset = match st.made {
-            Made::Flat => self.air(8),
+            Made::Flat => 0,
             Made::Line | Made::Bare => self.air(12),
             Made::Bevel => self.air(3),
             Made::Island => self.air(6),
@@ -245,7 +245,7 @@ impl Renderer {
     /// a background lighter than the buffer's. Two tones on opposite edges read
     /// as a light source above-left, which is the whole trick; see [`bevel`]
     /// for the sunken case.
-    fn draw_bevel(&mut self, a: Area, relief: i32, ground: [f32; 3]) {
+    pub(crate) fn draw_bevel(&mut self, a: Area, relief: i32, ground: [f32; 3]) {
         let (lit, dark) = (rgb(highlight_shade(ground)), rgb(shadow_shade(ground)));
         for (e, is_lit) in bevel(a, relief) {
             self.fill(e.x, e.y, e.w, e.h, if is_lit { lit } else { dark });
@@ -282,16 +282,16 @@ impl Renderer {
         // loudest thing in the window. The tint is of the page and not of the bar,
         // which has a hue of its own in many themes: yellow in purple is mud.
         let tinted = |c: [f32; 3]| {
-            let fill = mix(set.background, c, if st.active { 0.22 } else { 0.10 });
-            let ink = legible(mix(c, set.foreground, 0.08), fill, 4.5);
+            let fill = if st.active { c } else { mix(set.background, c, 0.35) };
+            let ink = mix(set.background, [0.0; 3], 0.3);
             Ink { ground: fill, strong: ink, quiet: ink }
         };
         match st.made {
             Made::Flat | Made::Island => {
                 let Some(c) = hue else { return st.ink };
-                let (ink, h) = (tinted(c), (self.ui_h(WORDS) + 2 * self.air(2)).min(st.inner.h));
-                let a = Area { x: b.x, y: st.inner.y + (st.inner.h - h) / 2, w: b.w, h };
-                let r = (self.radius() * 5 / 8).min(a.h / 2);
+                let ink = tinted(c);
+                let a = Area { x: b.x, y: st.bar.y, w: b.w, h: st.bar.h };
+                let r = 0;
                 self.fill_rounded(a.x, a.y, a.w, a.h, r, rgb(ink.ground));
                 ink
             }
@@ -633,8 +633,10 @@ pub(crate) fn modeline_bg(editor: &Editor, is_active: bool) -> [f32; 3] {
     } else {
         (HlKind::ModelineInactive, 0.06)
     };
-    let derived = mix(editor.settings.background, editor.settings.foreground, t);
-    editor.theme.color(kind, derived)
+    let _ = kind;
+    let derived = mix(editor.settings.background, editor.settings.foreground, 0.14);
+    let bar = editor.theme.color(HlKind::Modeline, derived);
+    if is_active || t == 0.0 { bar } else { mix(editor.settings.background, bar, 0.45) }
 }
 
 /// Text colour on the strip. Inactive windows get a dimmer label, which is most

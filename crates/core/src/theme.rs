@@ -324,20 +324,43 @@ impl Theme {
         self.map.get(&kind).copied().or_else(|| self.derived(kind)).unwrap_or(fallback)
     }
 
+    /// The theme's own colour nearest to a hue in degrees, or `or` where it has none
+    /// that anybody would call by that name. Which face is green differs from theme to
+    /// theme, and a fixed green beside a theme's own is the one colour that is not its.
+    fn nearest(&self, hue: f32, or: [f32; 3]) -> [f32; 3] {
+        use HlKind::*;
+        let off = |[r, g, b]: [f32; 3]| {
+            let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+            let d = hi - lo;
+            if hi < 0.25 || d / hi < 0.22 {
+                return 360.0;
+            }
+            let sixth = if hi == r { ((g - b) / d).rem_euclid(6.0) } else if hi == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+            let d = (60.0 * sixth - hue).abs();
+            d.min(360.0 - d)
+        };
+        [String, Function, Type, Constant, Number, Keyword, Operator, Link, Code, Heading1, Heading2, Heading3, Accent, Warning]
+            .iter()
+            .filter_map(|k| self.map.get(k).copied())
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .filter(|&c| off(c) < 42.0)
+            .unwrap_or(or)
+    }
+
     /// What a diff's bands are when the theme does not say. Worked out from the
     /// theme's own colours rather than left to whoever draws them, because the
     /// fallback everybody passes is the *text's* colour, and a band of that is a
     /// line nobody can read.
     fn derived(&self, kind: HlKind) -> Option<[f32; 3]> {
         let named = |k: HlKind, or| self.map.get(&k).copied().unwrap_or(or);
-        let added = named(HlKind::GitAdded, [0.18, 0.63, 0.26]);
+        let added = named(HlKind::GitAdded, self.nearest(125.0, [0.18, 0.63, 0.26]));
         let removed = named(HlKind::GitRemoved, named(HlKind::Error, [0.97, 0.32, 0.29]));
         let (of, much) = match kind {
             // The marks beside a changed line have these defaults too, in the
             // renderer. Here they are also what a diff's own text is written in.
             HlKind::GitAdded => return Some(added),
             HlKind::GitRemoved => return Some(removed),
-            HlKind::GitChanged => return Some([0.0, 0.47, 0.83]),
+            HlKind::GitChanged => return Some(self.nearest(205.0, [0.0, 0.47, 0.83])),
             HlKind::DiffAdded => (added, 0.15),
             HlKind::DiffRemoved => (removed, 0.15),
             HlKind::DiffAddedWord => (added, 0.38),

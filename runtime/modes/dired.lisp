@@ -832,7 +832,7 @@ much is in it, what is marked or left out, and the branch."
     (modeline-fact :marked (and (plusp marked) (format nil "~d marked" marked)) :buffer id :face "accent"
                    :help "What a command about files acts on")
     (modeline-fact :filter (and filter (format nil "only ~a" filter)) :buffer id :face "warning"
-                   :icon "filter" :command "dired-filter" :help "Click to change what is shown")
+                   :command "dired-filter" :help "Click to change what is shown")
     (modeline-fact :items (format nil "~d item~:p~@[, ~a~]" count
                                   (and (< folders count) (dired-format-size bytes)))
                    :buffer id :command "dired-toggle-hidden"

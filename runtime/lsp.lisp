@@ -666,7 +666,6 @@ help) and must not go to a server without it."
                      (format nil "~a~@[ ~a~]"
                              (jget info "name") (jget info "version")))))
        (%lsp-set key :state :ready)
-       (dolist (path (%lsp-get key :opened)) (%lsp-say-state path nil))
        (remhash key *lsp-failed*)
        ;; In order: the didOpen that started all this has to precede the
        ;; didChanges that piled up behind it.
@@ -687,16 +686,6 @@ buffer had become."
         (%lsp-set key :queue
                   (cons (lambda () (rpc-notify conn method params))
                         (%lsp-get key :queue))))))
-
-(defun %lsp-say-state (path state)
-  "Keep on PATH's modeline that its server is still `:starting', or is `:dead' and was
-not meant to be. One that runs, and one that was never there, have nothing said of them."
-  (ecase state
-    ((nil) (modeline-fact :server nil :file path))
-    (:starting (modeline-fact :server "starting" :icon "spinner" :file path :command "lsp-status"
-                                                 :help "The language server is starting"))
-    (:dead (modeline-fact :server "no server" :icon "offline" :face "error" :file path :command "lsp"
-                                              :help "The language server has died. Click to start it again"))))
 
 (defun %lsp-note-failure (key)
   "Remember that KEY's server never finished the handshake; see `*lsp-failed*'."
@@ -728,7 +717,6 @@ then."
     (when conn (remhash conn *lsp-conn-keys*))
     (dolist (path (%lsp-get key :opened))
       (remhash path *lsp-shadow*)
-      (%lsp-say-state path nil)
       (%lsp-drop-diagnostics path))
     (remhash key *lsp-sessions*)))
 
@@ -831,8 +819,7 @@ a scan can only stop between two of them, and the helper is gone."
                            "languageId" (lsp-language-id (%lsp-get key :mode))
                            "version" (%lsp-version key path)
                            "text" text)))
-    (%lsp-set key :opened (cons path (%lsp-get key :opened)))
-    (unless (eq (%lsp-get key :state) :ready) (%lsp-say-state path :starting))))
+    (%lsp-set key :opened (cons path (%lsp-get key :opened)))))
 
 (defun %lsp-did-change (key path)
   "Send what changed in PATH — a range when the server accepts one, and the whole
@@ -1217,19 +1204,6 @@ look at it — which is `%lsp-redraw-on-switch', below."
 
 (push '%lsp-draw-diagnostics *lsp-diagnostics-functions*)
 
-(defun %lsp-say-counts (path)
-  "Keep the number of errors and of warnings in PATH on its modeline. None is said by
-there being nothing there, and a click is the list."
-  (let ((rows (gethash path *lsp-diagnostics*)))
-    (loop for (key severity icon face word) in '((:errors 1 "cross" "error" "error")
-                                                 (:warnings 2 "warning" "warning" "warning"))
-          for n = (count severity rows :key #'third)
-          do (modeline-fact key (and (plusp n) (format nil "~d" n))
-                            :icon icon :face face :command "lsp-list-diagnostics" :file path
-                            :help (format nil "~d ~a~p in this file. Click for the list" n word n)))))
-
-(push '%lsp-say-counts *lsp-diagnostics-functions*)
-
 ;;; Diagnostics arrive once; the buffer they are about goes in and out of view
 ;;; many times. The seam alone would therefore leave a file you came *back* to
 ;;; wearing whatever marks it had when you left, or none at all.
@@ -1243,8 +1217,7 @@ there being nothing there, and a click is the list."
     (unless (equal path *lsp-drawn-in*)
       (setf *lsp-drawn-in* path)
       (when (and path (lsp-diagnostics path))
-        (%lsp-draw-diagnostics path)
-        (%lsp-say-counts path)))))
+        (%lsp-draw-diagnostics path)))))
 
 (add-hook '*after-change-functions* '%lsp-redraw-on-switch)
 
@@ -1337,7 +1310,6 @@ has to be answered or the server waits forever."
     (remhash conn *lsp-conn-keys*)
     (when key
       (%lsp-note-failure key)
-      (dolist (path (%lsp-get key :opened)) (%lsp-say-state path :dead))
       (remhash key *lsp-sessions*)
       (message (format nil "lsp: ~a ~a" key report)))))
 

@@ -1,12 +1,10 @@
-//! The few shapes of the chrome that are neither a rectangle nor a letter: the
-//! slope where two parts of a slanted modeline meet, and the two signs on it, a
-//! padlock and a branch.
+//! The logo at the size of a line of words, and the slope a slanted modeline's blocks
+//! end at.
 //!
-//! Drawn and not set as glyphs. The slopes of a "powerline" are characters of a
-//! patched font, which most people have not got, and which are as tall as the font
-//! says and not as the strip is; `◈` for "read only" is a character nobody has seen
-//! anywhere else. Each is a white mask with the shape in its alpha, made once for
-//! each size and inked as it is drawn, as a corner is.
+//! The slopes of a "powerline" are characters of a patched font, which most people have
+//! not got, and which are as tall as the font says and not as the strip is. Here each is
+//! a white mask with the shape in its alpha, made once for each size and inked as it is
+//! drawn, as a corner is.
 
 use super::*;
 
@@ -16,41 +14,15 @@ pub(crate) enum Shape {
     SlopeEnd,
     /// The other half.
     SlopeStart,
-    Padlock,
-    Branch,
 }
 
 impl Shape {
     /// How far inside the shape the point is, in pixels, for a box `w` by `h`:
     /// negative outside, and what [`mask`] makes an even edge of.
     fn inside(self, x: f32, y: f32, w: f32, h: f32) -> f32 {
-        // The signs are drawn on a square of 16.
-        let (u, v, scale) = (x * 16.0 / w, y * 16.0 / h, w / 16.0);
-        let line = |x0: f32, y0: f32, x1: f32, y1: f32, thick: f32| {
-            let (dx, dy) = (x1 - x0, y1 - y0);
-            let t = (((u - x0) * dx + (v - y0) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-            thick / 2.0 - (u - x0 - t * dx).hypot(v - y0 - t * dy)
-        };
-        let ring = |cx: f32, cy: f32, r: f32, thick: f32| thick / 2.0 - ((u - cx).hypot(v - cy) - r).abs();
         match self {
             Shape::SlopeEnd => (w - x - y * w / h) * h / w.hypot(h),
             Shape::SlopeStart => -Shape::SlopeEnd.inside(x, y, w, h),
-            Shape::Padlock => {
-                // The body, and over it half a ring on two legs.
-                let (dx, dy) = ((u - 8.0).abs() - 3.6, (v - 10.4).abs() - 2.4);
-                let body = 1.4 - (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0));
-                let bow = if v < 5.6 { ring(8.0, 5.6, 2.7, 1.5) } else { f32::MIN };
-                let legs = line(5.3, 5.6, 5.3, 8.0, 1.5).max(line(10.7, 5.6, 10.7, 8.0, 1.5));
-                body.max(bow).max(legs) * scale
-            }
-            Shape::Branch => {
-                let stem = line(4.6, 5.4, 4.6, 10.6, 1.4);
-                let knots = ring(4.6, 3.6, 1.6, 1.4).max(ring(4.6, 12.4, 1.6, 1.4)).max(ring(11.4, 4.8, 1.6, 1.4));
-                // Out of the stem, round a corner, up to the third knot.
-                let turn = if u > 8.4 && v > 5.8 { ring(8.4, 5.8, 3.0, 1.4) } else { f32::MIN };
-                let foot = line(4.9, 9.6, 8.4, 8.8, 1.4);
-                stem.max(knots).max(foot).max(turn) * scale
-            }
         }
     }
 }

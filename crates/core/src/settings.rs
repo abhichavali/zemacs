@@ -127,10 +127,6 @@ pub struct Settings {
     pub modeline_relief: i32,
     /// Padding inside the modeline, in pixels.
     pub modeline_pad: i32,
-    /// How long a message is on the modeline. A long one and one about something that
-    /// went wrong stay longer: see `modeline::message_time`. 0 keeps every one until
-    /// the next, which is what Emacs does with one until the next key.
-    pub message_seconds: u32,
     /// Row height as a percentage of the font's own line spacing — CSS
     /// `line-height`, Emacs' `line-spacing`. 100 is the font's metric and what
     /// every terminal draws; 120–140 is what a modern editor ships, and is most
@@ -212,7 +208,6 @@ impl Default for Settings {
             completion_style: CompletionStyle::default(),
             modeline_relief: 0,
             modeline_pad: 8,
-            message_seconds: 5,
             line_spacing: 100,
             ligatures: true,
             line_overflow: LineOverflow::default(),
@@ -439,16 +434,6 @@ pub const SETTINGS: &[Setting] = &[
             max: 64,
             get: |s| s.modeline_pad as i64,
             set: |s, v| s.modeline_pad = v as i32,
-        },
-    },
-    Setting {
-        name: "message-seconds",
-        doc: "How long a message stays on the modeline, in seconds; 0 until the next one.",
-        kind: Kind::Integer {
-            min: 0,
-            max: 600,
-            get: |s| s.message_seconds as i64,
-            set: |s, v| s.message_seconds = v as u32,
         },
     },
     // The look. A theme may say any of these: see `crate::look`.

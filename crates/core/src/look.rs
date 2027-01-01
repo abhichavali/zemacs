@@ -88,14 +88,8 @@ words! {
         Line = "line",
         /// Lit along the top and dark along the bottom, as in Emacs and Motif.
         Bevel = "bevel",
-        /// Each part of it in a rounded block of its own.
-        Pills = "pills",
-        /// A rounded bar floating clear of the window's edges.
-        Island = "island",
-        /// Parts that meet at a slant.
+        /// A bar whose two blocks end at a slant.
         Slant = "slant",
-        /// Only the words, on the page.
-        Bare = "bare",
     }
 }
 

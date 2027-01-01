@@ -1680,39 +1680,33 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // know whether a segment exists.
         "modeline-note" => EditorCommand::SetModelineNote(arg),
         "modeline-clear" => EditorCommand::Modeline(None),
-        // `TEMPLATE ICON HELP`, tabs between.
+        // `TEMPLATE HELP`, a tab between.
         "modeline-segment" => {
-            let mut f = arg.splitn(3, '\t');
-            let mut next = || f.next().unwrap_or("").to_string();
-            let (template, icon, help) = (next(), next(), next());
+            let (template, help) = arg.split_once('\t').unwrap_or((&arg, ""));
             let face = match b {
                 -2 => zemacs_core::modeline::Face::Mode,
                 _ => face_number(b).map_or_else(Default::default, zemacs_core::modeline::Face::Named),
             };
             let spec = zemacs_core::modeline::Spec {
-                template,
+                template: template.into(),
                 face,
                 bold: a & 2 != 0,
                 filled: a & 4 != 0,
-                icon: icon_file(&icon),
-                help,
+                help: help.into(),
             };
             EditorCommand::Modeline(Some((a & 1 != 0, spec)))
         }
-        // `KEY TEXT ICON HELP COMMAND FILE`, in face `b`, about the buffer visiting
-        // FILE or the one that is `a`. With no text and no icon there is nothing to
-        // show, which is how one is taken down.
+        // `KEY TEXT ICON HELP COMMAND`, in face `b`, about buffer `a`. With no text and
+        // no icon there is nothing to show, which is how one is taken down.
         "modeline-fact" => {
-            use zemacs_core::modeline::{Fact, Of};
-            let mut f = arg.splitn(6, '\t');
+            use zemacs_core::modeline::Fact;
+            let mut f = arg.splitn(5, '\t');
             let mut next = || f.next().unwrap_or("").to_string();
             let (key, text, icon, help, command) = (next(), next(), icon_file(&next()), next(), next());
-            let of = if a < 0 { Of::File(next().into()) } else { Of::Buffer(n) };
             let some = !text.is_empty() || icon.is_some();
             let fact = Fact { text, icon, face: face_number(b), help, command, ..Fact::default() };
-            EditorCommand::Fact { of, key, fact: some.then_some(fact) }
+            EditorCommand::Fact { buffer: n, key, fact: some.then_some(fact) }
         }
-        "theme-stated" => EditorCommand::ThemeStated,
 
         // One row of the which-key panel, empty string to clear it — the same
         // one-string-at-a-time shape `prompt-item` has, and for the same reason.

@@ -636,9 +636,6 @@ declaration was generalised out of."
           ((probe-file path) (%forget-faces)
                              (setf *theme-art* nil *theme-look* nil)
                              (load path :verbose nil :print nil)
-                             ;; From here on a face is coloured by somebody, and not
-                             ;; by the theme: see `zemacs_core::Theme::stated'.
-                             (%do "theme-stated" nil 0 0)
                              (%apply-theme-look)
                              (%apply-bold-constructs)
                              (setf *current-theme* name)
@@ -1443,19 +1440,13 @@ bindings; a menu built first prints a column of blanks."
 ;;; The codes, which `crates/core/src/modeline.rs' documents in full:
 ;;;
 ;;;   %m  the modal state, active pane only    %M  the major mode, as a word
-;;;   %b  the buffer, named as its tab is      %n  the minor modes
-;;;   %d  the directory it is in               %N  a mode's standing note
+;;;   %b  the buffer's name                    %n  the minor modes
+;;;   %B  its git branch                       %N  a mode's standing note
 ;;;   %f  its path                             %i  what its mode says about it
-;;;   %B  its git branch                       %l  the line, %c the column
-;;;   %+  ● when there are unsaved changes     %L  how many lines there are
+;;;   %+  ● when there are unsaved changes     %l  the line, %c the column
 ;;;   %r  ◈ when it is read-only               %p  Top / Bot / All / a percentage
 ;;;   %s  the last message, active pane only   %P  unix permissions
 ;;;   %k  the half-typed key sequence          %%  a literal %
-;;;   %q  the macro being recorded
-;;;
-;;; `%l', `%c', `%L', `%p' and `%r' are about a document, and say nothing on a page
-;;; that has none: a listing, a shell, a scene. What a page has to say instead its
-;;; mode says with `modeline-fact', and `%i' is where that goes.
 ;;;
 ;;; **A segment whose codes all come back empty is dropped whole**, which is the
 ;;; whole of the conditional logic and is why no code needs an `if' around it:
@@ -1497,16 +1488,14 @@ next."
 
 (defparameter *modeline-help*
   '((#\m . "%m. Escape goes back to normal, i inserts")
-    (#\q . "Every key goes into the macro %q until q is pressed")
-    (#\b . "%f") (#\d . "%f") (#\f . "%f")
+    (#\b . "%f") (#\f . "%f")
     (#\+ . "Not saved. Click to save")
     (#\r . "Read-only")
     (#\s . "%s. Click for every message")
     (#\k . "The keys typed so far")
     (#\B . "The branch %B. Click for Magit")
     (#\M . "%M mode. Click for the minor modes")
-    (#\l . "Line %l of %L, column %c") (#\c . "Line %l of %L, column %c")
-    (#\p . "Line %l of %L, column %c")
+    (#\l . "Line %l, column %c") (#\c . "Line %l, column %c") (#\p . "Line %l, column %c")
     (#\P . "Permissions %P"))
   "What pointing at a segment of the modeline says, by the first code in it, for one
 that was given no `:help'. Codes are filled in here too, when it is pointed at.")
@@ -1519,25 +1508,24 @@ that was given no `:help'. Codes are filled in here too, when it is pointed at."
                                        (string (or f "")))
                 when more collect #\Tab)))
 
-(defun modeline-segment (side template &key face bold filled icon help)
+(defun modeline-segment (side template &key face bold filled help)
   "Add TEMPLATE to the modeline's SIDE — `:left' or `:right'.
 
 FACE is a name from `face-list', `:mode', or NIL for the strip's own colour.
-BOLD is for the part that matters, and without a face it is darker as well: the
-buffer name is bold because it is the buffer name. The weight a theme gave FACE is
-not used here, since that is a claim about code.
+BOLD stacks with whatever weight the theme gave that face rather than replacing
+it: the flag is the modeline's *structural* emphasis — the buffer name is bold
+because it is the buffer name — while the theme's is a claim about the face, and
+both are true at once.
 
-FILLED puts the text on a chip tinted with the face, or whatever the look has
-instead of a chip (see `set-modeline-style'). It is what makes the mode indicator a
-shape rather than a word.
+FILLED paints the face as a block behind the text and knocks the text out to the
+strip's colour. It is what makes the mode indicator a shape rather than a word:
+a colour chosen to be legible *on* the bar is by construction not legible *as*
+the bar, so the ink has to swap to the ground it is now sitting on.
 
-The blanks at TEMPLATE's ends say how far it is from its neighbours: one is a
-word's gap and makes the two one thing, two or more set them apart.
-
-ICON is a shape by name, as in `add-dired-type', in front of the words. HELP is what
-pointing at it says, a template like the other; without it the code says what it is."
+HELP is what pointing at it says, a template like the other; without it the code says
+what it is."
   (%do "modeline-segment"
-       (%fields template icon
+       (%fields template
                 (or help (cdr (assoc (%modeline-code (string template)) *modeline-help*))))
        (logior (if (eq side :right) 1 0)
                (if bold 2 0)
@@ -1569,25 +1557,26 @@ note is empty, so a mode that is quiet costs nothing on the strip."
   (%do "modeline-note" (or text "") 0 0)
   nil)
 
-(defun modeline-fact (key text &key icon face help command buffer file)
+(defun modeline-fact (key text &key icon face help command buffer)
   "Say TEXT about a buffer on its modeline, under the name KEY, wherever the strip has
 a `%i'. Saying it again under the same KEY changes it where it stands, and a TEXT of
 NIL takes it down.
 
 For what is true of a *page* and worth a glance: how many files are in a listing,
-which kernel a notebook runs on, how many errors a file has. Small, and only what
-somebody would want to know: a fact is there all day. Say it when it changes, and it
-is drawn from then on without asking you; nothing calls back.
+which kernel a notebook runs on. Small, and only what somebody would want to know: a
+fact is there all day. Say it when it changes, and it is drawn from then on without
+asking you; nothing calls back. One called `:where' is where you are in the page, and
+stands at the end of the strip where a document has its percentage.
 
 ICON is a shape by name, FACE a name from `face-list'. HELP is what pointing at it
-says and COMMAND the name of the command a click calls, \"lsp-list-diagnostics\".
-It is about the live buffer, or the one with the id BUFFER, or the one visiting
-FILE. A buffer's facts go when it changes its major mode.
+says and COMMAND the name of the command a click calls, \"dired-filter\". It is about
+the live buffer, or the one with the id BUFFER. A buffer's facts go when it changes its
+major mode.
 
   (modeline-fact :files \"41 files\" :help \"12 of them hidden\")"
   (%do "modeline-fact"
-       (%fields (string-downcase (string key)) text (and text icon) help command file)
-       (if file -1 (or buffer (%query "buffer-id" 0 0)))
+       (%fields (string-downcase (string key)) text (and text icon) help command)
+       (or buffer (%query "buffer-id" 0 0))
        (%face-number face))
   nil)
 
@@ -1602,49 +1591,47 @@ editor keeps for a headless session. Your init runs after this and may
 `clear-modeline' and say something else entirely; that is the whole point."
   (clear-modeline)
 
-  ;; Blanks between two segments are how far apart they are, and nothing else: the
-  ;; strip is measured, so one is a word's gap and makes them one thing, and two or
-  ;; more make them two. What a pill or a slanted block goes round is a run of the
-  ;; first kind.
-  ;;
   ;; Left: what you are doing, and to what.
   ;;
-  ;; The mode first, in the colour of the state, because modal editing's one
+  ;; The pill first, in the colour of the state, because modal editing's one
   ;; recurring cost is losing track of which mode you are in and the thing that
   ;; fixes it is a shape at the left edge that is a different colour in each —
-  ;; recognisable at the edge of vision, which a word is not.
+  ;; recognisable at the edge of vision, which coloured text on a dark strip is
+  ;; not. The spaces are its padding: the strip is a character grid, so a pill is
+  ;; as wide as its label and the label carries its own margin.
   (modeline-segment :left " %m " :face :mode :bold t :filled t)
   (modeline-segment :left "  %b" :bold t)
-  ;; `warning' for the dot, which is the one mark on the strip meaning "you have
-  ;; work that is not on disk", and so the only thing on it with a colour that
-  ;; is there because something is wrong.
+  ;; `warning' rather than bold for the dot. Bold is a near-white in most themes
+  ;; — the same near-white the buffer name beside it is already set in — so the
+  ;; one mark on the strip meaning "you have work that is not on disk" was drawn
+  ;; in the colour of everything around it.
   (modeline-segment :left " %+" :face "warning")
-  (modeline-segment :left " %r")
-  (modeline-segment :left "  recording %q" :face "error")
-  (modeline-segment :left "  %k")
-  ;; What the tab does not say, and the first thing to go where there is no room. It
-  ;; is also where a message stands for the few seconds it takes to read: a message
-  ;; is put between the two groups and moves neither.
-  (modeline-segment :left "  %d")
-  (modeline-segment :left "  %s")
+  (modeline-segment :left " %r" :face "comment")
+  ;; The message and the half-typed key sequence, both transient, both on the
+  ;; left after the file — pushing the position around as they come and go is
+  ;; exactly what the right-hand group avoids.
+  (modeline-segment :left "  %s" :face "comment")
+  (modeline-segment :left "  %k" :face "constant" :bold t)
 
-  ;; Right: what this buffer is, and where in it you are, all of it in the strip's
-  ;; own quiet ink. None of it is news.
-  ;;
-  ;; A mode's standing note comes first and keeps a colour: it is the only thing
+  ;; Right: what this buffer is, and where in it you are.
+  ;; A mode's standing note, before the buffer's own facts: it is the only thing
   ;; on the right that is *transient*, and a segment that comes and goes is less
   ;; disturbing at the edge of the group than in the middle of it. Empty almost
   ;; always, and an empty `%N' drops the whole segment.
-  ;;
-  ;; Not here, and one line in a config: the permissions (`%P') and the minor
-  ;; modes (`%n'), which are the same all day. A click on the major mode says
-  ;; what the minor ones are.
   (modeline-segment :right "%N  " :face "accent")
-  (modeline-segment :right "%i  ")
-  (modeline-segment :right "%B  ")
-  (modeline-segment :right "%M  ")
-  (modeline-segment :right "%l:%c  ")
-  (modeline-segment :right "%p")
+  ;; What a page's mode has to say about it, and nothing in a document: how much is in a
+  ;; listing, what a terminal runs.
+  (modeline-segment :right "%i  " :face "comment")
+  (modeline-segment :right "%P  " :face "comment")
+  (modeline-segment :right "%M  " :face "type")
+  (modeline-segment :right "%n" :face "comment")
+  (modeline-segment :right "%l:%c " :bold t)
+  ;; The other bookend. Where you are in the file is the one fact on the right
+  ;; that is about *reading* rather than about the buffer's identity, and a block
+  ;; at the far edge gives the strip two ends instead of one — the mode at the
+  ;; left, the position at the right, and everything that is merely information
+  ;; laid out flat between them.
+  (modeline-segment :right "  %p " :face "accent" :bold t :filled t)
   nil)
 
 (default-modeline)
@@ -1685,8 +1672,7 @@ better taken from what was drawn."
     ;; ...and its neighbour, which is the opposite claim.
     (#\r (message "read-only — nothing typed into this buffer will land"))
     ;; The buffer's name is shortened to fit; its path is not.
-    ((#\b #\d #\f) (message (or (buffer-file-name) (buffer-name))))
-    (#\q (message (format nil "recording ~a — q ends it" text)))
+    ((#\b #\f) (message (or (buffer-file-name) (buffer-name))))
     ;; The last message, clicked, is a request to see the ones before it.
     (#\s (messages-buffer))
     ;; The branch is the way to what is on it.

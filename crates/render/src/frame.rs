@@ -339,7 +339,7 @@ impl Renderer {
         self.bars.begin();
         self.open_ui_faces();
         self.measure_foot(&editor.settings);
-        self.read_message(editor);
+        self.settle_rest();
         self.dash_rows.clear();
         // Per frame, not per session: a caret from the frame before is a caret
         // for a scroll position and a window layout that no longer exist.

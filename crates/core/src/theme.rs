@@ -292,10 +292,6 @@ pub struct Theme {
     /// What everything is drawn on: the `background` setting, copied here by
     /// `apply` so that a face can be derived from it.
     pub(crate) ground: [f32; 3],
-    /// The faces coloured since the theme was loaded. A theme colours the modeline to
-    /// go with seventy-four others and a person colours it to have it that colour, and
-    /// this is how the chrome tells them apart.
-    own: Vec<HlKind>,
 }
 
 impl Default for Theme {
@@ -319,7 +315,6 @@ impl Default for Theme {
             map,
             styles: HashMap::new(),
             ground: [0.0; 3],
-            own: Vec::new(),
         }
     }
 }
@@ -378,20 +373,6 @@ impl Theme {
 
     pub fn set(&mut self, kind: HlKind, rgb: [f32; 3]) {
         self.map.insert(kind, clamp3(rgb));
-        if !self.own.contains(&kind) {
-            self.own.push(kind);
-        }
-    }
-
-    /// The theme has said all it has to say: what is coloured from here on is the
-    /// config's own word.
-    pub fn stated(&mut self) {
-        self.own.clear();
-    }
-
-    /// The colour a config gave a face, whatever theme is under it.
-    pub fn own(&self, kind: HlKind) -> Option<[f32; 3]> {
-        self.own.contains(&kind).then(|| self.map.get(&kind).copied()).flatten()
     }
 
     /// No fallback argument, unlike [`Theme::color`]: there is a right answer
@@ -423,7 +404,6 @@ impl Theme {
     pub fn reset(&mut self) {
         self.map.clear();
         self.styles.clear();
-        self.own.clear();
     }
 }
 
@@ -439,22 +419,6 @@ pub(crate) fn clamp3(c: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::*;
     use crate::tests::fresh;
-
-    /// What the chrome takes from a theme and what it takes from a config are not the
-    /// same, and the config's word goes when the theme does.
-    #[test]
-    fn a_colour_set_after_the_theme_is_the_configs_own() {
-        let mut theme = Theme::default();
-        theme.reset();
-        theme.set(HlKind::Modeline, [0.1, 0.2, 0.3]);
-        theme.stated();
-        assert_eq!(theme.own(HlKind::Modeline), None);
-        theme.set(HlKind::Modeline, [0.5, 0.0, 0.0]);
-        assert_eq!(theme.own(HlKind::Modeline), Some([0.5, 0.0, 0.0]));
-        assert_eq!(theme.own(HlKind::ModelineText), None);
-        theme.reset();
-        assert_eq!(theme.own(HlKind::Modeline), None);
-    }
 
     /// A fixed green beside a theme's own is the one colour on the page that is not its.
     #[test]

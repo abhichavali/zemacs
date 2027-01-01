@@ -2,12 +2,10 @@
 //! of it, what is written there, the accent, the panels, and the two shades of a raised
 //! edge.
 //!
-//! **The chrome is one material.** The strip of tabs, the modeline of every window, the
-//! bar of one that floats and the ground between cards all stand on [`chrome`], so that
-//! the window is a page in a frame and not a page between four strips that each chose a
-//! colour. It is the theme's own modeline colour and not a grey: a purple theme has
-//! purple furniture. The modeline of a window without the keyboard is the same ground
-//! sunk towards the page.
+//! **The chrome is one material.** The strip of tabs, the modeline of the window with the
+//! keyboard and the bar of one that floats all stand on [`chrome`], which is the theme's
+//! own `modeline`, so that the window is a page in a frame and not a page between strips
+//! that each chose a colour. What is written there is checked against it.
 
 use super::*;
 
@@ -30,7 +28,14 @@ pub(crate) fn legible(color: [f32; 3], ground: [f32; 3], least: f32) -> [f32; 3]
         return color;
     }
     let far = if contrast([1.0; 3], ground) > contrast([0.0; 3], ground) { [1.0; 3] } else { [0.0; 3] };
-    (1..10).map(|i| mix(color, far, i as f32 / 10.0)).find(|&c| contrast(c, ground) >= least).unwrap_or(far)
+    // By halves, to within a thirtieth: no further than it has to go, and a modeline
+    // asks for a dozen of these in a frame.
+    let (mut short, mut enough) = (0.0, 1.0);
+    for _ in 0..5 {
+        let t = (short + enough) / 2.0;
+        if contrast(mix(color, far, t), ground) >= least { enough = t } else { short = t }
+    }
+    mix(color, far, enough)
 }
 
 /// How light a colour looks, from 0 to 1.
@@ -67,46 +72,18 @@ fn from_oklab([light, a, b]: [f32; 3]) -> [f32; 3] {
 
 /// The one ground of the chrome: the theme's `modeline` face, hue and all.
 ///
-/// Its lightness alone is held, and only against the page. Seventy-five themes chose
-/// their bars for a strip one row tall, and from two hundredths of the way to black to
-/// a fifth of it: on tabs, bars and modelines together the one is a slab and the other
-/// cannot be seen. Most are left as they are. So is a bar of the other kind, which is
-/// black on a white page: that is inverse video, and what the theme is about.
-///
-/// A colour that a config gives the face after its theme is used exactly.
+/// The derived shade is the *fallback*: `(set-face "modeline" ...)` overrides it, and
+/// leaving it unset keeps the strip a *lighter shade of the buffer* on a light theme
+/// instead of turning it into a grey bar.
 pub(crate) fn chrome(editor: &Editor) -> [f32; 3] {
-    if let Some(own) = editor.theme.own(HlKind::Modeline) {
-        return own;
-    }
-    let (page, ink) = (editor.settings.background, editor.settings.foreground);
-    held(editor.theme.color(HlKind::Modeline, mix(page, ink, 0.14)), page)
+    modeline_bg(editor, true)
 }
 
-fn held(bar: [f32; 3], page: [f32; 3]) -> [f32; 3] {
-    let ([light, a, b], [under, ..]) = (oklab(bar), oklab(page));
-    let by = light - under;
-    let (least, most) = if under > 0.8 { (0.04, 0.13) } else { (0.05, 0.25) };
-    match by.abs() {
-        d if d >= least && d <= most || d > 0.5 => bar,
-        d => from_oklab([under + d.clamp(least, most).copysign(by), a, b]),
-    }
-}
-
-/// What a modeline stands on: the chrome, sunk towards the page in a window without the
-/// keyboard. `modeline-inactive` is for a config that wants to say what that is: a
-/// theme's was chosen to go with a bar that the rest of the window did not match.
-///
-/// Half way is the middle of the grey where the bar is inverse video, and a grey slab
-/// is what that is least like: it goes as far as the widest of the others would.
+/// What a modeline stands on, with the keyboard and without.
 pub(crate) fn modeline_bg(editor: &Editor, is_active: bool) -> [f32; 3] {
-    let bar = chrome(editor);
-    if is_active {
-        return bar;
-    }
-    let page = editor.settings.background;
-    let far = (oklab(bar)[0] - oklab(page)[0]).abs();
-    let idle = || mix(page, bar, 0.45 * (0.25 / far).min(1.0));
-    editor.theme.own(HlKind::ModelineInactive).unwrap_or_else(idle)
+    let (kind, t) = if is_active { (HlKind::Modeline, 0.14) } else { (HlKind::ModelineInactive, 0.06) };
+    let derived = mix(editor.settings.background, editor.settings.foreground, t);
+    editor.theme.color(kind, derived)
 }
 
 /// What stands on one ground of the chrome: the part that matters, and the rest.
@@ -119,8 +96,11 @@ pub(crate) struct Letters {
 
 impl Letters {
     /// On a ground of the chrome. The quiet words are in the colour the theme has for
-    /// what is beside the point, its comments', and not in a grey of its text. In a
-    /// window without the keyboard both are nearer the ground.
+    /// what is beside the point, its comments', and not in a grey of its text.
+    ///
+    /// In a window without the keyboard both are sunk part of the way back into the bar
+    /// they sit on, which keeps the hue the theme asked for: dimming is the
+    /// *relationship* between the two bars, not a licence to pick a second colour.
     pub(crate) fn on(editor: &Editor, ground: [f32; 3], active: bool) -> Self {
         let fg = editor.settings.foreground;
         // The theme's word for it, where its bar is still the one that was for.
@@ -134,7 +114,7 @@ impl Letters {
             true => Letters { ground, strong: text, quiet },
             false => Letters {
                 ground,
-                strong: legible(mix(ground, text, 0.68), ground, 4.0),
+                strong: legible(mix(ground, text, 0.55), ground, 3.0),
                 quiet: legible(mix(ground, quiet, 0.85), ground, 3.0),
             },
         }
@@ -151,13 +131,13 @@ impl Letters {
         legible(editor.theme.color(HlKind::Warning, accent(editor)), self.ground, 3.0)
     }
 
-    /// Knocked out of a solid block of `block`: in the page's colour, as if the block had
-    /// been cut, or in the theme's text where that is the one that can be read there. On a
-    /// block half way between them neither can, and the nearer of them goes on until it is.
-    pub(crate) fn cut(editor: &Editor, block: [f32; 3]) -> Self {
+    /// Knocked out of a solid block of `block`: in the colour of the bar it is on, as if
+    /// it had been cut, or in whichever of the theme's page and text can be read there. On
+    /// a block half way between them none can, and the nearer goes on until it is.
+    pub(crate) fn cut(editor: &Editor, block: [f32; 3], bar: [f32; 3]) -> Self {
         let (page, fg) = (editor.settings.background, editor.settings.foreground);
         let clear = |c: &[f32; 3]| contrast(*c, block) >= 4.5;
-        let ink = [page, fg].into_iter().find(clear).unwrap_or_else(|| {
+        let ink = [bar, page, fg].into_iter().find(clear).unwrap_or_else(|| {
             // Black or white, whichever `legible` will go to, and from the one on its way.
             let dark = contrast([0.0; 3], block) >= contrast([1.0; 3], block);
             let from = if (luma(page) < luma(fg)) == dark { page } else { fg };
@@ -238,11 +218,6 @@ pub(crate) fn highlight_shade(base: [f32; 3]) -> [f32; 3] {
 /// shadow shade.
 pub(crate) fn shadow_shade(base: [f32; 3]) -> [f32; 3] {
     lit(base, 0.27 * lightness(base) - 0.45)
-}
-
-/// The floor of a well in a raised bar.
-pub(crate) fn sunk(ground: [f32; 3]) -> [f32; 3] {
-    lit(ground, 0.06 * lightness(ground) - 0.10)
 }
 
 fn lightness(c: [f32; 3]) -> f32 {

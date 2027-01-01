@@ -27,7 +27,7 @@
 
 use std::path::PathBuf;
 
-use zemacs_core::modeline::{Fact, Of};
+use zemacs_core::modeline::Fact;
 use zemacs_core::{BufferId, BufferKind, Editor, EditorCommand, HlKind, Key, Mode};
 use zemacs_term::{Command, Input, Mouse, Run, Screen, Select, Terminal};
 use zemacs_tramp as tramp;
@@ -910,7 +910,7 @@ impl Term {
         // what was said of the one before it down.
         for (buffer, fact) in told {
             let fact = (!fact.text.is_empty()).then_some(fact);
-            editor.apply(EditorCommand::Fact { of: Of::Buffer(buffer), key: "program".into(), fact });
+            editor.apply(EditorCommand::Fact { buffer, key: "program".into(), fact });
             editor.touch();
         }
 

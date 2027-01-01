@@ -908,22 +908,17 @@ builds on."
      (:interview (%lc-interview problem)))))
 
 (defun %lc-say (slug)
-  "Keep how hard SLUG is, and how your code last did, on the modelines of its page and of
-the code itself: one of the two is where you are looking."
+  "Keep how hard SLUG is, and how your code last did, on the page's modeline."
   (let* ((difficulty (jget (gethash slug *lc-problems*) "difficulty"))
          (result (gethash slug *lc-results*))
          (judged (and result (not (keywordp result)) (%lc-status result))))
-    (dolist (id (remove nil (list (and (equal slug *lc-page-slug*) *lc-page*)
-                                  (and (equal slug (second *lc-code*)) (first *lc-code*)))))
-      (modeline-fact :leetcode-difficulty difficulty :buffer id :face (%ui-tone (%lc-tone difficulty))
-                     :command "leetcode-problem" :help "Click for the problem")
-      (modeline-fact :leetcode-result
-                     (cond (judged (first judged))
-                           (result (if (eq result :submit) "submitting" "testing")))
-                     :buffer id :face (and judged (%ui-tone (second judged)))
-                     :icon (if judged (third judged) "spinner")
-                     :command "leetcode-result"
-                     :help (format nil "~@[~a. ~]Click for the whole of it" (and judged (%lc-numbers result)))))))
+    (modeline-fact :result (cond (judged (first judged))
+                                 (result (if (eq result :submit) "submitting" "testing")))
+                   :buffer *lc-page* :face (and judged (%ui-tone (second judged)))
+                   :command "leetcode-result"
+                   :help (format nil "~@[~a. ~]Click for the whole of it" (and judged (%lc-numbers result))))
+    (modeline-fact :difficulty difficulty :buffer *lc-page* :face (%ui-tone (%lc-tone difficulty))
+                   :command "leetcode-problem" :help "Click for the problem")))
 
 (defun %lc-draw (&optional top)
   "Put the page up as things stand. TOP starts it at its beginning."
@@ -1082,8 +1077,7 @@ the code itself: one of the two is where you are looking."
                         (t (%lc-door-page)))
                   top)
     (let ((solved (jget *lc-list* "solved")))
-      (modeline-fact :leetcode-solved (and solved (format nil "~d solved" solved))
-                     :buffer *lc-list-page* :icon "check"))))
+      (modeline-fact :solved (and solved (format nil "~d solved" solved)) :buffer *lc-list-page*))))
 
 (define-derived-mode leetcode-page-mode nil)
 (define-derived-mode leetcode-list-mode nil)

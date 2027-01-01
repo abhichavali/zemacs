@@ -1,194 +1,140 @@
-//! The modeline's arithmetic: which parts are one thing, what a narrow window drops,
-//! that a click names what is drawn under it, and that a strip has the room its style
-//! draws in.
+//! The modeline's arithmetic: that it is the text's own grid, what a narrow window drops,
+//! that a click names what is drawn under it, and how tall a strip is.
 
 use super::*;
-use zemacs_core::look::{Density, ModelineStyle};
+use zemacs_core::look::ModelineStyle;
 
-const GAPS: Gaps = Gaps { word: 5, block: 14, pad: 0, chip: 7 };
-
-/// A segment that says `text`, its blanks included, asked for by `template`.
-fn seg(template: &'static str, text: &str, filled: bool) -> (&'static str, modeline::Segment) {
-    (template, modeline::Segment { text: text.into(), filled, ..Default::default() })
+fn part(template: &'static str, text: &str) -> Piece<'static> {
+    Piece::new(template, modeline::Segment { text: text.into(), ..Default::default() })
 }
 
-/// Ten pixels to a character. A name may be cut to four of them, a message to six.
-fn measure(p: &Piece) -> (i32, i32) {
-    let w = p.text.chars().count() as i32 * 10;
-    let least = if p.is('b') { 40 } else if p.is('s') { 60 } else { w };
-    (w, w.min(least))
-}
-
+/// The shipped strip, as it is for a file that is not saved.
 fn shipped() -> (Vec<Piece<'static>>, Vec<Piece<'static>>) {
-    let left = [
-        seg(" %m ", " NORMAL ", true),
-        seg("  %b", "  main.rs", false),
-        seg(" %+", " ●", false),
-        seg("  %s", "  wrote 12 lines", false),
-    ];
-    let right = [
-        seg("%B  ", "main  ", false),
-        seg("%M  ", "Rust  ", false),
-        seg("%l:%c  ", "12:40  ", false),
-        seg("%p", "45%", false),
-    ];
-    (parts(&left, measure), parts(&right, measure))
+    let left = [(" %m ", " NORMAL "), ("  %b", "  main.rs"), (" %+", " ●"), ("  %s", "  wrote 12 lines")];
+    let right = [("%P  ", "rw-r--r--  "), ("%M  ", "Rust  "), ("%l:%c ", "12:40 "), ("  %p ", "  45% ")];
+    let all = |side: &[(&'static str, &str)]| side.iter().map(|(t, s)| part(t, s)).collect();
+    (all(&left), all(&right))
 }
 
-fn texts<'p>(parts: &'p [Piece]) -> Vec<&'p str> {
-    parts.iter().map(|p| p.template.trim()).collect()
-}
-
-/// Blanks are not drawn, they are how far apart two things are: one is a word's gap,
-/// and more make it two things.
-#[test]
-fn a_blank_joins_two_parts_and_two_blanks_part_them() {
+/// In `cols` cells of ten pixels, from a margin of eight.
+fn laid(cols: i32) -> Vec<Piece<'static>> {
     let (left, right) = shipped();
-    let (parts, blocks) = lay_strip(left, right, 2000, GAPS);
-    assert!(parts.iter().all(|p| p.text == p.text.trim()));
-    let of: Vec<_> = blocks.iter().map(|b| texts(&parts[b.parts.clone()])).collect();
-    let want: &[&[&str]] = &[&["%m"], &["%b", "%+"], &["%s"], &["%B"], &["%M"], &["%l:%c"], &["%p"]];
-    assert_eq!(of, want);
-    // The name and its dot are a word apart, and the last part ends with the strip.
-    assert_eq!(parts[2].x, parts[1].x + parts[1].w + GAPS.word);
-    assert_eq!(parts.last().map(|p| p.x + p.w), Some(2000));
-    // A template a config wrote with no blank between is one word.
-    let run = [seg("%l:", "12:", false), seg("%c", "40", false)];
-    let (parts, blocks) = lay_strip(parts_of(&run), Vec::new(), 500, GAPS);
-    assert_eq!((parts[1].x, blocks.len()), (30, 1));
+    lay_strip(left, right, 8, cols * CW, CW)
 }
 
-fn parts_of(side: &[(&'static str, modeline::Segment)]) -> Vec<Piece<'static>> {
-    parts(side, measure)
+fn templates(parts: &[Piece]) -> String {
+    parts.iter().map(|p| p.template.trim()).collect::<Vec<_>>().join(" ")
+}
+
+/// Every blank of a template is a cell, a block's own at its ends with them, and the two
+/// groups are at the two ends whatever is between them.
+#[test]
+fn a_strip_is_laid_on_the_texts_own_cells() {
+    let parts = laid(100);
+    assert_eq!(templates(&parts), "%m %b %+ %s %P %M %l:%c %p");
+    let cells: Vec<_> = parts.iter().map(|p| (p.span(CW).0 - 8) / CW).collect();
+    assert_eq!(cells, [0, 8, 17, 19, 71, 82, 88, 94]);
+    assert!(parts.iter().all(|p| (p.span(CW).0 - 8) % CW == 0));
+    for side in [&parts[..4], &parts[4..]] {
+        for two in side.windows(2) {
+            let (x, w) = two[0].span(CW);
+            assert_eq!(x + w, two[1].span(CW).0, "{two:?}");
+        }
+    }
+    let (x, w) = parts[7].span(CW);
+    assert_eq!(x + w, 8 + 100 * CW, "the position ends the strip");
+    // The words of a block are a cell in from its edge.
+    assert_eq!((parts[0].x, parts[0].words(CW)), (8 + CW, 8 + CW));
 }
 
 /// As a window narrows its strip loses whole parts, the least useful first, and what
 /// is left never runs into its neighbour or out of the window.
 #[test]
 fn a_narrow_strip_drops_the_least_useful_part_whole() {
-    for room in 0..=700 {
-        let (left, right) = shipped();
-        let (parts, blocks) = lay_strip(left, right, room, GAPS);
-        assert!(!parts.is_empty(), "a strip that says nothing at {room}");
-        for b in blocks.windows(2) {
-            assert!(b[0].x + b[0].w <= b[1].x, "{room}: {b:?}");
+    for cols in 0..=90 {
+        let parts = laid(cols);
+        assert!(!parts.is_empty(), "a strip that says nothing at {cols}");
+        for two in parts.windows(2) {
+            let (x, w) = two[0].span(CW);
+            assert!(x + w <= two[1].span(CW).0, "{cols}: {two:?}");
         }
         for p in &parts {
-            let whole = p.is('b') || p.is('s') || p.w == p.text.chars().count() as i32 * 10;
-            assert!(whole, "half of {} at {room}", p.template);
+            let may_be_cut = ["%b", "%s"].contains(&p.template.trim());
+            assert!(may_be_cut || p.w == str_cells(&p.text), "half of {} at {cols}", p.template);
         }
-        if parts.len() > 1 {
-            let end = blocks.last().map_or(0, |b| b.x + b.w);
-            assert!(end <= room, "{room}: {blocks:?}");
+        if let [.., last] = &parts[..] {
+            let (x, w) = last.span(CW);
+            assert!(parts.len() == 1 || x + w <= 8 + cols * CW, "{cols}: {last:?}");
         }
     }
-    let left_at = |room| {
-        let (left, right) = shipped();
-        texts(&lay_strip(left, right, room, GAPS).0).join(" ")
-    };
-    assert_eq!(left_at(620), "%m %b %+ %s %B %M %l:%c %p");
-    // The branch before the language, though the room it was too long for still
-    // holds a percentage; both before the message; and the message before the line.
-    assert_eq!(left_at(380), "%m %b %+ %s %M %l:%c %p");
-    assert_eq!(left_at(330), "%m %b %+ %s %l:%c %p");
-    assert_eq!(left_at(230), "%m %b %+ %l:%c");
+    assert_eq!(templates(&laid(72)), "%m %b %+ %s %P %M %l:%c %p");
+    // Permissions nobody reads first; then the language; then what was said, and where.
+    assert_eq!(templates(&laid(50)), "%m %b %+ %s %M %l:%c %p");
+    assert_eq!(templates(&laid(46)), "%m %b %+ %s %l:%c %p");
+    // What a message leaves when there is not room for a word or two of it.
+    assert_eq!(templates(&laid(40)), "%m %b %+ %M %l:%c %p");
+    assert_eq!(templates(&laid(34)), "%m %b %+ %l:%c %p");
     // What is left is what the next key will do, and to what.
-    assert_eq!(left_at(150), "%m %b %+");
-    assert_eq!(left_at(30), "%b");
+    assert_eq!(templates(&laid(20)), "%m %b %+");
+    assert_eq!(templates(&laid(6)), "%b");
 }
 
-/// A message is what gives way when it is long, before a part it stands beside goes.
+/// A message is what gives way when it is long, and nothing beside it moves.
 #[test]
 fn a_long_message_is_cut_and_not_what_is_beside_it() {
-    let left = [seg("  %b", "  main.rs", false), seg("  %s", &format!("  {}", "word ".repeat(40)), false)];
-    let right = [seg("%l:%c", "12:40", false)];
-    let (parts, _) = lay_strip(parts_of(&left), parts_of(&right), 400, GAPS);
-    assert_eq!(texts(&parts), ["%b", "%s", "%l:%c"]);
-    assert_eq!(parts[0].w, 70, "the name is whole");
-    assert!(parts[1].w >= 200 && parts[1].x + parts[1].w + GAPS.block <= parts[2].x, "{parts:?}");
-}
-
-/// A message goes between the two groups and moves neither, however long it is. Where
-/// there is no room for even a little of it, it has the right group's until it is read;
-/// the mode and the name are never what gives way.
-#[test]
-fn a_message_goes_between_the_groups_and_moves_neither() {
-    let (left, right) = shipped();
-    let quiet: Vec<_> = left.into_iter().filter(|p| !p.is('s')).collect();
-    let at = |room: i32, text: &str| {
-        let (mut parts, mut blocks) = lay_strip(quiet.clone(), right.clone(), room, GAPS);
-        let before = parts.clone();
-        let said = parts_of(&[seg("  %s", &format!("  {text}"), false)]).remove(0);
-        say(&mut parts, &mut blocks, said, room, 60, GAPS);
-        (before, parts, blocks)
+    let at = |said: &str| {
+        let (mut left, right) = shipped();
+        left[3] = part("  %s", &format!("  {said}"));
+        lay_strip(left, right, 8, 80 * CW, CW)
     };
-    for text in ["ok", "wrote 12 lines", &"word ".repeat(60)] {
-        for room in 0..=900 {
-            let (before, parts, blocks) = at(room, text);
-            let rest: Vec<_> = parts.iter().filter(|p| !p.is('s')).cloned().collect();
-            let left = before.iter().filter(|p| p.is('m') || p.is('b') || p.is('+')).count();
-            assert!(rest == before || rest == before[..left], "{room}: {rest:?}");
-            assert_eq!(blocks.iter().map(|b| b.parts.len()).sum::<usize>(), parts.len());
-            for b in blocks.windows(2) {
-                assert!(b[0].x + b[0].w <= b[1].x && b[0].parts.end == b[1].parts.start, "{room}: {b:?}");
-            }
-            if let Some(i) = parts.iter().position(|p| p.is('s')) {
-                assert!(parts[i].w >= parts[i].full.min(60) && parts[i].x + parts[i].w <= room, "{room}");
-                // A click on it is a click on the message.
-                let hit = part_at(&parts, &blocks, parts[i].x + 1).map(|p| p.template);
-                assert_eq!(hit, Some("  %s"));
-            }
-        }
+    let (short, long) = (at("ok"), at(&"word ".repeat(40)));
+    assert_eq!(templates(&short), templates(&long));
+    for (a, b) in short.iter().zip(&long) {
+        assert_eq!(a.x, b.x, "{} moved", a.template);
     }
-    assert!(at(900, "ok").1.iter().any(|p| p.is('p')), "a wide window has both");
-    let narrow = at(330, "wrote 12 lines").1;
-    assert!(narrow.iter().any(|p| p.is('s')) && !narrow.iter().any(|p| p.is('l')), "{narrow:?}");
+    let (x, w) = long[3].span(CW);
+    assert_eq!(x + w + CW, long[4].span(CW).0, "up to one cell from what is after it");
+    assert_eq!(long[1].w, 7, "the name is whole");
 }
 
-/// The boundary between two parts, the end of a chip past its words, and the empty
-/// middle of a strip: what a click says it hit is what was drawn there.
+/// A part is pressed anywhere on it, its own blanks and all, which for a block is what is
+/// painted; and the empty middle of a strip is nothing.
 #[test]
 fn a_click_on_the_modeline_names_the_part_it_landed_on() {
-    let (left, right) = shipped();
-    let (parts, blocks) = lay_strip(left, right, 900, GAPS);
-    let at = |x| part_at(&parts, &blocks, x).map(|p| p.template.trim());
-    assert_eq!((at(0), at(73)), (Some("%m"), Some("%m")), "the chip and not only its word");
-    assert_eq!(at(74), None, "the gap after it is nobody's");
-    let (name, dot) = (&parts[1], &parts[2]);
-    assert_eq!((at(name.x), at(name.x + name.w - 1)), (Some("%b"), Some("%b")));
-    assert_eq!((at(dot.x - 1), at(dot.x)), (Some("%+"), Some("%+")), "halfway to its neighbour");
-    assert_eq!(at(450), None);
-    assert_eq!((at(899), at(900), at(-1)), (Some("%p"), None, None));
+    let parts = laid(100);
+    let at = |cell: i32| part_at(&parts, 8 + cell * CW, CW).map(|p| p.template.trim());
+    assert_eq!((at(0), at(7)), (Some("%m"), Some("%m")), "the block and not only its word");
+    assert_eq!((at(8), at(16), at(17), at(18)), (Some("%b"), Some("%b"), Some("%+"), Some("%+")));
+    assert_eq!(at(50), None);
+    assert_eq!((at(99), at(100)), (Some("%p"), None));
+    assert_eq!(part_at(&parts, 7, CW), None, "the margin");
 }
 
-/// Whatever the look, the strip a pane keeps is tall enough for its words with the
-/// config's padding whole, and the bar is inside it.
+/// An icon is two cells in front of the words it belongs to.
 #[test]
-fn every_style_keeps_the_room_it_draws_in() {
+fn a_fact_with_an_icon_has_room_for_it() {
+    let icon = Some(std::sync::Arc::from("git.svg"));
+    let p = Piece::new("%i  ", modeline::Segment { text: "main  ".into(), icon, ..Default::default() });
+    assert_eq!((p.w, p.after, p.words(CW) - p.x), (6, 2, 2 * CW));
+}
+
+/// Whatever the style a strip is a line of text, its padding and the box round it, and
+/// only a raised one has a box that nobody asked for.
+#[test]
+fn a_strip_is_as_tall_as_a_line_and_what_a_config_puts_round_it() {
     use ModelineStyle::*;
-    for modeline in [Flat, Line, Bevel, Pills, Island, Slant, Bare] {
-        for (relief, pad, border) in [(0, 0, 1), (3, 12, 0), (-16, 64, 3)] {
-            for density in [Density::Compact, Density::Normal, Density::Roomy] {
-                let mut set = Settings { modeline_relief: relief, modeline_pad: pad, ..Settings::default() };
-                (set.look.modeline, set.look.border, set.look.density) = (modeline, border, density);
-                let h = modeline_h(LH, 2.0, &set);
-                let rect = modeline_rect(Area { x: 40, y: 0, w: 900, h: 700 }, h);
-                let bar = bar_in(rect, strip_room(&set, 2.0));
-                let edges = 2 * relief.abs();
-                assert!(bar.h >= LH + pad + edges, "{modeline:?} {bar:?} {pad} {relief}");
-                assert!(bar.x >= rect.x && bar.x + bar.w <= rect.x + rect.w, "{modeline:?} {bar:?}");
-                assert!(bar.y >= rect.y && bar.y + bar.h <= rect.y + rect.h, "{modeline:?} {bar:?}");
-                // Clear of the window's edges, for the two that float.
-                assert_eq!(bar.y + bar.h < rect.y + rect.h, matches!(modeline, Pills | Island));
+    for modeline in [Flat, Line, Bevel, Slant] {
+        for (relief, pad) in [(0, 0), (0, 8), (3, 12), (-16, 64)] {
+            let mut set = Settings { modeline_relief: relief, modeline_pad: pad, ..Settings::default() };
+            set.look.modeline = modeline;
+            let edge = if modeline == Bevel && relief == 0 { 3 } else { relief.abs() };
+            let h = modeline_h(LH, 2.0, &set);
+            assert_eq!(h, LH + pad + 2 * edge, "{modeline:?} {relief} {pad}");
+            // A window with room for less than a strip has less of one, and no negative.
+            for room in 0..h + 4 {
+                let rect = modeline_rect(Area { x: 0, y: 0, w: 9, h: room }, h);
+                assert!(rect.h == room.min(h) && rect.y + rect.h == room, "{rect:?}");
             }
-        }
-        // A window with room for less than a strip has less of one, and no negative.
-        let mut set = Settings::default();
-        set.look.modeline = modeline;
-        for h in 0..40 {
-            let rect = modeline_rect(Area { x: 0, y: 0, w: 9, h }, modeline_h(LH, 2.0, &set));
-            let bar = bar_in(rect, strip_room(&set, 2.0));
-            assert!(bar.w >= 0 && bar.h >= 0 && bar.y + bar.h <= h, "{modeline:?} {h} {bar:?}");
         }
     }
 }
@@ -200,25 +146,19 @@ fn a_colour_is_moved_until_it_can_be_read() {
     assert!((contrast(black, white) - 21.0).abs() < 0.1 && contrast(yellow, yellow) < 1.01);
     assert_eq!(legible(yellow, black, 4.5), yellow, "nothing wrong with it there");
     for ground in [white, [0.5; 3], [0.93, 0.9, 0.8], yellow] {
-        assert!(contrast(legible(yellow, ground, 4.5), ground) >= 4.5, "{ground:?}");
+        let c = contrast(legible(yellow, ground, 4.5), ground);
+        assert!((4.5..5.2).contains(&c), "and no further than it has to: {c} on {ground:?}");
     }
 }
 
 /// The two halves of a slope are the whole of its box between them, or a line of the
-/// ground would show where two parts meet; and the signs are not empty.
+/// ground would show where two parts meet.
 #[test]
 fn the_drawn_shapes_cover_what_they_should() {
     let alpha = |s, w, h| shape_mask(s, w, h).chunks(4).map(|p| i32::from(p[3])).collect::<Vec<_>>();
     for (w, h) in [(9, 28), (18, 56), (7, 7)] {
         for (a, b) in alpha(Shape::SlopeEnd, w, h).iter().zip(alpha(Shape::SlopeStart, w, h)) {
             assert!((a + b - 255).abs() <= 1, "{a} and {b} in {w}x{h}");
-        }
-    }
-    for sign in [Shape::Padlock, Shape::Branch] {
-        for side in [9, 14, 30] {
-            let mask = alpha(sign, side, side);
-            let ink = mask.iter().sum::<i32>() / 255;
-            assert!(ink > side && ink < side * side * 2 / 3, "{sign:?} at {side}: {ink}");
         }
     }
 }
@@ -257,8 +197,8 @@ fn under_the_which_key_panel_the_strip_says_only_what_was_typed() {
         left.into_iter().map(|(_, s)| s.text).collect::<Vec<_>>()
     };
     let name = || said("  %b", "  main.rs");
-    assert_eq!(after(vec![name(), said("  %k", "     [SPC f]"), said("  %s", list)], "SPC f"), ["  main.rs", "     [SPC f]"]);
-    assert_eq!(after(vec![name(), said("  %s", list)], "SPC f"), ["  main.rs", "  SPC f"]);
+    assert_eq!(after(vec![name(), said("  %k", "     [SPC f]"), said("  %s", list)], "SPC f"), ["  main.rs", "  SPC f-"]);
+    assert_eq!(after(vec![name(), said("  %s", list)], "SPC f"), ["  main.rs", "  SPC f-"]);
     // A table somebody asked to read, with nothing typed.
     assert_eq!(after(vec![name(), said("  %s", list)], ""), ["  main.rs"]);
 }

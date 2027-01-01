@@ -108,8 +108,6 @@ pub enum EditorCommand {
     /// Empty the face table — see [`Theme::reset`]. `load-theme` sends this
     /// before it loads the file, so nothing survives from the theme before.
     ResetFaces,
-    /// The theme's file has been loaded: see [`Theme::stated`](crate::Theme::stated).
-    ThemeStated,
     SetLineNumbers(bool),
     /// Space-separated line endings that open a block, for auto-indent — see
     /// [`Settings::indent_openers`]. Empty is "only copy the previous indent".
@@ -490,7 +488,7 @@ pub enum EditorCommand {
     Modeline(Option<(bool, modeline::Spec)>),
     /// What a buffer's page has to say on its modeline under one name, or nothing any
     /// more. See [`modeline::Fact`].
-    Fact { of: modeline::Of, key: String, fact: Option<modeline::Fact> },
+    Fact { buffer: BufferId, key: String, fact: Option<modeline::Fact> },
 
     /// corfu: the in-buffer completion popup, which is which-key's sibling and
     /// is filled the same way — see [`CompletionEdit`] and [`Completion`].

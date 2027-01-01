@@ -68,11 +68,10 @@ fn a_narrow_strip_drops_the_least_useful_part_whole() {
         }
     }
     assert_eq!(templates(&laid(72)), "%m %b %+ %s %P %M %l:%c %p");
-    // Permissions nobody reads first; then the language; then what was said, and where.
+    // Permissions nobody reads first; then what was said, when there is not room for a
+    // word or two of it; then the language.
     assert_eq!(templates(&laid(50)), "%m %b %+ %s %M %l:%c %p");
-    assert_eq!(templates(&laid(46)), "%m %b %+ %s %l:%c %p");
-    // What a message leaves when there is not room for a word or two of it.
-    assert_eq!(templates(&laid(40)), "%m %b %+ %M %l:%c %p");
+    assert_eq!(templates(&laid(46)), "%m %b %+ %M %l:%c %p");
     assert_eq!(templates(&laid(34)), "%m %b %+ %l:%c %p");
     // What is left is what the next key will do, and to what.
     assert_eq!(templates(&laid(20)), "%m %b %+");

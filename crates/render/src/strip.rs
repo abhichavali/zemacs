@@ -98,9 +98,10 @@ fn worth(template: &str) -> u8 {
             'p' => 9,
             'k' => 8,
             'l' | 'c' => 7,
-            's' => 6,
-            'M' | 'i' => 5,
-            'B' | 'N' => 4,
+            'M' => 6,
+            // After what is there all day: the last one stays until the next, read or not.
+            's' => 5,
+            'i' | 'B' | 'N' => 4,
             'r' => 3,
             'P' => 2,
             _ => 1,

@@ -397,7 +397,6 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 "width" => b.width = length(value, ":width")?,
                 "height" => b.height = length(value, ":height")?,
                 "align" => b.align = align(value)?,
-                "style" => b.style = style(value)?,
                 "min-width" => b.min.0 = int32(value, ":min-width")?,
                 "min-height" => b.min.1 = int32(value, ":min-height")?,
                 "max-width" => b.max.0 = int32(value, ":max-width")?,
@@ -431,6 +430,7 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                 }
                 "lift" => skin.lift = ranged(value, ":lift", 0, 64)? as u8,
                 "strip" => skin.strip = strip(value)?,
+                "style" => skin.style = style(value)?,
                 "item" => b.item = boolean(value, ":item")?,
                 "help" => b.help = Some(string(value, ":help")?).filter(|s| !s.is_empty()).map(Into::into),
                 "tag" => b.tag = tag(value)?,

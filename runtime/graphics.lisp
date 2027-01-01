@@ -1,7 +1,7 @@
 ;;;; graphics.lisp — drawing: shapes, gradients, shadows, glass, motion, shaders.
 ;;;;
 ;;;; A page of `gui.lisp' is boxes and words. This is the rest of what a browser
-;;;; gives a page: `canvas', a drawing in a page; `:style' on a `block', which is
+;;;; gives a page: `canvas', a drawing in a page; the looks of a `block', which are
 ;;;; what CSS puts on a box; and `backdrop-paint', a drawing behind the text.
 ;;;; `docs/graphics.org' is the account of it with examples, and `M-x
 ;;;; graphics-gallery' shows every one of them working.
@@ -72,11 +72,8 @@ they are in `canvas'; anywhere else they are what they say."
         (t (write-char #\Space out) (%draw-list item out))))
 
 (defun %scene-style (style)
-  "What `:style' of a `block' prints as: a list of keywords, in one string."
-  (cond ((null style) "nil")
-        ((not (keywordp (first style)))
-         (error "scene: a :style is keywords and their values, got ~s" style))
-        (t (%scene-string (with-output-to-string (out) (%draw-list style out))))))
+  "What `%block-args' gathered of how a `block' looks, in one string."
+  (%scene-string (with-output-to-string (out) (%draw-list style out))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The canvas

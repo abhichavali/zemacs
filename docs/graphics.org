@@ -7,7 +7,7 @@ form that made it; this page is what each form takes.
 There are three ways in, and they share one vocabulary of colours, fills and effects:
 
 | =(canvas ...)=         | a drawing, as a node of a page (=docs/gui.org= has pages)            |
-| =(block :style '(...))= | how a box of a page looks: its ground, line, shadows, what a hover does |
+| =(block :shadow ... :hover ...)= | how a box of a page looks: its ground, line, shadows, what a hover does |
 | =(backdrop-paint ...)= | a fill behind the text of every window                               |
 
 * A first drawing
@@ -118,18 +118,24 @@ Glass is =:backdrop= under a fill that lets it through:
 
 * A box of the page
 
-=:style= on a =block= takes all of the table above but =:stroke=, which is =:border= and
-=:border-width= there, and =:radius=. The box is laid out as it was, and its words and
-children are drawn on it, and move, fade and turn with it.
+A =block= takes the same keys as a shape, beside the ones it has for its layout:
+=:background= is its fill and =:border= its stroke, which may be a colour or a gradient
+where they are otherwise a face, and =:radius=, =:border-width=, =:shadow=, =:glow=,
+=:opacity=, =:blend=, =:move= and the others that turn it, =:filter=, =:backdrop=,
+=:clip=, =:mask=, =:hover=, =:enter= and =:transition= are those of the table above. The
+box is laid out as it was, and its words and children are drawn on it, and move, fade and
+turn with it. The widgets that hand their arguments on to a =block=, =ui-card= and =ui-row=
+among them, take them too.
 
 #+begin_src lisp
-(block :pad (points 18)
-  :style '(:radius 14 :fill (linear 150 "accent 34%" "keyword 16%")
-           :border "text / 14%"
-           :shadow ((0 2 4 "shade / 40%") (0 16 32 -8 "accent / 45%"))
-           :transition 180 :hover (:move (0 -3) :border "accent / 80%"))
-  (text "A card"))
+(ui-card :background '(linear 150 "accent 34%" "keyword 16%")
+         :border "text / 14%"
+         :shadow '((0 2 4 "shade / 40%") (0 16 32 -8 "accent / 45%"))
+         :transition 180 :hover '(:move (0 -3) :border "accent / 80%")
+  (ui-label "A card"))
 #+end_src
+
+A block that uses none of them is painted as it always was.
 
 * Motion
 

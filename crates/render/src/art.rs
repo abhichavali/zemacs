@@ -519,10 +519,14 @@ impl Renderer {
     /// Draw the shadows, the glass and the ground of a box at `area`, with corners
     /// of `radius` pixels unless it says its own. What is drawn until
     /// [`Renderer::end_style`] is in it, and is faded, turned and blurred with it.
-    pub(crate) fn begin_style(&mut self, style: &BoxStyle, node: usize, area: Area, radius: i32, around: &Around) -> Styled {
+    ///
+    /// `lift` is how far off the page it stands, and `under` the colour it is on.
+    /// Answers the colour its own ground leaves there, for the words on it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin_style(&mut self, style: &BoxStyle, node: usize, area: Area, radius: i32, lift: i32, under: [f32; 3], around: &Around) -> (Styled, Option<[f32; 3]>) {
         let id = inside(self.studio.page, style.key.map_or(node as u64, |k| k ^ (1 << 63)));
         if area.w <= 0 || area.h <= 0 {
-            return Styled(None);
+            return (Styled(None), None);
         }
         let points = self.density;
         let over = self.studio.pointer.is_some_and(|(x, y)| within(area, x, y) && self.clip_within(FULL).is_some_and(|c| within(c, x, y)));
@@ -544,8 +548,13 @@ impl Renderer {
             // It is the layer that is faint, and not each thing on it.
             self.alpha = 1.0;
         }
+        if lift > 0 {
+            let round = (radii.iter().fold(0.0f32, |a, r| a.max(*r)) * points).round() as i32;
+            self.faded(hand.alpha / self.alpha.max(1e-3), |me| me.cast_round(area, round, lift, !s.fx.backdrop.is_empty()));
+        }
         self.dressed(&Geo::Box(at, radii), at, &s.fill, s.border.as_ref(), &s.fx, hand, around);
-        Styled(was.1.then_some((s.fx, Hand { out, alpha: was.0 }, at, id)))
+        let ground = s.fill.iter().filter_map(mean).fold(None, |on, [r, g, b, a]| Some(mix(on.unwrap_or(under), [r, g, b], a)));
+        (Styled(was.1.then_some((s.fx, Hand { out, alpha: was.0 }, at, id))), ground)
     }
 
     pub(crate) fn end_style(&mut self, styled: Styled, around: &Around) {
@@ -1158,6 +1167,22 @@ fn blur_of(filters: &[Filter]) -> f32 {
     // One after another is one as wide as the two together, as normal curves go.
     let sum: f32 = filters.iter().map(|f| if let Filter::Blur(n) = f { n.v() * n.v() } else { 0.0 }).sum();
     sum.sqrt()
+}
+
+/// About what colour something painted with this is: what the words on it are read
+/// against. Nothing for a picture, which is every colour.
+fn mean(p: &Paint) -> Option<[f32; 4]> {
+    match p {
+        Paint::Solid(ink) => Some(ink.v()),
+        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } | Paint::Conic { stops, .. } => {
+            let n = stops.len().max(1) as f32;
+            Some(stops.iter().fold([0.0; 4], |sum, s| {
+                let c = s.ink.v();
+                std::array::from_fn(|i| sum[i] + c[i] / n)
+            }))
+        }
+        Paint::Image { .. } | Paint::Shader(_) => None,
+    }
 }
 
 fn recoloured(filters: &[Filter]) -> Option<[f32; 20]> {

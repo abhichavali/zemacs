@@ -1,6 +1,6 @@
 //! A drawing written as a list arrives as a drawing.
 //!
-//! What is pinned is the bridge: `canvas` and `:style` print what
+//! What is pinned is the bridge: `canvas` and the looks of a `block` print what
 //! `crates/lisp/src/graphics.rs` reads, `backdrop-paint` puts a paint behind the text
 //! and the setting follows it, a pointer on a canvas reaches the function that asked,
 //! what is wrong is said and nothing is put up, and every example of the gallery is
@@ -62,7 +62,8 @@ fn a_drawing_written_as_a_list_arrives_as_a_drawing() {
     // Shapes, computed and not; nothing for a NIL; numbers of every kind.
     lisp.eval(
         "(progn (create-buffer \"*draw*\")
-           (scene-set (block :style '(:fill accent :border \"text / 20%\" :radius 8 :hover (:move (0 -2)))
+           (scene-set (block :background 'accent :tint 40 :border \"text / 20%\" :radius 8 :hover '(:move (0 -2) :background \"card\")
+             (block :background \"card\" :border \"line\" :corners :card)
              (canvas :width 300 :units '(100 50) :on-drag (lambda (x y p) (message (format nil \"DRAG ~,1f ~,1f ~a\" x y p)))
                '(rect 0 0 1/2 1.5d0 :fill \"#ff0000\" :tag beep)
                nil
@@ -80,14 +81,18 @@ fn a_drawing_written_as_a_list_arrives_as_a_drawing() {
     assert_eq!(canvas.items[1].fill, [Paint::Solid(Ink::face(ink::TEXT))]);
     assert!(matches!(&canvas.items[4].kind, Kind::Text(t) if t.text == "a \"b\" é"));
     let Some(style) = nodes.iter().find_map(|n| match n {
-        Node::Block(b) => b.style.clone(),
+        Node::Block(b) => b.skin.as_ref()?.style.clone(),
         _ => None,
     }) else {
         panic!("no style in {nodes:?}")
     };
-    assert_eq!(style.fill, [Paint::Solid(Ink::face(ink::ACCENT))]);
+    // A face with a tint is that much of it, and the hover has another in its place.
+    assert_eq!(style.fill, [Paint::Solid(Ink::Face { face: ink::ACCENT, strength: 1.0.into(), alpha: 0.4.into() })]);
+    assert_eq!(style.over.as_ref().unwrap().fill, [Paint::Solid(Ink::face(ink::CARD))]);
     assert_eq!(style.border.as_ref().map(|b| b.side), Some(Side::Inside));
     assert!(style.over.is_some() && style.fx.transition.is_some());
+    // One that asks for no more than a skin has is a skin still.
+    assert!(nodes.iter().any(|n| matches!(n, Node::Block(b) if b.skin.as_ref().is_some_and(|s| s.style.is_none() && s.background.is_some() && s.border.is_some()))));
 
     // The pointer, as the app tells it.
     lisp.eval(format!("(%scene-point {} 12.5 3.5 :move)", canvas.drag.unwrap()));
@@ -118,7 +123,7 @@ fn a_drawing_written_as_a_list_arrives_as_a_drawing() {
     said(&shared, "GALLERY ");
     let nodes = page(&shared.lock().unwrap()).expect("a page");
     let drawn = nodes.iter().filter(|n| matches!(n, Node::Canvas { .. })).count();
-    let styled = nodes.iter().filter(|n| matches!(n, Node::Block(b) if b.style.is_some())).count();
+    let styled = nodes.iter().filter(|n| matches!(n, Node::Block(b) if b.skin.as_ref().and_then(|s| s.style.as_ref()).is_some())).count();
     assert_eq!(drawn + styled, examples, "an example that draws nothing: {:?}", shared.lock().unwrap().messages.last());
 
     let _ = std::fs::remove_dir_all(&dir);

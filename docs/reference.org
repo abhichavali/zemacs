@@ -270,6 +270,7 @@ range covers, and three are about the *lines* it touches, whole.
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
 | =hide=             | =T=, ='with-above=, =NIL=         | Its lines are not drawn, the first one with them, and =j= steps over them. ='with-above= also says that they belong to the drawn line above: =o= there opens a line after them. |
 | =underline=, =strike= | =T= or =NIL=                   | A rule under the text, or through it, in its colour. |
+| =wave=             | a name from =(face-list)=      | A wavy line under the text, in that colour: how an error or a warning is marked. |
 | =badge=            | a name from =(face-list)=      | The text on a rounded tab tinted with that colour. |
 | =align=            | ='center=, ='right=, =NIL=        | Where its lines sit between the margins. Of an image with an =image-place=, where the image does. |
 | =hang=             | columns                      | How much further in every row of the line but the first starts: a list item's text, clear of its bullet. |
@@ -669,7 +670,7 @@ has all of what each takes; =M-x graphics-gallery= shows them. In =runtime/graph
 | Call | Does |
 |------+------|
 | =(canvas &rest)=             | A drawing, as a node of a page: keywords, and shapes as quoted lists |
-| =(block :style PLIST ...)=   | How a box of a page looks: ground, line, shadows, glass, what a hover does |
+| =(block :shadow ... ...)=    | How a box of a page looks: ground, line, shadows, glass, what a hover does |
 | =(backdrop-paint &optional paint)= | A colour, gradient, image or shader behind the text of every window; none without one. =(backdrop)= is ="paint"= while there is |
 | =(points n)=                 | N points as a page's pixels, so that a size is the same on any display |
 | =(display-scale)=            | Pixels to a point: 2 on a Retina display |
@@ -3337,7 +3338,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="overlay-fold"=                             | —     | overlay    | fold? |
 | ="overlay-hide"=                             | —     | overlay    | 0 no, 1 yes, 2 and they go with the line above |
 | ="overlay-underline"= ="overlay-strike"=       | —     | overlay    | on? |
-| ="overlay-badge"= ="overlay-align"= ="overlay-image-place"= | the face, or the word; =NIL= clears | overlay | — |
+| ="overlay-wave"= ="overlay-badge"= ="overlay-align"= ="overlay-image-place"= | the face, or the word; =NIL= clears | overlay | — |
 | ="overlay-panel"=                            | face name; =NIL= clears | overlay | a stripe? |
 | ="overlay-hang"= ="overlay-priority"=          | —     | overlay    | columns; the priority |
 | ="overlay-intangible"=                       | —     | overlay    | 0 no, 1 yes, 2 as one letter |

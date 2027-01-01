@@ -143,10 +143,10 @@
 
 ;;; Styles -- a block of the page itself, with the words in it
 (block :pad (points 18) :gap (points 6) :width (points 320)
-  :style '(:radius 14 :fill (linear 150 "accent 34%" "keyword 16%")
-           :border "text / 14%"
-           :shadow ((0 2 4 "shade / 40%") (0 16 32 -8 "accent / 45%"))
-           :transition 180 :hover (:move (0 -3) :border "accent / 80%"))
+  :radius 14 :background '(linear 150 "accent 34%" "keyword 16%")
+  :border "text / 14%"
+  :shadow '((0 2 4 "shade / 40%") (0 16 32 -8 "accent / 45%"))
+  :transition 180 :hover '(:move (0 -3) :border "accent / 80%")
   (text (run "A card" :bold t :size 120))
   (text (run "Its ground, its line and its shadows are a list, and the
 pointer lifts it.")))

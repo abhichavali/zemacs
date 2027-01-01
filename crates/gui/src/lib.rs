@@ -481,10 +481,6 @@ pub struct Block {
     pub scroll: bool,
     /// What it looks like. `None` is nothing at all.
     pub skin: Option<Skin>,
-    /// All that CSS can say of how a box looks: gradients, shadows, glass, a turn, a
-    /// change that takes its time. Over its `skin`, and none of it layout's business.
-    /// The renderer's `art.rs` draws it.
-    pub style: Option<Arc<zemacs_paint::Style>>,
     /// Handed back when a click lands on this block or on anything inside it
     /// that does not carry a nearer one.
     ///
@@ -517,6 +513,11 @@ pub struct Skin {
     /// This is a strip of tabs or segments, and the child by this number is the
     /// current one. The mark slides from one to the next.
     pub strip: Option<(Strip, u16)>,
+    /// The rest of what CSS can say of a box: gradients, shadows, glass, a turn, a
+    /// change that takes its time. A box that has one has its ground and its line in
+    /// it too, and not above, so that a hover may change any of them. The renderer's
+    /// `art.rs` draws it.
+    pub style: Option<Arc<zemacs_paint::Style>>,
 }
 
 /// How round a box is, by what it is: the theme's look has the number.

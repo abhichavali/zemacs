@@ -206,10 +206,10 @@ fn on(a: Area, x: i32, y: i32) -> bool {
     x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h
 }
 
-/// What a box says of itself beyond its skin, and how round it is without that.
-fn style_of<'a>(scene: &'a Scene, f: &SceneFrame) -> Option<(&'a zemacs_paint::Style, Corners)> {
+/// The skin of a box that has a style, and that.
+fn style_of<'a>(scene: &'a Scene, f: &SceneFrame) -> Option<(&'a zemacs_paint::Style, &'a Skin)> {
     match scene.node(f.node)? {
-        Node::Block(b) => Some((b.style.as_deref()?, b.skin.as_ref().map_or(Corners::Square, |s| s.corners))),
+        Node::Block(Block { skin: Some(skin), .. }) => Some((skin.style.as_deref()?, skin)),
         _ => None,
     }
 }
@@ -347,7 +347,7 @@ impl Renderer {
                 }
                 continue;
             }
-            self.open_style(&page, &mut open, f, r, view);
+            self.open_style(&mut page, &mut open, f, r, view);
             self.draw_node(&mut page, f, r, view);
         }
         self.close_styles(&page, &mut open, usize::MAX);
@@ -368,10 +368,13 @@ impl Renderer {
 
     /// Begin what a box's `style` says of it, if it has one: all that is drawn until
     /// it closes is on that box.
-    fn open_style(&mut self, page: &Page, open: &mut Open, f: &SceneFrame, r: Area, view: Area) {
-        if let Some((style, corners)) = style_of(page.scene, f) {
-            let radius = self.corner(corners, r);
-            open.push((f.end, view, self.begin_style(style, f.node, r, radius, &page.around)));
+    fn open_style(&mut self, page: &mut Page, open: &mut Open, f: &SceneFrame, r: Area, view: Area) {
+        if let Some((style, skin)) = style_of(page.scene, f) {
+            let radius = self.corner(skin.corners, r);
+            let under = page.under(r.x + r.w / 2, r.y + r.h / 2);
+            let (styled, ground) = self.begin_style(style, f.node, r, radius, i32::from(skin.lift), under, &page.around);
+            open.push((f.end, view, styled));
+            page.grounds.extend(ground.map(|g| (r, g)));
         }
     }
 
@@ -427,7 +430,13 @@ impl Renderer {
 
     /// Everything a [`Skin`] says about how a box looks, and nothing else does. What
     /// is on the box is then on the ground this leaves in `page`.
+    ///
+    /// One with a `style` was painted when the box was begun, by `open_style`, since
+    /// what is in the box may be faded and turned with it.
     fn draw_skin(&mut self, page: &mut Page, skin: &Skin, r: Area) {
+        if skin.style.is_some() {
+            return;
+        }
         let radius = self.corner(skin.corners, r);
         let under = page.under(r.x + r.w / 2, r.y + r.h / 2);
         let ground = skin.background.map(|face| match skin.tint {
@@ -464,7 +473,7 @@ impl Renderer {
         if let Some(tag) = b.tag {
             // A box with a look is lit to its edges. One that is only a place to
             // click has its words at its edge, so the light goes a little past.
-            let bare = skin.is_none_or(|s| s.background.is_none() && s.border.is_none()) && b.pad.x() == 0;
+            let bare = skin.is_none_or(|s| s.background.is_none() && s.border.is_none() && s.style.is_none()) && b.pad.x() == 0;
             let out = if bare { self.pt(6) } else { 0 };
             let lit = Area { x: r.x - out, w: r.w + 2 * out, ..r };
             let radius = match corners {

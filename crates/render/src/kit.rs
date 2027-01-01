@@ -229,11 +229,27 @@ impl Renderer {
     /// `lift` is how far off the page it is, in points: 4 for a tooltip, 8 for a
     /// menu, 16 for a palette that everything waits for.
     pub(crate) fn cast(&mut self, a: Area, radius: i32, lift: i32) {
+        self.cast_round(a, radius, lift, false);
+    }
+
+    /// The same, and with `clear` only outside the panel, which is then one that can
+    /// be seen through.
+    pub(crate) fn cast_round(&mut self, a: Area, radius: i32, lift: i32, clear: bool) {
         if a.w <= 0 || a.h <= 0 {
             return;
         }
         for s in self.shadows(lift) {
             let at = Area { x: a.x + s.dx, y: a.y + s.dy, ..a };
+            if clear {
+                let color = self.tint(s.color);
+                let rect = |a: Area| [a.x, a.y, a.w, a.h].map(|v| v as f32);
+                let radii = [radius.max(0) as f32; 4];
+                let form = Form::Shadow { over: Some((rect(a), radii)), at: rect(at), radii, blur: (s.blur as f32 / 2.0).max(0.25) };
+                self.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+                self.draws += 1;
+                self.mark([TAG_BLUR, pack(at.x, at.y), pack(a.w, a.h), bits(color) ^ pack(radius, -s.blur - 1).rotate_left(17)]);
+                continue;
+            }
             match s.blur {
                 0 => self.fill_rounded(at.x, at.y, at.w, at.h, radius, s.color),
                 blur => self.blurred(at, radius, blur, s.color),

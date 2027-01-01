@@ -2212,7 +2212,7 @@ buffer."
 ;;;                   `block' back from Common Lisp, which is the one symbol the
 ;;;                   runtime shadows; the file says why.
 ;;;
-;;;   graphics.lisp   `canvas', the `:style' of a `block', and `backdrop-paint':
+;;;   graphics.lisp   `canvas', the drawn looks of a `block', and `backdrop-paint':
 ;;;                   shapes, gradients, shadows, motion and shaders, given as
 ;;;                   lists. After `gui.lisp', whose printing it uses. `M-x
 ;;;                   graphics-gallery' reads its examples from

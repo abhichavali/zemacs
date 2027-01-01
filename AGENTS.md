@@ -334,7 +334,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/config.org` | changing or adding a setting: every knob a config has, on one page |
 | `docs/recipes.org` | writing config-style Lisp: commands, hooks, minor modes, themes, prompts |
 | `docs/gui.org` | building any page that is not text (the widgets of `runtime/gui.lisp`), or working on scenes (`crates/gui`, scene drawing) |
-| `docs/graphics.org` | drawing anything from Lisp: shapes, gradients, shadows, motion, shaders, `:style` on a block |
+| `docs/graphics.org` | drawing anything from Lisp: shapes, gradients, shadows, motion, shaders, and how a block of a page looks |
 | `docs/curriculum.org` | touching `runtime/modes/math*.lisp` or curriculum files |
 | `docs/control-mode.md` | driving the editor headless or changing `--control` |
 | `docs/testing.org` | writing or debugging tests |

@@ -248,6 +248,8 @@ impl Editor {
             other if other.starts_with("project-") && BUILTIN_COMMANDS.contains(&other) => {
                 vec![EditorCommand::Project(other["project-".len()..].to_string())]
             }
+            // What moves about a page. Not offered by `M-x`, being keys and no more.
+            other if other.starts_with("scene-") && self.scene_action(other) => vec![],
             other if other.starts_with("terminal-") => {
                 vec![EditorCommand::Term(other["terminal-".len()..].to_string())]
             }

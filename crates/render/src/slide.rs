@@ -155,26 +155,28 @@ impl Renderer {
     /// or a panel or the cursor, so the loop owes it another frame whether or not
     /// the editor changes. So is a frame whose time has come: [`Renderer::due`].
     pub fn sliding(&self) -> bool {
-        self.slides.values().any(|s| s.off != 0.0)
-            || self.motions.moving()
-            || self.carets.moving
+        self.moving()
             || self.due().is_some_and(|at| Instant::now() >= at)
     }
 
     /// How many pixels short of its real top a window was last drawn, positive
     /// on the way down the file.
     pub fn slide_px(&self, window: WindowId) -> i32 {
-        self.slides.get(&window).map_or(0, Slide::px)
+        self.slides.get(&window).map_or_else(|| self.scenes.px(window), Slide::px)
     }
 
     /// Whether something is on its way and not merely waiting for its time.
     pub fn moving(&self) -> bool {
-        self.slides.values().any(|s| s.off != 0.0) || self.motions.moving() || self.carets.moving
+        self.slides.values().any(|s| s.off != 0.0)
+            || self.scenes.gliding()
+            || self.motions.moving()
+            || self.carets.moving
     }
 
     /// End every slide where it was going.
     pub fn finish_slides(&mut self) {
         self.motions.settle();
+        self.scenes.settle();
         self.settle_cursor();
         self.slides.values_mut().for_each(Slide::settle);
     }
@@ -220,7 +222,7 @@ impl Renderer {
         let into = (at.view.scroll_row as f32 + sub) / rows_of(at.view.scroll).max(1) as f32;
         let past = set.scroll_past_end && !buf.kind.is_generated();
         let extent = Extent::of_text(last + 1, at.view.scroll, into, win.view.viewport_lines, past);
-        self.draw_bar(editor, win, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
+        self.draw_bar(editor, win, 0, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
     }
 
     /// Hold the row point is on at the pane's edge until the slide has brought

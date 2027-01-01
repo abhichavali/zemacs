@@ -123,6 +123,13 @@ def main():
             rows = bridge("problems", **p)["result"]["rows"].split("\n")
             assert rows[0].split() == ["1", "Two", "Sum", "Easy", "Array,", "Hash", "Table"], rows[0]
 
+            # The page's rows: a cell each for what `leetcode.lisp' names, and the topics.
+            page = bridge("browse", **p)["result"]
+            assert page["rows"].split("\n")[0].split("\t") == ["", "1", "Two Sum", "Easy", "Array, Hash Table",
+                                                             "two-sum", "", "", ""], page["rows"]
+            assert page["tags"][0] == "Array" and page["total"] == 6, page
+            assert page["solved"] == [["Easy", 0, 4], ["Medium", 0, 1], ["Hard", 0, 1]], page
+
             # A solution file is made once, in its folder, under a plain name.
             path = bridge("open_problem", problem="two-sum", **p)["result"]["path"]
             assert path == f"{folder}/0001-two-sum.py"
@@ -139,10 +146,22 @@ def main():
             ran = bridge("run", problem="two-sum", kind="submit", code=good, **p)["result"]
             assert (ran["status"], ran["passed"], ran["total"]) == ("accepted", 3, 3), ran
             assert "✓" in bridge("problems", **p)["result"]["rows"].split("\n")[0]
+            page = bridge("browse", **p)["result"]
+            assert page["rows"].startswith("solved\t1\t") and page["solved"][0] == ["Easy", 1, 4], page
+
+            # The one after it in the list, and nothing past either end.
+            beside = lambda slug, by: (bridge("neighbour", problem=slug, by=by, **p)["result"] or {}).get("path")
+            assert beside("two-sum", 1) == f"{folder}/0004-median-of-two-sorted-arrays.py"
+            assert beside("two-sum", -1) is None and beside("owning-buffer", 1) is None
+            assert beside("owning-buffer", -1) == f"{folder}/10001-smallest-and-largest.c"
+            os.remove(f"{folder}/10001-smallest-and-largest.c")
+            assert "\nstarted\t4\t" in bridge("browse", **p)["result"]["rows"], "a file of yours is a start"
 
             # A track: its problems are found by its name and come in their order, in
             # their own language; what is solved is passed over, and its end is said.
             assert bridge("tracks", **p)["result"][0]["title"] == "C and C++"
+            track = bridge("track_list", **p)["result"][0]
+            assert (track["solved"], track["problems"], track["next"]["step"]) == (0, 2, 1), track
             row = next(r for r in bridge("problems", **p)["result"]["rows"].split("\n") if "Owning" in r)
             assert "cpp 2 · Idea 2 · C++" in row, row
             first = bridge("next_problem", track="cpp", **p)["result"]

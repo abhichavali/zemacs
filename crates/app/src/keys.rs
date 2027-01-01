@@ -216,7 +216,7 @@ pub(crate) fn keys_down(down: &[bool]) -> Vec<Key> {
 /// Text input is for typing text. Everywhere else keys are commands, and
 /// turning it off is what gives us native key repeat and no accent panel.
 pub(crate) fn wants_text_input(editor: &Editor) -> bool {
-    editor.mode == zemacs_core::Mode::Insert || editor.prompt.is_some()
+    editor.mode == zemacs_core::Mode::Insert || editor.prompt.is_some() || editor.typing_in_scene()
 }
 
 /// The character a `C-`/`M-` combo names. `None` when the key's name is a word

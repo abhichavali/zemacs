@@ -48,8 +48,8 @@ Three crates, and the reason there are three:
   scene's scroll onto the incoming one. Both need something the writer of the
   scene does not know.
 - =crates/render= (=src/scene.rs=) — paint. It already owns the fonts, the glyph caches, the image
-  uploads and the frame digest, so it implements =Measure= and walks the laid-out
-  tree. **A scene adds no second font stack.** It does add a second font *file* —
+  uploads and the frame digest, so it implements =Measure= (=scene.rs=) and walks the laid-out
+  tree (=scene_paint.rs=, with the pointer and what moves). **A scene adds no second font stack.** It does add a second font *file* —
   see [[* Two families, and why not a font name][the family]] — and the difference is the whole point: one more bit in the
   face key, one more doubling of a closed bound, the same cache and the same
   rule that a font which will not open is a =None= that is remembered rather than
@@ -57,19 +57,19 @@ Three crates, and the reason there are three:
 
 * The model
 
-A node is one of four things. Four, not fourteen: everything a document needs is
-these composed, and a widget that turns out to be worth a fifth is a fifth we
-will have a document asking for.
+A node is one of five things. Everything a document or an application needs is
+these composed; a widget is a function in Lisp that puts some of them together.
 
 #+begin_src rust
 pub enum Node {
-    /// Children stacked down or across, with padding, a gap, and optionally a
-    /// background and a border. The only container.
+    /// Children down or across. The only container, and what a flexbox is: padding, a
+    /// gap, growing and shrinking, wrapping, both alignments, a limit each way, a child
+    /// laid over its parent, and a part that scrolls. How it looks is one field, `skin`.
     Block(Block),
     /// A paragraph. One or more `Run`s, wrapped as a single flow — so a bold
     /// word mid-sentence does not start a new box, and the line breaks fall
-    /// where the font says they do.
-    Text { runs: Vec<Run>, align: Align },
+    /// where the font says they do. `lines` cuts it short, `leading` spaces it out.
+    Text { runs: Vec<Run>, align: Align, lines: u16, leading: u16 },
     /// A bitmap by `ImageId`, the same id core already keys LaTeX previews and
     /// figures by. `crates/render` has the texture; this has the size.
     ///
@@ -78,11 +78,21 @@ pub enum Node {
     Image { image: ImageId, width: u32, height: u32, depth: u32 },
     /// A fixed gap or a rule: a box with a size and maybe a colour, no children.
     Rect { w: Length, h: Length, fill: Option<FaceId> },
+    /// The rows of a table, each drawn from one template, and only those in view.
+    List(List),
 }
 #+end_src
 
+A run is =Text= or =Image=, or one of the four an application has: =Icon=, a shape from
+=runtime/icons/=; =Cell=, the text of a column in the template of a list; =Field=, what is
+typed in the page's filter; and =Tally=, how many rows are left.
+
 Colour is a =FaceId=, a plain integer core maps to its own =HlKind=. The crate
-holds no dependency on core and this is what that costs: one integer.
+holds no dependency on core and this is what that costs: one integer. Those from 200
+are the *inks* of =zemacs_gui::ink=, which are no face of a theme: three strengths of
+text, a page's own ground and three beside it, a hairline, and words on the accent. The
+renderer works each out from the theme's ground and text when it draws, so a page that
+uses them is right in the dark and in the light with no theme saying a word about it.
 
 =None= means two different things and both are deliberate. On a =Run='s style it
 is /the pane's own foreground/, which is why the renderer's colour resolver takes
@@ -90,10 +100,13 @@ an =Option<FaceId>= rather than a =FaceId= — there is no face that spells
 "default". On a =Block='s background and a =Rect='s fill it is /paint nothing/,
 which is the only reading under which a =Rect= is usable as a spacer.
 
-A =Block='s border is one pixel, drawn *inside* the rect, in frame order — so a
-child with a background of its own paints over it. That is the ceiling
-=Block::border= already accepts rather than a bug, and it is written here because
-the word "border" on its own settles none of those three questions.
+*How a block looks is one value*, =Block::skin=, painted in one function,
+=Renderer::draw_skin= (=crates/render/src/scene_paint.rs=). It says "a card", "a
+control" or "a pill" and never a radius: the theme's =corner-radius=, =border-width=,
+=shadow-style= and the rest decide, so a square theme squares every page. A border is as
+wide as the look has it, drawn *inside* the rect, in frame order — so a child with a
+background of its own paints over it. In a document, whose blocks name no corners, it is
+one square pixel as it was.
 
 ** Where a paragraph gets its width
 
@@ -179,13 +192,11 @@ its own measure to fake a centre with padding.
 
 ** Lengths
 
-*A =Px= is a device pixel, not a logical one.* On a Retina display =:pad 48= is
-24 points of actual margin, and a document written against a 1× screen comes out
-half-size on a 2× one. Lisp cannot correct for it: there is no =Em= length and no
-reader that answers the scale factor, so a document either hard-codes a guess or
-states everything in =Pct=. =*org-image-width*= already solved this for figures by
-taking *ems*, and that is the shape the fix wants. Until then it is the biggest
-practical gap in this file.
+*A =Px= is a point in an application's page and a device pixel in a document.* A tree
+inside =(page ...)= is an application's: =:width 200= is as wide on a Retina display as on
+any other, and =:pad= and =:gap= also take the theme's =density=. A bare tree is a document,
+where =:pad 48= is 24 points on a Retina display and 48 on another; it was written that way
+first, =org-frozen= and the PDF reader do their own arithmetic, and it is kept for them.
 
 =Length= is =Px(i32)= | =Pct(u16)= | =Fill= | =Auto=. =Auto= means "as big as the
 content"; =Fill= means "share what is left with the other =Fill= siblings". That is
@@ -254,8 +265,10 @@ second forbids the first. Honouring =1.37×= literally means an open =Font= plus
 glyph cache per distinct number, which is exactly the growth =SCALE_STEPS= exists
 to bound.
 
-So a scene's sizes snap through the same four steps an =Overlay::scale= does:
-=:size 175= is drawn at 200%, =:size 110= at 100%. The percentage is still how a
+So a document's sizes snap through the same four steps an =Overlay::scale= does:
+=:size 175= is drawn at 200%, =:size 110= at 100%. An application's page has eight, from
+80 to 180, of the size the editor's own words are (=ui-size=): =PAGE_STEPS= in
+=crates/render/src/scene.rs=, and in =MAX_FACES= with the rest. The percentage is still how a
 size is *written*, because the bridge to Lisp is integers — it is just not
 continuous. A document with six distinct type sizes in it cannot have them, and
 =*org-frozen-title-scale*= means whichever step it lands on.
@@ -279,9 +292,17 @@ A =Layout= also answers =rect_of(NodeId)=. Four commands in the curriculum modes
 are =goto-char= today — next problem, previous problem, jump to unit — and in a
 scene "go there" means "scroll that node into view", which needs its rect.
 
-Nothing about layout is incremental yet. A document relays out when its scene
-changes, not per frame, and the result is cached beside the scene — measured
-against =docs/curriculum.org=, which is the longest thing we have.
+*A row gives its room out as a flexbox does.* A child as big as its content keeps that.
+What is left is shared by the ones that are =:fill= or have =:grow=, a =:max-width= gives
+back what it cannot use, and where there is too little the ones that may =:shrink= do,
+paragraphs of a given number of =:lines= first among them. Sizes are measured once for each
+width they are asked at and kept for the pass, so depth costs nothing.
+
+*Scrolling is not in the layout.* Frames are placed as though nothing had been scrolled,
+and a =Region= says which of them move: a block with =:scroll=, or the whole page of a tree
+that has none. The painter and =hit= add the offset. So a wheel, a held =j= and the pointer
+going over a button lay nothing out; only a new scene, another width, a theme or what is
+typed in a filter does.
 
 * What a window shows
 
@@ -320,13 +341,100 @@ because the alternative — mutate this node, now this one — is the API that m
 every caller hold ids it has to keep in step with the document.
 
 #+begin_src lisp
-(scene-set (current-buffer)
+(scene-set
   (block :pad 48 :gap 12 :width (pct 100)
     (text (run "The Rank-Nullity Theorem" :size 200 :bold t))
     (text (run "For a linear map ") (run "T : V → W" :italic t)
           (run ", the dimensions satisfy:"))
     (image (latex-preview "\\dim V = \\operatorname{rank} T + \\dim\\ker T"))))
 #+end_src
+
+* Widgets
+
+A page of an application is these, in =runtime/gui.lisp=. Each is a function that answers
+a node made of the builders above, so the way to have one a little different is to write
+its =block= out. None names a colour or a radius. Lengths are points.
+
+#+begin_src lisp
+(defun my-page ()
+  (scene-set
+    (ui-page
+      :header (ui-bar (ui-label "Builds" :size 120 :bold t) (ui-space)
+                      (ui-button "Run" :icon "play" :key "r" :tag #'my-run :kind :primary))
+      (ui-card (ui-heading "Last one" 3)
+               (ui-chips (ui-chip "Passed" :tone :good) (ui-chip "main")))
+      (ui-callout :warn "Two tests were skipped" (ui-text (run "They need a network."))))))
+#+end_src
+
+| Widget                                        | What it is                               |
+|-----------------------------------------------+------------------------------------------|
+| =(ui-page :header :footer :width :pad :gap ...)=  | The page itself. The header and footer, a =ui-bar= or a list of them, stay and the rest scrolls, with its scroll bar beside it and not beside them, in a column no wider than =:width= (760; =:fill= for a list) in the middle of the window. Also =page='s own: =:select=, =:placeholder=, =:typed=, =:typing=, =:on-type= |
+| =(ui-bar ...)=                                  | A strip for a header or a footer: its children in a row |
+| =(ui-row ...)= =(ui-column ...)= =(ui-space)=     | Side by side with their middles in line; down the page; all the room there is, to push what follows to the far end |
+| =(ui-heading words level)=                      | 1 a page's title, 2 a part of it, 3 a small quiet one for a group |
+| =(ui-label words ...)=                          | One line, cut with an ellipsis where there is no room. A =run='s keywords |
+| =(ui-text run ...)=                             | A paragraph to be read                   |
+| =(ui-icon name ...)= =(ui-key "C-c C-c")=         | A shape; the name of a key, a keycap for each part of it, as which-key draws them |
+| =(ui-chip words :tone :icon :tag :help :current)= =(ui-chips ...)= | A tag or a count, in a tint of its tone; several that wrap |
+| =(ui-button words :tag :icon :key :kind :help :busy)= | =:primary= for the one thing a page is for, =:secondary=, or =:quiet=. =WORDS= may be =NIL= with an icon and a =:help= |
+| =(ui-tabs current choices)= =(ui-segments current choices)= | The parts of a page; one of a few. A choice is =(WORDS TAG :icon :tone :count :key :help)=, and =WORDS= may be =NIL= with an icon, for a narrow window. The mark glides when =CURRENT= changes, and is what =tab-style= says |
+| =(ui-field ...)=                                | The page's filter, for =/=                 |
+| =(ui-card ...)= =(ui-divider)=                    | A panel; a hairline                      |
+| =(ui-item ... :tag f)=                          | A row the keyboard goes to               |
+| =(ui-callout tone title ...)=                   | Something not to go past                 |
+| =(ui-section title open toggle ...)=            | A heading that shows and hides what is under it |
+| =(ui-progress done total :tone)= =(ui-spinner words)= | A bar; a wheel, while something runs and only then |
+| =(ui-list table columns :tag :search :keep)= =(ui-headings columns)= | Any number of rows, and their titles |
+| =(ui-table columns rows)=                       | A few rows, each cell a node             |
+| =(ui-code code :language :title :numbers :mark :on-line :actions)= | Code in its colours, with a header. =:mark= is the number of a line to tint, and =:on-line= a function of a line's number that answers what clicking it does, or =NIL= |
+| =(ui-empty icon title words button ...)=        | A designed "nothing here"                |
+| =(ui-notice icon title words node ...)=         | The same with anything under the words   |
+
+A tone is =:good=, =:warn=, =:bad=, =:info= or =:accent=, or the name of a face. Colours are
+faces, and beside the theme's there are =text=, =secondary= and =tertiary= for words,
+=page=, =card=, =sunken= and =control= for grounds, =line= for a hairline and =on-accent= for
+what is written on the accent.
+
+** The pointer and the keyboard
+
+A =:tag= is a function, called when its node is clicked: on letting go, as a button is, and
+not if the pointer has left it by then. Everything with one is lit under the pointer, sinks
+when pressed and shows a hand, all of it drawn by Rust from the tag: no Lisp runs and
+nothing is laid out. =:help= is what a tooltip says after a moment. What floats over a page,
+the palette or a notice, has the pointer to itself. Keycaps, and the grounds of what is
+pointed at and what is chosen, are the panels' own (=crates/render/src/popup.rs=), so a
+button is the same thing in both.
+
+A page with items has a keyboard. The items are the =ui-item=\s, a =ui-section='s title and
+every row of a =ui-list=; =(ui-keys "my-mode")= binds =j=, =k= and the rest, and =RET= does
+what a click does. All of them but =RET= are answered in Rust, on the key itself
+(=Editor::scene_action= in =crates/core/src/scene.rs=): the letters typed straight after
+a =/= would otherwise be read as commands while Lisp was still opening the filter. The one
+the keyboard is on is kept in view and its block glides. A new page on the same buffer
+keeps the place, what was typed and how far it was scrolled.
+
+** A list of thousands
+
+#+begin_src lisp
+(defvar *table* (scene-table '(("1" "Two Sum" "Easy") ("2" "Add Two Numbers" "Medium"))))
+
+(ui-page :width :fill :placeholder "Search problems" :select 0
+         :header (list (ui-bar (ui-field) (text (tally-run :face "tertiary")))
+                       (ui-headings *columns*))
+  (ui-list *table* *columns* :search '(1 0) :keep '((2 "Easy" "Medium"))
+           :tag (lambda (row) (open-problem (first (scene-row *table* row))))))
+#+end_src
+
+=scene-table= hands the rows over once and answers a number; a page names that number and
+what a row looks like. Rust keeps the table, finds the rows with the words typed in the
+columns =:search= names, best first, leaves those =:keep= allows, and lays out the ones in
+the window. So a letter typed runs no Lisp, and a filter clicked prints a page of a few
+nodes. =*columns*= is a list of =(WIDTH CONTENT :title :align :above)=: a =cell=, or a list of
+cells and runs, in so many points or =:fill=; =:above 600= leaves the column out of a window
+narrower than that. Inside a =cell=, =(cell-when "Easy" (run ...))= says what one value looks
+like. A cell with several values, =Array, Hash Table=, is kept by any of them; and a block
+with =:when-empty t= is only there while the filter leaves nothing, to say so.
+The rows are strings all the way: nothing in one is ever read as Lisp.
 
 ** Two languages, and the difference matters
 
@@ -347,26 +455,38 @@ So there are two languages with the same shape, and both are real:
 The wire grammar, which is the actual contract:
 
 #+begin_example
-scene     := node                          ; and nothing after it
+scene     := node | "(" "page" (":select" i64 | ":placeholder" string | ":typed" string
+                                | ":typing" bool | ":on-type" tag | node)* ")"
 node      := "(" "block" blockarg* ")" | "(" "text" textarg* ")"
-           | "(" "image" imgarg*  ")" | "(" "rect" rectarg* ")"
-blockarg  := ":pad" i32 | ":gap" i32 | ":dir" ("row"|"column")
-           | ":width" length | ":height" length | ":align" align
-           | ":background" face | ":border" face | ":tag" tag | node
-textarg   := ":align" align | run
-run       := "(" "run" (string | ":size" 1..=65535 | ":bold" bool
-                       | ":italic" bool | ":family" family | ":face" face
-                       | ":tag" tag)* ")"
+           | "(" "image" imgarg*  ")" | "(" "rect" rectarg* ")" | "(" "rows" rowsarg* ")"
+blockarg  := ":pad" edges | ":gap" i32 | ":dir" ("row"|"column") | ":wrap" bool
+           | ":width" length | ":height" length | (":min-"|":max-")("width"|"height") i32
+           | ":align" (align | "stretch") | ":justify" (align | "between")
+           | ":grow" 0..=1000 | ":shrink" bool | ":place" "(" (i32 | "nil")*4 ")"
+           | ":above" i32 | ":below" i32 | ":when-empty" bool | ":scroll" bool
+           | ":background" face | ":tint" 0..=100 | ":border" face
+           | ":corners" ("nil"|"card"|"control"|"pill") | ":lift" 0..=64
+           | ":strip" "(" ("tabs"|"segments") u16 ")"
+           | ":item" bool | ":help" string | ":tag" tag | node
+edges     := i32 | "(" i32 i32 ")" | "(" i32 i32 i32 i32 ")"
+textarg   := ":align" align | ":lines" u16 | ":leading" 0..=400 | run
+run       := "(" "run" (string | style)* ")" | "(" "icon" (string | ":spin" bool | style)* ")"
+           | "(" "cell" (column | "(" "when" string run ")" | style)* ")"
+           | "(" "typed" style* ")" | "(" "tally" style* ")"
            | "(" "image-run" (imageid | ":width" u32 | ":height" u32
                              | ":depth" u32 | ":tag" tag)* ")"
+style     := ":size" 1..=65535 | ":bold" bool | ":italic" bool | ":family" family
+           | ":face" face | ":ground" ("code"|"chip"|"key"|"mark") | ":rise" i8 | ":tag" tag
+rowsarg   := table | ":template" node | ":height" i32 | ":search" "(" column* ")"
+           | ":keep" "(" ("(" column string* ")")* ")" | ":tag" tag
 imgarg    := imageid | ":width" u32 | ":height" u32 | ":depth" u32
 rectarg   := ":width" length | ":height" length | ":fill" face
 length    := i32 | "(" "pct" 0..=65535 ")" | "fill" | "auto"
 align     := "start" | "center" | "end"
-family    := "mono" | "prose"       ; unstated is prose — a scene is a page
-face      := 0..=255 | "nil"        ; nil is the pane's own colour
+family    := "mono" | "prose" | "ui" ; unstated is prose in a document, ui in a page
+face      := 0..=255 | "nil"         ; nil is the pane's own colour, from 200 an ink
 tag       := i64 | "nil"
-bool      := "t" | "nil"            ; strict, not generalised truth
+bool      := "t" | "nil"             ; strict, not generalised truth
 #+end_example
 
 Keywords are optional, in any order, and may interleave with children — an
@@ -393,8 +513,10 @@ a keystroke. =leetcode-mode= is the user.
 - *No editing.* A scene is read-only. Typing in one is not "not implemented
   yet", it is the reason the grid exists.
 - *No incremental layout.* A scene relays out whole. Ceiling: a document long
-  enough that a full relayout is felt on a keystroke that changes it, which
-  nothing does today because nothing types into one.
+  enough that a full relayout is felt on a keystroke that changes it. A long list is
+  not one: it is a =List=, whose rows are a table held in Rust and laid out as they come
+  into view, so typing in the filter of ten thousand is a walk of the table and a screen
+  of rows.
 - *No RTL, no bidi, no shaping beyond what SDL_ttf does.* Same as the grid (whose
   ligatures, =crates/render/src/ligature.rs=, a scene does not get: a code line
   in one draws =->= as two characters), and
@@ -412,21 +534,14 @@ a keystroke. =leetcode-mode= is the user.
   FreeType's synthetic cuts: a smeared outline for bold, a sheared one for
   slant. Upgrade path is asking each file's style name rather than its file
   name.
-- *One scroll offset per scene*, so a scene with two independently scrolling
-  panes inside it is not expressible. Upgrade path: the offset moves onto the
-  =Block=.
-- *No table columns.* Column width is a constraint *across siblings* and no
-  per-child =Length= can say it, so a table is row-direction =Block=\s whose cells
-  all state the *same* widths, repeated per row. It has to be =Pct=: computing
-  =Px= widths means measuring a string, and measuring is in the *Rust* column of
-  the split — the writer of the document is the one party that cannot do it, so
-  a guessed pixel width wraps every cell it guessed low. Not =Auto= either: =Auto=
-  sizes a cell to its own content, so column one would be as wide as "Name" in
-  one row and "Wolfgang" in the next and the table would not line up at all.
-  With stated widths the residual ceiling is that a cell too narrow for its text
-  wraps and makes its row taller, and nothing clips, so a long unbroken word
-  overflows its cell. The document that cannot live with that is the document
-  that earns a fifth node kind, =Grid=. Nothing in =examples/math/= is one yet.
+- *One part of a page scrolls at the keys*: the first block with =:scroll=. Others move
+  under the wheel. Upgrade path: the keys follow the pointer or the item that is current.
+- *One field to a page*, and it is a line of a filter: letters, =BS=, =C-w=, =C-u= and the
+  arrows. A second would need to say which of them has the keyboard.
+- *A list's rows are all one height*, that of a line of the editor's words and =:height=
+  round it, which is what lets the ten thousandth be found without the others.
+- *No columns from their content.* Column width is a constraint /across siblings/. A table's
+  columns say their widths (=ui-list=, =ui-table=): points, or =:fill= for the rest.
 - *A code block is one =Text= node per line*, not one node with newlines in it.
   There are no hard breaks: every whitespace is a break opportunity and nothing
   forces one, because a paragraph is a flow. Per line is what a listing wants

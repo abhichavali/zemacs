@@ -74,6 +74,7 @@ use zemacs_core::{
     Align, BufferId, CompletionEdit, Editor, EditorCommand, Hide, HlKind, Image, ImageId, ImagePlace, Intangible, OverlayEdit,
     OverlayId, Panel, Shared, VideoEdit,
 };
+use zemacs_core::scene::SceneEdit;
 
 extern "C" {
     fn zemacs_boot();
@@ -1524,6 +1525,14 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // The game a picture can be: started, a frame of it, over. `%play-theme-art`.
         "theme-play" => EditorCommand::PlayTheme { on: a != 0, frame: arg },
         "scene-scroll" => EditorCommand::SceneScroll(a.clamp(0, i32::MAX as i64) as i32),
+        // What the reader does to a page, for a command of a mode's to do for them:
+        // choose item `a`, or the one `a` further; type in its field, or go into it.
+        "scene-select" => EditorCommand::SceneEdit(SceneEdit::Select(a)),
+        "scene-move" => EditorCommand::SceneEdit(SceneEdit::Move(a)),
+        "scene-type" => EditorCommand::SceneEdit(SceneEdit::Type(arg)),
+        "scene-focus" => EditorCommand::SceneEdit(SceneEdit::Focus(a != 0)),
+        // Rows for pages' lists: a line to a row, a tab between cells.
+        "scene-table" => EditorCommand::SceneTable(a, std::sync::Arc::new(zemacs_gui::Rows::new(arg))),
         // A film: what to do in `arg`, how much in `a`. Times in milliseconds, a
         // speed in percent. `b` is the overlay it is on, and 0 the live buffer's
         // own. "open" and "reopen" are only ever the latter's.

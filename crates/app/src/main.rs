@@ -783,7 +783,7 @@ fn main() -> anyhow::Result<()> {
                     n += app.draw(&mut editor, &screens)?;
                 }
                 // *After* the draw, not before: the renderer parks each pane's
-                // width and height back on the editor and `scroll_scene` may
+                // width and height back on the editor and `settle_scene` may
                 // fix up a scene's offset, so a generation read before the draw
                 // would differ from the one after it and every frame would
                 // redraw its own bookkeeping for ever.

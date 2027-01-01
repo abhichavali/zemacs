@@ -2198,7 +2198,9 @@ buffer."
 ;;;                   `image' and `rect' build a page, `scene-set' installs it on
 ;;;                   the live buffer, and a `:tag' makes a node clickable. Rust
 ;;;                   lays it out, wraps its text in a real font and routes a
-;;;                   click back; *what* is on the page is entirely Lisp's. First
+;;;                   click back; *what* is on the page is entirely Lisp's. Then
+;;;                   the widgets, `ui-button', `ui-tabs', `ui-list' and the rest,
+;;;                   which a page of an application is made of. First
 ;;;                   because a mode that renders a document — `org-frozen-mode'
 ;;;                   — is a builder written on top of it. It takes the name
 ;;;                   `block' back from Common Lisp, which is the one symbol the

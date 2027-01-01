@@ -225,7 +225,7 @@ impl Renderer {
             self.draw_icon(path, p.x, st.inner.y + (st.inner.h - d) / 2, d, rgb(color));
         }
         let x = p.words(cell);
-        let text = truncate(&p.text, p.w - ((x - p.x) / cell.max(1)) as usize);
+        let text = cut_to(&p.text, p.w - ((x - p.x) / cell.max(1)) as usize);
         let cut = Cut { pct: 100, bold: p.bold || style.bold, italic: style.italic, family: Family::Mono };
         self.draw_run(&text, x, y, rgb(color), cut);
     }
@@ -317,6 +317,17 @@ impl Renderer {
 /// bar's own colour. What is beside the point is dim on purpose, and may be dimmer.
 pub(crate) fn least_of(face: Option<HlKind>) -> f32 {
     if face == Some(HlKind::Comment) { 2.5 } else { 3.0 }
+}
+
+/// `text` in `cols` cells. Of a path it is the end that says which it is.
+pub(crate) fn cut_to(text: &str, cols: usize) -> String {
+    if str_cells(text) <= cols || !text.starts_with(['/', '~']) {
+        return truncate(text, cols);
+    }
+    let mut left = cols.saturating_sub(1);
+    let fits = |c: &char| left.checked_sub(char_cells(*c)).map(|l| left = l).is_some();
+    let end: Vec<char> = text.chars().rev().take_while(fits).collect();
+    std::iter::once('…').chain(end.into_iter().rev()).collect()
 }
 
 /// As many of `line`'s characters as `cols` cells hold.

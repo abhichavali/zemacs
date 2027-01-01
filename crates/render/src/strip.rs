@@ -50,7 +50,7 @@ impl<'a> Piece<'a> {
         let icon = if seg.icon.is_some() { ICON } else { 0 };
         let w = str_cells(text) + icon;
         let least = match codes(template).next() {
-            Some('b' | 'f') => w.min(14),
+            Some('b' | 'f') => w.min(8),
             // Less of a message than a word or two is a smudge, and its room somebody else's.
             Some('s') => w.min(10),
             _ => w,
@@ -110,6 +110,9 @@ fn worth(template: &str) -> u8 {
         .unwrap_or(1)
 }
 
+/// What the two ends of the strip and the name are worth at the least.
+const ENDS: u8 = 9;
+
 /// Put both groups into `room` pixels from `from`: which of them stay, how much of each
 /// and where it goes.
 ///
@@ -132,7 +135,17 @@ pub(crate) fn lay_strip<'a>(left: Vec<Piece<'a>>, right: Vec<Piece<'a>>, from: i
         let mut turns: Vec<usize> = (0..split).chain((split..all.len()).rev()).collect();
         turns.sort_by_key(|&i| std::cmp::Reverse(worth(all[i].template)));
         used = middle;
+        let mut named = false;
         for (nth, i) in turns.into_iter().enumerate() {
+            // The two ends are in, and a name is worth more than what is between them: it
+            // may have as much as most names are before any of that is let in.
+            if worth(all[i].template) < ENDS && !std::mem::replace(&mut named, true) {
+                for p in all.iter_mut().zip(&kept).filter(|(p, k)| **k && p.least < p.w).map(|(p, _)| p) {
+                    let more = (p.w.min(14) - p.least).min(cols.saturating_sub(used));
+                    p.least += more;
+                    used += more;
+                }
+            }
             let w = whole(&all[i], all[i].least);
             // The first stays whatever it takes: a strip that says nothing is no strip.
             kept[i] = nth == 0 || used + w <= cols;

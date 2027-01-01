@@ -78,6 +78,24 @@ fn a_narrow_strip_drops_the_least_useful_part_whole() {
     assert_eq!(templates(&laid(6)), "%b");
 }
 
+/// The block at each end stays while there is room for a word between them, and a long
+/// name has more than that before anything else is let in. Of a path it is the end that
+/// is read.
+#[test]
+fn a_long_name_gives_way_to_the_block_at_the_end_and_to_nothing_else() {
+    let at = |cols: i32| {
+        let (mut left, right) = shipped();
+        left[1] = part("  %b", "  *leetcode problems*");
+        let parts = lay_strip(left, right, 8, cols * CW, CW);
+        (templates(&parts), parts[1].w)
+    };
+    assert_eq!(at(27), ("%m %b %+ %p".into(), 8));
+    assert_eq!(at(33), ("%m %b %+ %p".into(), 14));
+    assert_eq!(at(46), ("%m %b %+ %M %l:%c %p".into(), 15));
+    let path = "/Users/someone/Code/harbour/";
+    assert_eq!((cut_to(path, 9), cut_to(path, 40), cut_to("*leetcode*", 5)), ("…harbour/".into(), path.into(), "*lee…".into()));
+}
+
 /// A message is what gives way when it is long, and nothing beside it moves.
 #[test]
 fn a_long_message_is_cut_and_not_what_is_beside_it() {

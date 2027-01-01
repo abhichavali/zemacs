@@ -103,7 +103,7 @@ impl Renderer {
         if most == 0 {
             return;
         }
-        let tones = Tones::of(editor, 0.0);
+        let tones = Tones::of(editor);
         let (ui, small) = (Ui::body(), Ui::small());
         let u = self.ui_h(ui);
         let row_h = self.which_key_row_h();
@@ -115,13 +115,13 @@ impl Renderer {
             .iter()
             .map(|item| {
                 let (key, label, group) = key_row(item);
-                (key, self.ui_fit(label, u * 14, ui), group)
+                let label = if group { format!("+{label}") } else { label.to_string() };
+                (key, self.ui_fit(&label, u * 14, ui), group)
             })
             .collect();
-        let chevron = self.ui_w(" ›", ui);
         let widths: Vec<(i32, i32)> = entries
             .iter()
-            .map(|(k, l, group)| (self.keys_w(k) + after_key, self.ui_w(l, ui) + if *group { chevron } else { 0 }))
+            .map(|(k, l, _)| (self.keys_w(k) + after_key, self.ui_w(l, ui)))
             .collect();
         let head_h = self.which_key_head_h(&typed);
         let room_w = (w - 2 * margin - 2 * px).min(u * 76).max(1);
@@ -140,7 +140,7 @@ impl Renderer {
         self.floating("which-key", b, 12, &tones, |me, b| {
             let mut y = b.y + py;
             if head_h > 0 {
-                me.draw_keys(&typed, b.x + px, y, me.cap_h(), tones.text, &tones);
+                me.draw_keys(&typed, b.x + px, y, me.cap_h(), tones.key);
                 if all.len() > 1 {
                     let kw = me.keys_w("C-h");
                     let kx = b.x + b.w - px - kw;
@@ -148,7 +148,7 @@ impl Renderer {
                     let tx = me.ui_right(&turn, kx - me.air(8), ty, tones.third, small);
                     let next = Area { x: tx - me.air(6), y: y - me.air(3), w: kx + kw + 2 * me.air(6) - tx, h: me.cap_h() + 2 * me.air(3) };
                     me.press_row("which-key-page", 0, next, me.radius_in(me.air(8)), Spot::NextPage, &tones);
-                    me.draw_keys("C-h", kx, y, me.cap_h(), tones.third, &tones);
+                    me.draw_keys("C-h", kx, y, me.cap_h(), tones.key);
                 }
                 y += head_h;
             }
@@ -164,12 +164,9 @@ impl Renderer {
                         let r = me.radius_in(me.air(8));
                         me.press_row("which-key", page.from + i, at, r, Spot::Keys(key.to_string()), &tones);
                     }
-                    me.draw_keys(key, x, at.y, row_h, tones.text, &tones);
+                    me.draw_keys(key, x, at.y, row_h, tones.key);
                     let ty = me.mid(at.y, row_h, ui);
-                    let end = me.ui_text(label, x + key_w, ty, if *group { tones.group } else { tones.does }, ui);
-                    if *group {
-                        me.ui_text(" ›", end, ty, tones.third, ui);
-                    }
+                    me.ui_text(label, x + key_w, ty, if *group { tones.group } else { tones.does }, ui);
                 }
                 x += key_w + label_w + gap;
             }

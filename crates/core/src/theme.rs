@@ -420,6 +420,22 @@ mod tests {
     use super::*;
     use crate::tests::fresh;
 
+    /// A fixed green beside a theme's own is the one colour on the page that is not its.
+    #[test]
+    fn what_was_added_is_in_the_themes_own_green_if_it_has_one() {
+        let mut theme = Theme::default();
+        theme.reset();
+        let (pink, mint, ice) = ([1.0, 0.435, 0.812], [0.424, 0.941, 0.541], [0.31, 0.63, 0.96]);
+        theme.set(HlKind::Keyword, pink);
+        assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), [0.18, 0.63, 0.26], "it has none");
+        theme.set(HlKind::String, mint);
+        theme.set(HlKind::Type, ice);
+        assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), mint);
+        assert_eq!(theme.color(HlKind::GitChanged, [0.0; 3]), ice);
+        theme.set(HlKind::GitAdded, pink);
+        assert_eq!(theme.color(HlKind::GitAdded, [0.0; 3]), pink, "and what it says itself wins");
+    }
+
     #[test]
     fn theme_faces_are_settable() {
         let mut ed = fresh("");

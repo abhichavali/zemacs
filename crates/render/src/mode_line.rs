@@ -455,7 +455,7 @@ impl Renderer {
             }
             _ if p.is('k') => {
                 let tones = Tones::on(st.editor, ink.ground);
-                self.draw_keys(pressed(&p.text), p.x, st.inner.y, st.inner.h, rgb(ink.strong), &tones);
+                self.draw_keys(pressed(&p.text), p.x, st.inner.y, st.inner.h, tones.key);
             }
             text if counts(p) => {
                 // In the middle of the room its widest digits would have.
@@ -633,10 +633,8 @@ pub(crate) fn modeline_bg(editor: &Editor, is_active: bool) -> [f32; 3] {
     } else {
         (HlKind::ModelineInactive, 0.06)
     };
-    let _ = kind;
-    let derived = mix(editor.settings.background, editor.settings.foreground, 0.14);
-    let bar = editor.theme.color(HlKind::Modeline, derived);
-    if is_active || t == 0.0 { bar } else { mix(editor.settings.background, bar, 0.45) }
+    let derived = mix(editor.settings.background, editor.settings.foreground, t);
+    editor.theme.color(kind, derived)
 }
 
 /// Text colour on the strip. Inactive windows get a dimmer label, which is most

@@ -1,7 +1,7 @@
 //! The floating surfaces: what they have in common, and the small ones.
 //!
 //! Every one of them is [`Renderer::floating`], a panel in the look's shape that
-//! fades in where it stands, drawn in one set of [`Tones`]. Keys are keycaps, the
+//! fades in where it stands, drawn in one set of [`Tones`]. Keys are bold letters, the
 //! chosen row is a block that travels, and whatever can be pressed says so with a
 //! [`Spot`] as it is drawn, so that the mouse is aimed at the picture and not at a
 //! second copy of its arithmetic.
@@ -28,69 +28,71 @@ pub(crate) struct Tones {
     /// The ground of the chosen row, and of the one under the pointer.
     pub chosen: Color,
     pub hover: Color,
-    /// A keycap, and the line round that.
-    pub cap: Color,
-    pub cap_edge: Color,
-    /// What which-key writes a key, a command and a group of more keys in.
+    /// The name of a key, what it does, and a group of more keys.
     pub key: Color,
     pub does: Color,
     pub group: Color,
 }
 
-/// How much of the text's colour is in the ground of what the pointer is on, in a
-/// keycap and in the line round one; and how much of the accent in what is chosen.
-/// Pages (`scene_paint.rs`) mix theirs with the same, since a button there and a row
-/// here are one kind of thing.
+/// How much of the text's colour is in the ground of what the pointer is on. Pages
+/// (`scene_paint.rs`) use the same, since a button there and a row here are one kind of
+/// thing.
 pub(crate) const HOVER: f32 = 0.06;
-pub(crate) const CAP: f32 = 0.08;
-pub(crate) const CAP_EDGE: f32 = 0.20;
-pub(crate) const CHOSEN: f32 = 0.17;
 
 impl Tones {
-    /// `lift` is how much lighter than the theme's panel this one is, for a panel
-    /// that stands on another.
-    pub(crate) fn of(editor: &Editor, lift: f32) -> Self {
-        Self::on(editor, popup_bg(editor, lift))
+    /// On a panel. Every one has the same ground: what tells two of them apart where
+    /// they meet is the line round each.
+    pub(crate) fn of(editor: &Editor) -> Self {
+        Self::on(editor, popup_bg(editor, 0.0))
     }
 
     /// The same on a ground that is no panel's: the modeline's, a chosen row's.
     pub(crate) fn on(editor: &Editor, ground: [f32; 3]) -> Self {
         let fg = editor.settings.foreground;
-        let at = |t: f32| rgb(mix(ground, fg, t));
-        let accent = accent(editor);
+        let face = |kind, least| rgb(legible(editor.theme.color(kind, fg), ground, least));
         Tones {
             ground: rgb(ground),
             edge: rgb(editor.theme.color(HlKind::PopupBorder, mix(ground, fg, 0.16))),
-            text: rgb(fg),
-            second: rgb(quiet(editor, ground, 1.0)),
-            third: rgb(quiet(editor, ground, 0.72)),
-            accent: rgb(accent),
-            rule: rgb(mix(ground, divider_shade(editor), 0.9)),
+            text: rgb(legible(fg, ground, 4.5)),
+            second: rgb(quiet(editor, ground)),
+            third: rgb(faint(editor, ground)),
+            accent: rgb(legible(accent(editor), ground, 3.0)),
+            rule: rgb(divider_shade(editor)),
             chosen: rgb(chosen_ground(editor, ground)),
-            hover: at(HOVER),
-            cap: at(CAP),
-            cap_edge: at(CAP_EDGE),
-            key: rgb(editor.theme.color(HlKind::Constant, fg)),
-            does: rgb(editor.theme.color(HlKind::Function, fg)),
-            group: rgb(editor.theme.color(HlKind::Keyword, fg)),
+            hover: rgb(mix(ground, fg, HOVER)),
+            key: face(HlKind::Constant, 4.5),
+            does: face(HlKind::Function, 4.5),
+            group: face(HlKind::Keyword, 4.5),
         }
+    }
+
+    /// The same for what is written on the chosen row.
+    pub(crate) fn on_chosen(&self, editor: &Editor) -> Self {
+        let Color { r, g, b, .. } = self.chosen;
+        Self::on(editor, [r, g, b].map(|v| f32::from(v) / 255.0))
     }
 }
 
-/// The bar under the chosen row: the theme's own selection, as far from `ground` as it
-/// takes to be seen on it.
+/// The bar under the chosen row: the theme's own selection, or a trace of the accent
+/// where that could not be told from `ground`.
 pub(crate) fn chosen_ground(editor: &Editor, ground: [f32; 3]) -> [f32; 3] {
     let accent = accent(editor);
-    let bar = editor.theme.color(HlKind::Region, mix(ground, accent, CHOSEN));
-    let far: f32 = (0..3).map(|i| (bar[i] - ground[i]).abs()).sum();
-    if far < 0.16 { mix(bar, accent, 0.16) } else { bar }
+    let bar = editor.theme.color(HlKind::Region, mix(ground, accent, 0.17));
+    let apart: f32 = (0..3).map(|i| (bar[i] - ground[i]).abs()).sum();
+    if apart < 0.12 { mix(bar, accent, 0.16) } else { bar }
 }
 
-/// Words that are not what is being read: the theme's own colour for a comment, as
-/// far towards the text as it takes to be read on `ground`.
-pub(crate) fn quiet(editor: &Editor, ground: [f32; 3], t: f32) -> [f32; 3] {
+/// Words that are not what is being read: the theme's own colour for a comment and not
+/// a grey, which is what makes a purple theme's furniture purple. Themes choose that
+/// colour for a page of code, and some choose one that is hard to read anywhere else.
+pub(crate) fn quiet(editor: &Editor, ground: [f32; 3]) -> [f32; 3] {
     let fg = editor.settings.foreground;
-    mix(ground, editor.theme.color(HlKind::Comment, mix(ground, fg, 0.62)), t)
+    legible(editor.theme.color(HlKind::Comment, mix(ground, fg, 0.62)), ground, 4.5)
+}
+
+/// The same for what is only looked for: a count, a placeholder, a heading of a column.
+pub(crate) fn faint(editor: &Editor, ground: [f32; 3]) -> [f32; 3] {
+    legible(mix(ground, quiet(editor, ground), 0.74), ground, 3.0)
 }
 
 /// Something in a floating surface that the pointer can be on.
@@ -111,12 +113,11 @@ pub enum Spot {
     CloseNotice,
 }
 
-/// The caps a key sequence is drawn as, one to a key: `C-x`, `f`, and `esc` for
-/// what a keymap calls `<esc>`.
-pub(crate) fn caps(keys: &str) -> impl Iterator<Item = &str> {
-    keys.split(' ')
-        .filter(|k| !k.is_empty())
-        .map(|k| k.strip_prefix('<').and_then(|k| k.strip_suffix('>')).filter(|k| !k.is_empty()).unwrap_or(k))
+/// What a key sequence is written as: `C-x f`, and `esc` for what a keymap calls
+/// `<esc>`.
+pub(crate) fn key_name(keys: &str) -> String {
+    let plain = |k: &'_ str| k.strip_prefix('<').and_then(|k| k.strip_suffix('>')).filter(|k| !k.is_empty()).unwrap_or(k).to_string();
+    keys.split(' ').filter(|k| !k.is_empty()).map(plain).collect::<Vec<_>>().join(" ")
 }
 
 /// Most rows of completion at the cursor. More would hide the code being written.
@@ -204,44 +205,21 @@ impl Renderer {
         }
     }
 
-    /// How tall a keycap is, and how wide one with `key` on it.
+    /// How tall a row of key names is.
     pub(crate) fn cap_h(&self) -> i32 {
         self.ui_h(Ui::small()) + self.pt(2)
     }
 
-    fn cap_w(&self, key: &str) -> i32 {
-        (self.ui_w(key, Ui::small()) + self.pt(10)).max(self.cap_h())
-    }
-
     /// How wide [`Renderer::draw_keys`] draws `keys`.
     pub(crate) fn keys_w(&self, keys: &str) -> i32 {
-        let w: i32 = caps(keys).map(|k| self.cap_w(k) + self.pt(3)).sum();
-        (w - self.pt(3)).max(0)
+        self.ui_w(&key_name(keys), Ui::small().bold())
     }
 
-    /// The cap itself. Its line is a hair whatever the look's border is: a thick one
-    /// round something this small is most of it.
-    pub(crate) fn keycap(&mut self, a: Area, cap: Color, edge: Color) {
-        let r = self.radius().min(self.pt(4));
-        let line = if self.look.border == 0 { 0 } else { self.hair() };
-        if line > 0 {
-            self.fill_rounded(a.x, a.y, a.w, a.h, r, edge);
-        }
-        self.fill_rounded(a.x + line, a.y + line, a.w - 2 * line, a.h - 2 * line, (r - line).max(0), cap);
-    }
-
-    /// `keys` as keycaps, in the middle of a row `h` tall. Answers the x after them.
-    pub(crate) fn draw_keys(&mut self, keys: &str, x: i32, y: i32, h: i32, ink: Color, tones: &Tones) -> i32 {
-        let (tall, small) = (self.cap_h(), Ui::small());
-        let top = y + (h - tall) / 2;
-        let mut at = x;
-        for key in caps(keys) {
-            let w = self.cap_w(key);
-            let tx = at + (w - self.ui_w(key, small)) / 2;
-            self.ui_text(key, tx, self.mid(top, tall, small), if ink == tones.text { tones.key } else { ink }, small.bold());
-            at += w + self.pt(3);
-        }
-        (at - self.pt(3)).max(x)
+    /// `keys` in the middle of a row `h` tall: bold letters in a colour of their own, as
+    /// Emacs writes them, and no box. Answers the x after them.
+    pub(crate) fn draw_keys(&mut self, keys: &str, x: i32, y: i32, h: i32, ink: Color) -> i32 {
+        let ui = Ui::small().bold();
+        self.ui_text(&key_name(keys), x, self.mid(y, h, ui), ink, ui)
     }
 
     // --- completion at the cursor ---------------------------------------------
@@ -258,7 +236,7 @@ impl Renderer {
         if c.rows.is_empty() || editor.prompt.is_some() {
             return;
         }
-        let tones = Tones::of(editor, 0.03);
+        let tones = Tones::of(editor);
         let (cw, small) = (self.cell_w, Ui::small());
         let row_h = self.line_h.max(self.cap_h()) + self.air(4);
         let (edge, pad) = (self.air(4), self.air(6));
@@ -318,14 +296,10 @@ impl Renderer {
         self.draw_completion_doc(editor, c, placed, (w, deep), up);
     }
 
-    /// What kind of thing a candidate is: a letter on a square of its kind's own
-    /// colour, which is the one part of a row that is read without reading it.
+    /// What kind of thing a candidate is: a letter in its kind's own colour, which is the one part of a row that is read without reading it.
     fn kind_chip(&mut self, editor: &Editor, row: &Row<'_>, x: i32, y: i32, side: i32, tones: &Tones) {
         let color = editor.theme.color(row.kind, editor.settings.foreground);
         let ui = Ui::small().bold();
-        let r = self.radius().min(self.pt(4));
-        let faint = Color { a: 46, ..rgb(color) };
-        self.fill_rounded(x, y, side, side, r, faint);
         let mark = self.ui_fit(row.badge(), side, ui);
         let ink = if row.kind == HlKind::Default { tones.second } else { rgb(color) };
         self.ui_text(&mark, x + (side - self.ui_w(&mark, ui)) / 2, self.mid(y, side, ui), ink, ui);
@@ -347,7 +321,7 @@ impl Renderer {
         if c.doc.is_empty() {
             return;
         }
-        let tones = Tones::of(editor, 0.01);
+        let tones = Tones::of(editor);
         let (cw, lh) = (self.cell_w, self.line_h);
         let (px, py) = (self.air(12), self.air(8));
         let cols = c.doc.iter().map(|s| str_cells(s)).max().unwrap_or(0).clamp(1, DOC_COLS) as i32;
@@ -439,7 +413,7 @@ impl Renderer {
         let Some(menu) = &editor.context_menu else {
             return;
         };
-        let tones = Tones::of(editor, 0.04);
+        let tones = Tones::of(editor);
         let (b, rows) = self.menu_layout(menu, w, h);
         let (pad, ui) = (self.air(8), Ui::body());
         self.spot(b, Spot::Panel("menu"));
@@ -455,7 +429,7 @@ impl Renderer {
             let y = self.mid(row.y, row.h, ui);
             self.ui_text(item.label, row.x + pad, y, if item.off { tones.third } else { tones.text }, ui);
             let kx = row.x + row.w - pad - self.keys_w(&item.keys);
-            self.draw_keys(&item.keys, kx, row.y, row.h, if item.off { tones.third } else { tones.second }, &tones);
+            self.draw_keys(&item.keys, kx, row.y, row.h, if item.off { tones.third } else { tones.key });
         }
     }
 
@@ -487,7 +461,7 @@ impl Renderer {
         // Clear of the arrow that summoned it, which would sit on the first word.
         let gap = self.pt(14);
         let (x, y) = pointer_origin((tip.x + gap, tip.y + gap), box_w, box_h, w, h);
-        let tones = Tones::of(editor, 0.04);
+        let tones = Tones::of(editor);
         let t = self.entrance(Moving::Panel("tooltip"));
         let b = Area { x, y, w: box_w, h: box_h };
         self.faded(t, |me| {
@@ -547,7 +521,7 @@ impl Renderer {
         let t = self.entrance(Moving::Panel("notice"));
         let off = (self.pt(28) as f32 * (1.0 - t)).round() as i32;
         let b = Area { x: (w - margin - box_w).max(0) + off, y: h - status_h - margin - box_h, w: box_w, h: box_h };
-        let tones = Tones::of(editor, 0.02);
+        let tones = Tones::of(editor);
         self.faded(t, |me| {
             me.spot(b, Spot::Panel("notice"));
             me.surface(b, tones.ground, tones.edge, 12);

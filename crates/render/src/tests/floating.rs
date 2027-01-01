@@ -243,13 +243,33 @@ fn a_which_key_row_says_whether_more_keys_follow() {
 }
 
 #[test]
-fn a_cap_is_one_key_with_its_name_out_of_brackets() {
-    let of = |s| caps(s).collect::<Vec<_>>();
-    assert_eq!(of("SPC f f"), ["SPC", "f", "f"]);
-    assert_eq!(of("C-x <esc>"), ["C-x", "esc"]);
+fn a_key_is_written_with_its_name_out_of_brackets() {
+    assert_eq!(key_name("SPC f f"), "SPC f f");
+    assert_eq!(key_name("C-x <esc>"), "C-x esc");
     // The keys that are brackets.
-    assert_eq!(of("< > <>"), ["<", ">", "<>"]);
-    assert!(of("").is_empty());
+    assert_eq!(key_name("< > <>"), "< > <>");
+    assert_eq!(key_name(""), "");
+}
+
+/// A theme picks its colours to be read on its page. A panel's other grounds are its
+/// selection and its own, and a light theme's selection is halfway to its ink.
+#[test]
+fn what_is_written_on_a_chosen_row_can_be_read_there() {
+    let mut ed = Editor::new();
+    let (paper, ink) = ([0.984, 0.945, 0.780], [0.235, 0.219, 0.211]);
+    (ed.settings.background, ed.settings.foreground) = (paper, ink);
+    ed.theme.reset();
+    for (kind, c) in [(HlKind::Comment, [0.573, 0.514, 0.455]), (HlKind::Region, [0.741, 0.682, 0.576]), (HlKind::Constant, [0.843, 0.600, 0.129])] {
+        ed.theme.set(kind, c);
+    }
+    let floats = |c: Color| [c.r, c.g, c.b].map(|v| f32::from(v) / 255.0);
+    for tones in [Tones::of(&ed), Tones::of(&ed).on_chosen(&ed)] {
+        let on = floats(tones.ground);
+        for c in [tones.text, tones.second, tones.key, tones.does, tones.group] {
+            assert!(contrast(floats(c), on) > 4.3, "{c:?} on {on:?}");
+        }
+        assert!(contrast(floats(tones.third), on) > 2.9);
+    }
 }
 
 // --- transients -------------------------------------------------------

@@ -34,7 +34,7 @@ impl Editor {
         }
         // One copy, of three numbers, so that no path to the background setting has
         // to remember that a face may be mixed from it.
-        self.theme.ground = self.settings.background;
+        self.theme.set_ground(self.settings.background);
         let (before, from) = (self.revision, self.buffer.cursor);
         // Undo/redo move the revision too, but must not wipe the stack they feed.
         let history = matches!(cmd, EditorCommand::Undo | EditorCommand::Redo);

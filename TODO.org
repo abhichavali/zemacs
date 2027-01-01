@@ -15,6 +15,29 @@ To take it up: merge main, keep the folder per process in =lsp_live.rs= with the
 at the end of the two jumps (=main.c:1:12=, =main.py:1:5=), run every test, measure
 typing against main, and read the diff before it is merged.
 
+* DONE Pages like an application's, and themes that feel different
+The pages that are not text, LeetCode and magit before all, are drawn the way a web page or
+an Electron application can be, with no web view anywhere: retro, modern Emacs, square, in
+the coding font and the theme's own colours. The guide has each page's keys,
+[[file:docs/graphics.org][graphics.org]] what can be drawn, [[file:docs/gui.org][gui.org]] how a page is built.
+
+- Everything is drawn by the graphics card where there is one
+  (=crates/render/src/engine/=), and by the same arithmetic in Rust where there is none.
+- From Lisp: canvases, gradients, shadows, blurs, masks, movement and shaders
+  (=M-x graphics-gallery=), and pages of rows, cells, cards, tabs and buttons.
+- LeetCode, magit, help, Claude, the debugger, notebooks, searches, references and tasks are
+  such pages. Tabs are in the title bar. An error is a wavy line under what it means.
+- A theme says more than colours (=theme-look=): its font, its cursor, how things move, its
+  edges, its dashboard as text or as a card, and for three an old screen. A config's word is
+  above a theme's and a mode's above both. The modeline is the one there was, repaired.
+- Measured beside the version before, in a real window: a frame costs a tenth of what the
+  display gives it, memory is 16 MB less, and an org file opens on about half the processor
+  time, since the loop no longer draws thousands of frames that nobody sees.
+
+Open: a yes-or-no of the debugger's covers its Install button, its console is plain text, and
+in a narrow window a log row with a long branch name loses its date. In a window of 200 by
+150 pixels the count in =M-x= is over what was typed.
+
 * DONE Text as smooth as a native application's
 On a Mac without a coding font the whole editor was set in SF Mono opened at the variable
 font's default, which is Light, with a bold smeared from it and a slanted italic. Beside

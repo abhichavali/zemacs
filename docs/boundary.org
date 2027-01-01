@@ -1052,6 +1052,7 @@ that show up as behaviour rather than as API.
 | ● | =modes/video-inline.lisp=        | A film in a document is not on the printed page, and one in a notebook cell's output (=IPython.display.Video=) stays text. Shown in two windows it is one size, the narrower one's. |
 | ● | =render/art.rs=                | Only a =rect=, a =circle= or a box has glass, and only their shadows spread; a drawing's =text= is in the one face it names, and a character that face has not is not looked for in another. |
 | ● | =render/engine/gpu.rs=         | Shaders are in Metal's language alone, the editor's own and a config's: elsewhere the processor draws, and a =(shader ...)= is its =:else=. SPIR-V beside it is the way up. |
+| ● | =render/engine/shape.rs=       | A frame has 64 layers and glasses; what is past them is drawn without its blur, fade or turn. SDL keeps 4 MB for each that a page of text is beside. Keeping a blurred picture between frames is the way up. |
 |   | =render/engine/trace.rs=       | A path that changes shape in every frame is filled in again in every frame. |
 |   | =render/video.rs=              | Each picture is copied to the GPU: 1.9 ms of the main thread at 1080p, 6.6 at 4K. |
 | ● | =runtime/rpc.lisp=             | =false=, =null=, =[]= and ={}= all decode to =NIL=; object-versus-array is inferred on encode; =json-string= encodes non-ASCII a second time. |

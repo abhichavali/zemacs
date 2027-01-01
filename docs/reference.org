@@ -264,6 +264,8 @@ range covers, and three are about the *lines* it touches, whole.
 | =icon=             | an icon's name, or a path to an =.svg= | A shape drawn over the range, in the colour the text would have: give it two blanks to cover. =NAME= is =icons/NAME.svg= beside your init file, or else the shipped one in =runtime/icons/=. Only its shape is used, not its colours. |
 | =scale=            | a number, =1.0= being body     | Type size — *for the whole line*. See below. |
 | =line-background=  | a name from =(face-list)=      | A band across the whole pane, behind every line the range touches. |
+| =line-rule=        | =T= or =NIL=                     | A hairline across the whole pane, over the line the range starts on. |
+| =line-bar=         | a name from =(face-list)=      | A bar down the left edge of the pane, beside every row of every line the range touches. |
 | =line-prefix=      | a string                     | Drawn in the left margin of every row of those lines, text pushed right by its width. |
 | =gutter=           | a string                     | One cell in the gutter, beside the line number. The text does *not* move. |
 | =gutter-face=      | a name from =(face-list)=      | That mark's colour, when the text is to keep its own. Without it the mark takes =face=. |
@@ -841,9 +843,10 @@ list. A node or a run is a printed form, so a builder's answer is only good insi
 | =(ui-keys mode)=                | H | Bind =j k C-d C-u g g G RET /= and the arrows in a mode's keymap to the commands above. |
 | =(ui-highlight code language)=  | H | Code as a list of lines, each a list of runs in its colours. |
 
-The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-text= =ui-icon= =ui-key= =ui-chip=
+The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-aside= =ui-mono= =ui-text= =ui-icon= =ui-key= =ui-chip=
 =ui-chips= =ui-spinner= =ui-row= =ui-column= =ui-space= =ui-divider= =ui-card= =ui-item=
-=ui-callout= =ui-section= =ui-empty= =ui-notice= =ui-button= =ui-tabs= =ui-segments= =ui-field=
+=ui-callout= =ui-state= =ui-section= =ui-branch= =ui-empty= =ui-notice= =ui-button= =ui-tools= =ui-act=
+=ui-switch= =ui-tabs= =ui-segments= =ui-field=
 =ui-progress= =ui-headings= =ui-list= =ui-table= =ui-code= =ui-bar= =ui-page=.
 
 * Videos from Lisp
@@ -986,9 +989,11 @@ source in the kernel's language to tree-sitter and to you, and a new cell is a
 new header — typed, or =SPC m o=. The id after the bracket is the cell's id in the
 file; it ties the text back to what the buffer does not show (metadata,
 attachments, the outputs as Jupyter stored them). A header typed without an id
-gets one when the cell first runs. =display= overlays draw the headers, a band
-sits behind code, and =image/png= and =image/svg+xml= outputs are drawn inline
-with =image= overlays, at most =*notebook-image-width*= ems wide.
+gets one when the cell first runs. =display= overlays draw the headers, with how the
+cell stands in the place of its id, =line-rule= sets each apart and =line-bar= marks the
+one point is in. =image/png= and =image/svg+xml= outputs are drawn inline
+with =image= overlays, at most =*notebook-image-width*= ems wide. A data frame is laid out
+from the cells of its HTML, which are text in the buffer like any output.
 =runtime/modes/notebook.lisp= is the mode; =runtime/jupyter_bridge.py= is the
 child it talks to.
 
@@ -997,13 +1002,17 @@ child it talks to.
 | =C-c C-c=, =SPC m c=         | Run the cell point is in; outputs arrive under it     |
 | =S-<ret>=, =SPC m n=         | Run it and move to the next, making a cell at the end |
 | =SPC m a=                  | Run every code cell, top to bottom                    |
+| =SPC m A= / =SPC m B=        | Run every one above / this one and every one below    |
 | =SPC m k=                  | Connect to a kernel you choose (below)                |
 | =SPC m i= / =SPC m 0=        | Interrupt the kernel / restart it                     |
 | =SPC m o= / =SPC m O=        | A new code cell below / above                         |
 | =SPC m d=                  | Delete the cell, outputs and all; =u= brings it back   |
 | =SPC m m=                  | Code to markdown, anything else to code               |
 | =SPC m x=                  | Clear every output, in the buffer and the file        |
+| =M-j= / =M-k=                | Change places with the next cell / the one before     |
+| =TAB=, =z a=                 | All of a long output, or its first =*notebook-output-lines*=; =fold-dwim= elsewhere |
 | =] ]= / =[ [=                | Next / previous cell                                  |
+| =SPC m ?=                  | The guide's page                                      |
 
 Code cells have the language server registered for the kernel's language
 (=LANGUAGE-mode=, so =pylsp= for Python): completion, diagnostics, definitions,
@@ -1019,7 +1028,12 @@ cell's own keys win over org's: =*notebook-cell-keys*= lists them (=SPC m m=,
 =SPC m d=, =] ]=, …). =SPC m c= and =SPC m i= are not in it, so in prose they are
 org's code and italic, and in a code cell they run and interrupt.
 
-This section is also =M-x help=, notebook, =RET=.
+*How a cell stands.* The bridge says =running=, =done=, =failed= or =skipped= with every output,
+and once a second how long a cell has been going, which changes one overlay and draws
+nothing else. A cell sent to the kernel and not begun is =queued=; one whose kernel went, or
+was started over, is =stopped=. The line a run failed at is the last =In[N], line L= of the
+traceback with the cell's own number, and is marked for as long as the cell holds what was
+run. The kernel's name and how much it has to do are =mode-line-process=.
 
 ** Markdown cells are org
 
@@ -1074,8 +1088,10 @@ in =docs/config.org= are the same.
 | =*jupyter-remote-program*=   | =jupyter=                            | Run on =ssh HOST= through its login shell; give a full path if it is only on an interactive =PATH= |
 | =*jupyter-servers-file*=     | =~/.zemacs.d/jupyter-servers.lisp=   | Where =SPC m k= remembers servers it connected to           |
 | =*notebook-image-width*=     | =50=                                 | The widest a plot is drawn, in ems                        |
-| =*notebook-code-band*=       | ="popup"=                            | The face whose colour is the band behind code             |
-| =*notebook-header-band*=     | ="current-line"=                     | The face whose colour is the band behind a cell header    |
+| =*notebook-code-band*=       | =NIL=                                | The face whose colour is the band behind code, if any     |
+| =*notebook-header-band*=     | =NIL=                                | The face whose colour is the band behind a cell header    |
+| =*notebook-output-lines*=    | =20=                                 | Lines of an output shown before the rest is folded; =NIL= for all |
+| =*notebook-table-width*=     | =90=                                 | The widest a data frame is drawn, in characters           |
 
 ** Kernels
 
@@ -1141,7 +1157,8 @@ cleared by leaving the mode, because the text is still a rendering then.
 
 Outputs are text in the buffer, so they can be typed over; the next run or
 reload puts them back, and the file always gets the outputs the kernel sent.
-HTML and widget outputs show their MIME types only. A markdown cell is
+Widgets, and HTML that is not a data frame's, show their MIME types only. A table's columns
+are counted in characters, so one with Chinese in it is out of line. A markdown cell is
 redrawn as you type it at the cost of one =buffer-string= and a header scan
 per keystroke (about 6 ms on a 180-cell notebook). The upgrade for both is the
 same: outputs as a scene below each cell rather than as text in it. Output for a
@@ -2283,7 +2300,7 @@ The codes:
 | =%s=   | The last message. Focused pane only. Not which-key's list of keys while its panel is up. |
 | =%k=   | The half-typed key sequence. Focused pane only.         |
 | =%P=   | Unix permissions, when there is a file behind it.       |
-| =%M=   | The major mode, as a word: =Rust=. Nothing on a page named after it. |
+| =%M=   | The major mode, as a word: =Rust=. Nothing on a page named after it. Then what the mode says its process is doing, =(mode-line-process TEXT BUFFER)=: =Notebook: python3, busy=. |
 | =%n=   | The minor modes, =+each= in turn.                         |
 | =%N=   | A mode's standing note, =(modeline-note TEXT)=.           |
 | =%B=   | The git branch the file is on, or the start of the commit's name when it is on none. Read from =HEAD= beside git's index, a moment after the file opens. |
@@ -3331,11 +3348,12 @@ Adapter Protocol to =debugpy= or =lldb-dap=.
 | =debug-breakpoint=            | =SPC d b=, =F9=    | On or off. A line with nothing on it is refused. |
 | =debug-breakpoint-when=       | =SPC d B=        | With a condition in the program's language.   |
 | =debug-log-point=             | =SPC d l=        | Print, with ={expression}= worked out, and go on. |
+| =debug-breakpoint-off=        | =SPC d O=        | The one on this line is kept and not stopped at, or is again. |
 | =debug-breakpoints-clear=     | =SPC d X=        | All of them.                                  |
 | =debug-continue=              | =SPC d c=        | To the next breakpoint.                       |
 | =debug-over= =-into= =-out=       | =F10= =F11= =F12=, =SPC d n= =s= =o= | A step. Pressed again before the last one is over, nothing. |
 | =debug-to-cursor=             | =SPC d h=        | Run to this line, starting the program if need be. |
-| =debug-pause=, =debug-restart=  | =SPC d p=, =SPC d r= |                                             |
+| =debug-pause=, =debug-restart=  | =SPC d p= or =F6=, =SPC d r= |                                             |
 | =debug-stop=                  | =SPC d q=        | Kill the program and what it started; with nothing running, close the windows. |
 | =debug-caller=, =debug-callee=  | =SPC d K=, =SPC d J= | Another frame of the stack, and its variables. |
 | =debug-evaluate=, =debug-value= | =SPC d e=, =SPC d k= | An expression asked for; the selection or name at point. |
@@ -3350,7 +3368,12 @@ Adapter Protocol to =debugpy= or =lldb-dap=.
 *Breakpoints* are overlays, so they move with the text. One is lost only with its
 line: retyped, or carried off by a reformat, it is found again by the text of the line
 and its neighbours. They last as long as the editor does. The mark is =●=, =◆= with a
-condition, =◇= for a log point, =○= for one the program has no code at.
+condition, =◇= for a log point, =○= for one the program has no code at, and grey for one
+that is off.
+
+*The panel* is a page (see [[file:gui.org][gui.org]]), made by =%db-draw= out of what the session last
+said and put up whole. Its rows are items, and =*db-rows*= has what each is, by its tag:
+=RET=, =x= and =t= ask it what the keyboard is on.
 
 *What runs*: Python with =*debug-python*= or the project's =.venv=; C and C++ compiled by
 the command =ide-run= uses, into =~/.zemacs.d/run/=. The program is started by the
@@ -3436,14 +3459,14 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="save-text"=                                | ="PATH\nTEXT"= | buffer id | its version |
 | ="set"=                                      | ="NAME VALUE"=, a setting from =(settings)= and its value as text | — | — |
 | ="indent-openers"=                           | line endings that open a block, space-separated | — | — |
-| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= ="overlay-gutter-face"= | face name; unknown or =NIL= clears | overlay | — |
+| ="overlay-face"= ="overlay-background"= ="overlay-line-background"= ="overlay-line-bar"= ="overlay-gutter-face"= | face name; unknown or =NIL= clears | overlay | — |
 | ="overlay-weight"=                           | ="bold"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-slant"=                            | ="italic"= or ="normal"=; anything else leaves it to the face | overlay | — |
 | ="overlay-display"= ="overlay-line-prefix"= ="overlay-gutter"= ="overlay-help-echo"= | text, =NIL= clears | overlay | — |
 | ="overlay-icon"=                             | name or path; unknown clears | overlay | — |
 | ="overlay-image"=                            | —     | overlay    | image id, 0 clears |
 | ="overlay-scale"=                            | —     | overlay    | percent of body size, 0 clears |
-| ="overlay-fold"=                             | —     | overlay    | fold? |
+| ="overlay-fold"= ="overlay-line-rule"=         | —     | overlay    | on? |
 | ="overlay-hide"=                             | —     | overlay    | 0 no, 1 yes, 2 and they go with the line above |
 | ="overlay-underline"= ="overlay-strike"=       | —     | overlay    | on? |
 | ="overlay-badge"= ="overlay-align"= ="overlay-image-place"= | the face, or the word; =NIL= clears | overlay | — |
@@ -3479,6 +3502,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | is it all code? |
 | ="status-message"=                           | status-line text, not logged | — | — |
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
+| ="mode-line-process"=                        | text after the major mode's name, =""= for none | a buffer's id, 0 for the live one | — |
 | ="modeline-clear"=                           | —     | —          | —   |
 | ="modeline-segment"=                         | template | side\vert bold\vert filled | face |
 | ="font-path"=                                | a font file, =""= for the renderer's own search | 0 text, 1 typeset pages, 2 the editor's own words | — |

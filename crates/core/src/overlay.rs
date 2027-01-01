@@ -168,6 +168,15 @@ pub struct Overlay {
     /// edge, so the block reads as a block. Emacs needs a stretch display
     /// property and a `:extend`ed face to say the same thing.
     pub line_background: Option<HlKind>,
+    /// A hairline across the whole pane, over the line this overlay starts on, in the
+    /// colour of the one between two windows: where a part of a page that is text
+    /// begins, a cell of a notebook.
+    pub line_rule: bool,
+    /// A bar of this colour down the left edge of the pane, beside every row of every
+    /// line this overlay touches: the part of such a page that is in hand. Not a mark in
+    /// [`Overlay::gutter`], which is one letter on one row and leaves a wrapped line, a
+    /// tall one and a picture with a gap beside them.
+    pub line_bar: Option<HlKind>,
     /// Drawn in the left margin of every row of every line this overlay touches,
     /// with the line's own text pushed right by exactly its width.
     ///
@@ -337,6 +346,8 @@ impl Overlay {
             bold: None,
             italic: None,
             line_background: None,
+            line_rule: false,
+            line_bar: None,
             line_prefix: None,
             gutter: None,
             gutter_face: None,
@@ -372,6 +383,8 @@ impl Overlay {
             OverlayEdit::Bold(_, b) => self.bold = b,
             OverlayEdit::Italic(_, i) => self.italic = i,
             OverlayEdit::LineBackground(_, k) => self.line_background = k,
+            OverlayEdit::LineRule(_, on) => self.line_rule = on,
+            OverlayEdit::LineBar(_, k) => self.line_bar = k,
             OverlayEdit::LinePrefix(_, s) => self.line_prefix = s,
             OverlayEdit::Gutter(_, s) => self.gutter = s,
             OverlayEdit::GutterFace(_, k) => self.gutter_face = k,
@@ -470,6 +483,8 @@ pub enum OverlayEdit {
     Bold(OverlayId, Option<bool>),
     Italic(OverlayId, Option<bool>),
     LineBackground(OverlayId, Option<HlKind>),
+    LineRule(OverlayId, bool),
+    LineBar(OverlayId, Option<HlKind>),
     LinePrefix(OverlayId, Option<String>),
     /// A mark in the gutter, which unlike [`OverlayEdit::LinePrefix`] leaves the
     /// text where it is.
@@ -515,6 +530,8 @@ impl OverlayEdit {
             | OverlayEdit::Bold(id, _)
             | OverlayEdit::Italic(id, _)
             | OverlayEdit::LineBackground(id, _)
+            | OverlayEdit::LineRule(id, _)
+            | OverlayEdit::LineBar(id, _)
             | OverlayEdit::LinePrefix(id, _)
             | OverlayEdit::Gutter(id, _)
             | OverlayEdit::GutterFace(id, _)

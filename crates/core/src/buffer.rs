@@ -298,6 +298,11 @@ pub struct Buffer {
     /// Lisp is text. Set by [`EditorCommand::SetCodec`]; never cleared by
     /// leaving a mode, because the buffer's text is still a rendering then.
     pub codec: Option<String>,
+    /// What the major mode says of itself on the modeline, after its name: the kernel
+    /// of a notebook and whether it is busy. Empty for nothing, and gone with the
+    /// mode. Of the buffer and not of the editor, as the note of a `%N` is, since two
+    /// notebooks side by side have two kernels.
+    pub mode_process: String,
 }
 
 impl Buffer {
@@ -339,6 +344,7 @@ impl Buffer {
             read_only_before_scene: false,
             video: None,
             codec: None,
+            mode_process: String::new(),
         }
     }
 

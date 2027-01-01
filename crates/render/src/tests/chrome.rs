@@ -165,6 +165,72 @@ fn the_idle_bar_is_between_the_page_and_the_bar_and_nearer_the_page() {
     assert!(luma(modeline_bg(&ed, false)) > 2.2, "a light grey on a white page");
 }
 
+/// The themes that ship, each as an editor in its colours. Read from the source, as
+/// `crates/lisp/tests/themes.rs` reads it: a palette of `(NAME '(R G B))`, and faces that
+/// are given one of its names.
+fn shipped_themes() -> Vec<(String, Editor)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/themes");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let read = |file: &std::path::PathBuf| {
+        let source = std::fs::read_to_string(file).unwrap();
+        let code: String = source.lines().filter(|l| !l.trim_start().starts_with(';')).collect::<Vec<_>>().join("\n");
+        let words = |s: &str| s.split([' ', '\n', '(', ')']).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+        let mut palette = std::collections::HashMap::new();
+        for (i, _) in code.match_indices("'(") {
+            let numbers: Vec<f32> = words(&code[i + 2..][..code[i + 2..].find(')').unwrap()]).iter().flat_map(|w| w.parse()).collect();
+            if let (&[r, g, b], Some(name)) = (&numbers[..], words(&code[..i]).pop()) {
+                palette.insert(name, [r, g, b]);
+            }
+        }
+        let named = |after: &str| words(after).first().and_then(|w| palette.get(w).copied());
+        let of = |call: &str| code.split_once(call).and_then(|(_, after)| named(after)).unwrap_or_else(|| panic!("{file:?}: {call}"));
+        let mut ed = Editor::new();
+        ed.settings.background = of("#'set-background");
+        ed.settings.foreground = of("#'set-foreground");
+        for call in code.split("(set-face \"").skip(1) {
+            let (face, after) = call.split_once('"').unwrap();
+            if let Some(c) = named(after) {
+                ed.apply(zemacs_core::EditorCommand::SetSyntaxColor(face.into(), c));
+            }
+        }
+        ed.apply(zemacs_core::EditorCommand::ThemeStated);
+        (file.file_stem().unwrap().to_string_lossy().into_owned(), ed)
+    };
+    files.iter().filter(|f| f.extension().is_some_and(|e| e == "lisp")).map(read).collect()
+}
+
+/// In every theme: a tab's name whether it is in front or not, all there is on a bar with
+/// the keyboard and on one without, and the letters of every mode on their block.
+#[test]
+fn every_shipped_theme_has_tabs_and_modes_that_can_be_read() {
+    let themes = shipped_themes();
+    assert!(themes.len() > 50, "{} themes", themes.len());
+    let mut faint = Vec::new();
+    for (name, ed) in &themes {
+        let mut least = |what: &str, color, ground, least| {
+            let c = contrast(color, ground);
+            if c < least {
+                faint.push(format!("{name}: {what} {c:.2}"));
+            }
+        };
+        for (what, ground) in [("bar", chrome(ed)), ("tab in front", ed.settings.background)] {
+            let on = Letters::on(ed, ground, true);
+            least(what, on.strong, ground, 4.5);
+            least(&format!("quiet on {what}"), on.quiet, ground, 4.5);
+            least(&format!("dot on {what}"), on.unsaved(ed), ground, 3.0);
+        }
+        let idle = Letters::on(ed, modeline_bg(ed, false), false);
+        least("idle bar", idle.strong, idle.ground, 4.0);
+        least("quiet on idle bar", idle.quiet, idle.ground, 3.0);
+        for mode in [HlKind::Constant, HlKind::String, HlKind::Keyword, HlKind::Function, HlKind::Accent] {
+            let block = ed.theme.color(mode, ed.settings.foreground);
+            least(&format!("letters on {mode:?}"), Letters::cut(ed, block).strong, block, 4.5);
+        }
+    }
+    assert!(faint.is_empty(), "{faint:#?}");
+}
+
 /// Everything on the chrome can be read: on its ground, on an idle one's, and knocked out
 /// of a block of any colour a theme may have for a mode.
 #[test]

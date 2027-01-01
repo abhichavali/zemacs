@@ -328,9 +328,13 @@ struct Fields<'a> {
     lines: usize,
 }
 
-/// Whether a buffer is a page: there is a document neither in it nor behind it.
+/// Whether a buffer is a page: what is on screen is drawn or generated, and a line and a
+/// column of it are nobody's business. A PDF has a file and is one all the same.
 pub fn is_page(buf: &Buffer) -> bool {
-    buf.path.is_none() && (buf.scene.is_some() || buf.read_only() != ReadOnly::No)
+    use BufferKind::{Dashboard, Dired, Magit, Terminal};
+    buf.scene.is_some()
+        || matches!(buf.kind, Dashboard | Dired | Magit | Terminal)
+        || buf.path.is_none() && buf.read_only() != ReadOnly::No
 }
 
 impl<'a> Fields<'a> {

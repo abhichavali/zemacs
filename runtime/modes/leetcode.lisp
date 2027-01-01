@@ -907,11 +907,30 @@ builds on."
      (:solution (%lc-solution))
      (:interview (%lc-interview problem)))))
 
+(defun %lc-say (slug)
+  "Keep how hard SLUG is, and how your code last did, on the modelines of its page and of
+the code itself: one of the two is where you are looking."
+  (let* ((difficulty (jget (gethash slug *lc-problems*) "difficulty"))
+         (result (gethash slug *lc-results*))
+         (judged (and result (not (keywordp result)) (%lc-status result))))
+    (dolist (id (remove nil (list (and (equal slug *lc-page-slug*) *lc-page*)
+                                  (and (equal slug (second *lc-code*)) (first *lc-code*)))))
+      (modeline-fact :leetcode-difficulty difficulty :buffer id :face (%ui-tone (%lc-tone difficulty))
+                     :command "leetcode-problem" :help "Click for the problem")
+      (modeline-fact :leetcode-result
+                     (cond (judged (first judged))
+                           (result (if (eq result :submit) "submitting" "testing")))
+                     :buffer id :face (and judged (%ui-tone (second judged)))
+                     :icon (if judged (third judged) "spinner")
+                     :command "leetcode-result"
+                     :help (format nil "~@[~a. ~]Click for the whole of it" (and judged (%lc-numbers result)))))))
+
 (defun %lc-draw (&optional top)
   "Put the page up as things stand. TOP starts it at its beginning."
   (let ((problem (gethash *lc-page-slug* *lc-problems*)))
     (when (and problem *lc-page*)
-      (scene-set-in *lc-page* (%lc-page problem) top))))
+      (scene-set-in *lc-page* (%lc-page problem) top)
+      (%lc-say *lc-page-slug*))))
 
 ;;; --- every problem -------------------------------------------------------------------------------
 ;;;
@@ -1061,7 +1080,10 @@ builds on."
                   (cond ((eq *lc-list-view* :tracks) (%lc-tracks-page))
                         ((and *lc-table* (not *lc-asking*)) (%lc-problems-page))
                         (t (%lc-door-page)))
-                  top)))
+                  top)
+    (let ((solved (jget *lc-list* "solved")))
+      (modeline-fact :leetcode-solved (and solved (format nil "~d solved" solved))
+                     :buffer *lc-list-page* :icon "check"))))
 
 (define-derived-mode leetcode-page-mode nil)
 (define-derived-mode leetcode-list-mode nil)

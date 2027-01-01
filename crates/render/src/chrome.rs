@@ -152,12 +152,17 @@ impl Letters {
     }
 
     /// Knocked out of a solid block of `block`: in the page's colour, as if the block had
-    /// been cut, or in whichever of the theme's two can be read there.
+    /// been cut, or in the theme's text where that is the one that can be read there. On a
+    /// block half way between them neither can, and the nearer of them goes on until it is.
     pub(crate) fn cut(editor: &Editor, block: [f32; 3]) -> Self {
         let (page, fg) = (editor.settings.background, editor.settings.foreground);
-        let ink = [page, fg].into_iter().find(|&c| contrast(c, block) >= 4.5);
-        // Neither can: one of black and white always does.
-        let ink = ink.unwrap_or_else(|| if contrast([1.0; 3], block) >= 4.5 { [1.0; 3] } else { [0.0; 3] });
+        let clear = |c: &[f32; 3]| contrast(*c, block) >= 4.5;
+        let ink = [page, fg].into_iter().find(clear).unwrap_or_else(|| {
+            // Black or white, whichever `legible` will go to, and from the one on its way.
+            let dark = contrast([0.0; 3], block) >= contrast([1.0; 3], block);
+            let from = if (luma(page) < luma(fg)) == dark { page } else { fg };
+            legible(from, block, 4.5)
+        });
         Letters { ground: block, strong: ink, quiet: ink }
     }
 }

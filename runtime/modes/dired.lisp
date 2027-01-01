@@ -821,6 +821,26 @@ window is left out from the right, but the name never is."
            append here)
      (when footer (cons (list 0) footer)))))
 
+(defun %dired-say ()
+  "Put on the modeline what is as true of the page when its top has scrolled away: how
+much is in it, what is marked or left out, and the branch."
+  (let ((id (first *dired-state*)) (folders 0) (bytes 0) (marked 0) (count (length *dired-shown*))
+        (hidden (+ (sixth *dired-state*) *dired-left-out*)) (filter (dired-filter-text)))
+    (dolist (file *dired-shown*)
+      (if (dired-file-directory-p file) (incf folders) (incf bytes (dired-file-size file)))
+      (when (dired-file-mark file) (incf marked)))
+    (modeline-fact :marked (and (plusp marked) (format nil "~d marked" marked)) :buffer id :face "accent"
+                   :help "What a command about files acts on")
+    (modeline-fact :filter (and filter (format nil "only ~a" filter)) :buffer id :face "warning"
+                   :icon "filter" :command "dired-filter" :help "Click to change what is shown")
+    (modeline-fact :items (format nil "~d item~:p~@[, ~a~]" count
+                                  (and (< folders count) (dired-format-size bytes)))
+                   :buffer id :command "dired-toggle-hidden"
+                   :help (format nil "~d folder~:p and ~d file~:p~@[, and ~d hidden~]. Click to show or hide those"
+                                 folders (- count folders) (and (plusp hidden) hidden)))
+    (modeline-fact :branch (dired-branch) :buffer id :icon "git" :command "magit-status"
+                   :help "Click for Magit")))
+
 (defun %dired-draw ()
   "Draw the listing. The editor calls this whenever there is something new in it."
   (let* ((listing (%query "dired-listing" 0 0)) (files (rest listing)))
@@ -849,6 +869,7 @@ window is left out from the right, but the name never is."
                       (loop for file in (append *dired-dots* *dired-shown*)
                             collect (list (dired-file-id file) "  " (dired-file-name file)))))
                   (seventh *dired-state*))
+      (%dired-say)
       (dolist (f *dired-after-draw-functions*)
         (handler-case (funcall f)
           (error (e) (message (format nil "dired: ~a: ~a" f e)))))))

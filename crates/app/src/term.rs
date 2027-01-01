@@ -27,7 +27,8 @@
 
 use std::path::PathBuf;
 
-use zemacs_core::{BufferId, BufferKind, Editor, EditorCommand, Key, Mode};
+use zemacs_core::modeline::{Fact, Of};
+use zemacs_core::{BufferId, BufferKind, Editor, EditorCommand, HlKind, Key, Mode};
 use zemacs_term::{Command, Input, Mouse, Run, Screen, Select, Terminal};
 use zemacs_tramp as tramp;
 
@@ -74,6 +75,8 @@ struct Session {
     /// is what it used to be read from: a shell on another machine is a
     /// *program* here — `ssh` — and is still the shell `SPC o t` should find.
     shell: bool,
+    /// The program that has the terminal, as its modeline was last told.
+    program: String,
 }
 
 #[derive(Default)]
@@ -534,6 +537,7 @@ impl Term {
             frozen: false,
             output,
             shell,
+            program: String::new(),
         });
         // Explicitly, both ways: `show_named` takes the mode from the buffer
         // *kind*, and a `Terminal` buffer means `Mode::Terminal`. An output
@@ -866,6 +870,7 @@ impl Term {
         self.reap(editor);
 
         let mut exited: Vec<(String, Option<i32>, String, Vec<Run>)> = Vec::new();
+        let mut told: Vec<(BufferId, Fact)> = Vec::new();
         self.sessions.retain_mut(|session| {
             if let Some((_, cols, rows)) = sizes.iter().find(|(id, ..)| *id == session.buffer) {
                 session.inner.resize(*cols, *rows);
@@ -878,8 +883,18 @@ impl Term {
                 // previous frame happened to leave and a build loses the last
                 // lines it printed. On a failure those are the error.
                 let (text, runs) = session.inner.history(fg(editor), bg(editor));
-                exited.push((session.name.clone(), session.inner.exit_status(), text, runs));
+                let status = session.inner.exit_status();
+                exited.push((session.name.clone(), status, text, runs));
+                told.push((session.buffer, ended(status)));
                 return false;
+            }
+            // Asked of every one on every turn and not only of one that has printed: a
+            // `make` that says nothing for a minute has the terminal all the same. Two
+            // system calls, which is a microsecond.
+            let program = running(&session.inner).unwrap_or_default();
+            if program != session.program {
+                told.push((session.buffer, Fact { text: program.clone(), help: RUNNING.into(), ..Fact::default() }));
+                session.program = program;
             }
             true
         });
@@ -888,6 +903,14 @@ impl Term {
         // before the editor is touched.
         for (name, status, text, runs) in exited {
             self.retire(editor, &name, status, &text, &runs);
+            editor.touch();
+        }
+
+        // After the above, which may have changed the buffer's mode, and a mode takes
+        // what was said of the one before it down.
+        for (buffer, fact) in told {
+            let fact = (!fact.text.is_empty()).then_some(fact);
+            editor.apply(EditorCommand::Fact { of: Of::Buffer(buffer), key: "program".into(), fact });
             editor.touch();
         }
 
@@ -1133,6 +1156,40 @@ fn show_history(editor: &mut Editor, name: &str, text: &str, runs: &[Run]) {
             o.bold = run.bold.then_some(true);
             o.italic = run.italic.then_some(true);
         });
+    }
+}
+
+/// What pointing at a terminal's program says.
+const RUNNING: &str = "The program this terminal is running";
+
+/// The program that has the terminal: the shell, until it starts one.
+fn running(terminal: &Terminal) -> Option<String> {
+    use std::os::fd::AsRawFd;
+    let line = terminal.line()?;
+    // SAFETY: a descriptor that `line` holds open for the length of the call.
+    let pid = unsafe { libc::tcgetpgrp(line.as_raw_fd()) };
+    if pid <= 0 { None } else { program_of(pid) }
+}
+
+#[cfg(target_os = "macos")]
+fn program_of(pid: i32) -> Option<String> {
+    let mut name = [0u8; 128];
+    // SAFETY: it writes no more than the length it is given.
+    let n = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+    (n > 0).then(|| String::from_utf8_lossy(&name[..n as usize]).into_owned())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn program_of(pid: i32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|s| s.trim().to_string())
+}
+
+/// What is said of a terminal whose child has ended.
+fn ended(status: Option<i32>) -> Fact {
+    let help = "The program has ended, and this is what it printed";
+    match status {
+        None | Some(0) => Fact { text: "ended".into(), help: help.into(), ..Fact::default() },
+        Some(code) => Fact { text: format!("exit {code}"), face: Some(HlKind::Error), help: help.into(), ..Fact::default() },
     }
 }
 

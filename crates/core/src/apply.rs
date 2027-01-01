@@ -203,7 +203,11 @@ impl Editor {
                 self.buffer.major_mode = name.clone();
                 self.buffer.line_numbers = Some(self.gutter_for_mode(&name));
                 self.pending_hooks.push(format!("{name}-hook"));
-                self.status = format!("major mode: {name}");
+                // A page's mode came with it, and is not news. In a document it is an
+                // answer to somebody.
+                if !modeline::is_page(&self.buffer) {
+                    self.status = format!("major mode: {name}");
+                }
             }
             // Set the policy, then re-decide for every buffer that already
             // exists — a config reload must not leave the buffers you opened

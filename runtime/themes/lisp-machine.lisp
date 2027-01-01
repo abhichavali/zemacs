@@ -105,7 +105,8 @@
 
 ;;; A bitmapped workstation: windows with two-point frames and solid shadows, raised
 ;;; mode lines, a scroll bar that is always there.
-(theme-look :border-width 2 :shadow-strength 100 :shadow-style "hard" :density "compact"
+(theme-look :border-width 2 :border-style "bevel" :backdrop "dither" :backdrop-strength 40
+            :shadow-strength 100 :shadow-style "hard" :density "compact"
             :pane-gap 4 :tab-style "folder" :modeline-style "bevel" :cursor-animation 0
             :cursor-blink "blink" :motion "none" :current-line-style "outline"
             :scroll-bar "always" :ui-size 100 :font "Departure Mono"

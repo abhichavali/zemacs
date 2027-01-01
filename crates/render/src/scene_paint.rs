@@ -154,6 +154,19 @@ impl<'e> Inks<'e> {
         self.inks[usize::from(id - ink::TEXT)]
     }
 
+    /// The colour `face` has where the page is not what is behind it. A theme with a
+    /// black bar over a white page has buttons of that black, and the page's words on
+    /// one are the white: taken only as far as they can be read they would be a grey,
+    /// which says that the button cannot be pressed.
+    fn on(&self, face: Option<FaceId>, ground: [f32; 3]) -> [f32; 3] {
+        let (own, page) = (self.of(face), self.ink(ink::PAGE));
+        let words = face.is_none_or(|f| f == ink::TEXT);
+        if words && contrast(own, ground) < 4.0 && contrast(page, ground) >= 4.5 {
+            return page;
+        }
+        if ground == page { own } else { legible(own, ground, 4.0) }
+    }
+
     /// A number naming no face falls back to the pane's foreground rather than to
     /// a face picked for it: the number arrived from arithmetic in Lisp. On a run
     /// that is the right answer outright; on a block's background it paints the
@@ -638,13 +651,15 @@ impl Renderer {
             }
             TabStyle::Box => {
                 let to = clear(to);
-                let ground = rgb(page.inks.ink(ink::CONTROL));
-                self.framed(to, self.corner(Corners::Control, to), ground, rgb(page.inks.accent));
+                let ground = page.inks.ink(ink::CONTROL);
+                self.framed(to, self.corner(Corners::Control, to), rgb(ground), rgb(page.inks.accent));
+                page.grounds.push((to, ground));
             }
             TabStyle::Folder => {
                 let (radius, h) = (self.radius(), r.y + r.h - to.y);
-                let ground = rgb(page.inks.ink(ink::CONTROL));
-                self.fill_round_ends(to.x, to.y, to.w, h, radius, ground, (true, false));
+                let ground = page.inks.ink(ink::CONTROL);
+                self.fill_round_ends(to.x, to.y, to.w, h, radius, rgb(ground), (true, false));
+                page.grounds.push((to, ground));
             }
         }
     }
@@ -856,10 +871,7 @@ impl Renderer {
         let small = self.radius().min(self.pt(5));
         match style.ground {
             // On the chosen row, a card or a button, which the theme did not choose it for.
-            Ground::None => {
-                let ground = under(page);
-                rgb(if ground == page.inks.ink(ink::PAGE) { own } else { legible(own, ground, 4.0) })
-            }
+            Ground::None => rgb(page.inks.on(style.face, under(page))),
             Ground::Code => {
                 let ground = mix(under(page), text, 0.07);
                 self.fill_rounded(r.x, r.y, r.w, r.h, small.min(self.pt(4)), rgb(ground));
@@ -872,7 +884,7 @@ impl Renderer {
                 let plain = style.face.is_none_or(|f| f >= ink::TEXT);
                 let ground = if plain { page.inks.ink(ink::CONTROL) } else { own };
                 self.fill_rounded(r.x, r.y, r.w, r.h, self.radius().min(r.h / 2), rgb(ground));
-                rgb(legible(if plain { text } else { page.inks.ink(ink::PAGE) }, ground, 4.5))
+                rgb(if plain { page.inks.on(None, ground) } else { legible(page.inks.ink(ink::PAGE), ground, 4.5) })
             }
             Ground::Mark => {
                 let ground = mix(under(page), own, 0.28);
@@ -982,5 +994,23 @@ mod tests {
         let up = g.step(3, 120, 500, 150, at(2030), true);
         assert!(up > 80 && up < 120, "it has set out: {up}");
         assert_eq!(g.step(4, 900, 500, 150, at(2040), true), 900, "but not a whole page of it");
+    }
+
+    /// A white page under a black bar has black buttons, and a theme nobody thought of
+    /// has any ground at all.
+    #[test]
+    fn a_pages_words_are_the_pages_colour_where_its_own_cannot_be_read() {
+        let mut ed = Editor::default();
+        (ed.settings.background, ed.settings.foreground) = ([0.97, 0.97, 0.95], [0.07; 3]);
+        let inks = Inks::new(&ed);
+        assert_eq!(inks.on(None, inks.ink(ink::PAGE)), [0.07; 3]);
+        assert_eq!(inks.on(Some(ink::TEXT), [0.07; 3]), ed.settings.background);
+        // What is quiet on the page is quiet there too, and can be read.
+        let quiet = inks.on(Some(ink::SECONDARY), [0.07; 3]);
+        assert!(contrast(quiet, [0.07; 3]) >= 4.0 && contrast(quiet, [0.07; 3]) < contrast(ed.settings.background, [0.07; 3]));
+        for step in 0..=10 {
+            let ground = [step as f32 / 10.0; 3];
+            assert!(ground == ed.settings.background || contrast(inks.on(None, ground), ground) >= 3.9, "{ground:?}");
+        }
     }
 }

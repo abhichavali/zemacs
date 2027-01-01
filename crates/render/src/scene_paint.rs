@@ -19,6 +19,9 @@ use zemacs_gui::{ink, Block, Corners, Ground, Hit, List, NodeId, Skin, Strip};
 /// How long the pointer rests on a thing before it is told what the thing is.
 const REST: Duration = Duration::from_millis(550);
 
+/// The scroll bar of the text in a page's text area, which is none of its regions'.
+pub const TEXT_BAR: usize = usize::MAX;
+
 /// What the scenes on screen remember from one frame to the next.
 #[derive(Default)]
 pub(crate) struct Scenes {
@@ -39,6 +42,14 @@ pub(crate) struct Scenes {
     /// frame: they are painted after the pages.
     pub(crate) covered: bool,
     tip: Option<(std::sync::Arc<str>, Area)>,
+    /// The height of the text area of the page being laid out, which its [`Measure`]
+    /// answers with; how wide each buffer's came out last, in a window that wide; and
+    /// where each window has it, with whether there is more text than that shows.
+    pub(crate) area_h: i32,
+    pub(crate) wide: HashMap<(BufferId, i32), i32>,
+    pub(crate) holes: HashMap<WindowId, (Area, bool)>,
+    /// The slide of the text in it, from its window's last frame.
+    pub(crate) slide: Option<slide::Slide>,
 }
 
 impl Scenes {
@@ -46,6 +57,11 @@ impl Scenes {
     pub(crate) fn forget(&mut self) {
         self.laid.clear();
         self.rows.clear();
+    }
+
+    /// Where a window has the text of its buffer, if it shows a page with a place for it.
+    pub(crate) fn hole(&self, window: WindowId) -> Option<Area> {
+        self.holes.get(&window).map(|(area, _)| *area)
     }
 
     pub(crate) fn gliding(&self) -> bool {
@@ -73,13 +89,16 @@ struct Glide {
 }
 
 impl Glide {
-    fn step(&mut self, stamp: u64, to: i32, view: i32, ms: u32, now: Instant) -> i32 {
+    /// `grown` is for a region at its end under which something has arrived.
+    fn step(&mut self, stamp: u64, to: i32, view: i32, ms: u32, now: Instant, grown: bool) -> i32 {
         let moved = to - std::mem::replace(&mut self.to, to);
         let dt = if self.off == 0.0 { 1.0 / 120.0 } else { now.duration_since(self.at).as_secs_f32() };
         self.at = now;
         // Another page, or this one with other things on it: there is no way there
-        // to follow.
-        if ms == 0 || std::mem::replace(&mut self.stamp, stamp) != stamp {
+        // to follow. But for a few more lines at the end of one, which come up into
+        // sight as they would from a hand.
+        let other = std::mem::replace(&mut self.stamp, stamp) != stamp;
+        if ms == 0 || (other && !(grown && (0..view / 2).contains(&moved))) {
             (self.off, self.vel) = (0.0, 0.0);
             return to;
         }
@@ -183,6 +202,9 @@ struct Page<'a> {
     pressed: Option<Hit>,
     /// The item the keyboard is on, with a row of it for a list.
     chosen: Option<(NodeId, usize)>,
+    /// The named part of it that is being read.
+    reading: Option<&'a std::sync::Arc<str>>,
+    win: &'a Window,
     /// The grounds painted so far and where, in order. What is behind a box is the
     /// last of them that it is on.
     grounds: Vec<(Area, [f32; 3])>,
@@ -224,6 +246,16 @@ impl Renderer {
         under
     }
 
+    /// Whether a point is in the part of a window's page that is its buffer's own text,
+    /// and whether the wheel has any of that text to move.
+    pub fn in_text_area(&self, window: WindowId, x: i32, y: i32) -> bool {
+        self.scenes.hole(window).is_some_and(|a| on(a, x, y))
+    }
+
+    pub fn text_area_scrolls(&self, window: WindowId, x: i32, y: i32) -> bool {
+        self.in_text_area(window, x, y) && self.scenes.holes.get(&window).is_some_and(|(_, more)| *more)
+    }
+
     /// The wheel moved a region to `to`: it is there, and does not glide.
     pub fn scene_moved(&mut self, window: WindowId, region: usize, to: i32) {
         if let Some(g) = self.scenes.glides.get_mut(&(window, region)) {
@@ -239,7 +271,8 @@ impl Renderer {
         let scene = buf.scene.as_ref().filter(|_| buf.video.is_none())?;
         let (pane_area, rim) = (area_of(pane.rect), self.rim(&editor.settings));
         let whole = above_modeline(pane_area, rim);
-        let layout = self.take_scene_layout(scene, area_rect(scene_area(pane_area, rim, scene)));
+        let zoom = frame.window(pane.window)?.zoom;
+        let layout = self.page_layout(editor, buf, scene, zoom, area_rect(scene_area(pane_area, rim, scene)));
         Some((pane.window, zemacs_gui::hit(&layout, scene, unboxed(whole), x, y)?))
     }
 
@@ -259,15 +292,17 @@ impl Renderer {
         }
         let window = win.id;
         let viewport = area_rect(area);
-        let layout = self.take_scene_layout(scene, viewport);
+        let Some(buf) = editor.buffer_by_id(win.buffer) else { return };
+        let layout = self.page_layout(editor, buf, scene, win.zoom, viewport);
         let now = self.motions.now();
         let ms = editor.settings.scroll_animation;
         let scrolled: Vec<i32> = (0..layout.regions.len())
             .map(|n| {
-                let to = scene.scrolled(n).clamp(0, layout.furthest(n).max(scene.scrolled(n).min(0)));
+                let to = layout.scrolled(scene, n);
+                let grown = layout.regions[n].stick && to == layout.furthest(n);
                 let new = || Glide { stamp: scene.stamp(), to, off: 0.0, vel: 0.0, at: now };
                 let glide = self.scenes.glides.entry((window, n)).or_insert_with(new);
-                glide.step(scene.stamp(), to, layout.regions[n].view.h, ms, now)
+                glide.step(scene.stamp(), to, layout.regions[n].view.h, ms, now, grown)
             })
             .collect();
         let everything = unboxed(whole);
@@ -294,6 +329,8 @@ impl Renderer {
             pressed: self.scenes.pressed.filter(|(w, _)| *w == window).map(|(_, h)| h),
             hot,
             chosen: scene.selected.and_then(|n| scene.item(n)),
+            reading: layout.reading(scene).filter(|_| scene.has_links()),
+            win,
             grounds: Vec::new(),
             scrolled,
             strips: 0,
@@ -363,7 +400,30 @@ impl Renderer {
             }
             Node::Text { runs, .. } => self.draw_words(page, f.runs.as_deref().unwrap_or(runs), runs, f, r),
             Node::List(list) => self.draw_list(page, list, f, r, view),
+            Node::TextArea { hint, .. } => self.draw_text_area(page, hint, r, view),
         }
+    }
+
+    /// The text of the buffer that shows the page, at `r`: the grid of cells it is in a
+    /// window of its own, cursor, selection and all.
+    fn draw_text_area(&mut self, page: &Page, hint: &str, r: Area, view: Area) {
+        let (editor, win) = (page.editor, page.win);
+        let Some(buf) = editor.buffer_by_id(win.buffer) else { return };
+        let seen = boxed(unboxed(r).within(unboxed(view)));
+        if seen.w <= 0 || seen.h <= 0 {
+            return;
+        }
+        self.set_clip(seen);
+        if buf.len_chars() == 0 {
+            let style = Style { family: Family::Ui, chrome: true, face: Some(ink::TERTIARY), ..Style::default() };
+            let (h, ascent) = self.line(style);
+            let line = scaled(self.line_h, win.zoom.max(100)).min(r.h);
+            let x = (r.x + self.pt(6)) as f32;
+            self.draw_run_at(hint, x, r.y + (line - h) / 2 + ascent, rgb(page.inks.ink(ink::TERTIARY)), style);
+        }
+        let slide = self.scenes.slide.take();
+        self.draw_sliding(editor, buf, win, slide, r, Rim::NONE, page.active);
+        self.set_clip(view);
     }
 
     // --- boxes -------------------------------------------------------------
@@ -443,6 +503,10 @@ impl Renderer {
         }
         if hot_in(page, b, f) {
             self.rest_on(page, b, f.node, r);
+        }
+        if b.goes.is_some() && b.goes.as_ref() == page.reading {
+            let radius = self.corner(Corners::Control, r);
+            self.fill_rounded(r.x, r.y, r.w, r.h, radius, rgba(page.inks.accent, (255.0 * CHOSEN) as u8));
         }
         if b.item && page.chosen.is_some_and(|(id, _)| id == f.node) {
             let corners = if corners == Corners::Square { Corners::Control } else { corners };

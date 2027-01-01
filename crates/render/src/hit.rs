@@ -21,7 +21,8 @@ impl Renderer {
     ///
     /// `None` when the click was on a divider, or in a pane showing something
     /// that is not buffer text — the dashboard and a terminal both draw rows
-    /// that no rope position corresponds to, and a film has none.
+    /// that no rope position corresponds to, and a film has none. Nor does a page,
+    /// but for the part of one that is the buffer's own text.
     pub fn click_target(
         &self,
         editor: &Editor,
@@ -51,7 +52,11 @@ impl Renderer {
             line_h: scaled(self.line_h, zoom),
             ascent: self.ascent,
         };
-        let at = offset_at(m, buf, win, &editor.settings, area_of(p.rect), rim, x, y);
+        let (pane, rim) = match buf.scene {
+            None => (area_of(p.rect), rim),
+            Some(_) => (self.scenes.hole(p.window)?, Rim::NONE),
+        };
+        let at = offset_at(m, buf, win, &editor.settings, pane, rim, x, y);
         Some((p.window, at))
     }
 

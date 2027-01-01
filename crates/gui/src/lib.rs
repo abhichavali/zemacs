@@ -47,7 +47,7 @@ mod wrap;
 #[cfg(test)]
 mod tests;
 
-pub use layout::{hit, layout, row, Frame, Hit, Layout, Region};
+pub use layout::{hit, layout, row, Frame, Hit, Layout, Region, FITS};
 pub use rows::Rows;
 pub use wrap::{Line, Piece};
 
@@ -82,6 +82,12 @@ pub type ImageId = u64;
 /// as printed source*. `i64` because that is the width an integer argument
 /// arrives at `command_for` as.
 pub type Tag = i64;
+
+/// The tag of a block that goes to another part of its page, which is not one Lisp
+/// chose: those count up from 1. What was clicked says where by [`Scene::goes`].
+pub(crate) fn goes_tag(id: NodeId) -> Tag {
+    -1 - id as Tag
+}
 
 /// A colour, as a number naming an entry of `face-list` — the same table
 /// `HlKind` names, in the same order.
@@ -309,6 +315,13 @@ pub struct Style {
     pub rise: i8,
 }
 
+impl Style {
+    /// This at `pct` percent of its size.
+    pub fn smaller(self, pct: u16) -> Style {
+        Style { size: (u32::from(self.size) * u32::from(pct) / 100).max(1) as u16, ..self }
+    }
+}
+
 /// A small box behind a run, as wide as its words and a little more. In the text
 /// and not a [`Block`], so that a paragraph of them wraps as words do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -408,7 +421,11 @@ pub enum Run {
     /// In the row of a [`List`]: the text of one of its cells. A cell whose text
     /// is one of `when` is drawn as that run instead, which is how a word in the
     /// data becomes a chip or an icon.
-    Cell { col: u16, style: Style, when: Vec<(String, Run)> },
+    ///
+    /// With `around`, a cell too long to show is the part of it about what is typed in
+    /// the page's [`Field`], with those words marked in that colour: what a search of a
+    /// text found.
+    Cell { col: u16, style: Style, when: Vec<(String, Run)>, around: Option<FaceId> },
     /// What is typed in the page's [`Field`], or its placeholder.
     Field { style: Style },
     /// How many rows the page's lists show.
@@ -422,6 +439,15 @@ impl Run {
             Run::Text { tag, .. } | Run::Image { tag, .. } | Run::Icon { tag, .. } => *tag,
             Run::Cell { .. } | Run::Field { .. } | Run::Tally { .. } => None,
         }
+    }
+
+    /// The same words at `pct` percent of their size.
+    pub(crate) fn smaller(&self, pct: u16) -> Run {
+        let mut out = self.clone();
+        if let Run::Text { style, .. } | Run::Icon { style, .. } = &mut out {
+            *style = style.smaller(pct);
+        }
+        out
     }
 
     /// How it is set, unless it is a picture.
@@ -459,6 +485,13 @@ pub struct Block {
     pub gap: i32,
     /// A row whose children go on to another line when there is no more room.
     pub wrap: bool,
+    /// A row whose first child is at its right end: what is read first, and scrolled by
+    /// the keys, beside a list that is drawn before it.
+    pub reverse: bool,
+    /// A column of rows whose children are its cells. Every row has the same columns,
+    /// each as wide as what is in it until there is no room for all of them, and then a
+    /// short one still is.
+    pub table: bool,
     /// Where a child smaller than the block sits, *across* [`Block::dir`].
     pub align: Align,
     /// Where the children sit *along* it, when they leave room.
@@ -479,6 +512,13 @@ pub struct Block {
     pub empty: bool,
     /// Its children scroll inside it, and it is as tall as it is.
     pub scroll: bool,
+    /// What scrolls stays at its end when more arrives under it, until the reader has
+    /// scrolled away from there: a conversation.
+    pub stick: bool,
+    /// What this part of the page is called, and the part a click here goes to. A box
+    /// that goes somewhere is lit while that is what is being read.
+    pub name: Option<Arc<str>>,
+    pub goes: Option<Arc<str>>,
     /// What it looks like. `None` is nothing at all.
     pub skin: Option<Skin>,
     /// Handed back when a click lands on this block or on anything inside it
@@ -572,8 +612,9 @@ pub enum Node {
     Block(Block),
     /// A paragraph: one or more [`Run`]s wrapped as a *single* flow. Of no more
     /// than `lines` lines, if that is not 0, the last ending in an ellipsis; each of
-    /// them `leading` percent taller than its letters need.
-    Text { runs: Vec<Run>, align: Align, lines: u16, leading: u16 },
+    /// them `leading` percent taller than its letters need. With `fit`, set smaller
+    /// where its longest word would not go on a line whole, as a heading should be.
+    Text { runs: Vec<Run>, align: Align, lines: u16, leading: u16, fit: bool },
     /// A bitmap by [`ImageId`], at block level — a figure. An image *in a
     /// sentence* is not this, it is a [`Run::Image`].
     ///
@@ -596,6 +637,11 @@ pub enum Node {
     /// height at all.
     Rect { w: Length, h: Length, fill: Option<FaceId> },
     List(List),
+    /// Where the text of the buffer that shows the page is drawn, and edited with every
+    /// key an editor has: what a chat application calls its input. As tall as the text is,
+    /// between `least` and `most` rows, and then it scrolls. `hint` is there while it is
+    /// empty. A page has one or none.
+    TextArea { least: u16, most: u16, hint: Arc<str> },
 }
 
 /// The one line of text a page can be typed into: a filter.
@@ -659,6 +705,15 @@ pub struct Scene {
     /// into view, which takes a laid-out page and so a renderer.
     pub selected: Option<usize>,
     pub follow: bool,
+    /// The named part that is yet to be brought to the top, for the same reason.
+    pub go: Option<Arc<str>>,
+    /// Where each region was when it was last seen at its end, or -1 when it was not.
+    /// One that has not been moved since is there still: see [`Layout::scrolled`].
+    rests: Vec<i32>,
+    area: Option<NodeId>,
+    /// Some cell is an excerpt about what is typed.
+    echoes: bool,
+    links: bool,
 }
 
 impl PartialEq for Scene {
@@ -678,8 +733,35 @@ impl Scene {
     /// form bottom-up can accidentally keep.
     pub fn push(&mut self, node: Node) -> NodeId {
         self.changed();
+        match &node {
+            Node::TextArea { .. } => self.area = self.area.or(Some(self.nodes.len())),
+            Node::Block(b) => self.links |= b.goes.is_some(),
+            Node::Text { runs, .. } => {
+                self.echoes |= runs.iter().any(|r| matches!(r, Run::Cell { around: Some(_), .. }));
+            }
+            _ => {}
+        }
         self.nodes.push(node);
         self.nodes.len() - 1
+    }
+
+    /// The part of the page a click on something tagged `tag` goes to, if it is one of
+    /// those that go somewhere and not one of Lisp's.
+    pub fn goes(&self, tag: Tag) -> Option<&Arc<str>> {
+        match self.node(usize::try_from(-1 - tag).ok()?)? {
+            Node::Block(b) => b.goes.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether anything on it does.
+    pub fn has_links(&self) -> bool {
+        self.links
+    }
+
+    /// The [`Node::TextArea`] of the page, if it has one.
+    pub fn area(&self) -> Option<NodeId> {
+        self.area
     }
 
     /// Name the node everything hangs from. A scene without one lays out to
@@ -754,7 +836,9 @@ impl Scene {
     pub fn take_over(&mut self, old: Scene) {
         self.scroll = old.scroll;
         self.scrolls = old.scrolls;
+        self.rests = old.rests;
         self.follow = old.follow;
+        self.go = self.go.take().or(old.go);
         if self.selected.is_none() {
             self.selected = old.selected;
         }
@@ -785,6 +869,19 @@ impl Scene {
         }
     }
 
+    /// Where region `n` was when it was last at its end.
+    pub(crate) fn rested(&self, n: usize) -> i32 {
+        self.rests.get(n).copied().unwrap_or(0)
+    }
+
+    /// Region `n` is at `to`, which is the end of it or is not.
+    pub fn rest(&mut self, n: usize, to: i32, end: bool) {
+        self.scroll_to(n, to);
+        // One nobody has looked at yet is at its end, so that a conversation opens there.
+        self.rests.resize(self.rests.len().max(n + 1), 0);
+        self.rests[n] = if end { to } else { -1 };
+    }
+
     pub fn field(&self) -> Option<&Field> {
         self.field.as_ref()
     }
@@ -810,7 +907,11 @@ impl Scene {
         if field.text != was {
             (self.scroll, self.selected) = (0, self.selected.map(|_| 0));
         }
+        let other = field.text != was;
         self.filter();
+        if other && self.echoes {
+            self.built = self.stamp;
+        }
     }
 
     /// Work out which rows every list shows.
@@ -927,6 +1028,11 @@ pub trait Measure {
     /// less. Only asked for a [`Scene::app`], and for the little that a chip adds.
     fn pt(&self, n: i32) -> i32 {
         n
+    }
+    /// How tall the buffer's own text is, in a [`Node::TextArea`] of that many rows at
+    /// the least. The text and where it wraps are not this crate's to see.
+    fn area(&self, least: u16) -> i32 {
+        i32::from(least) * self.line(Style { family: Family::Mono, ..Style::default() }).0
     }
     fn air(&self, n: i32) -> i32 {
         self.pt(n)

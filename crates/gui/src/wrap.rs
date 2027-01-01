@@ -1,7 +1,7 @@
 //! One paragraph's lines: its runs broken between words, and where each piece of
 //! each run goes. The rule the whole crate exists to get right is at [`wrap`].
 
-use crate::{Align, Family, Ground, Measure, Run, Style, Tag};
+use crate::{Align, FaceId, Family, Ground, Measure, Run, Style, Tag};
 
 /// One line of a wrapped paragraph.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,6 +124,75 @@ fn shortened(runs: &[Run], max_w: i32, most: u16, m: &dyn Measure) -> Vec<Line> 
     lines
 }
 
+/// How wide the longest thing in `runs` that is not broken between words is.
+pub(crate) fn longest_word(runs: &[Run], m: &dyn Measure) -> i32 {
+    let (mut word, mut most) = (0.0f32, 0.0f32);
+    for s in segments(runs) {
+        word = if s.space { 0.0 } else { word + metrics(&s, runs, m).0 };
+        most = most.max(word);
+    }
+    most.ceil() as i32
+}
+
+/// Where a word that has to be broken is best broken: after one of these, as a path or
+/// a name with dashes in it would be by hand.
+fn joint(c: char) -> bool {
+    matches!(c, '/' | '-' | '.' | '_' | ',' | ':' | '=' | '&' | '?' | '\u{2013}' | '\u{2014}')
+}
+
+/// The part of `text` about the first of the `words` in it, put in `out`: from a word or
+/// two before that one, with every one of them in the colour `mark`.
+pub(crate) fn excerpt(text: &str, words: &str, style: Style, mark: FaceId, out: &mut Vec<Run>) {
+    // How much of a text comes before the word it is shown for, and how much is set at
+    // all: more than fits on the lines a cell has.
+    const BEFORE: usize = 48;
+    const MOST: usize = 480;
+    let plain = |text: &str| Run::Text { text: text.to_string(), style, tag: None };
+    let words: Vec<Vec<char>> = words.split_whitespace().map(|w| w.chars().flat_map(char::to_lowercase).collect()).collect();
+    // How much of `text` from `at` on is one of the words, whatever case it is in.
+    let is = |at: usize| {
+        words.iter().find_map(|w| {
+            let mut want = w.iter().copied().peekable();
+            for (n, c) in text[at..].char_indices() {
+                for low in c.to_lowercase() {
+                    if want.next() != Some(low) {
+                        return None;
+                    }
+                }
+                if want.peek().is_none() {
+                    return Some(at + n + c.len_utf8());
+                }
+            }
+            None
+        })
+    };
+    let found = text.char_indices().map(|(at, _)| at).find(|&at| is(at).is_some());
+    let first = found.unwrap_or(0);
+    let mut from = text[..first].char_indices().rev().nth(BEFORE).map_or(0, |(at, _)| at);
+    if from > 0 {
+        from += text[from..first].find(char::is_whitespace).map_or(0, |at| at + 1);
+        out.push(plain("\u{2026}"));
+    }
+    let end = text[from..].char_indices().nth(MOST).map_or(text.len(), |(at, _)| from + at);
+    let (mut at, mut since) = (first, from);
+    while found.is_some() && at < end {
+        match is(at) {
+            Some(to) => {
+                if at > since {
+                    out.push(plain(&text[since..at]));
+                }
+                let style = Style { face: Some(mark), ground: Ground::Mark, ..style };
+                out.push(Run::Text { text: text[at..to].to_string(), style, tag: None });
+                (at, since) = (to, to);
+            }
+            None => at += text[at..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    if since < end {
+        out.push(plain(&text[since..end]));
+    }
+}
+
 /// As much of `runs` from `from` on as goes on one line with an ellipsis after it.
 fn cut(runs: &[Run], from: (usize, usize), max_w: i32, m: &dyn Measure) -> Line {
     let (mut line, mut desc, mut x) = (Line::default(), 0, 0.0);
@@ -228,10 +297,10 @@ pub(crate) fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
                 x += emit(&mut cur, &mut desc, s, runs, x, m);
             }
         } else {
-            // A word with nowhere to fit, even alone on a line. It breaks at
-            // the character that overflows rather than running off the edge,
-            // because a URL that vanished into the margin is worse than an ugly
-            // break. At least one character goes on every line — the check is
+            // A word with nowhere to fit, even alone on a line. It breaks at its
+            // last joint that fits, and failing one at the character that
+            // overflows, rather than running off the edge, because a URL that
+            // vanished into the margin is worse than an ugly break. At least one character goes on every line — the check is
             // against a line that already has something on it — so this
             // terminates even when the viewport is a single pixel wide.
             //
@@ -259,8 +328,9 @@ pub(crate) fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
                         // Where this word's part of the line begins, and how
                         // wide it is so far.
                         let (mut from, mut wide) = (s.start, 0.0);
-                        for (o, ch) in text[s.start..s.end].char_indices() {
-                            let (at, end) = (s.start + o, s.start + o + ch.len_utf8());
+                        // A joint at a time, and a character at a time where even
+                        // that is too much for a line of its own.
+                        for (at, end) in parts(text, s.start, s.end, |t| !over(m.advance(t, *style))) {
                             let mut w = m.advance(&text[from..end], *style) - wide;
                             if !cur.pieces.is_empty() && over(x + w) {
                                 flush(&mut lines, &mut cur, &mut desc, &mut y);
@@ -269,12 +339,7 @@ pub(crate) fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
                                 w = m.advance(&text[from..end], *style);
                             }
                             wide += w;
-                            let one = Seg {
-                                run: s.run,
-                                start: at,
-                                end,
-                                space: false,
-                            };
+                            let one = Seg { run: s.run, start: at, end, space: false };
                             let (_, ascent, descent) = metrics(&one, runs, m);
                             x += put(&mut cur, &mut desc, &one, runs, x, (w, ascent, descent), m);
                         }
@@ -300,6 +365,25 @@ pub(crate) fn wrap(runs: &[Run], max_w: i32, m: &dyn Measure) -> Vec<Line> {
         flush(&mut lines, &mut cur, &mut desc, &mut y);
     }
     lines
+}
+
+/// `text` from `start` to `end`, a word too long for a line, cut where it may be broken:
+/// after its joints, and between any two characters of a part that does not fit either.
+fn parts(text: &str, start: usize, end: usize, fits: impl Fn(&str) -> bool) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut from = start;
+    for (at, c) in text[start..end].char_indices() {
+        let to = start + at + c.len_utf8();
+        if !joint(c) && to < end {
+            continue;
+        }
+        match fits(&text[from..to]) {
+            true => out.push((from, to)),
+            false => out.extend(text[from..to].char_indices().map(|(n, c)| (from + n, from + n + c.len_utf8()))),
+        }
+        from = to;
+    }
+    out
 }
 
 /// Every run cut into alternating stretches of whitespace and not — and an

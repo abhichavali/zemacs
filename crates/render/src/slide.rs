@@ -222,7 +222,8 @@ impl Renderer {
         let into = (at.view.scroll_row as f32 + sub) / rows_of(at.view.scroll).max(1) as f32;
         let past = set.scroll_past_end && !buf.kind.is_generated();
         let extent = Extent::of_text(last + 1, at.view.scroll, into, win.view.viewport_lines, past);
-        self.draw_bar(editor, win, 0, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
+        let bar = if buf.in_page() { scene_paint::TEXT_BAR } else { 0 };
+        self.draw_bar(editor, win, bar, Area { h: doc.y + doc.h - pane.y, ..pane }, extent);
     }
 
     /// Hold the row point is on at the pane's edge until the slide has brought

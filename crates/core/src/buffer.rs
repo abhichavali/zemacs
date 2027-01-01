@@ -353,12 +353,17 @@ impl Buffer {
     /// and installing later starts at the top, which is right, because that is
     /// a different document arriving rather than the same one re-rendered.
     pub(crate) fn set_scene(&mut self, scene: Option<zemacs_gui::Scene>, same: bool) {
-        match (self.scene.is_some(), scene) {
-            (false, Some(s)) => {
+        // One with the buffer's own text on it is where that is written.
+        let claims = |s: Option<&zemacs_gui::Scene>| s.is_some_and(|s| s.area().is_none());
+        match (claims(self.scene.as_ref()), claims(scene.as_ref())) {
+            (false, true) => {
                 self.read_only_before_scene = self.read_only;
                 self.read_only = true;
-                self.scene = Some(s);
             }
+            (true, false) => self.read_only = self.read_only_before_scene,
+            _ => {}
+        }
+        match (self.scene.is_some(), scene) {
             (true, Some(mut s)) => {
                 // Carried raw and deliberately *not* clamped: the new page may
                 // be shorter than the offset, and the height that would say so
@@ -372,12 +377,14 @@ impl Buffer {
                 }
                 self.scene = Some(s);
             }
-            (true, None) => {
-                self.scene = None;
-                self.read_only = self.read_only_before_scene;
-            }
-            (false, None) => {}
+            (_, scene) => self.scene = scene,
         }
+    }
+
+    /// Whether the text is in a part of a page that the buffer shows, and not in the
+    /// whole of its window: with no numbers beside it then, and no margins of its own.
+    pub fn in_page(&self) -> bool {
+        self.scene.as_ref().is_some_and(|s| s.area().is_some())
     }
 
     /// Why this buffer refuses an edit, if it does.

@@ -104,7 +104,7 @@ fn inline(width: u32, height: u32, depth: u32) -> Run {
 }
 
 fn text(runs: Vec<Run>) -> Node {
-    Node::Text { runs, align: Align::Start, lines: 0, leading: 0 }
+    Node::Text { runs, align: Align::Start, lines: 0, leading: 0, fit: false }
 }
 
 fn rect(w: Length, h: Length) -> Node {
@@ -416,7 +416,7 @@ fn a_block_centres_a_child_narrower_than_itself() {
 fn centring_a_short_line_moves_it_into_the_middle_of_the_measure() {
     let centred = |align| {
         let mut s = Scene::default();
-        let t = s.push(Node::Text { runs: vec![run("ab")], align, lines: 0, leading: 0 });
+        let t = s.push(Node::Text { runs: vec![run("ab")], align, lines: 0, leading: 0, fit: false });
         let root =
             s.push(Node::Block(Block { width: Px(100), children: vec![t], ..Block::default() }));
         s.set_root(root);
@@ -723,7 +723,7 @@ fn room_left_over_is_shared_by_what_grows_up_to_its_limit() {
 #[test]
 fn a_title_gives_way_to_the_buttons_beside_it_and_ends_in_an_ellipsis() {
     let mut p = Page::new();
-    let title = p.0.push(Node::Text { runs: vec![run("a very long title indeed")], align: Align::Start, lines: 1, leading: 0 });
+    let title = p.0.push(Node::Text { runs: vec![run("a very long title indeed")], align: Align::Start, lines: 1, leading: 0, fit: false });
     let button = p.sized(Px(40), Px(20));
     let root = p.block(row_of(Block { width: Fill, gap: 8, ..Block::default() }), vec![title, button]);
     let out = p.lay(root, 120, 50);
@@ -801,7 +801,7 @@ fn a_part_of_a_page_scrolls_and_the_rest_stays() {
     let body = p.block(body, rows.clone());
     let root = p.block(Block { width: Fill, height: Fill, ..Block::default() }, vec![head, body]);
     let out = p.lay(root, 100, 120);
-    assert_eq!(out.regions, [Region { view: Rect { x: 0, y: 20, w: 100, h: 100 }, parent: None, height: 300 }]);
+    assert_eq!(out.regions, [Region { view: Rect { x: 0, y: 20, w: 100, h: 100 }, parent: None, height: 300, stick: false }]);
     assert_eq!(out.furthest(0), 200);
     p.0.scroll = 45;
     assert_eq!(under(&p.0, &out, 5, 25).map(|h| h.0), Some(rows[1]));
@@ -813,10 +813,10 @@ fn a_part_of_a_page_scrolls_and_the_rest_stays() {
 /// A page of a filter and a list under it.
 fn listing(table: &str) -> (Page, NodeId) {
     let mut p = Page::new();
-    let cell = |col| Run::Cell { col, style: Style::default(), when: vec![] };
-    let title = p.0.push(Node::Text { runs: vec![cell(1)], align: Align::Start, lines: 1, leading: 0 });
+    let cell = |col| Run::Cell { col, style: Style::default(), when: vec![], around: None };
+    let title = p.0.push(Node::Text { runs: vec![cell(1)], align: Align::Start, lines: 1, leading: 0, fit: false });
     let known = Run::Icon { path: "x.svg".into(), style: Style::default(), spin: false, tag: None };
-    let state = Run::Cell { col: 2, style: Style::default(), when: vec![("done".into(), known)] };
+    let state = Run::Cell { col: 2, style: Style::default(), when: vec![("done".into(), known)], around: None };
     let state = p.0.push(text(vec![state]));
     let template = p.block(row_of(Block { width: Fill, ..Block::default() }), vec![title, state]);
     let list = List {
@@ -1019,10 +1019,161 @@ fn a_label_is_centred_with_what_is_round_it() {
         let mut scene = Scene::default();
         scene.set_app(app);
         let words = Run::Text { text: "abcd".into(), style: Style::default(), tag: None };
-        let label = scene.push(Node::Text { runs: vec![words], align: Align::Start, lines: 0, leading: 0 });
+        let label = scene.push(Node::Text { runs: vec![words], align: Align::Start, lines: 0, leading: 0, fit: false });
         let root = scene.push(Node::Block(Block { width: Length::Fill, align: Align::Center, children: vec![label], ..Block::default() }));
         scene.set_root(root);
         let at = layout(&scene, Rect { x: 0, y: 0, w: 200, h: 100 }, &Fake).rect_of(label).unwrap();
         assert_eq!(at.x, x, "{at:?}");
     }
+}
+
+// --- what a page to read is made of ------------------------------------------
+
+/// The column of short things is as wide as they are, and the one of sentences has the
+/// rest; both are as wide as they like where there is room for that.
+#[test]
+fn a_tables_short_column_is_never_squeezed_by_a_long_one() {
+    use crate::layout::column_widths;
+    assert_eq!(column_widths(&[80, 200], &[20, 40], 400), [80, 200]);
+    assert_eq!(column_widths(&[80, 900], &[20, 40], 400), [80, 320]);
+    assert_eq!(column_widths(&[300, 900], &[20, 40], 400), [100, 300]);
+    // No narrower than its longest word, up to an even share.
+    assert_eq!(column_widths(&[300, 2700], &[90, 40], 400), [90, 310]);
+    assert_eq!(column_widths(&[300, 2700], &[290, 290], 400), [200, 200]);
+
+    let mut s = Scene::default();
+    let mut rows = Vec::new();
+    for (key, does) in [("ab", "one two three four five"), ("abcd", "six")] {
+        let cells = [key, does].map(|t| s.push(text(vec![run(t)]))).to_vec();
+        rows.push(s.push(Node::Block(Block { dir: Dir::Row, gap: 8, children: cells, ..Block::default() })));
+    }
+    let root = s.push(Node::Block(Block { table: true, width: Pct(100), children: rows, ..Block::default() }));
+    s.set_root(root);
+    let out = layout(&s, Rect { x: 0, y: 0, w: 140, h: 1000 }, &Fake);
+    let cells: Vec<Rect> = out.frames.iter().filter(|f| !f.lines.is_empty()).map(|f| f.rect).collect();
+    assert_eq!(cells.iter().map(|r| (r.x, r.w)).collect::<Vec<_>>(), [(0, 32), (40, 100), (0, 32), (40, 100)]);
+    assert_eq!(cells[2].y, cells[1].h, "the second row is under all of the first");
+    assert_eq!(cells[1].h, 48, "twelve characters to a line: one two, three four, five");
+}
+
+/// A heading is set smaller before a word of it is broken, and a word that has to be
+/// is broken after a slash and not wherever the edge is.
+#[test]
+fn a_long_word_is_made_to_fit_and_else_broken_where_it_joins() {
+    let of = |words: &str, fit: bool, w: i32| {
+        let mut s = Scene::default();
+        let id = s.push(Node::Text { runs: vec![sized(words, 100)], align: Align::Start, lines: 0, leading: 0, fit });
+        s.set_root(id);
+        let out = layout(&s, Rect { x: 0, y: 0, w, h: 1000 }, &Fake);
+        let f = &out.frames[0];
+        let runs = f.runs.clone().unwrap_or_else(|| vec![sized(words, 100)]);
+        (runs[0].style().unwrap().size, text_of(&runs, &f.lines))
+    };
+    assert_eq!(of("Language servers", true, 64), (100, vec!["Language".into(), "servers".into()]));
+    assert_eq!(of("Language servers", true, 48), (70, vec!["Language".into(), "servers".into()]));
+    assert_eq!(of("Language servers", false, 48).1, ["Langua", "ge", "server", "s"]);
+    assert_eq!(of("runtime/modes/pdf", false, 80).1, ["runtime/", "modes/pdf"]);
+    assert_eq!(of("aaaaaaaaaaaa/bb", false, 80).1, ["aaaaaaaaaa", "aa/bb"]);
+}
+
+/// A conversation is at its end until the reader goes up it, and again once the reader
+/// has come back down.
+#[test]
+fn what_stays_at_its_end_does_until_it_is_scrolled() {
+    let page = |lines: i32| {
+        let mut s = Scene::default();
+        let long = s.push(rect(Px(10), Px(lines)));
+        let root = s.push(Node::Block(Block { scroll: true, stick: true, height: Fill, children: vec![long], ..Block::default() }));
+        s.set_root(root);
+        s
+    };
+    let lay = |s: &Scene| layout(s, Rect { x: 0, y: 0, w: 100, h: 100 }, &Fake);
+    // What the app does before each frame, and then another page.
+    let settle = |s: &mut Scene| {
+        let out = lay(s);
+        let at = out.scrolled(s, 0);
+        s.rest(0, at, at == out.furthest(0));
+        at
+    };
+    let next = |old: Scene, lines: i32| {
+        let mut s = page(lines);
+        s.take_over(old);
+        s
+    };
+    let mut s = page(50);
+    assert_eq!(settle(&mut s), 0);
+    s = next(s, 300);
+    assert_eq!(lay(&s).scrolled(&s, 0), 200, "whether or not anybody has settled it");
+    assert_eq!(settle(&mut s), 200);
+    s.scroll -= 50;
+    s = next(s, 400);
+    assert_eq!(settle(&mut s), 150, "the reader is reading");
+    s.scroll = 10_000;
+    assert_eq!(settle(&mut s), 300);
+    s = next(s, 500);
+    assert_eq!(settle(&mut s), 400);
+}
+
+/// A part of a page is gone to by its name, and is the one being read from when it
+/// has reached the upper part of the window until the next one has.
+#[test]
+fn a_part_of_a_page_has_a_name_to_go_to_it_by() {
+    let mut s = Scene::default();
+    let mut kids = Vec::new();
+    for name in ["one", "two", "three"] {
+        let inside = s.push(rect(Px(10), Px(200)));
+        kids.push(s.push(Node::Block(Block { name: Some(name.into()), children: vec![inside], ..Block::default() })));
+    }
+    let root = s.push(Node::Block(Block { scroll: true, height: Fill, children: kids, ..Block::default() }));
+    s.set_root(root);
+    let out = layout(&s, Rect { x: 0, y: 0, w: 100, h: 120 }, &Fake);
+    assert_eq!(out.bring(&s, "two", 10), Some((0, 190)));
+    assert_eq!(out.bring(&s, "three", 0), Some((0, 400)));
+    assert_eq!(out.bring(&s, "four", 0), None);
+    let mut read = |at: i32| {
+        s.scroll = at;
+        out.reading(&s).map(|n| n.to_string()).unwrap()
+    };
+    assert_eq!([0, 150, 170, 480].map(&mut read), ["one", "one", "two", "three"]);
+}
+
+/// In a row the other way round the first child, which is the first region and so the
+/// one the keys scroll, is at the right.
+#[test]
+fn a_row_the_other_way_round_begins_at_its_right() {
+    let kids = vec![rect(Fill, Px(10)), rect(Px(30), Px(10))];
+    let out = stack(Block { dir: Dir::Row, reverse: true, width: Px(100), ..Block::default() }, kids, Rect { x: 0, y: 0, w: 100, h: 50 });
+    assert_eq!(out.frames[1..].iter().map(|f| (f.rect.x, f.rect.w)).collect::<Vec<_>>(), [(30, 70), (0, 30)]);
+}
+
+/// A search shows the part of a text it found the words in, with them marked.
+#[test]
+fn an_excerpt_is_the_part_of_a_text_with_the_words_in_it() {
+    use crate::wrap::excerpt;
+    let of = |text: &str, words: &str| {
+        let mut out = Vec::new();
+        excerpt(text, words, Style::default(), 7, &mut out);
+        out.iter().map(|r| match r {
+            Run::Text { text, style, .. } if style.face == Some(7) => format!("[{text}]"),
+            Run::Text { text, .. } => text.clone(),
+            _ => unreachable!(),
+        }).collect::<String>()
+    };
+    assert_eq!(of("Press Dired, then dired", "dired"), "Press [Dired], then [dired]");
+    assert_eq!(of("nothing of it", "zebra"), "nothing of it");
+    assert_eq!(of("nothing of it", ""), "nothing of it");
+    let long = format!("{} the key İs here", "word ".repeat(40));
+    let out = of(&long, "key");
+    assert!(out.starts_with("\u{2026}word") && out.ends_with("the [key] İs here"), "{out}");
+}
+
+/// The input of a chat is as tall as the font says the text in it is.
+#[test]
+fn a_text_area_is_as_wide_as_its_box_and_as_tall_as_its_text() {
+    let mut s = Scene::default();
+    let area = s.push(Node::TextArea { least: 3, most: 8, hint: "".into() });
+    let root = s.push(Node::Block(Block { width: Pct(100), pad: 5.into(), children: vec![area], ..Block::default() }));
+    s.set_root(root);
+    let out = layout(&s, Rect { x: 0, y: 0, w: 100, h: 50 }, &Fake);
+    assert_eq!((s.area(), out.area(&s)), (Some(area), Some(Rect { x: 5, y: 5, w: 90, h: 48 })));
 }

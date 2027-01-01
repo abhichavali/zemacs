@@ -1961,14 +1961,15 @@ static void defprim(const char *name, cl_objectfn_fixed fn, int narg) {
 
 static int booted = 0;
 
+/* The collector's own, which ECL's headers do not name. */
+extern int GC_expand_hp(size_t);
+
 /* cl_boot arms an exit hook that runs cl_shutdown on whichever thread calls
  * exit() — for an embedded image that is the *main* thread, which ECL knows
  * nothing about. It then fails a pthread_getspecific and pthread_exit()s the
  * main thread, hanging the process on every quit. Registering this straight
  * after cl_boot means it runs first (exit hooks are LIFO) and marks the image
  * shut down, so ECL's own hook returns immediately. */
-extern int GC_expand_hp(size_t);
-
 static void disarm_ecl_shutdown(void) { ecl_set_option(ECL_OPT_BOOTED, -1); }
 
 /* Must be the first ECL call on this thread, and must happen on the thread
@@ -1992,7 +1993,9 @@ void zemacs_boot(void) {
   cl_boot(1, argv);
   /* Room from the start. Loading the runtime makes 40 MB of conses, and a heap that
    * grows to that a little at a time is collected 160 times on the way: an eighth of
-   * the time it took to start, on every processor. What is not used is not memory. */
+   * the time it took to start, on every processor. Half of this starts as soon and is 28 MB
+   * less of memory, but then a long org file takes a tenth longer to open, and a third more
+   * of the processor, since everything that conses is collected more often. */
   GC_expand_hp(64 << 20);
   atexit(disarm_ecl_shutdown);
 

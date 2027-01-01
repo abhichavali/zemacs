@@ -1233,7 +1233,7 @@ touched. That is 3 ms for a few pages and 12 for a paper of 870 lines.
 |-------------------------+---+------------------------------------------------------------|
 | =(org-parse)=             | R | =(ITEMS LABELS MENTIONS)= of the live buffer: see below.     |
 | =(org-document)=          | C | Turn it on or off here.                                    |
-| =(org-document-refresh)=  | C | Draw it all again.                                         |
+| =(org-document-refresh)=  | C | Draw it all again. An edit lays out only the table it is in, since a table with the same text in the same place looks the same. |
 | =(org-edit-source)=       | C | Show the lines behind what point is on until it leaves them. =SPC m .= |
 | =(org-toggle-source)=     | C | The whole file as it is, and back. =SPC m /=                 |
 | =(org-open-at-point)=     | C | Go to what the reference or link at point refers to. =RET=   |

@@ -535,51 +535,95 @@ be put there together."
         out)
       *org-hidden*))
 
-(defun %look-table (item text &optional here)
+;;; Laying a table out is nearly all there is to the drawing of a document, and a key
+;;; changes one table at the most. In a file of eighty it was a tenth of a second for
+;;; every key typed in any of them, or in a heading, and a third more than that fell
+;;; behind for every key that came meanwhile. So a table is left as it stands when it is
+;;; the text it was laid out for, and nobody is in it.
+
+(defvar *org-standing* nil
+  "(BEG END) of each table left as it is, last first, while what is drawn is an edit's;
+:NONE when every table is to be laid out.")
+
+(defvar *org-laid* nil "(BEG END TEXT) of each table laid out, while that is being done.")
+
+(defun %org-table-overlay (beg end)
+  "The overlay over the whole of the table BEG..END, or NIL."
+  (first (find-if (lambda (o) (and (= (second o) beg) (= (third o) end) (overlay-get (first o) :org-table)))
+                  (overlays-in beg (1+ beg)))))
+
+(defun %org-table-stands-p (beg end text)
+  "Whether the table BEG..END is drawn already as its text says."
+  (and (listp *org-standing*)
+       (not (<= beg (point) end))
+       (let* ((ov (%org-table-overlay beg end)) (laid (and ov (overlay-get ov :laid))))
+         (and laid
+              (eql (car laid) (%org-text-columns))
+              (= (length (cdr laid)) (- end beg))
+              (string= (cdr laid) text :start2 beg :end2 end)
+              (push (list beg end) *org-standing*)))))
+
+(defun %org-tables-laid ()
+  "Note on each table that was laid out what it was laid out for. Not on the one point is
+in: markers are shown in it that are as wide as a letter, and will be hidden again."
+  (loop for (beg end text) in *org-laid*
+        for ov = (%org-table-overlay beg end)
+        when ov do (overlay-put ov :laid (unless (<= beg (point) end)
+                                           (cons (%org-text-columns) (subseq text beg end))))))
+
+(defun %look-table (item text &optional here mentioned)
   "A table in the middle of the page, in columns, under its caption. One that is wider
-than the page has its widest columns cut, but for the row on HERE."
+than the page has its widest columns cut, but for the row on HERE. MENTIONED is whether
+there is a reference in it, whose number is not in its text."
   (destructuring-bind (beg end caption rest number) (rest item)
     (%look-hidden rest)
     (when caption
       (destructuring-bind (cbeg cend from) caption
         (%look-prefix cbeg from (%org-caption-label :table number))
         (%look cbeg cend 'align (and (< (- cend from) (- (%org-text-columns) 12)) 'center))))
-    (let* ((rows (%org-table-rows text beg end))
-           (cells (remove :rule (mapcar #'third rows)))
-           (columns (reduce #'max cells :key #'length :initial-value 0))
-           (widths (loop for k below columns
-                         collect (reduce #'max cells :key (lambda (r) (or (fourth (nth k r)) 0)) :initial-value 1)))
-           (rights (loop for k below columns
-                         collect (let ((texts (loop for r in (or (rest cells) cells)
-                                                    for (nil a b) = (nth k r)
-                                                    when a collect (subseq text a b))))
-                                   (and texts (> (* 2 (count-if #'%org-table-number-p texts)) (length texts))))))
-           (gaps (* *org-table-gap* (max 0 (1- columns))))
-           ;; One for the blank after the last cell, which is there to be typed in.
-           (fitted (%org-fit-widths widths (- (%org-text-columns) gaps 1)))
-           (total (+ (reduce #'+ fitted) gaps))
-           (head (and (find :rule rows :key #'third) (not (eq (third (first rows)) :rule)))))
-      (when (plusp columns)
-        (%look beg end 'align 'center :org-table t)
-        (dolist (row rows)
-          (destructuring-bind (from stop cells) row
-            (cond
-              ((eq cells :rule)
-               (setf head nil)
-               (%look from stop 'display (make-string total :initial-element #\─) 'face "divider"
-                      :priority +org-priority+))
-              (t
-               (when head (%look from stop 'weight 'bold))
-               (cond
-                 ((equal fitted widths) (%look-row text from stop cells widths rights))
-                 ;; The row being typed in is all there, however far it goes on.
-                 ((and here (<= (first here) from) (<= stop (second here)))
-                  (setf *org-held* (line-number))
-                  (%look-row text from stop cells widths rights))
-                 (t (%look-row text from stop
-                               (loop for cell in cells for column in fitted
-                                     collect (%look-cut-cell cell column text))
-                               fitted rights)))))))))))
+    (cond (mentioned (%look-table-rows beg end text here))
+          ((not (%org-table-stands-p beg end text))
+           (push (list beg end text) *org-laid*)
+           (%look-table-rows beg end text here)))))
+
+(defun %look-table-rows (beg end text here)
+  "The table BEG..END in columns, as `%look-table' has it."
+  (let* ((rows (%org-table-rows text beg end))
+         (cells (remove :rule (mapcar #'third rows)))
+         (columns (reduce #'max cells :key #'length :initial-value 0))
+         (widths (loop for k below columns
+                       collect (reduce #'max cells :key (lambda (r) (or (fourth (nth k r)) 0)) :initial-value 1)))
+         (rights (loop for k below columns
+                       collect (let ((texts (loop for r in (or (rest cells) cells)
+                                                  for (nil a b) = (nth k r)
+                                                  when a collect (subseq text a b))))
+                                 (and texts (> (* 2 (count-if #'%org-table-number-p texts)) (length texts))))))
+         (gaps (* *org-table-gap* (max 0 (1- columns))))
+         ;; One for the blank after the last cell, which is there to be typed in.
+         (fitted (%org-fit-widths widths (- (%org-text-columns) gaps 1)))
+         (total (+ (reduce #'+ fitted) gaps))
+         (head (and (find :rule rows :key #'third) (not (eq (third (first rows)) :rule)))))
+    (when (plusp columns)
+      (%look beg end 'align 'center :org-table t)
+      (dolist (row rows)
+        (destructuring-bind (from stop cells) row
+          (cond
+            ((eq cells :rule)
+             (setf head nil)
+             (%look from stop 'display (make-string total :initial-element #\─) 'face "divider"
+                    :priority +org-priority+))
+            (t
+             (when head (%look from stop 'weight 'bold))
+             (cond
+               ((equal fitted widths) (%look-row text from stop cells widths rights))
+               ;; The row being typed in is all there, however far it goes on.
+               ((and here (<= (first here) from) (<= stop (second here)))
+                (setf *org-held* (line-number))
+                (%look-row text from stop cells widths rights))
+               (t (%look-row text from stop
+                             (loop for cell in cells for column in fitted
+                                   collect (%look-cut-cell cell column text))
+                             fitted rights))))))))))
 
 (defun %look-row (text from stop cells widths rights)
   "The blanks and bars of one row, as one piece between each two cells. In front of an
@@ -716,7 +760,10 @@ the line being typed on."
             (:heading (%look-heading item))
             (:block (%look-block item limit))
             (:figure (when *org-document-figures* (%look-figure item)))
-            (:table (%look-table item text here)))))
+            (:table
+             (%look-table item text here
+                          (find-if (lambda (m) (and (<= (second item) (first m)) (<= (second m) (third item))))
+                                   mentions))))))
       (dolist (m mentions)
         (unless (%org-open-p (first m) (second m) open) (%look-mention m text table bib)))
       (nreverse out))))
@@ -747,10 +794,24 @@ the line being typed on."
                    (t (when value (overlay-put ov key value)))))
         ov))))
 
-(defun %org-doc-apply (looks)
-  "Make this file's overlays be LOOKS. Answers how many were made or taken away."
+(defun %org-doc-overlays-round (standing)
+  "`%org-doc-overlays' but for the ones in the tables STANDING, last first."
+  (let ((seen (make-hash-table)) (out nil) (to (point-max)))
+    (loop for (beg end) in (append standing (list (list nil (point-min))))
+          do (when (< end to)
+               ;; What is round a table is found on both sides of it.
+               (dolist (o (%org-doc-overlays end to))
+                 (unless (gethash (first o) seen)
+                   (setf (gethash (first o) seen) t)
+                   (push o out))))
+             (setf to beg))
+    out))
+
+(defun %org-doc-apply (looks &optional standing)
+  "Make this file's overlays be LOOKS, and let those in the tables STANDING be. Answers
+how many were made or taken away."
   (let ((have (make-hash-table :test 'equal)) (new nil) (changed 0) (panels nil))
-    (dolist (o (%org-doc-overlays))
+    (dolist (o (if standing (%org-doc-overlays-round standing) (%org-doc-overlays)))
       (push (first o) (gethash (list* (second o) (third o) (overlay-get (first o) :org-doc)) have)))
     (dolist (look looks)
       (if (gethash look have) (pop (gethash look have)) (push look new)))
@@ -908,11 +969,11 @@ where you are after every one you put in, and the line would jump each time."
            (open (%org-open-range))
            (typing (string= (evil-state) "insert")))
       (when (and *org-held* (not (and typing (= *org-held* (line-number)))))
-        (org-document-refresh))
+        (%org-document-draw nil))
       ;; Typing in a row that ends in `…' somewhere: all of it, from here on.
       (when (and typing *org-cells-cut* (null *org-held*)
                  (find-if (lambda (o) (overlay-get (first o) :org-cut)) (%org-doc-overlays (line-start) (line-end))))
-        (org-document-refresh))
+        (%org-document-draw nil))
       (when (and *org-open* (or (null open) (< point (first open)) (> point (second open))))
         (%org-close-source))
       (when (and typing (null *org-open*)
@@ -928,14 +989,23 @@ where you are after every one you put in, and the line would jump each time."
 ;;; ---------------------------------------------------------------------------
 ;;; Edits
 
+(defvar *org-drawn* nil "What the buffer was when it was last drawn for an edit.")
+
 (defun org-document-refresh ()
   "Draw this org file again as the document it now is."
+  (%org-document-draw :none))
+
+(defun %org-document-draw (standing)
+  "`org-document-refresh', or with NIL for STANDING what an edit may have changed of it."
   (when (minor-mode-p 'org-document)
-    (setf *org-held* nil)
-    (let ((text (buffer-string))
-          (here (and (string= (evil-state) "insert") (list (line-start) (line-end)))))
+    (setf *org-held* nil
+          *org-drawn* (%query "buffer-text-info" 0 0))
+    (let* ((text (buffer-string)) (*org-standing* standing) (*org-laid* nil)
+           (here (and (string= (evil-state) "insert") (list (line-start) (line-end))))
+           (looks (%org-doc-looks (org-parse) text (%org-open-range) here)))
       (multiple-value-bind (changed panels)
-          (%org-doc-apply (%org-doc-looks (org-parse) text (%org-open-range) here))
+          (%org-doc-apply looks (and (listp *org-standing*) *org-standing*))
+        (%org-tables-laid)
         (when (plusp changed)
           (setf *org-shown* nil)
           (%org-reveal (point))
@@ -962,12 +1032,15 @@ where you are after every one you put in, and the line would jump each time."
     (let* ((size (cons (buffer-name) (line-count)))
            (same (equal size *org-doc-size*)))
       (setf *org-doc-size* size)
-      (when (or (not same)
-                (%org-shaping-p (line-string))
-                ;; It was part of it a moment ago: the `#' has just been deleted.
-                (find-if (lambda (o) (let ((look (overlay-get (first o) :org-doc))) (and look (not (getf look 'panel)))))
-                         (overlays-in (line-start) (line-end))))
-        (org-document-refresh))))
+      ;; A few keys may have been typed by the time the first of them is looked at, and
+      ;; what was drawn for that one is all of them.
+      (when (and (or (not same)
+                     (%org-shaping-p (line-string))
+                     ;; It was part of it a moment ago: the `#' has just been deleted.
+                     (find-if (lambda (o) (let ((look (overlay-get (first o) :org-doc))) (and look (not (getf look 'panel)))))
+                              (overlays-in (line-start) (line-end))))
+                 (not (equal *org-drawn* (%query "buffer-text-info" 0 0))))
+        (%org-document-draw nil))))
   nil)
 
 (defun latex-overlays-drawn ()

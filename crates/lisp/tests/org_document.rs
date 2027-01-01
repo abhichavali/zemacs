@@ -243,6 +243,32 @@ fn an_org_file_is_drawn_as_the_document_it_is() {
     assert!(drawn(&shared, 1).unwrap().ends_with("long words"));
     v("(set-evil-state \"normal\") (goto-char (point-max)) (org-document-appear)");
     assert!(drawn(&shared, 1).unwrap().ends_with('…'));
+
+    // An edit lays out the table it is in and no other, and leaves what a whole redraw
+    // would: in a file of eighty tables the others were a tenth of a second a key.
+    let tables = "| a | b |\n| 1 | 2 |\n\n* See\n\n#+caption: Two\n#+name: two\n| c | d |\n| 3 | 4 |\n\nAs [[two]].\n\n| e | [[two]] |\n| 5 | 6 |\n";
+    open(&shared, &lisp, &dir, "tables.org", tables);
+    v("(defvar *rows* nil) (let ((f (fdefinition '%look-table-rows))) \
+         (setf (fdefinition '%look-table-rows) (lambda (beg &rest more) (push beg *rows*) (apply f beg more)))) \
+       (defun sights () (sort (mapcar (lambda (o) (format nil \"~s\" (list* (second o) (third o) (overlay-get (first o) :org-doc)))) \
+                                      (%org-doc-overlays)) #'string<))");
+    let edit = |form: &str, laid: &str| {
+        // The first drawing with point here, which is not what is being looked at.
+        v(&format!("{form} (%org-document-draw nil) (setf *rows* nil)"));
+        v("(insert \"9\") (org-document-note-change) (setf *t-laid* (length *rows*) *t-was* (sights))");
+        assert_eq!(v("*t-laid*"), laid, "{form}");
+        assert_eq!(v("(org-document-note-change) (length *rows*)"), laid, "drawn twice for one text");
+        assert_eq!(v("(org-document-refresh) (equal *t-was* (sights))"), "T", "{form}");
+    };
+    v("(defvar *t-laid* nil) (defvar *t-was* nil)");
+    // In a table: that one, and the one whose reference may have another number.
+    edit("(goto-char (+ 3 (search-forward \"| 1\" 0)))", "2");
+    edit("(goto-char (+ 3 (search-forward \"| 3\" 0)))", "2");
+    // In a heading, where the table left last is laid out as nobody is in it.
+    edit("(goto-char (+ 5 (search-forward \"* See\" 0)))", "1");
+    edit("(goto-char (+ 3 (search-forward \"| 5\" 0)))", "1");
+    // A table gone and put back is drawn again.
+    edit("(let ((text (buffer-string))) (replace-region 0 12 \"\") (org-document-note-change) (replace-region 0 (point-max) text)) (goto-char (+ 3 (search-forward \"| 1\" 0)))", "2");
     open(&shared, &lisp, &dir, "paper.org", PAPER);
 
     // --- its source ----------------------------------------------------------
@@ -254,7 +280,9 @@ fn an_org_file_is_drawn_as_the_document_it_is() {
     assert_eq!(line("#+title"), some("#+title: On curves"));
     assert_eq!(line(":CUSTOM_ID:"), some(":CUSTOM_ID: res"));
     v("(org-toggle-source)");
-    assert_eq!(line("#+title"), some("On curves"));
+    // By the mode's hook, which is run a moment after the mode is turned on.
+    let title = at("#+title") - 1;
+    wait(&shared, "the file drawn again", |ed| (ed.drawn_line(title)?.trim() == "On curves").then_some(()));
 
     // Drawing it all changed not a letter of the file.
     assert_eq!(shared.lock().unwrap().buffer.text.to_string(), PAPER);

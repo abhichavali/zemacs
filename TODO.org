@@ -30,13 +30,17 @@ the coding font and the theme's own colours. The guide has each page's keys,
 - A theme says more than colours (=theme-look=): its font, its cursor, how things move, its
   edges, its dashboard as text or as a card, and for three an old screen. A config's word is
   above a theme's and a mode's above both. The modeline is the one there was, repaired.
-- Measured beside the version before, in a real window: a frame costs a tenth of what the
-  display gives it, memory is 16 MB less, and an org file opens on about half the processor
-  time, since the loop no longer draws thousands of frames that nobody sees.
+- Measured beside the version before, in a real window: a frame is drawn in about a tenth of
+  the time the display gives it, both start in three quarters of a second, and both are idle
+  when nobody types. Gone on the way: thousands of frames a second that nobody saw while
+  Lisp worked, 5 s a key beside a very long line in a diff, and 0.1 s a key in a table of a
+  long org file, where every table was laid out for each.
 
 Open: a yes-or-no of the debugger's covers its Install button, its console is plain text, and
 in a narrow window a log row with a long branch name loses its date. In a window of 200 by
-150 pixels the count in =M-x= is over what was typed.
+150 pixels the count in =M-x= is over what was typed. After an edit beside hidden markers a
+column of an org table can be two cells off until the next one: its width was asked for while
+the markers showed.
 
 * DONE Text as smooth as a native application's
 On a Mac without a coding font the whole editor was set in SF Mono opened at the variable

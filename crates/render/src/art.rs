@@ -36,29 +36,18 @@ pub(crate) struct Around<'e> {
 impl<'e> Around<'e> {
     pub(crate) fn new(editor: &'e Editor) -> Self {
         let (bg, fg) = (editor.settings.background, editor.settings.foreground);
-        let accent = accent(editor);
-        let light = luma(bg);
-        // Darker than the page where there is anywhere darker to go.
-        let sunken = if light > 0.04 && light < 0.6 { mix(bg, [0.0; 3], 0.22) } else { mix(bg, fg, 0.045) };
-        let on = if luma(accent) < 0.62 { [1.0; 3] } else { mix([0.0; 3], bg, 0.15) };
+        let page = scene_paint::Inks::new(editor);
+        let accent = page.accent;
         let theme = &editor.theme;
+        // What a page calls them, and the two a drawing has besides.
+        let mut inks = [accent; ink::NAMES.len()];
+        inks[..page.inks.len()].copy_from_slice(&page.inks);
+        inks[usize::from(ink::SHADE - ink::TEXT)] = mix(bg, [0.0; 3], 0.85);
         Around {
             editor: Some(editor),
             // In the order of their numbers, which is the order of the list.
             faces: HlKind::ALL.map(|k| if k == HlKind::Accent { accent } else { crate::git_marks::face_color(theme, k, fg) }).to_vec(),
-            inks: [
-                fg,
-                mix(bg, fg, 0.66),
-                mix(bg, fg, 0.45),
-                bg,
-                mix(bg, fg, 0.035),
-                sunken,
-                mix(bg, fg, 0.085),
-                mix(bg, fg, 0.13),
-                on,
-                accent,
-                mix(bg, [0.0; 3], 0.85),
-            ],
+            inks,
         }
     }
 
@@ -194,6 +183,18 @@ impl Studio {
     /// What is drawn next is on the page of this buffer.
     pub(crate) fn turn_to(&mut self, page: BufferId) {
         self.page = page as u64;
+    }
+
+    /// What is drawn next is row `n` of a list on that page, until [`Studio::turn_back`]
+    /// is given what this answers.
+    pub(crate) fn turn_to_row(&mut self, n: u32) -> u64 {
+        let here = self.page;
+        self.page = inside(here, u64::from(n) | 1 << 62);
+        here
+    }
+
+    pub(crate) fn turn_back(&mut self, page: u64) {
+        self.page = page;
     }
 
     /// Another font, so every size of the old one is no use.

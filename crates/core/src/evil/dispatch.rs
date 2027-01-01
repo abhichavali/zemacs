@@ -31,6 +31,17 @@ impl Editor {
         // what makes a completion popup stale is the mode and the cursor, and
         // this key's effect on those is still sitting in a command list.
         self.retire_completion();
+        // The next page of which-key, on the key Emacs' has it on. Not a key of the
+        // sequence, which goes on waiting; and not taken from a keymap that has
+        // something of its own there.
+        if key == Key::Ctrl('h') && !self.which_key.is_empty() && !self.pending.keys.is_empty() {
+            let seq = format!("{} C-h", self.pending.keys.join(" "));
+            let bound = self.mode_binding(&seq).or_else(|| self.keymap_lookup(&seq)).is_some();
+            if !bound && !self.mode_prefix(&seq) && !self.keymap_prefix(&seq) {
+                self.which_key_page += 1;
+                return vec![];
+            }
+        }
         // A menu opened by the pointer is dismissed by the keyboard, which is
         // what every menu on every platform does. Unconditional and not a key
         // test: there is no keystroke that means "keep the menu up", since the
@@ -72,6 +83,7 @@ impl Editor {
         // applied after this returns, so it lands on the cleared line.
         if self.pending.keys.is_empty() && !self.which_key.is_empty() {
             self.which_key.clear();
+            self.which_key_page = 0;
             self.status.clear();
         }
         cmds
@@ -260,6 +272,13 @@ impl Editor {
         // everything else: while it is up the keyboard is the transient's.
         if self.transients.open.is_some() {
             return self.transient_key(key);
+        }
+        // A page's filter, while the keyboard is in it. What it has no use for, like
+        // `M-x`, is still the editor's.
+        if self.mode == Mode::Normal && self.pending.keys.is_empty() && self.typing_in_scene() {
+            if let Some(out) = self.scene_key(key) {
+                return out;
+            }
         }
         if self.mode == Mode::Dashboard {
             return self.dashboard_key(key);

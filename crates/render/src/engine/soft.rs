@@ -2,12 +2,14 @@
 //! test and headless picture. The arithmetic is the shader's, in its order, so
 //! that the two make the same picture; read the comments there.
 //!
-//! Slower by a hundred times, and it does not matter: a panel is a few thousand
-//! pixels at its corners and its edges, and what fills a window is drawn this way
-//! only where there is nothing better.
+//! Slower by a hundred times, and it seldom matters: a panel is a few thousand pixels
+//! at its corners and its edges, and what fills a window is drawn this way only where
+//! there is nothing better. The two things that are on every screen are short-cut: the
+//! inside of a plain box, and a shadow ([`cast`]).
 
 use super::shape::Back;
 use super::Patch;
+use std::sync::{Arc, Mutex};
 use zemacs_paint::Affine;
 
 /// A picture: blue, green, red and alpha, as SDL has them, the colours already
@@ -229,6 +231,9 @@ pub(super) fn fill(to: &mut Pixels, at: (i32, i32), on: (i32, i32), p: &Patch, n
     let [a, b, c, d, ..] = to_drawing.0;
     let step = [[a, b], [c, d]];
     let (form, paint, count) = (r[0][0] as i32, r[0][1] as i32, r[0][2] as usize);
+    if form == 1 && paint == 0 && r[0][3] > 0.0 && b == 0.0 && c == 0.0 && a > 0.0 && d > 0.0 {
+        return cast(to, at, on, (x0, x1), (y0, y1), to_drawing, r);
+    }
     // The whole of a plain box but its edge is one colour, and is most of it.
     let deep = (form == 0 && paint == 0 && r[0][3] > 0.0).then(|| r[3][0] + 1.0 / r[0][3]);
     let one = |x: i32, y: i32, under: &mut [u8; 4]| {
@@ -266,14 +271,22 @@ pub(super) fn fill(to: &mut Pixels, at: (i32, i32), on: (i32, i32), p: &Patch, n
         let below = seen(*under);
         *under = stored(add(out, times(below, 1.0 - out[3].clamp(0.0, 1.0))));
     };
-    let part = shares((x1 - x0) as usize, (y1 - y0) as usize);
-    let rows = &mut to.px[y0 as usize * w as usize..y1 as usize * w as usize];
+    // And a line round one has nothing in its middle, which is most of that.
+    let hollow = (form == 0 && r[0][3] > 0.0).then(|| r[3][0] - 1.0 / r[0][3]);
     let work = |first: i32, rows: &mut [[u8; 4]]| {
         for (i, line) in rows.chunks_mut(w as usize).enumerate() {
             let y = first + i as i32;
             let line = &mut line[x0 as usize..x1 as usize];
             let mut i = 0;
             while i < line.len() {
+                if let Some(edge) = hollow.filter(|e| *e > -r[1][2].min(r[1][3])) {
+                    let (lx, ly) = to_drawing.apply((x0 + i as i32 + at.0) as f32 + 0.5, (y + at.1) as f32 + 0.5);
+                    let d = box_([lx - r[1][0], ly - r[1][1]], [r[1][2], r[1][3]], r[2]);
+                    if d < edge {
+                        i += (((edge - d) * r[0][3]) as usize).max(1);
+                        continue;
+                    }
+                }
                 // Deep inside, skip to where it is not.
                 if let Some(edge) = deep.filter(|e| *e < -1.0) {
                     let (lx, ly) = to_drawing.apply((x0 + i as i32 + at.0) as f32 + 0.5, (y + at.1) as f32 + 0.5);
@@ -294,13 +307,129 @@ pub(super) fn fill(to: &mut Pixels, at: (i32, i32), on: (i32, i32), p: &Patch, n
             }
         }
     };
-    if part >= (y1 - y0) as usize {
-        return work(y0, rows);
+    let rows = &mut to.px[y0 as usize * w as usize..y1 as usize * w as usize];
+    shared_out(rows, w as usize, (x1 - x0) as usize, |first, rows| work(y0 + first as i32, rows));
+}
+
+/// `work` over the lines of `rows`, `w` to a line, from number `first` of them on: some
+/// to each processor, if there are enough with `across` of each to do.
+fn shared_out<T: Send>(rows: &mut [T], w: usize, across: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    let high = rows.len() / w.max(1);
+    let part = shares(across, high);
+    if part >= high {
+        return work(0, rows);
     }
     std::thread::scope(|s| {
-        for (i, rows) in rows.chunks_mut(part * w as usize).enumerate() {
+        for (i, rows) in rows.chunks_mut(part * w).enumerate() {
             let work = &work;
-            s.spawn(move || work(y0 + (i * part) as i32, rows));
+            s.spawn(move || work(i * part, rows));
+        }
+    });
+}
+
+/// How dark a shadow is at the places where it differs, for the last few that were drawn.
+static CASTS: Mutex<Vec<(u64, Arc<[f32]>)>> = Mutex::new(Vec::new());
+
+/// Across or down a shadow: for each pixel, which of `places` it is as dark as.
+struct Side {
+    like: Vec<u32>,
+    places: Vec<f32>,
+    half: f32,
+}
+
+impl Side {
+    /// `pixels` are their places from the middle of a box `half` as long as this to
+    /// each side, whose shadow is the same all along but for `ends` at each.
+    fn new(pixels: impl Iterator<Item = f32>, half: f32, ends: f32) -> Side {
+        let short = half.min(ends);
+        let (mut like, mut places, mut middle) = (Vec::new(), Vec::new(), None);
+        for v in pixels {
+            let inside = half - v.abs() >= ends;
+            let at = match middle.filter(|_| inside) {
+                Some(at) => at,
+                None => {
+                    // The same place on a box no longer than its two ends.
+                    places.push(if inside { 0.0 } else { v - v.signum() * (half - short) });
+                    places.len() as u32 - 1
+                }
+            };
+            if inside {
+                middle = Some(at);
+            }
+            like.push(at);
+        }
+        Side { like, places, half: short }
+    }
+}
+
+/// The shadow of an upright box, in one colour, which is every shadow the editor itself
+/// casts. Worked out pixel by pixel as `cover` does it, one behind a palette took a sixth
+/// of a second: twelve curves to each of a million pixels, for a picture that is four
+/// corners and what is between them, and the same in the next frame. So those are worked
+/// out once, and what is under the box that casts it is passed over.
+fn cast(to: &mut Pixels, at: (i32, i32), on: (i32, i32), (x0, x1): (i32, i32), (y0, y1): (i32, i32), to_drawing: Affine, r: &[V4]) {
+    let (sigma, round) = (r[3][2], r[6]);
+    let ends = round.into_iter().fold(0.0, f32::max) + 3.0 * sigma;
+    let place = |x: i32, y: i32| to_drawing.apply((x + at.0) as f32 + 0.5, (y + at.1) as f32 + 0.5);
+    let cols = Side::new((x0..x1).map(|x| place(x, 0).0 - r[5][0]), r[5][2], ends);
+    let lines = Side::new((y0..y1).map(|y| place(0, y).1 - r[5][1]), r[5][3], ends);
+    let half = [cols.half, lines.half];
+    let wide = cols.places.len();
+    let key = {
+        let all = [sigma, half[0], half[1], wide as f32].into_iter().chain(round);
+        let all = all.chain(cols.places.iter().copied()).chain(lines.places.iter().copied());
+        all.fold(0xcbf2_9ce4_8422_2325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3).rotate_left(23))
+    };
+    let kept = CASTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, dark)| dark.clone());
+    let dark = kept.unwrap_or_else(|| {
+        let mut dark = vec![0.0; wide * lines.places.len()];
+        // Each is as much to do as a dozen of anything else that is shared out.
+        shared_out(&mut dark, wide, wide * 12, |first, rows| {
+            for (row, y) in rows.chunks_mut(wide).zip(&lines.places[first..]) {
+                for (v, x) in row.iter_mut().zip(&cols.places) {
+                    *v = spread([*x, *y], half, round, sigma);
+                }
+            }
+        });
+        let dark: Arc<[f32]> = dark.into();
+        let mut casts = CASTS.lock().unwrap_or_else(|e| e.into_inner());
+        if casts.len() >= 24 {
+            casts.remove(0);
+        }
+        casts.push((key, dark.clone()));
+        dark
+    });
+    let (w, ink, scale) = (to.w, times(r[4], r[3][3]), r[0][3]);
+    let over = (r[1][2] >= 0.0).then_some([r[1][2], r[1][3]]);
+    let rows = &mut to.px[y0 as usize * w..y1 as usize * w];
+    shared_out(rows, w, (x1 - x0) as usize, |first, rows| {
+        for (n, line) in rows.chunks_mut(w).enumerate() {
+            let y = y0 + (first + n) as i32;
+            let dark = &dark[lines.like[first + n] as usize * wide..][..wide];
+            let line = &mut line[x0 as usize..x1 as usize];
+            // How far the box that casts it is from here: nothing changes that is nearer.
+            let (mut i, mut clear) = (0, 0);
+            while i < line.len() {
+                let mut open = 1.0;
+                if let Some(half) = over.filter(|_| i >= clear) {
+                    let (lx, ly) = place(x0 + i as i32, y);
+                    let d = box_([lx - r[1][0], ly - r[1][1]], half, r[2]) * scale;
+                    if d <= -0.5 {
+                        i += ((-d - 0.5) as usize).max(1);
+                        continue;
+                    }
+                    open = (d + 0.5).min(1.0);
+                    clear = i + (d - 0.5).max(0.0) as usize;
+                }
+                let c = dark[cols.like[i] as usize] * open;
+                // Less than half a step of a colour changes none.
+                if c * ink[3] > 0.002 {
+                    let g = grain(x0 + i as i32 + at.0 - on.0, y + at.1 - on.1) * r[4][3];
+                    let out = times(ink, c).map(|v| v + g);
+                    line[i] = stored(add(out, times(seen(line[i]), 1.0 - out[3].clamp(0.0, 1.0))));
+                }
+                i += 1;
+            }
         }
     });
 }

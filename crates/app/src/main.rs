@@ -32,6 +32,8 @@
 //!   tell the Lisp that asked.
 //! - `carry.rs` — files dragged out of a listing, and what a drop on each part
 //!   of a window does.
+//! - `floating.rs` — the mouse on what floats over the page: the palette,
+//!   which-key, a transient, the completion at the cursor and the notice.
 //! - `keys.rs` — an SDL keydown to a [`Key`], and text input on or off per
 //!   mode.
 //! - `repeat.rs` — a movement key held down, repeated at the editor's pace.
@@ -88,6 +90,7 @@ mod drawings;
 mod dock;
 mod events;
 mod files;
+mod floating;
 mod git_gutter;
 mod keys;
 mod magit;
@@ -661,6 +664,8 @@ fn main() -> anyhow::Result<()> {
                 editor.touch();
                 continue;
             }
+            // The hand is on the keyboard: what the pointer was left on goes dark.
+            app.renderers.iter_mut().for_each(|r| r.point_at(None));
             for cmd in editor.handle_key(key) {
                 app.dispatch(&mut editor, cmd);
             }
@@ -797,7 +802,7 @@ fn main() -> anyhow::Result<()> {
                     n += app.draw(&mut editor, &screens)?;
                 }
                 // *After* the draw, not before: the renderer parks each pane's
-                // width and height back on the editor and `scroll_scene` may
+                // width and height back on the editor and `settle_scene` may
                 // fix up a scene's offset, so a generation read before the draw
                 // would differ from the one after it and every frame would
                 // redraw its own bookkeeping for ever.

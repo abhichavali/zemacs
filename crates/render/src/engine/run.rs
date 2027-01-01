@@ -641,10 +641,12 @@ fn read(sdl: *mut r::SDL_Renderer, at: SDL_Rect) -> Option<soft::Pixels> {
             return None;
         }
         let s = sdl3::surface::Surface::from_ll(got);
-        let s = s.convert_format(sdl3::pixels::PixelFormat::ARGB8888).ok()?;
+        let argb = sdl3::pixels::PixelFormat::ARGB8888;
+        let s = if s.pixel_format() == argb { s } else { s.convert_format(argb).ok()? };
         let (w, h) = (s.width() as usize, s.height() as usize);
-        let px = s.with_lock(|px| {
-            px.chunks(s.pitch() as usize).take(h).flat_map(|row| row[..w * 4].chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]])).collect()
+        let mut px: Vec<[u8; 4]> = Vec::with_capacity(w * h);
+        s.with_lock(|bytes| {
+            bytes.chunks(s.pitch() as usize).take(h).for_each(|row| px.extend_from_slice(row[..w * 4].as_chunks().0));
         });
         Some(soft::Pixels { w, h, px })
     }

@@ -703,13 +703,45 @@ mupdf-tools=) draws one page at a time, fitted to the window, into a [[file:gui.
 Your place in each document is kept for the session. Zoom tops out at the
 window's width, because a scene does not scroll sideways.
 
-Three readers came with it, and they are general:
+Three readers came with it, and they are general (the rest of what a page has is in
+[[*Pages drawn in pixels][Pages drawn in pixels]]):
 
 | Form                  | Answers                                                          |
 |-----------------------+------------------------------------------------------------------|
 | =(window-pixel-size)= | =(W H)= of the box a scene is laid out in, in device pixels      |
 | =(scene-scroll &optional y)= | How far the page is scrolled, or scrolls it to =Y=; =NIL= on text |
 | =(image-size id)=     | =(W H)= of a bitmap =image-file= or =latex-preview= answered     |
+
+* Pages drawn in pixels
+
+=runtime/gui.lisp=: what a buffer shows in place of its text, from a page of a book to a
+page of an application. [[file:gui.org][gui.org]] says how one is built, with the widgets; this is the
+list. A node or a run is a printed form, so a builder's answer is only good inside another.
+
+| Form                          |   | What it does                                          |
+|-------------------------------+---+-------------------------------------------------------|
+| =(scene-set page)= =(scene-set nil)= | P | Show =PAGE= in the live buffer; back to its text. |
+| =(scene-set-in buffer page &optional top)= | P | The same for a buffer by id, without going to it. =TOP= starts at the top; otherwise the reader stays where they are, as do the item the keyboard is on and what is typed. |
+| =(page ...)= =(ui-page ...)=      | H | An application's page round a node; the same with a header, a column that scrolls and a footer. |
+| =(block ...)= =(text ...)= =(run string ...)= =(image id ...)= =(image-run id ...)= =(rect ...)= =(pct n)= | H | The nodes and runs. |
+| =(icon name ...)=               | H | A shape from =runtime/icons/= or =~/.zemacs.d/icons/=, in a =text=. =:spin t= turns it. |
+| =(rows table ...)= =(cell column ...)= =(cell-when value run)= | H | The rows of a table, drawn as they come into view. |
+| =(field-run ...)= =(tally-run ...)= | H | What is typed in the page's filter; how many rows it leaves. |
+| =(scene-table rows &optional table)= | P | Hand rows over, as a list of lists of strings or one string of lines and tabs; answers the number =rows= takes. |
+| =(scene-row table row)=         | P | Its cells.                                            |
+| =(scene-text)= =(scene-type text)= | P | What is typed in the page's filter; type =TEXT= in it. |
+| =(scene-search)=                | P | Put the keyboard in the filter.                       |
+| =(scene-select n)= =(scene-next)= =(scene-previous)= | P | Put the keyboard on an item. The last two scroll a page that has none. |
+| =(scene-activate)=              | H | Do what clicking the item the keyboard is on does.    |
+| =(scene-down)= =(scene-up)= =(scene-top)= =(scene-bottom)= | P | Half a window, and the ends. Bound to a key, these and the ones above are run in Rust with no Lisp between, as every verb is. |
+| =(scene-tag function)=          | H | One tag for several nodes. =:tag= takes a function by itself. |
+| =(ui-keys mode)=                | H | Bind =j k C-d C-u g g G RET /= and the arrows in a mode's keymap to the commands above. |
+| =(ui-highlight code language)=  | H | Code as a list of lines, each a list of runs in its colours. |
+
+The widgets are in [[file:gui.org][gui.org]]: =ui-heading= =ui-label= =ui-text= =ui-icon= =ui-key= =ui-chip=
+=ui-chips= =ui-spinner= =ui-row= =ui-column= =ui-space= =ui-divider= =ui-card= =ui-item=
+=ui-callout= =ui-section= =ui-empty= =ui-notice= =ui-button= =ui-tabs= =ui-segments= =ui-field=
+=ui-progress= =ui-headings= =ui-list= =ui-table= =ui-code= =ui-bar= =ui-page=.
 
 * Videos from Lisp
 
@@ -773,10 +805,13 @@ problems" (=SPC L ?=); this is how it is made.
 - *The file* stays in =python-mode=, =c-mode= or =cpp-mode=. =leetcode-mode= is a minor
   mode on top of it, switched on from =*python-mode-functions*= and
   =*c-mode-functions*= when one of the first five lines says =leetcode: NAME=. That line is the only record of which problem a file answers.
-- *The page* is one buffer, =*leetcode*=, in =leetcode-page-mode=: a scene
-  ([[file:gui.org][gui.org]]) redrawn whole and swapped in with =scene-set-in=, by buffer id, so a
+- *The page* is one buffer, =*leetcode*=, in =leetcode-page-mode=, made of the widgets
+  in [[file:gui.org][gui.org]]. It is redrawn whole and swapped in with =scene-set-in=, by buffer id, so a
   result that arrives ten seconds later moves neither the focus nor the cursor. It
   follows you from one solution to another while it is on screen.
+- *The list* is another, =*leetcode problems*=, in =leetcode-list-mode=. Its rows are one
+  =scene-table=, handed over as the child wrote them: typing in its filter is answered in
+  Rust, and a click on a filter prints a page of a few nodes and no rows.
 - *The child* is =runtime/leetcode_bridge.py=, JSON-RPC over =rpc.lisp=, standard
   library only. It speaks version 1 of the editor protocol the server describes at
   =/protocol=, runs each request on a thread, waits out a busy judge, and holds the
@@ -784,13 +819,18 @@ problems" (=SPC L ?=); this is how it is made.
 
 | Command                | Does                                                       |
 |------------------------+------------------------------------------------------------|
-| =(leetcode)=             | Pick a problem and open it                                 |
+| =(leetcode)=             | The list of every problem                                  |
+| =(leetcode-find)=        | Pick a problem from a prompt and open it                   |
 | =(leetcode-random)=      | Open one you have not solved                               |
-| =(leetcode-track)=       | Pick a track and open its first problem not solved         |
-| =(leetcode-next)=        | The same in this problem's track; picks one if it has none |
+| =(leetcode-track)=       | The tracks, each with how much of it is solved             |
+| =(leetcode-next)=        | Open the first problem not solved of this one's track; shows the tracks if it has none |
+| =(leetcode-before)=, =(leetcode-after)= | Open the problem beside this one in the list, or in its track |
 | =(leetcode-test)=, =(leetcode-submit)= | Run the solution on the examples, on every case |
 | =(leetcode-test-input)=  | Ask for an input and run on that                           |
-| =(leetcode-problem)=, =(leetcode-result)=, =(leetcode-history)=, =(leetcode-solution)= | Turn the page |
+| =(leetcode-problem)=, =(leetcode-result)=, =(leetcode-history)=, =(leetcode-solution)= | Turn the page. The solution is fetched the second time it is asked for |
+| =(leetcode-next-case)=   | Show the next of the result's cases                        |
+| =(leetcode-easy)=, =(leetcode-medium)=, =(leetcode-hard)=, =(leetcode-state)=, =(leetcode-topic)=, =(leetcode-clear)= | What the list shows |
+| =(leetcode-refresh)=, =(leetcode-quit-list)= | Fetch the list from the server again; close it |
 | =(leetcode-interview)=   | The problem's interview questions; again, the next answer  |
 | =(leetcode-browse)=, =(leetcode-copy)= | The problem on the site; its statement on the clipboard |
 | =(leetcode-connect)=     | Sign in again, by a click in the browser                   |
@@ -800,9 +840,10 @@ problems" (=SPC L ?=); this is how it is made.
 *Tracks.* A problem of a track has =track=, =step= and =concept=, and may have
 =builds_on= and =interview=; the page shows each that is there. Its statement is
 Markdown, which =%lc-markdown= turns into nodes: headings, paragraphs, lists, fenced
-code, tables as they were typed, and in a line =code=, bold, emphasis and links (the
-words only). Every other statement is plain text and drawn as before. No language is
-sent with a run: a problem has one, and the server knows it.
+code, tables, and in a line =code=, bold, emphasis and links (the
+words only). Every other statement is plain text, and =%lc-statement= goes by how LeetCode
+writes them: =Example 1:= begins an example with its labels, what follows =Constraints:= is
+a list. No language is sent with a run: a problem has one, and the server knows it.
 
 *Signing in.* A call with no token to send, or whose token the server refuses, drops
 that token, opens the page the server names for it, waits for Connect to be clicked
@@ -811,7 +852,7 @@ your back: it stops, and starts again after the next sign-in. =$LC_TOKEN= is use
 no token is stored, for a script with no browser.
 
 *What you are trusting.* Nothing the server sends is evaluated: it reaches the
-image as strings, and the page is built with =run=, which makes them strings again.
+image as strings, and a page is built with =run= and =scene-table=, whose rows are strings to Rust too.
 The child reads the token from =*leetcode-token-file*= for each request and sends it
 only to =*leetcode-url*=, only over HTTPS (or plain HTTP to =localhost=), and it does
 not follow redirects. The sign-in page is opened only if it is on that address. A
@@ -1630,11 +1671,14 @@ already finished the sequence (=g g=); =which-key-pressed= therefore calls
 ="SPC f"=, or =""= — is still =KEYS=.
 
 What it answers with can go two places. =(message ...)= is the status line;
-=(which-key-row "KEY LABEL")= appends one row to the *panel* the renderer draws
-in a grid above the status line, and =(which-key-row)= with no argument empties
-it. Rows go one at a time for the same reason completion candidates do — the
+=(which-key-row "KEY LABEL")= appends one row to the *panel* the renderer floats
+over the foot of the window, and =(which-key-row)= with no argument empties
+it. A =LABEL= that starts with =+= is a group, a key that leads to more keys, and is
+drawn as one. Rows go one at a time for the same reason completion candidates do — the
 write envelope carries a single string — and the renderer splits each at its
-first space, which a normalised key token never contains.
+first space, which a normalised key token never contains. Send every row there is:
+what does not fit is on another page, =C-h= turns to it (unless the keymap has
+=C-h= after those keys), and a click on a row presses its key.
 
 Nothing has to retire the panel: the editor empties it, and the status line its
 summary was on, the moment no key sequence is pending, so a binding that fired, an =Esc=, and a key that turned out
@@ -1660,6 +1704,8 @@ questions.
 
 A row is text, or =KIND=, a tab, =LABEL=, a tab and =DETAIL=. =KIND= is a face name, whose
 letter and colour make the badge in front; =keyword/§= is that face with a =§= in it.
+A click on a row calls =(lsp-complete-accept INDEX)=, and the wheel cycles as =C-n= and
+=C-p= do.
 
 =*completion-sources*= is how to offer something of your own while typing. Each is a
 function of no arguments, asked on every change in Insert mode and before any language
@@ -2279,7 +2325,7 @@ Every setting is in [[file:config.org][config.org]], "Configuring dired". The fu
 | =(dired-mark-when predicate &optional mark)= | H | Mark every file on the page that =predicate= is true of. |
 | =(dired-redraw)=                  | H | Draw again, after changing a setting in a running editor. |
 | =(define-dired-column name (file) (options) doc body)= | M | A column for =*dired-layouts*=. |
-| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are. A file's tab has the icon too. |
+| =(add-dired-type names &key icon face kind)= | H | What files with these endings or names are, here, in the file and buffer pickers and on their tabs. |
 | =(add-dired-opener extension function)= | H | Have =RET= call =function= with the path. Sound goes to the desktop this way, and the video =video-mode= cannot play. |
 | =(dired-arrange files)=           | H | Filter, sort and group: =((HEADING . FILES) ...)=, without =..=. A page function of your own starts with it. |
 | =(dired-rows files)=              | H | Files as rows in the current layout, lined up; =(append (dired-dots) (dired-files))= is all of them. |
@@ -2719,9 +2765,9 @@ would be aliases for the one that already is the clipboard.
 | =(completion-row &optional row)= | H | Append one candidate; no argument empties the list. |
 | =(completion-at)=   | R | Where the *live* popup is anchored, or NIL.              |
 | =(grab-key &optional function)= | H | The *next* keystroke goes to =function= as =(function "a")= instead of to the editor; no argument stops waiting. |
-| =(notice-show text &optional title)= | H | A floating box of =text= at the frame's bottom-right, =title= bold above it. Replaces any notice already up. |
+| =(notice-show text &optional title code)= | H | A floating box of =text= at the frame's bottom-right, =title= bold above it. Replaces any notice already up. With =code= true all of it is in the coding font. |
 | =(notice-hide)=     | H | Take the notice down.                                    |
-| =(notice-shown-p)=  | R | =T= while a notice is on screen — =Esc= takes it down without telling the image. |
+| =(notice-shown-p)=  | R | =T= while a notice is on screen — =Esc= and its × take it down without telling the image. |
 | =(quit)=            | P | Quit the editor.                                         |
 
 =message= takes a string, so =format= does the work:
@@ -2758,10 +2804,14 @@ script waits for it by polling =state()["status"]=, not with =wait_for_message=.
 bottom-right of the frame, above the modeline, in the =popup= / =popup-border=
 faces every other floating box uses. It is for an answer that does not fit the
 status line and does not deserve a buffer: nothing takes focus, typing goes on
-underneath, and =Esc= takes it down on its way to doing whatever =Esc= does.
+underneath, and =Esc= takes it down on its way to doing whatever =Esc= does. So does a
+click on its ×.
 
-The renderer wraps =text= to the panel (64 cells at most) and caps it at 14 rows;
-when the text is taller it shows the *tail*, with a thumb to say there is more
+Prose is set in the editor's own face (=ui-face=) and wrapped to the panel. What is
+between two lines of =```=, or indented by four spaces, is code: it keeps the coding
+font and its columns, and is cut rather than wrapped. =(notice-show text title t)= says
+that all of it is, which is right for a diff. The panel is capped at 14 rows; when the
+text is taller it shows the *tail*, with a thumb to say there is more
 above. Calling =notice-show= again replaces the whole notice in one step, so a
 streamed answer is redrawn by resending all of it — no clear between updates,
 and no frame with a new title over old text. A line keeps its indentation, on
@@ -3236,7 +3286,6 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="tab-go"= ="tab-move"=                        | —     | tabs to the right, signed | — |
 | ="tab-close"=                                | —     | buffer id, or 0 for this one | — |
 | ="tab-type"=                                 | mode or buffer name, label and icon, with a tab between each | passing? | — |
-| ="file-icon"=                                | a file name or =.ending=, a tab, and an icon | — | — |
 | ="select-frame"=                             | —     | frame index | —  |
 | ="scroll"=                                   | —     | screen rows, signed | — |
 | ="yank"= / ="yank-lines"=                      | —     | beg        | end |
@@ -3278,6 +3327,10 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
 | ="backdrop-paint"=                           | a paint, printed; absent or empty for none | — | — |
+| ="scene-select"= ="scene-move"=                | —     | the item; how many on from the current one | — |
+| ="scene-focus"=                              | —     | 1 puts the keyboard in the page's filter, 0 takes it out | — |
+| ="scene-type"=                               | what is to be typed in it | — | — |
+| ="scene-table"=                              | rows, a line each with tabs between the cells | the table's number | — |
 | ="video"=                                    | what to do with a film: see [[*Videos from Lisp][Videos from Lisp]] | how much | overlay, 0 for the buffer's own |
 | ="video-inline"=                             | path of a film to hang on it | overlay | width: pixels, −percent, 0 its own |
 | ="theme-character"=                         | tagline, then colours, inks and =play MS=, form-feed separated | milliseconds a frame, 0 for no picture | whole dashboard? |
@@ -3292,7 +3345,8 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="completion-row"= ="completion-doc"=          | one row / one doc line, =NIL= empties | — | — |
 | ="which-key"=                                | one ="KEY LABEL"= row, =NIL= empties | — | — |
 | ="grab-key"=                                 | function to call with the next key, =NIL= stops | — | — |
-| ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | — |
+| ="file-kind"=                                | icon, face, then the endings and names it is for, one per line; =/= is a directory and an empty line any other file | — | — |
+| ="notice"=                                   | title and text concatenated, =NIL= takes it down | characters of =arg= that are the title | is it all code? |
 | ="status-message"=                           | status-line text, not logged | — | — |
 | ="modeline-note"=                            | text, =""= takes it down | — | — |
 | ="modeline-clear"=                           | —     | —          | —   |
@@ -3307,9 +3361,9 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 Nearly every verb has a named door, and that is the one to call — it validates
 the value, spells the arguments and survives the envelope changing. The ones
 whose names differ: the =overlay-*= verbs are =overlay-put=; =scene-set=,
-=scene-set-in= and =scene-scroll= are the functions of those names in =runtime/gui.lisp=; =which-key=
+=scene-set-in= and the other =scene-*= are the functions of those names in =runtime/gui.lisp=; =which-key=
 is =which-key-row=; =completion-*= are =completion-show=, =completion-row= and
-=completion-doc=; =font-path= is =set-font=; =indent-openers= is
+=completion-doc=; =file-kind= is =add-dired-type=; =font-path= is =set-font=; =indent-openers= is
 =set-indent-openers=; =set= is every =set-NAME= of =(settings)=; =clipboard-image= is reached
 through =org-paste-image=.
 

@@ -820,3 +820,31 @@ fn a_digit_a_keymap_has_claimed_is_its_command_and_counts_everywhere_else() {
     ed.handle_key(Key::Char('3'));
     assert!(ed.handle_key(Key::Char('2')).is_empty(), "the second digit of a count");
 }
+
+/// `C-h` turns which-key's page as it does in Emacs. It is no key of the sequence,
+/// which goes on waiting, unless the keymap has it for one.
+#[test]
+fn c_h_turns_the_page_of_which_key_and_the_keys_go_on_waiting() {
+    let bind = |ed: &mut Editor, keys: &str, command: &str| {
+        ed.apply(EditorCommand::BindKey { mode: "normal".into(), keys: keys.into(), command: command.into() })
+    };
+    let open = |ed: &mut Editor| {
+        ed.handle_key(Key::Char(' '));
+        ed.apply(EditorCommand::WhichKey(Some("f my-f".into())));
+    };
+    let mut ed = fresh("abc\n");
+    bind(&mut ed, "SPC f", "my-f");
+    open(&mut ed);
+    assert_eq!(ed.typed_keys(), "SPC");
+    assert_eq!(ed.handle_key(Key::Ctrl('h')), vec![]);
+    assert_eq!((ed.which_key_page, ed.typed_keys().as_str()), (1, "SPC"));
+    let out = ed.handle_key(Key::Char('f'));
+    assert!(out.iter().any(|c| matches!(c, EditorCommand::CallLisp(s) if s.contains("my-f"))), "{out:?}");
+    assert_eq!((ed.which_key_page, ed.which_key.len()), (0, 0), "answered, so the panel and its page are gone");
+
+    bind(&mut ed, "SPC C-h", "my-help");
+    open(&mut ed);
+    let out = ed.handle_key(Key::Ctrl('h'));
+    assert!(out.iter().any(|c| matches!(c, EditorCommand::CallLisp(s) if s.contains("my-help"))), "{out:?}");
+    assert_eq!(ed.which_key_page, 0);
+}

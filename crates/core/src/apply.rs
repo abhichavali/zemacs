@@ -427,17 +427,14 @@ impl Editor {
                 // nothing downstream — layout, hit testing, paint — ever sees a
                 // figure of no size and has to decide what to do about it.
                 let scene = scene.map(|s| self.with_image_sizes(s));
-                self.buffer.set_scene(scene);
+                self.buffer.set_scene(scene, true);
             }
             EditorCommand::SetSceneIn { buffer, scene, top } => {
                 let scene = scene.map(|s| self.with_image_sizes(s));
                 // A buffer killed while its page was on the way has nobody to
                 // tell.
                 if let Some(buffer) = self.buffer_by_id_mut(buffer) {
-                    buffer.set_scene(scene);
-                    if let Some(scene) = buffer.scene.as_mut().filter(|_| top) {
-                        scene.scroll = 0;
-                    }
+                    buffer.set_scene(scene, !top);
                 }
             }
             EditorCommand::BackdropPaint(paint) => {
@@ -450,6 +447,10 @@ impl Editor {
                 if let Some(scene) = self.buffer.scene.as_mut() {
                     scene.scroll = y.max(0);
                 }
+            }
+            EditorCommand::SceneEdit(edit) => self.edit_scene(edit),
+            EditorCommand::SceneTable(id, rows) => {
+                self.tables.insert(id, rows);
             }
             EditorCommand::ReadFromMinibuffer {
                 id,
@@ -504,8 +505,14 @@ impl Editor {
             }
             EditorCommand::WhichKey(row) => match row {
                 Some(r) => self.which_key.push(r),
-                None => self.which_key.clear(),
+                None => {
+                    self.which_key.clear();
+                    self.which_key_page = 0;
+                }
             },
+            EditorCommand::FileKind { names, kind } => {
+                names.iter().for_each(|n| self.file_kinds.set(n, kind.clone()));
+            }
             EditorCommand::Transient(edit) => self.transients.edit(edit),
             EditorCommand::Notice(n) => self.notice = n,
             // Only reachable with no app under core, and so no socket to open.

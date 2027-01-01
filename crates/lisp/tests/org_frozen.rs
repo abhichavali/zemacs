@@ -115,7 +115,7 @@ fn drawn(runs: &[Run]) -> String {
     runs.iter()
         .map(|r| match r {
             Run::Text { text, .. } => text.as_str(),
-            Run::Image { .. } => "",
+            _ => "",
         })
         .collect()
 }
@@ -440,13 +440,14 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
                 })
             })
             .expect("a source block gets a band the width of the page");
-        assert_eq!(listing.background, band, "and the band is the code face");
+        let look = listing.skin.as_ref().expect("a band");
+        assert_eq!(look.background, band, "and the band is the code face");
         assert_eq!(
             listing.children.len(),
             3,
             "three body lines, three paragraphs — the blank one included"
         );
-        assert!(listing.pad > 0, "and a gutter, which is padding and not a prefix");
+        assert!(listing.pad.left > 0, "and a gutter, which is padding and not a prefix");
         assert_eq!(listing.width, Length::Pct(100));
 
         let line_of = |n: usize| match scene.node(listing.children[n]) {
@@ -485,7 +486,7 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
                 .iter()
                 .filter_map(|r| match r {
                     Run::Text { style, .. } => style.face,
-                    Run::Image { .. } => None,
+                    _ => None,
                 })
                 .collect()
         };
@@ -669,7 +670,7 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         assert_eq!(style_of(scene, "Linear Algebra I").size, 200);
         assert!(style_of(scene, "Linear Algebra I").bold);
         let centred = (0..scene.len()).filter_map(|id| scene.node(id)).any(|n| {
-            matches!(n, Node::Text { runs, align: zemacs_gui::Align::Center }
+            matches!(n, Node::Text { runs, align: zemacs_gui::Align::Center, .. }
                      if drawn(runs) == "Linear Algebra I")
         });
         assert!(centred, "a title is centred");
@@ -845,7 +846,7 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
         // pill from feeling broken.
         let decorated = blocks(scene)
             .into_iter()
-            .find(|(_, b)| b.border == HlKind::from_name("link").map(|k| k.face_id()))
+            .find(|(_, b)| b.skin.as_ref().and_then(|s| s.border) == HlKind::from_name("link").map(|k| k.face_id()))
             .expect("the hook's :border reached the heading's block");
         assert!(decorated.1.tag.is_some(), "and its :tag");
         assert_eq!(decorated.1.children.len(), 2, "the heading, then the hook's node");
@@ -1128,7 +1129,7 @@ fn frozen_org_builds_a_page_of_nodes_that_the_cell_grid_could_not_have_drawn() {
                 .iter()
                 .filter_map(|r| match r {
                     Run::Text { text, .. } => Some(text.as_str()),
-                    Run::Image { .. } => None,
+                    _ => None,
                 })
                 .collect();
             assert!(

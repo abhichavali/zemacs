@@ -21,7 +21,7 @@ below. It is kept true by the rule in
 | `crates/render` | `zemacs-render` | `src/lib.rs`, `src/titlebar.m` | Draws a frame with SDL3 + SDL3_ttf: glyphs, tabs, panes, modeline, overlays, scenes, PNG screenshots; one file per surface (map of its files in `lib.rs`). What it draws on, a graphics card or without one, is `src/engine/`. The macOS title bar that the tabs are drawn in is `titlebar.m`, compiled by `build.rs` |
 | `crates/lisp` | `zemacs-lisp` | `src/lib.rs`, `src/shim.c` | The ECL image: C shim (compiled by `build.rs` via `ecl-config`), the Rust half of every primitive, scene reader |
 | `crates/syntax` | `zemacs-syntax` | `src/lib.rs` | tree-sitter highlighting thread; hand-written org scanner (`src/org.rs`) |
-| `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree and pixel layout (`src/layout.rs`); no dependencies |
+| `crates/gui` | `zemacs-gui` | `src/lib.rs` | Scene tree, its layout (`src/layout.rs`, `src/wrap.rs`) and the tables its lists show (`src/rows.rs`); no dependencies |
 | `crates/paint` | `zemacs-paint` | `src/lib.rs` | What a drawing is (shapes, paints, shadows, filters, transforms, and how they move); no dependencies. The renderer draws it, `crates/gui` puts one on a box |
 | `crates/term` | `zemacs-term` | `src/lib.rs` | Terminal emulator in a buffer (`alacritty_terminal`) |
 | `crates/rpc` | `zemacs-rpc` | `src/lib.rs` | JSON-RPC over a child's stdio; knows no protocol |
@@ -333,7 +333,7 @@ or, if the fix is not yours to make, note it in `TODO.org`.
 | `docs/reference.org` | looking up or documenting a Lisp primitive, reader or helper |
 | `docs/config.org` | changing or adding a setting: every knob a config has, on one page |
 | `docs/recipes.org` | writing config-style Lisp: commands, hooks, minor modes, themes, prompts |
-| `docs/gui.org` | working on scenes (`runtime/gui.lisp`, `crates/gui`, scene drawing) |
+| `docs/gui.org` | building any page that is not text (the widgets of `runtime/gui.lisp`), or working on scenes (`crates/gui`, scene drawing) |
 | `docs/graphics.org` | drawing anything from Lisp: shapes, gradients, shadows, motion, shaders, `:style` on a block |
 | `docs/curriculum.org` | touching `runtime/modes/math*.lisp` or curriculum files |
 | `docs/control-mode.md` | driving the editor headless or changing `--control` |

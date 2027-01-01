@@ -44,6 +44,8 @@ pub(crate) struct Hand {
     over: Option<DrawingTag>,
     /// It went down on one that is dragged on, in this frame.
     down: Option<usize>,
+    /// The shape it went down on, which is clicked if it comes up there too.
+    pressed: Option<DrawingTag>,
 }
 
 impl Hand {
@@ -63,11 +65,11 @@ impl App {
         window.and_then(|w| editor.buffer_by_id(w.buffer)).is_some_and(|b| b.scene.is_some())
     }
 
-    /// The button went down at `(x, y)`: the shape there, if a click on it means
-    /// something. The page's own boxes are asked only when it does not.
-    pub(crate) fn press_drawing(&mut self, editor: &Editor, i: usize, (x, y): (i32, i32)) -> Option<DrawingTag> {
+    /// The button went down at `(x, y)`. Answers whether it was on a shape that means
+    /// something: the page's own boxes are asked only when it was not.
+    pub(crate) fn press_drawing(&mut self, editor: &Editor, i: usize, (x, y): (i32, i32)) -> bool {
         if !self.page_under(editor, i, x, y) {
-            return None;
+            return false;
         }
         self.renderers[i].point_at(Some((x, y)));
         let tag = self.renderers[i].drawing_at(x, y).flatten();
@@ -77,7 +79,8 @@ impl App {
                 self.hand.tell(Phase::Down, tag, px, py);
             }
         }
-        tag
+        self.hand.pressed = tag;
+        tag.is_some()
     }
 
     /// The pointer moved to `(x, y)`, with the button down or not.
@@ -102,13 +105,16 @@ impl App {
         }
     }
 
-    /// The button came up at `(x, y)`, or wherever it did.
-    pub(crate) fn release_drawing(&mut self, (x, y): (i32, i32)) {
-        let Some(i) = self.hand.down.take() else { return };
-        let Some(r) = self.renderers.get_mut(i) else { return };
-        if let Some((tag, px, py)) = r.drawing_point(x, y, Some(false)) {
-            self.hand.tell(Phase::Up, tag, px, py);
+    /// The button came up at `(x, y)` of frame `i`: the shape that was clicked, if it
+    /// went down on one and is still there.
+    pub(crate) fn release_drawing(&mut self, i: usize, (x, y): (i32, i32)) -> Option<DrawingTag> {
+        if let Some(r) = self.hand.down.take().and_then(|i| self.renderers.get_mut(i)) {
+            if let Some((tag, px, py)) = r.drawing_point(x, y, Some(false)) {
+                self.hand.tell(Phase::Up, tag, px, py);
+            }
         }
+        let tag = self.hand.pressed.take()?;
+        (self.renderers.get(i)?.drawing_at(x, y).flatten() == Some(tag)).then_some(tag)
     }
 
     /// The pointer left the window.

@@ -102,6 +102,11 @@ impl Renderer {
         self.face_font(key).map_or_else(|| self.line_h * self.look.ui_size * ui.pct / 10_000, |f| f.line_spacing()).max(1)
     }
 
+    /// How far below the top of a line of it its baseline is.
+    pub(crate) fn ui_ascent(&self, ui: Ui) -> i32 {
+        self.face_font(self.ui_key(ui)).map_or(self.ascent, Font::ascent)
+    }
+
     /// How wide `s` is drawn by [`Renderer::ui_text`].
     pub(crate) fn ui_w(&self, s: &str, ui: Ui) -> i32 {
         let key = self.ui_key(ui);
@@ -248,13 +253,20 @@ impl Renderer {
     }
 
     /// A rounded box whose edge is spread over `blur` pixels each way.
+    ///
+    /// Its middle is under the panel that casts it and is left out. Drawn, it was half
+    /// the pixels of a frame with a palette up, which a machine drawing without a
+    /// graphics card (and every test) pays for.
     pub(crate) fn blurred(&mut self, a: Area, radius: i32, blur: i32, color: Color) {
         let color = self.tint(color);
         if a.w <= 0 || a.h <= 0 || color.a == 0 {
             return;
         }
         let at = [a.x, a.y, a.w, a.h].map(|v| v as f32);
-        let form = Form::Shadow { over: None, at, radii: [radius.max(0) as f32; 4], blur: blur.max(1) as f32 / 2.0 };
+        let deep = (radius.max(0) + blur.max(1)) as f32;
+        let middle = [at[0] + deep, at[1] + deep, at[2] - 2.0 * deep, at[3] - 2.0 * deep];
+        let over = (middle[2] > 0.0 && middle[3] > 0.0).then_some((middle, [0.0; 4]));
+        let form = Form::Shadow { over, at, radii: [radius.max(0) as f32; 4], blur: blur.max(1) as f32 / 2.0 };
         self.canvas.stamp(&Stamp { form, fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
         self.draws += 1;
         self.mark([TAG_BLUR, pack(a.x, a.y), pack(a.w, a.h), bits(color) ^ pack(radius, blur).rotate_left(17)]);
@@ -332,8 +344,8 @@ pub(crate) enum Moving {
     Row(&'static str),
     /// The cursor of a window: which, and which of its four numbers.
     Cursor(usize, u8),
-    /// The scroll bar of a window.
-    Bar(usize),
+    /// A scroll bar, by its window and which one there.
+    Bar(crate::BarId),
     /// A tab's place, by its buffer, and the mark under the current one.
     Tab(u64),
     TabMark(u8),

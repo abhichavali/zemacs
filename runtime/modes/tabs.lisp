@@ -34,6 +34,7 @@ as a file does; with PASSING it has one only while a window shows it."
         ("magit-blame-mode"            "Blame"       "git"      t)
         ("magit-process-mode"          "Git output"  "git"      t)
         ("leetcode-page-mode"          "LeetCode"    "puzzle")
+        ("leetcode-list-mode"          "Problems"    "list")
         ("org-frozen-mode"             nil           "help")
         ("lsp-help-mode"               "Docs"        "help"     t)
         ("xref-mode"                   "References"  "link"     t)
@@ -49,9 +50,6 @@ as a file does; with PASSING it has one only while a window shows it."
         ("*Messages*"                  "Messages"    "info"     t)
         ("*scratch*"                   "Scratch"     "lambda"   t))
       do (add-tab-type names label :icon icon :passing passing))
-
-;;; What a file has that nobody has said anything about.
-(%do "file-icon" (format nil "file~cfile" #\Tab) 0 0)
 
 (defun next-tab ()
   "Go to the tab on the right, and from the last to the first: `g t'."

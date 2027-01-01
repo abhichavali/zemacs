@@ -7,6 +7,7 @@ use sdl3::keyboard::Scancode;
 
 use super::*;
 use zemacs_core::tabs::TabEdit;
+use zemacs_render::BarId;
 use zemacs_core::Cursors as EdCursors; // `Cursors` here is the pointer's shapes
 
 pub(crate) enum InputEvent {
@@ -139,8 +140,8 @@ enum Held {
     Row(Option<i64>, (i32, i32)),
     /// Files, off their rows. See `carry.rs`.
     Files(Box<carry::Load>),
-    /// The thumb of a window's scroll bar, and where along it.
-    Bar(WindowId, i32),
+    /// The thumb of a scroll bar, and where along it.
+    Bar(BarId, i32),
     /// A tab, which goes where it is dragged; or with `closes` the cross on it, which
     /// counts if the pointer comes up on it too.
     Tab { buffer: zemacs_core::BufferId, closes: bool },
@@ -166,6 +167,10 @@ pub(crate) struct Mouse {
     /// what it meant when it started, even if the child turns mouse reporting
     /// on halfway through it.
     selecting: bool,
+    /// The press was for a menu or a floating surface, which has done what it does.
+    /// The rest of the gesture is nobody's: a hand that shakes on the way up would
+    /// otherwise be selecting text in the file the click has just opened.
+    pub(crate) spent: bool,
 }
 
 impl Mouse {
@@ -204,8 +209,8 @@ impl Mouse {
     }
 
     /// Take hold of a window's scroll bar in frame `index`.
-    pub(crate) fn grab_bar(&mut self, index: usize, window: WindowId, grip: i32, at: (i32, i32)) {
-        self.drag = Some(Drag { frame: index, held: Held::Bar(window, grip), at });
+    pub(crate) fn grab_bar(&mut self, index: usize, bar: BarId, grip: i32, at: (i32, i32)) {
+        self.drag = Some(Drag { frame: index, held: Held::Bar(bar, grip), at });
     }
 
     /// Take hold of a tab of frame `index`, or of its cross.
@@ -285,6 +290,7 @@ impl Mouse {
     /// would otherwise leave `selecting` latched for the next press.
     pub(crate) fn release(&mut self) -> bool {
         self.drag = None;
+        self.spent = false;
         std::mem::take(&mut self.selecting)
     }
 }
@@ -311,7 +317,7 @@ impl Cursors {
 
     /// The shape for what is under the pointer. Guarded on the current one
     /// because this runs on every motion event.
-    fn hover(&mut self, over: SystemCursor) {
+    pub(crate) fn hover(&mut self, over: SystemCursor) {
         if self.shown == over {
             return;
         }
@@ -463,7 +469,7 @@ impl App {
     /// keystroke would be stuck: the cheap answer matches, the work is skipped,
     /// and the box only returns when you cross into the next row.
     pub(crate) fn hover(&mut self, editor: &mut Editor, i: usize, x: i32, y: i32) {
-        self.renderers[i].point_at(Some((x, y)));
+        self.point(i, x, y);
         let area = self.renderers[i].content_area();
         editor.frames[i].hover_tab = self.renderers[i].tab_at(x, y);
         // A float's edge lies over a divider, and is what a press there takes.
@@ -533,6 +539,13 @@ impl App {
         editor.buffer_by_id(buffer)?.link_at(at)
     }
 
+    /// The pointer is at `(x, y)` in frame `i`, and in no other.
+    fn point(&mut self, i: usize, x: i32, y: i32) {
+        for (n, r) in self.renderers.iter_mut().enumerate() {
+            r.point_at((n == i).then_some((x, y)));
+        }
+    }
+
     /// Whether ⌥ is down now. Asked of SDL because its mouse events do not carry
     /// the modifiers.
     pub(crate) fn alt_held(&self) -> bool {
@@ -555,9 +568,9 @@ impl App {
             }
             return;
         }
-        if let Some(Drag { held: Held::Bar(window, grip), .. }) = &self.mouse.drag {
-            let (window, grip) = (*window, *grip);
-            return self.drag_bar(editor, i, window, grip, to);
+        if let Some(Drag { held: Held::Bar(bar, grip), .. }) = &self.mouse.drag {
+            let (bar, grip) = (*bar, *grip);
+            return self.drag_bar(editor, i, bar, grip, to);
         }
         if let Some(Drag { held: Held::Tab { buffer, closes }, .. }) = &self.mouse.drag {
             let (buffer, closes) = (*buffer, *closes);
@@ -578,27 +591,32 @@ impl App {
     /// The scroll bar at pixel `(x, y)` of frame `i`, unless that is a divider's:
     /// one is taken hold of a little either side of where it is drawn, and there is
     /// more of a thumb than that to miss it by. Nor is it one a float lies over.
-    fn bar_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<(WindowId, i32)> {
+    fn bar_under(&self, editor: &Editor, i: usize, x: i32, y: i32) -> Option<(BarId, i32)> {
         let (renderer, frame) = (&self.renderers[i], &editor.frames[i]);
         let area = renderer.content_area();
         let seen = |w: WindowId| frame.divider_at(area, x, y).is_none() && frame.window_at(area, x, y) == Some(w);
-        renderer.bar_at(x, y).filter(|(w, _)| seen(*w))
+        renderer.bar_at(x, y).filter(|((w, _), _)| seen(*w))
     }
 
-    /// The thumb of `window`'s scroll bar has been dragged to `to`. Its window has
+    /// The thumb of a scroll bar has been dragged to `to`. Its window has
     /// the keyboard, since the press on it gave it that, and so is the live one.
-    fn drag_bar(&mut self, editor: &mut Editor, i: usize, window: WindowId, grip: i32, to: (i32, i32)) {
+    fn drag_bar(&mut self, editor: &mut Editor, i: usize, bar: BarId, grip: i32, to: (i32, i32)) {
+        let (window, region) = bar;
         if let Some(drag) = &mut self.mouse.drag {
             drag.at = to;
         }
         if editor.frames.get(i).is_none_or(|f| f.current != window) {
             return;
         }
-        let Some(part) = self.renderers[i].bar_fraction(window, grip, to.1) else { return };
+        let Some(part) = self.renderers[i].bar_fraction(bar, grip, to.1) else { return };
         if editor.buffer.scene.is_some() {
-            let height = self.renderers[i].scene_layout(editor, i).map(|(l, v)| (l.content_height() - v.h).max(0));
-            let at = (part * height.unwrap_or(0) as f32).round() as i32;
-            return scroll_scene(editor, &mut self.renderers[i], i, at);
+            let Some(layout) = self.renderers[i].scene_layout(editor, i) else { return };
+            let at = (part * layout.furthest(region) as f32).round() as i32;
+            if let Some(scene) = &mut editor.buffer.scene {
+                scene.scroll_to(region, at);
+            }
+            // Where the hand is, and not on its way there.
+            return self.renderers[i].scene_moved(window, region, at);
         }
         // How far down the first line on screen can be, which is the same number
         // the thumb was drawn by.
@@ -800,9 +818,7 @@ impl App {
                     // was up, so taking one down is itself the invalidation.
                     WindowEvent::MouseLeave => {
                         editor.tooltip = None;
-                        if let Some(i) = frame {
-                            self.renderers[i].point_at(None);
-                        }
+                        self.renderers.iter_mut().for_each(|r| r.point_at(None));
                         self.leave_drawing();
                         if let Some(frame) = frame.and_then(|i| editor.frames.get_mut(i)) {
                             (frame.hover, frame.hover_divider, frame.hover_tab) = (None, None, None);
@@ -911,6 +927,7 @@ impl App {
                 // takes it down, and so does a click that missed — which
                 // is what a click outside a menu means everywhere.
                 if editor.context_menu.is_some() {
+                    self.mouse.spent = true;
                     let row = self.renderers[i].context_menu_row(editor, x, y);
                     let picked = editor.pick_context_menu(row);
                     if let Some(verb) = picked {
@@ -921,6 +938,13 @@ impl App {
                             self.dispatch(editor, cmd);
                         }
                     }
+                    return ControlFlow::Continue(());
+                }
+                // What floats over the page takes the click, and the page under it
+                // hears nothing of it.
+                if let Some(spot) = self.spot(editor, i, x, y) {
+                    self.mouse.spent = true;
+                    self.press_spot(editor, spot, batch);
                     return ControlFlow::Continue(());
                 }
                 // A click anywhere in a window focuses its frame. The
@@ -952,12 +976,12 @@ impl App {
                 }
                 // Then a scroll bar, which lies over whatever its window shows and
                 // beside the divider at its edge.
-                if let Some((window, grip)) = self.bar_under(editor, i, x, y) {
-                    self.dispatch(editor, EditorCommand::FocusWindow(window));
+                if let Some((bar, grip)) = self.bar_under(editor, i, x, y) {
+                    self.dispatch(editor, EditorCommand::FocusWindow(bar.0));
                     self.glide = 0.0; // or what is left of a notch would pull against the hand
-                    self.renderers[i].hold_bar(Some(window));
-                    self.mouse.grab_bar(i, window, grip, (x, y));
-                    self.drag_bar(editor, i, window, grip, (x, y));
+                    self.renderers[i].hold_bar(Some(bar));
+                    self.mouse.grab_bar(i, bar, grip, (x, y));
+                    self.drag_bar(editor, i, bar, grip, (x, y));
                     return ControlFlow::Continue(());
                 }
                 if let Some(url) = self.link_under(editor, i, x, y) {
@@ -986,8 +1010,7 @@ impl App {
                         return ControlFlow::Continue(());
                     }
                     // A shape in a drawing, before the page it is on.
-                    if let Some(tag) = self.press_drawing(editor, i, (x, y)) {
-                        self.call_lisp("%SCENE-CLICK", &tag.to_string());
+                    if self.press_drawing(editor, i, (x, y)) {
                         return ControlFlow::Continue(());
                     }
                     // A pane showing a scene has no character to land
@@ -1001,24 +1024,24 @@ impl App {
                     // integer, which is the reason a tag *is* an
                     // integer.
                     //
-                    // ponytail: `hit` also answers the node id, and this
-                    // drops it — so "you clicked a figure, which means
-                    // nothing" and "you clicked outside the page" both
-                    // arrive as NIL. Ceiling: a mode wanting to react to
-                    // an untagged node. The upgrade path is a second
-                    // argument, since the id is already in hand here.
-                    // Resolved before the match so the borrow of the
-                    // renderer ends with the statement: the other arm
-                    // dispatches, and dispatching wants every renderer.
-                    let on_a_page = self.renderers[i]
-                        .scene_layout(editor, i)
-                        .map(|(layout, _)| {
-                            zemacs_gui::hit(layout, x, y).and_then(|(_, tag)| tag)
-                        });
+                    // Something that can be clicked is, when the button comes
+                    // up over it still, as a button is everywhere: till then
+                    // it is drawn held down, and moving off it lets it go.
+                    // What cannot be is told at once, with NIL.
+                    let on_a_page = editor.buffer.scene.is_some();
                     match on_a_page {
-                        Some(tag) => {
-                            let tag = tag.map_or("nil".into(), |t| t.to_string());
-                            self.call_lisp("%SCENE-CLICK", &tag);
+                        true => {
+                            self.point(i, x, y);
+                            let held = self.renderers[i].press_scene(editor, i, true);
+                            let item = held.zip(editor.buffer.scene.as_mut()).and_then(|((_, hit), scene)| {
+                                Some((scene.item_number(hit.node, hit.row.unwrap_or(0))?, scene))
+                            });
+                            if let Some((n, scene)) = item {
+                                scene.select(n as i64);
+                            }
+                            if held.is_none() {
+                                self.call_lisp("%SCENE-CLICK", "nil");
+                            }
                         }
                         // ...and then land on the character that was
                         // clicked. Focusing alone made the pointer a way
@@ -1027,7 +1050,7 @@ impl App {
                         // The arithmetic belongs to the renderer — see
                         // `click_target` for why — and it comes back
                         // after the focus so the window it names is live.
-                        None => {
+                        false => {
                             let target = self.renderers[i].click_target(editor, i, x, y);
                             if let Some((_, at)) = target {
                                 // ⌥-click adds a cursor there, or takes away
@@ -1113,9 +1136,26 @@ impl App {
                     self.drop_held(editor, drag);
                     return ControlFlow::Continue(());
                 }
+                if self.mouse.spent {
+                    self.mouse.release();
+                    return ControlFlow::Continue(());
+                }
                 let selecting = self.mouse.release();
-                if let Some((_, x, y)) = self.pointer(window_id, x as i32, y as i32) {
-                    self.release_drawing((x, y));
+                if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
+                    self.point(i, x, y);
+                    if let Some(tag) = self.release_drawing(i, (x, y)) {
+                        self.call_lisp("%SCENE-CLICK", &tag.to_string());
+                        return ControlFlow::Continue(());
+                    }
+                    let clicked = self.renderers[i].press_scene(editor, i, false);
+                    if let Some((_, zemacs_gui::Hit { tag: Some(tag), row, .. })) = clicked {
+                        // A row by its number in the table, which is what it is
+                        // called whatever the filter.
+                        let row = row.and_then(|_| editor.buffer.scene.as_ref()?.says(editor.buffer.scene.as_ref()?.selected?)?.1);
+                        let row = row.map_or("nil".into(), |r| r.to_string());
+                        self.call_lisp("%SCENE-CLICK", &format!("{tag} {row}"));
+                        return ControlFlow::Continue(());
+                    }
                 }
                 // A press with no release is half a gesture. SGR reporting
                 // makes the two separate events, so a program that only
@@ -1147,6 +1187,7 @@ impl App {
                     }
                 }
             }
+            Event::MouseMotion { mousestate, .. } if mousestate.left() && self.mouse.spent => {}
             Event::MouseMotion {
                 window_id,
                 x,
@@ -1168,21 +1209,20 @@ impl App {
                 None => {
                     if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                         let area = self.renderers[i].content_area();
-                        let on_a_link = self.bar_under(editor, i, x, y).is_none() && self.link_under(editor, i, x, y).is_some();
+                        self.point(i, x, y);
+                        if !mousestate.left() && self.rest_on_spot(editor, i, x, y) {
+                            return ControlFlow::Continue(());
+                        }
+                        let on_a_link = self.bar_under(editor, i, x, y).is_none()
+                            && (self.link_under(editor, i, x, y).is_some()
+                                || self.renderers[i].scene_hit(editor, i, x, y).is_some_and(|(_, h)| h.tag.is_some()));
                         if let Some(cursors) = &mut self.cursors {
                             cursors.hover(match on_a_link {
                                 true => SystemCursor::Hand,
                                 false => pointer_shape(&editor.frames[i], area, x, y),
                             });
                         }
-                        // A menu row lights up under the pointer, which is
-                        // the only thing that makes it read as clickable.
-                        if editor.context_menu.is_some() {
-                            let row = self.renderers[i].context_menu_row(editor, x, y);
-                            if let Some(m) = editor.context_menu.as_mut() {
-                                m.hover = row;
-                            }
-                        }
+                        self.menu_under(editor, i, x, y);
                         // ...and a mark in the gutter says what it is about.
                         // Not while a button is down: that is a drag, a
                         // gesture with a destination, and a box appearing
@@ -1284,6 +1324,13 @@ impl App {
                 // not moved, so nothing else will notice the box has gone stale.
                 editor.tooltip = None;
                 let frame = self.pointer(window_id, mouse_x as i32, mouse_y as i32);
+                if let Some((i, x, py)) = frame {
+                    // -y, for the sign a document scrolls by.
+                    let spot = self.spot(editor, i, x, py);
+                    if spot.is_some_and(|spot| self.wheel_spot(editor, &spot, -y)) {
+                        return ControlFlow::Continue(());
+                    }
+                }
                 // Over the tabs it goes along them, whichever way it is turned.
                 if let Some((i, _, _)) = frame.filter(|&(i, _, y)| self.renderers[i].on_strip(y)) {
                     let by = if across.abs() > fine.abs() { across } else { -fine };
@@ -1310,25 +1357,23 @@ impl App {
                     // that is already all there is. `wheel` also knows to
                     // hand the notch to a program that asked for mouse
                     // events, or to send arrow keys to `less`.
-                    if y == 0 && (editor.mode == zemacs_core::Mode::Terminal || editor.buffer.scene.is_some()) {
-                        // A fraction of a notch, which only a document glides by.
+                    if y == 0 && editor.mode == zemacs_core::Mode::Terminal {
+                        // A fraction of a notch, which a terminal has no use for.
                     } else if editor.mode == zemacs_core::Mode::Terminal {
                         let (col, row, _) = cell_at(editor, &self.renderers, px, py);
                         self.term.wheel(editor, -y * SCROLL_LINES, col, row);
-                    } else if let Some(at) = editor.buffer.scene.as_ref().map(|s| s.scroll) {
+                    } else if editor.buffer.scene.is_some() {
                         // A scene scrolls in pixels and has no viewport of
                         // lines for `ScrollLines` to move — the cursor does
                         // not exist here, so there is nothing to keep on
                         // screen and nothing for core to clamp against. The
                         // notch is the same three lines the document gets,
                         // in the pane's own line height.
-                        let step = -y * SCROLL_LINES * self.renderers[i].cell_size().1;
-                        scroll_scene(editor, &mut self.renderers[i], i, at + step);
-                        // No `invalidate()` here. The offset reaches the
-                        // frame digest — `draw_scene` folds it in, and the
-                        // boxes it moved were folded in anyway — so a notch
-                        // that changed the picture presents and a notch
-                        // against the end of the document does not, which
+                        let step = -fine * (SCROLL_LINES * self.renderers[i].cell_size().1) as f32;
+                        wheel_scene(editor, &mut self.renderers[i], i, step, (px, py));
+                        // No `invalidate()` here. What moved reaches the frame
+                        // digest, so a notch that changed the picture presents and
+                        // a notch against the end of the document does not, which
                         // is what an unconditional invalidate got wrong in
                         // the second case.
                     } else {
@@ -1365,30 +1410,43 @@ impl App {
 
 // --- scenes ----------------------------------------------------------------
 
-/// Put the focused pane's scene at `offset` pixels, clamped to what there is to
-/// scroll: `[0, content_height - viewport]`.
+/// Keep the focused pane's scene to what there is of it: every region of it scrolled
+/// no further than its end, and the item the keyboard went to in view.
 ///
-/// The one place this side writes a scroll offset, and a function rather than
-/// two lines at the wheel because there are three writers and one rule. The
-/// wheel is the first. The scroll-into-view a curriculum's "next problem" needs
-/// is the second. The third is the swap, and it is called once a frame from the
-/// main loop: core carries the outgoing scene's offset onto the incoming one so
-/// that a document re-rendering under the reader does not throw them back to the
-/// top, and core *cannot* clamp it — clamping needs a height only a laid-out
-/// scene has, and core cannot measure a font. So a `Scene::scroll` core wrote is
-/// a request rather than a position, and stays one until this has run.
-///
-/// The layout comes from the renderer's cache, so the three callers between them
-/// cost one relayout per change rather than one per call.
-pub(crate) fn scroll_scene(editor: &mut Editor, renderer: &mut Renderer, frame_index: usize, offset: i32) {
-    let Some(limit) = renderer
-        .scene_layout(editor, frame_index)
-        .map(|(l, v)| (l.content_height() - v.h).max(0))
-    else {
-        return;
-    };
-    if let Some(scene) = editor.buffer.scene.as_mut() {
-        scene.scroll = offset.clamp(0, limit);
+/// Core cannot do either, because both need a page laid out and so a font. What it
+/// writes to [`Scene::scroll`](zemacs_gui::Scene) is a request: a page swapped in
+/// for a longer one carries that one's place, and `(scene-scroll)` says whatever
+/// Lisp worked out. It stays one until this has run, which is once before every
+/// frame. The layout is the renderer's, and the one it is about to draw.
+pub(crate) fn settle_scene(editor: &mut Editor, renderer: &mut Renderer, frame_index: usize) {
+    let Some(layout) = renderer.scene_layout(editor, frame_index) else { return };
+    let air = renderer.cell_size().1 / 2;
+    let Some(scene) = editor.buffer.scene.as_mut() else { return };
+    if std::mem::take(&mut scene.follow) {
+        if let Some((region, to)) = layout.reveal(scene, air) {
+            scene.scroll_to(region, to);
+        }
+    }
+    for n in 0..layout.regions.len() {
+        let at = scene.scrolled(n);
+        if at != at.clamp(0, layout.furthest(n)) {
+            scene.scroll_to(n, at.clamp(0, layout.furthest(n)));
+        }
+    }
+}
+
+/// The wheel turned by `step` pixels with the pointer at `at`, over the focused
+/// pane's scene: the region under it moves. Whole notches glide there, as a key's
+/// step does; a trackpad's fractions are where the fingers are already.
+fn wheel_scene(editor: &mut Editor, renderer: &mut Renderer, i: usize, step: f32, (x, y): (i32, i32)) {
+    let Some(layout) = renderer.scene_layout(editor, i) else { return };
+    let window = editor.frames[i].current;
+    let Some(scene) = editor.buffer.scene.as_mut() else { return };
+    let n = layout.region_at(scene, x, y);
+    let to = (scene.scrolled(n) + step.round() as i32).clamp(0, layout.furthest(n));
+    scene.scroll_to(n, to);
+    if step.fract() != 0.0 || step.abs() < renderer.cell_size().1 as f32 {
+        renderer.scene_moved(window, n, to);
     }
 }
 

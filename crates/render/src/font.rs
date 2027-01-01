@@ -514,7 +514,8 @@ pub(crate) fn face_file<'a>(
     }
 }
 
-/// Open faces [`Renderer::faces`] will hold. `SCALE_STEPS.len() * 8`, which is
+/// Open faces [`Renderer::faces`] will hold. Every step of a document's and of an
+/// application's page times twelve, and of the chrome's times eight, which is
 /// the whole key space, so reaching it means the steps grew and this did not.
 ///
 /// Eight and not four since prose arrived: four steps × two weights × two
@@ -524,7 +525,7 @@ pub(crate) fn face_file<'a>(
 /// config, so nothing a document can say moves this. A family named by *string*
 /// would have made the same product unbounded, which is the whole argument for
 /// the enum.
-pub(crate) const MAX_FACES: usize = SCALE_STEPS.len() * 12 + UI_STEPS.len() * 8;
+pub(crate) const MAX_FACES: usize = (SCALE_STEPS.len() + scene::PAGE_STEPS.len()) * 12 + UI_STEPS.len() * 8;
 
 /// Glyph textures one [`Face`] will cache. At two hundred and fifty-six
 /// characters and a few kilobytes each this is a few megabytes across every

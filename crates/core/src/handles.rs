@@ -374,6 +374,8 @@ mod tests {
                 tag: None,
             }],
             align: zemacs_gui::Align::Start,
+            lines: 0,
+            leading: 0,
         });
         let root = scene.push(zemacs_gui::Node::Block(zemacs_gui::Block {
             children: vec![figure, sentence],

@@ -63,7 +63,7 @@ impl Renderer {
             images: HashMap::new(),
             boxes: HashMap::new(),
             icons: HashMap::new(),
-            scenes: None,
+            scenes: Default::default(),
             font_path,
             prose_path,
             ui_path: find_ui_font(),
@@ -95,6 +95,8 @@ impl Renderer {
             films: HashMap::new(),
             pictures: Vec::new(),
             placed: Vec::new(),
+            spots: Vec::new(),
+            pointer: None,
         })
     }
 
@@ -132,7 +134,10 @@ impl Renderer {
             (self.prose_path, self.ui_path) = (prose, ui);
             self.faces.clear();
             self.studio.forget();
-            self.scenes = None;
+            self.scenes.forget();
+        }
+        if self.look != set.look {
+            self.scenes.forget();
         }
         self.look = set.look;
         let path = match editor.settings.font_path.as_deref() {
@@ -165,6 +170,7 @@ impl Renderer {
         self.bold = bold;
         self.font_path = path;
         self.point_size = want;
+        self.scenes.forget();
         // The scaled faces are stale doubly: their *point sizes* were derived
         // from the old one, so both the fonts and their glyphs are wrong. A
         // family change invalidates them for the plainer reason.
@@ -298,6 +304,8 @@ impl Renderer {
         evict_images(&mut self.images, editor);
         self.pictures = films;
         self.placed.clear();
+        self.scenes.covered = self.pointer.is_some_and(|(x, y)| self.spot_at(x, y).is_some());
+        self.spots.clear();
         // Start this frame's digest from the two things that move *every* glyph
         // rather than one of them: the size the font is open at, and the size of
         // the canvas they land on. A resize that happens to leave the same
@@ -500,19 +508,22 @@ impl Renderer {
         }
 
         // The prompt and its popup belong to the editor, not to a pane, so they
-        // are laid out in the whole window and drawn once over everything — and only on the frame that owns the
-        // keyboard, or every open frame would show the same M-x box.
+        // are laid out in the whole window and drawn once over everything — and only on
+        // the frame that owns the keyboard, or every open frame would show the same M-x
+        // box. What they keep clear of at its foot is the modeline and, where the panes
+        // are cards, the gap under it.
         let whole = area_of(self.window_area());
+        let foot = whole.h - area.y - area.h + status_h;
         if focused {
             // Under everything else here: it is the one surface that stays up
             // while you work, so whatever you summon next lands on top of it.
-            self.draw_notice(editor, whole.w, whole.h, status_h);
-            self.draw_which_key(editor, whole.w, whole.h, status_h);
-            self.draw_transient(editor, whole.w, whole.h, status_h);
+            self.draw_notice(editor, whole.w, whole.h, foot);
+            self.draw_which_key(editor, whole.w, whole.h, foot);
+            self.draw_transient(editor, whole.w, whole.h, foot);
             // corfu, between the two: over the document (it floats), under the
             // minibuffer's box (which is modal and dims everything anyway).
-            self.draw_completion_at_point(editor, whole.w, whole.h, status_h);
-            self.draw_completion(editor, whole.w, whole.h, status_h);
+            self.draw_completion_at_point(editor, whole.w, whole.h, foot);
+            self.draw_completion(editor, whole.w, whole.h, foot);
             // Last, and therefore on top of all of them: a menu the pointer
             // opened is the most recent thing you asked for.
             self.draw_context_menu(editor, whole.w, whole.h);
@@ -522,6 +533,7 @@ impl Renderer {
         // at a window does not focus it, so a mark hovered in a second frame has
         // to draw in that second frame. `Tooltip::frame` is what says which.
         self.draw_tooltip(editor, frame_index, whole.w, whole.h);
+        self.draw_scene_tip(editor, whole.w, whole.h);
 
         self.end_art();
         self.motions.end();
@@ -583,7 +595,7 @@ impl Renderer {
             self.draw_video(editor, video, p.window, area, area);
         } else if let Some(scene) = &buf.scene {
             self.studio.turn_to(buf.id);
-            self.draw_pane_scene(editor, win, scene, doc_rect(pane, rim, 0), page);
+            self.draw_pane_scene(editor, win, scene, scene_paint::scene_area(pane, rim, scene), page, active);
         } else {
             // This pane's *own* grid, by buffer id — not "the" terminal.
             let grid = terminals

@@ -380,6 +380,12 @@ pub enum EditorCommand {
     SceneScroll(i32),
     /// What to draw behind the text, or nothing: the setting `backdrop` follows it.
     BackdropPaint(Option<std::sync::Arc<zemacs_paint::Paint>>),
+    /// Something the reader does to the live buffer's page: choose an item, type in
+    /// its field.
+    SceneEdit(crate::scene::SceneEdit),
+    /// Rows for the lists of pages, under a number of Lisp's. The pages already up
+    /// that show the table before it are given this one.
+    SceneTable(i64, std::sync::Arc<zemacs_gui::Rows>),
     /// Something for a film to do: the live buffer's own, or the one on this
     /// overlay. Core carries it out, and the app's player follows what core then
     /// says.
@@ -461,6 +467,10 @@ pub enum EditorCommand {
     /// an overlay anchors to a range of buffer text and moves with it, and a
     /// panel describing the keyboard is not about the document at all.
     WhichKey(Option<String>),
+
+    /// What files with these names, or endings, are drawn as: a row of dired's
+    /// table, for the pickers. See `file_kind.rs`.
+    FileKind { names: Vec<String>, kind: crate::FileKind },
 
     /// Declare a transient, or change the one that is open. See `transient.rs`.
     Transient(crate::TransientEdit),

@@ -483,6 +483,7 @@ pub(crate) const TAG_ART: u64 = 1 << 33;
 pub(crate) const TAG_GROUND: u64 = 1 << 34;
 
 pub(crate) const TAG_SHAPE: u64 = 1 << 35;
+pub(crate) const TAG_WAVE: u64 = 1 << 36;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]

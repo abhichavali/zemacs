@@ -481,6 +481,11 @@ pub(crate) fn overlay_rules(runs: &[OverlayRun], src: usize) -> (bool, bool) {
     on.fold((false, false), |(u, s), (_, _, o)| (u || o.underline, s || o.strike))
 }
 
+/// The face of the wavy line under the text there, the newest overlay's that has one.
+pub(crate) fn overlay_wave(runs: &[OverlayRun], src: usize) -> Option<HlKind> {
+    runs.iter().rev().find(|&&(s, e, o)| s <= src && src < e && o.wave.is_some()).and_then(|(_, _, o)| o.wave)
+}
+
 /// Highlight runs covering `[start, end)`, clipped to it and rebased to
 /// line-relative char offsets.
 ///

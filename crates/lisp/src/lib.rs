@@ -1442,6 +1442,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         )),
         "overlay-underline" => EditorCommand::Overlay(OverlayEdit::Underline(a.max(0) as u64, b != 0)),
         "overlay-strike" => EditorCommand::Overlay(OverlayEdit::Strike(a.max(0) as u64, b != 0)),
+        "overlay-wave" => EditorCommand::Overlay(OverlayEdit::Wave(a.max(0) as u64, HlKind::from_name(&arg))),
         "overlay-badge" => {
             EditorCommand::Overlay(OverlayEdit::Badge(a.max(0) as u64, HlKind::from_name(&arg)))
         }

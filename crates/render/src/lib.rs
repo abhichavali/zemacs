@@ -176,6 +176,7 @@ mod titlebar;
 mod transient;
 mod typeface;
 mod video;
+mod wave;
 mod which_key;
 #[cfg(test)]
 mod tests;
@@ -393,6 +394,9 @@ pub struct Renderer {
     cell_w: i32,
     line_h: i32,
     /// The logo small, with whose it is and how tall. See [`Renderer::draw_logo`].
+    /// A stretch of the wavy line under an error, for the display it was made for.
+    /// See [`wave`].
+    wave: Option<wave::Wave>,
     small_mark: Option<(ImageId, i32, Option<(i32, Texture<'static>)>)>,
     /// The dashboard drawn last, when it had a full-screen scene behind it.
     stage: Option<Stage>,

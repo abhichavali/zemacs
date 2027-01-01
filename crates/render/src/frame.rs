@@ -63,6 +63,7 @@ impl Renderer {
             images: HashMap::new(),
             boxes: HashMap::new(),
             shapes: HashMap::new(),
+            wave: None,
             small_mark: None,
             icons: HashMap::new(),
             scenes: Default::default(),

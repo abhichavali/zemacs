@@ -312,9 +312,9 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
         assert_eq!(ed.frame().windows.len(), 3, "the code, the panel and the console");
         let said = panel(&ed);
         assert!(said.starts_with("At a breakpoint|here  ·  prog.py, line 3|"), "{said}");
-        assert!(said.contains("|Call stack|2|here|prog.py:3|caller|prog.py:4|"), "{said}");
-        assert!(said.contains("|Variables|Locals|xs|[7]|trap|#.(setf *trapped* t)|"), "{said}");
-        assert!(said.contains("|Breakpoints|1|●|b = 4|prog.py:3|"), "{said}");
+        assert!(said.contains("|Call stack (2)|▶|here|prog.py:3|caller|prog.py:4|"), "{said}");
+        assert!(said.contains("|Variables|Locals|xs|=|[7]|trap|=|#.(setf *trapped* t)|"), "{said}");
+        assert!(said.contains("|Breakpoints (1)|[x]|●|b = 4|prog.py:3|"), "{said}");
         assert_eq!(can(&ed, "Run this line, and stop at the next"), Some(true));
         let console = text(&ed, "*debug-console*");
         assert!(console.ends_with("half a \n❯ "), "{console}");
@@ -331,7 +331,7 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
     lisp.eval("(debug-console)".into());
     on_panel("xs|", "debug-panel-open");
     asked("view", "Locals\\u001fxs");
-    wait(&shared, "the value opened", |ed| panel(ed).contains("|xs|[7]|0|7|trap|").then_some(()));
+    wait(&shared, "the value opened", |ed| panel(ed).contains("|xs|=|[7]|0|=|7|trap|").then_some(()));
     {
         let ed = shared.lock().unwrap();
         let on = ed.buffer.scene.as_ref().and_then(|s| s.selected);
@@ -384,7 +384,7 @@ fn a_breakpoint_follows_its_line_and_a_stop_shows_where_it_is() {
 
     // --- a breakpoint that is off ---------------------------------------------
     // Kept, in the margin and on the panel, and the next run is not told of it.
-    on_panel("●|b = 4|", "debug-panel-switch");
+    on_panel("[x]|●|b = 4|", "debug-panel-switch");
     wait(&shared, "the mark, in no colour of its own", |ed| {
         let o = named(ed, "prog.py")?.overlays().iter().find(|o| o.gutter.is_some())?;
         (o.gutter_face == Some(HlKind::Comment)).then_some(())

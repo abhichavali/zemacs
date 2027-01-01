@@ -406,8 +406,11 @@ def guarded(argv, cwd=None, env=None):
 
     Its stderr goes to an unlinked temporary file, not a pipe: nobody reads a
     pipe once the server is up, and a full one (64 KB of logs) blocks it."""
+    # Asked again, and then not asked: a Jupyter server whose first stop fails on a
+    # kernel it cannot clean up after goes on as if nothing had been said.
     script = ('exec 3<&0; "$@" </dev/null & pid=$!; '
-              '(read _ <&3; kill $pid 2>/dev/null) & wait $pid')
+              '(read _ <&3; for s in TERM TERM KILL; do kill -$s $pid 2>/dev/null || exit; sleep 10; done) & '
+              'wait $pid')
     # ponytail: the log grows for the server's life; rotate it if that matters.
     log = tempfile.TemporaryFile()
     child = subprocess.Popen(["/bin/sh", "-c", script, "sh"] + argv, stdin=subprocess.PIPE, cwd=cwd,

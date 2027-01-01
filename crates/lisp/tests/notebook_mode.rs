@@ -379,7 +379,10 @@ fn a_notebook_opens_as_cells_and_saves_back_byte_for_byte() {
         ed.buffer.overlays().iter().filter(|o| o.display.as_deref().is_some_and(|d| d.contains(" more line")))
             .filter_map(|o| o.display.clone()).collect()
     };
-    let hidden = |ed: &Editor| (0..ed.buffer.len_lines()).filter(|l| ed.buffer.fold_over(*l).is_some()).count();
+    let hidden = |ed: &Editor| {
+        let row = |l: &usize| ed.buffer.text.line(*l).to_string().starts_with("row ");
+        (0..ed.buffer.len_lines()).filter(|l| row(l) && ed.buffer.fold_over(*l).is_some()).count()
+    };
     let long: String = (1..=100).map(|n| format!("row {n}\n")).collect();
     output("ba4e897d", "done", "0.5", 7, &format!("(\"text\" {:?})", long.trim_end()).replace("\\n", "\n"));
     wait(&shared, "the rest of a long output folded away", |ed| {

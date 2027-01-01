@@ -358,6 +358,9 @@ impl App {
         if let Some(due) = self.renderers.iter().filter_map(Renderer::due).min() {
             next = next.min(due.saturating_duration_since(Instant::now()));
         }
+        if self.hand_waits() {
+            next = next.min(Duration::from_millis(8));
+        }
         if let Some(due) = self.gutter.park() {
             next = next.min(due);
         }

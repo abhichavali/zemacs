@@ -1,0 +1,10 @@
+[package]
+name = "zemacs-paint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Nothing, for `zemacs-gui`'s reason, which depends on this: what a drawing *is*
+# has no use for a window, a font or a graphics card, and its arithmetic (curves,
+# easing, what is under the pointer) is worth being able to test without one.
+[dependencies]

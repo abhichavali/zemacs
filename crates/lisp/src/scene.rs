@@ -38,8 +38,8 @@
 //! reader agreed to build.
 
 use zemacs_gui::{
-    Align, Block, Corners, Dir, Edges, FaceId, Family, Field, Ground, ImageId, Justify, Length, List,
-    Node, NodeId, Run, Scene, Skin, Strip, Style, Tag,
+    Align, Bevel, Block, Corners, Dir, Edges, FaceId, Family, Field, Ground, ImageId, Justify, Length,
+    List, Node, NodeId, Run, Scene, Skin, Strip, Style, Tag,
 };
 
 /// How deep a form may nest before the reader refuses it.
@@ -362,6 +362,7 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         "text" => text(rest, scene),
         "image" => image(form, rest, scene),
         "rect" => rect(rest, scene),
+        "canvas" => canvas(form, rest, scene),
         "rows" => rows(form, rest, scene),
         "text-area" => text_area(rest, scene),
         // Named separately from the unknown-head case because it is the mistake
@@ -377,7 +378,7 @@ fn node(form: &Form, scene: &mut Scene) -> Result<NodeId, String> {
         )),
         other => Err(err(
             form.at,
-            &format!("unknown node `{other}`; expected block, text, image, rect, rows or text-area"),
+            &format!("unknown node `{other}`; expected block, text, image, rect, canvas, rows or text-area"),
         )),
     }
 }
@@ -437,7 +438,11 @@ fn block(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
                     ])?
                 }
                 "lift" => skin.lift = ranged(value, ":lift", 0, 64)? as u8,
+                "bevel" => {
+                    skin.bevel = one_of(value, ":bevel", &[("nil", None), ("raised", Some(Bevel::Raised)), ("sunken", Some(Bevel::Sunken))])?
+                }
                 "strip" => skin.strip = strip(value)?,
+                "style" => skin.style = style(value)?,
                 "item" => b.item = boolean(value, ":item")?,
                 "help" => b.help = Some(string(value, ":help")?).filter(|s| !s.is_empty()).map(Into::into),
                 "tag" => b.tag = tag(value)?,
@@ -857,6 +862,45 @@ fn rect(rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
         },
     )?;
     Ok(scene.push(Node::Rect { w, h, fill }))
+}
+
+/// A drawing's size is a scene's business, and what is in it `graphics.rs`'s: it is
+/// one string here.
+fn canvas(form: &Form, rest: &[Form], scene: &mut Scene) -> Result<NodeId, String> {
+    let (mut w, mut h) = (Length::Fill, Length::default());
+    let mut drawing = None;
+    args(
+        "canvas",
+        rest,
+        |key, value| {
+            match key {
+                "width" => w = length(value, ":width")?,
+                "height" => h = length(value, ":height")?,
+                other => {
+                    return Err(err(value.at, &format!("unknown keyword `:{other}` in (canvas ...)")))
+                }
+            }
+            Ok(())
+        },
+        |piece| match &piece.kind {
+            Kind::Str(s) => {
+                drawing = Some(crate::graphics::canvas(s)?);
+                Ok(())
+            }
+            _ => Err(err(piece.at, "expected the drawing of a (canvas ...)")),
+        },
+    )?;
+    let canvas = drawing.ok_or_else(|| err(form.at, "(canvas ...) needs a drawing"))?;
+    Ok(scene.push(Node::Canvas { w, h, canvas: canvas.into() }))
+}
+
+/// The `:style` of a block, as one string: `graphics.rs` reads it.
+fn style(form: &Form) -> Result<Option<std::sync::Arc<zemacs_paint::Style>>, String> {
+    match &form.kind {
+        Kind::Sym(s) if s == "nil" => Ok(None),
+        Kind::Str(s) => Ok(Some(crate::graphics::style(s)?.into())),
+        _ => Err(err(form.at, "expected what `block' prints for :style")),
+    }
 }
 
 // ---------------------------------------------------------------------------

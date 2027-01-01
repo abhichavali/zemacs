@@ -116,5 +116,6 @@
 (theme-look :density "compact" :page-margin 16 :tab-style "box"
             :cursor-style "underline" :cursor-animation 0 :cursor-blink "blink"
             :motion "none" :current-line-style "underline" :indent-guides "dots"
-            :scroll-bar "never" :backdrop "scanlines" :backdrop-strength 25 :ui-size 100
+            :scroll-bar "never" :screen-scanlines 25 :screen-glow 40 :screen-vignette 30
+            :ui-size 100
             :font "VT323" :bold-code nil)

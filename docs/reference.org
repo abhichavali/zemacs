@@ -273,6 +273,7 @@ range covers, and three are about the *lines* it touches, whole.
 | =fold=             | =T= or =NIL=                     | The lines *after* the first stop occupying rows at all. |
 | =hide=             | =T=, ='with-above=, =NIL=         | Its lines are not drawn, the first one with them, and =j= steps over them. ='with-above= also says that they belong to the drawn line above: =o= there opens a line after them. |
 | =underline=, =strike= | =T= or =NIL=                   | A rule under the text, or through it, in its colour. |
+| =wave=             | a name from =(face-list)=      | A wavy line under the text, in that colour: how an error or a warning is marked. |
 | =badge=            | a name from =(face-list)=      | The text on a rounded tab tinted with that colour. |
 | =align=            | ='center=, ='right=, =NIL=        | Where its lines sit between the margins. Of an image with an =image-place=, where the image does. |
 | =hang=             | columns                      | How much further in every row of the line but the first starts: a list item's text, clear of its bullet. |
@@ -790,6 +791,26 @@ Together with overlays this is the whole of =org-inline-images= in
 an overlay carrying the handle, and the renderer grows the line to fit the
 bitmap exactly as it does for a display equation. =SPC m f= redraws, =SPC m F=
 clears, and entering =org-mode= draws what has none yet.
+
+* Canvases, shaders and the looks of a block
+
+Shapes, gradients, shadows, glass, motion and shaders, given as lists. [[file:graphics.org][graphics.org]]
+has all of what each takes; =M-x graphics-gallery= shows them. In =runtime/graphics.lisp=.
+
+| Call | Does |
+|------+------|
+| =(canvas &rest)=             | A drawing, as a node of a page: keywords, and shapes as quoted lists |
+| =(block :shadow ... ...)=    | How a box of a page looks: ground, line, shadows, glass, what a hover does |
+| =(backdrop-paint &optional paint)= | A colour, gradient, image or shader behind the text of every window; none without one. =(backdrop)= is ="paint"= while there is |
+| =(points n)=                 | N points as a page's pixels, so that a size is the same on any display |
+| =(display-scale)=            | Pixels to a point: 2 on a Retina display |
+| =M-x graphics-gallery=       | Every example of =runtime/graphics-gallery.lisp=, drawn beside its source; =g r= reads them again |
+
+How a drawing reaches the screen: the lists are printed into the page's one string, read
+by =crates/lisp/src/graphics.rs= into the model of =crates/paint=, and drawn by
+=crates/render/src/art.rs=. A click on a =:tag= calls =%scene-click=, as it does for a
+block; =:on-hover= and =:on-drag= are called by =%scene-point=, at most once for each turn
+of the Lisp thread, with the newest place.
 
 * PDFs
 
@@ -2240,6 +2261,7 @@ theme may say besides its colours.
 |---------------------------------------+-----------------------------+-----------------------------------|
 | =(set-corner-radius n)=                 | =(corner-radius)=             | Points, 0–24, default =0=. How round panels, tabs, selections and panes are. 0 is square. |
 | =(set-border-width n)=                  | =(border-width)=              | Points, 0–4, default =1=. The line round a panel. 0 draws none. |
+| =(set-border-style word)=               | =(border-style)=              | ="line"=, ="bevel"=; default ="line"=. What a panel has round it: one line, or the light edge and the dark one of an old workstation's, which a square button or field on a page has either way. They change places while it is pressed. |
 | =(set-shadow-strength n)= | =(shadow-strength)= | Percent, 0–100, default =0=. How strong a panel's shadow is. 0 casts none. |
 | =(set-shadow-style word)=               | =(shadow-style)=              | ="soft"=, ="hard"=, ="glow"=; default ="soft"=. Blurred, solid and down to the right, or the accent's light. |
 | =(set-density word)=                    | =(density)=                   | ="compact"=, ="normal"=, ="roomy"=; default ="normal"=. Air round text, in the document and the chrome. It adds to =line-spacing= and does not replace it. |
@@ -2257,8 +2279,12 @@ theme may say besides its colours.
 | =(set-current-line-style word)=         | =(current-line-style)=        | ="fill"=, ="outline"=, ="underline"=, ="edge"=; default ="fill"=. Where =highlight-line= is on: a stripe, a box, a rule, or a bar at the window's edge. |
 | =(set-indent-guides word)=              | =(indent-guides)=             | ="none"=, ="line"=, ="dots"=; default ="none"=. Down the indentation of code. |
 | =(set-scroll-bar word)=                 | =(scroll-bar)=                | ="auto"=, ="always"=, ="never"=; default ="auto"=. ="auto"= is while the view moves or the pointer is beside it. |
-| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="gradient"=, ="vignette"=, ="glow"=, ="dots"=, ="grid"=, ="scanlines"=, ="paper"=; default ="plain"=. What is behind the text. |
+| =(set-backdrop word)=                   | =(backdrop)=                  | ="plain"=, ="scanlines"=, ="dither"=, ="halftone"=, ="pixels"=, ="paper"=, ="grid"=, ="dots"=, ="crt"=, ="grain"=, ="gradient"=, ="vignette"=, ="glow"=, ="haze"=, ="stars"=, ="aurora"=, ="water"=, ="paint"=; default ="plain"=. What is behind the text. |
 | =(set-backdrop-strength n)=             | =(backdrop-strength)=         | Percent, 0–100, default =50=. How much of it there is. |
+| =(set-screen-scanlines n)=              | =(screen-scanlines)=          | Percent, 0–100, default =0=. How dark it is between the rows an old screen draws the window in. |
+| =(set-screen-glow n)=                   | =(screen-glow)=               | Percent, 0–100, default =0=. How much light text and blocks spill on the glass round them. |
+| =(set-screen-curve n)=                  | =(screen-curve)=              | Percent, 0–100, default =0=. How far the glass of the window bulges. What is pointed at follows it. |
+| =(set-screen-vignette n)=               | =(screen-vignette)=           | Percent, 0–100, default =0=. How much darker the window is towards its corners. |
 | =(set-ui-face word)=                    | =(ui-face)=                   | ="sans"=, ="serif"=, ="mono"=; default ="mono"=. Tabs, panels, pages like LeetCode's, the strip under a window. ="mono"= is the font of the text; ="sans"= is Inter, which comes with the editor; ="serif"= is the face of a typeset page. |
 | =(set-ui-size n)=                       | =(ui-size)=                   | Percent of the text's, 60–120, default =84=. |
 | =(set-font-scale n)=                    | =(font-scale)=                | Percent of =font-size=, 50–200, default =100=. For a font that is drawn small or large for its points; pages and panels, which are in others, do not change. A font that comes with the editor sets its own. |
@@ -3534,7 +3560,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="overlay-fold"= ="overlay-line-rule"=         | —     | overlay    | on? |
 | ="overlay-hide"=                             | —     | overlay    | 0 no, 1 yes, 2 and they go with the line above |
 | ="overlay-underline"= ="overlay-strike"=       | —     | overlay    | on? |
-| ="overlay-badge"= ="overlay-align"= ="overlay-image-place"= | the face, or the word; =NIL= clears | overlay | — |
+| ="overlay-wave"= ="overlay-badge"= ="overlay-align"= ="overlay-image-place"= | the face, or the word; =NIL= clears | overlay | — |
 | ="overlay-panel"=                            | face name; =NIL= clears | overlay | a stripe? |
 | ="overlay-hang"= ="overlay-priority"=          | —     | overlay    | columns; the priority |
 | ="overlay-intangible"=                       | —     | overlay    | 0 no, 1 yes, 2 as one letter |
@@ -3545,6 +3571,7 @@ integers. =NIL= for =arg= means absent. An unknown verb reports =no such command
 | ="scene-set"=                                | a printed page, =NIL= takes it down | — | — |
 | ="scene-set-in"=                             | the same, for a buffer that need not be the live one | buffer id | start at the top? |
 | ="scene-scroll"=                             | —     | pixels from the top | — |
+| ="backdrop-paint"=                           | a paint, printed; absent or empty for none | — | — |
 | ="scene-select"= ="scene-move"=                | —     | the item; how many on from the current one | — |
 | ="scene-focus"=                              | —     | 1 puts the keyboard in the page's filter, 0 takes it out | — |
 | ="scene-type"=                               | what is to be typed in it | — | — |

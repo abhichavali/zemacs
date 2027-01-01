@@ -1340,7 +1340,8 @@ problem that is in no track, show the tracks."
                    (ov (and (> end beg) (make-overlay beg end))))
               (when ov
                 (overlay-put ov 'gutter "●")
-                (overlay-put ov 'face "error")
+                (overlay-put ov 'gutter-face "error")
+                (overlay-put ov 'wave "error")
                 (overlay-put ov 'help-echo why)
                 (setf (first mark) ov)))))))))
 

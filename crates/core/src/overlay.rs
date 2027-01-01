@@ -251,6 +251,9 @@ pub struct Overlay {
     /// A rule under the covered text, and one through it, in the text's colour.
     pub underline: bool,
     pub strike: bool,
+    /// A wavy line under the covered text, in this face's colour and not the text's:
+    /// something is wrong here, as every editor says it.
+    pub wave: Option<HlKind>,
     /// The covered text on a rounded tab of this face's colour: a tag, a keyword.
     pub badge: Option<HlKind>,
     /// How the covered text is set on a page that is a sheet, where a piece of a
@@ -358,6 +361,7 @@ impl Overlay {
             hide: Hide::No,
             underline: false,
             strike: false,
+            wave: None,
             badge: None,
             cell: None,
             align: None,
@@ -394,6 +398,7 @@ impl Overlay {
             OverlayEdit::Hide(_, h) => self.hide = h,
             OverlayEdit::Underline(_, on) => self.underline = on,
             OverlayEdit::Strike(_, on) => self.strike = on,
+            OverlayEdit::Wave(_, k) => self.wave = k,
             OverlayEdit::Badge(_, k) => self.badge = k,
             OverlayEdit::Cell(_, edit) => self.cell.get_or_insert_default().put(edit),
             OverlayEdit::Align(_, a) => self.align = a,
@@ -502,6 +507,7 @@ pub enum OverlayEdit {
     Hide(OverlayId, Hide),
     Underline(OverlayId, bool),
     Strike(OverlayId, bool),
+    Wave(OverlayId, Option<HlKind>),
     Badge(OverlayId, Option<HlKind>),
     /// One thing about [`Overlay::cell`].
     Cell(OverlayId, crate::CellEdit),
@@ -541,6 +547,7 @@ impl OverlayEdit {
             | OverlayEdit::Hide(id, _)
             | OverlayEdit::Underline(id, _)
             | OverlayEdit::Strike(id, _)
+            | OverlayEdit::Wave(id, _)
             | OverlayEdit::Badge(id, _)
             | OverlayEdit::Cell(id, _)
             | OverlayEdit::Align(id, _)

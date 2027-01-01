@@ -1,0 +1,252 @@
+#+title: Drawing from Lisp
+
+What CSS, SVG, a canvas and a small shader let a web page draw, a page of zemacs can
+draw, and it is asked for in Lisp. =M-x graphics-gallery= shows each thing beside the
+form that made it; this page is what each form takes.
+
+There are three ways in, and they share one vocabulary of colours, fills and effects:
+
+| =(canvas ...)=         | a drawing, as a node of a page (=docs/gui.org= has pages)            |
+| =(block :shadow ... :hover ...)= | how a box of a page looks: its ground, line, shadows, what a hover does |
+| =(backdrop-paint ...)= | a fill behind the text of every window                               |
+
+* An old screen
+
+The whole window can be behind the glass of a tube: text, panels, pages and pictures
+alike. Four dials, each a percentage and 0 when a theme says nothing, for a config or a
+theme's =theme-look=:
+
+| =(set-screen-scanlines 25)= | the dark between the rows; a bright row fills more of it |
+| =(set-screen-glow 35)=      | light that text and blocks spill on what is darker beside them, as phosphor does; on a light page there is nothing to see |
+| =(set-screen-curve 20)=     | the bulge of the glass; the pointer follows it |
+| =(set-screen-vignette 30)=  | the corners, darker |
+
+Around 25 is a screen one works at all day, and 100 is a photograph of one. They cost
+nothing while nothing changes, and when something does, one millisecond of a graphics
+card's time for the rows or the corners and three for all four. A window without a card
+goes without them; a picture taken by =--control= has them either way.
+
+Three more things belong with it. =(set-border-style "bevel")= gives every panel and
+button the light edge and the dark one of an old workstation, which change places while
+one is pressed, as Emacs's =:box= has them; =:bevel :raised= or =:sunken= does it to one
+=block=. The backdrops =scanlines=, =dither=, =halftone=, =pixels= and =paper= are still
+patterns. And a gradient takes =:dither N= or =:halftone N=, below.
+
+* A first drawing
+
+#+begin_src lisp
+(create-buffer "*mine*")
+(scene-set
+ (canvas :width (points 320) :units '(320 100)
+   '(rect 4 4 312 92 :radius 14 :fill (linear 135 accent keyword)
+          :shadow (0 8 24 "shade / 50%"))
+   '(text "Hello" 160 50 :size 28 :bold t :anchor middle :sits middle
+          :fill on-accent)))
+#+end_src
+
+A drawing is *data*. Nothing in it is evaluated, so quote it, and splice in what is
+computed with a backquote and a comma. =NIL= draws nothing and a list of shapes is those
+shapes, so =when= and =loop= go straight in:
+
+#+begin_src lisp
+(canvas :width (points 320) :units '(100 30)
+  (loop for n in '(12 30 21) for i from 0
+        collect `(rect ,(* i 12) ,(- 30 n) 8 ,n :radius 2 :fill accent))
+  (when late '(circle 92 8 5 :fill error)))
+#+end_src
+
+Drawing the page again is how a drawing changes: call =scene-set= with the new one.
+What moves by itself needs no redrawing at all; see [[* Motion]].
+
+A mistake is a message that quotes the form it is about, and the page stays as it was.
+
+* The canvas
+
+| =:width=, =:height=       | Lengths of the page, as a =block= has: pixels, =(pct 50)=, =:fill=. =(points 320)= is 320 points on any display. |
+| =:units (W H)=            | How many units of its own the drawing is across and down. It is drawn as large as fits, and without =:height= is as high as =:width= makes it. Without =:units=, its numbers are points from the top left. |
+| =:transition=             | How everything in it goes from where it was to where the next drawing puts it. |
+| =:on-hover=, =:on-drag=   | A function of X, Y and a phase, in the drawing's units: =:over= and =:out=, or =:down=, =:move= and =:up=. |
+
+Shapes are drawn in the order they are written.
+
+| =(rect X Y W H)=                          | =:radius= N, or four from the top left, clockwise |
+| =(circle X Y R)=, =(ellipse X Y RX RY)=   | |
+| =(line X1 Y1 X2 Y2)=                      | |
+| =(polyline (X Y) (X Y) ...)=              | =:smooth t= for a curve through them, =:closed t= |
+| =(polygon (X Y) (X Y) ...)=               | a =polyline= that is closed and filled |
+| =(arc X Y R FROM SWEEP)=                  | degrees, 0 at the top, clockwise; =:pie t= for a slice |
+| =(path "M 0 0 C ...")=                    | SVG's path data, all of its letters |
+| =(text "words" X Y)=                      | =:size=, =:family= =ui= =mono= or =prose=, =:bold=, =:italic=, =:spacing= between letters, =:anchor= =start= =middle= =end=, =:sits= =baseline= =top= =middle= =bottom= |
+| =(image ID X Y W H)=                      | ID from =load-image= |
+| =(group SHAPE ...)=                       | several as one: what is said of it is done to all of them together |
+
+Each also takes everything in [[* How a thing looks]], and:
+
+| =:tag=   | what a click on it does: a function, or the name of a command |
+| =:key=   | a name for it, so that a redrawing knows it for the same thing after others have come or gone |
+
+* Colours
+
+A colour is a word of the theme, so a drawing follows it, or a literal one.
+
+| =accent=, =text=, =secondary=, =tertiary=, =page=, =card=, =sunken=, =control=, =line=, =on-accent=, =shade= | what the editor's own panels are made of |
+| =keyword=, =string=, =function=, =comment=, =number=, =error= and every other face a theme colours | |
+| ="#f80"=, ="#ff8800"=, ="#ff880080"= | exactly that |
+| ="accent 20%"=        | a fifth of the way from the page to the accent, and solid |
+| ="accent / 50%"=      | half see-through; ="accent 20% / 50%"= is both |
+
+* What fills a shape
+
+=:fill= takes one of these, or =(layers FIRST SECOND ...)= with the first at the bottom.
+
+| a colour | |
+| =(linear ANGLE STOP ...)=  | 0 is up and 90 to the right; without one it goes down. =:from (X Y) :to (X Y)= instead, in percent of the shape |
+| =(radial STOP ...)=        | =:at (X Y)= in percent, =:radius= in percent of the way to the far corner, =:fit t= for an ellipse of the box's shape |
+| =(conic STOP ...)=         | =:at=, =:from= in degrees |
+| =(image ID)=               | =:fit= =cover=, =contain=, =stretch= or =(tile WIDTH)=; =:opacity= |
+| =(shader ...)=             | see [[* Shaders]] |
+
+A stop is a colour, or =(COLOUR PERCENT)=. Those that say no place are spread between
+those that do. =:spread repeat= or =reflect= does again what lies between the first and
+the last, which is how stripes are made. =:dither N= makes a gradient out of its colours
+alone with none mixed between, in squares of N units, and =:halftone N= in dots on lines
+N apart.
+
+* How a thing looks
+
+| =:fill=                                   | above; =nil= for none |
+| =:stroke=, =:stroke-width=                | a line round it, of any fill |
+| =:cap=, =:join=                           | =butt= =round= =square=; =miter= =round= =bevel= |
+| =:side=                                   | =middle=, =inside= or =outside= of the edge |
+| =:dash (ON OFF ...)=, =:dash-offset=      | |
+| =:trim (FROM TO)=                         | the part of the line there is, in percent of its length |
+| =:shadow=                                 | =(X Y BLUR COLOUR)= or =(X Y BLUR SPREAD COLOUR)=, with =:inset t= inside it; or a list of them |
+| =:glow (BLUR COLOUR)=                     | light round it |
+| =:opacity=                                | 0 to 1 |
+| =:blend=                                  | =multiply=, =screen=, =overlay=, =darken=, =lighten=, =color-dodge=, =color-burn=, =hard-light=, =soft-light=, =difference=, =exclusion=, =add= |
+| =:move (X Y)=, =:rotate= degrees, =:scale= N or =(X Y)=, =:skew (X Y)= | done in the order CSS has, whichever is written first |
+| =:origin (X Y)=                           | what it turns about, in percent of its own box; its middle, unless this says |
+| =:filter=, =:backdrop=                    | =(blur N)=, =(brightness N)=, =(contrast N)=, =(saturate N)=, =(hue DEGREES)=, =(grayscale N)=, =(invert N)=, or a list of them. =:filter= is on the thing, =:backdrop= on what is behind it |
+| =:clip=                                   | a shape; what is outside it is not drawn |
+| =:mask=                                   | a shape or a =group=; it is drawn as solid as that is |
+| =:hover (KEY VALUE ...)=                  | more of the same, for while the pointer is on it |
+| =:enter (KEY VALUE ...)=                  | what it comes in from when it is first drawn |
+| =:transition=                             | how it goes from one to another |
+
+Glass is =:backdrop= under a fill that lets it through:
+
+#+begin_src lisp
+'(rect 20 20 200 60 :radius 14 :fill "card / 45%" :backdrop ((blur 12) (saturate 1.6))
+       :stroke "text / 18%" :side inside)
+#+end_src
+
+* A box of the page
+
+A =block= takes the same keys as a shape, beside the ones it has for its layout:
+=:background= is its fill and =:border= its stroke, which may be a colour or a gradient
+where they are otherwise a face, and =:radius=, =:border-width=, =:shadow=, =:glow=,
+=:opacity=, =:blend=, =:move= and the others that turn it, =:filter=, =:backdrop=,
+=:clip=, =:mask=, =:hover=, =:enter= and =:transition= are those of the table above. The
+box is laid out as it was, and its words and children are drawn on it, and move, fade and
+turn with it. The widgets that hand their arguments on to a =block=, =ui-card= and =ui-row=
+among them, take them too.
+
+#+begin_src lisp
+(ui-card :background '(linear 150 "accent 34%" "keyword 16%")
+         :border "text / 14%"
+         :shadow '((0 2 4 "shade / 40%") (0 16 32 -8 "accent / 45%"))
+         :transition 180 :hover '(:move (0 -3) :border "accent / 80%")
+  (ui-label "A card"))
+#+end_src
+
+A block that uses none of them is painted as it always was.
+
+* Motion
+
+Any number and any colour can be =(animate FROM TO ...)=:
+
+#+begin_src lisp
+'(circle 50 50 (animate 8 12 :ms 900 :repeat t :direction alternate) :fill accent)
+'(rect 0 0 90 6 :fill (animate accent keyword (at 60 string) error :ms 2000 :repeat t))
+#+end_src
+
+Values are spread evenly over the time, or =(at PERCENT VALUE)= says when. =:ms= is how
+long, =:delay= how long before, =:repeat= =t= or how many times, =:direction= =forward=,
+=backward= or =alternate=, =:ease= one of =linear=, =ease=, =in=, =out=, =in-out=,
+=swift=, =back=, =spring=, =(bezier X1 Y1 X2 Y2)=, =(spring STIFFNESS DAMPING)= or
+=(steps N)=.
+
+=:transition= is =t=, =MS= or =(MS EASE DELAY)=: a value that is different the next time
+the page is drawn, or because the pointer came, goes there from where it is, half way
+through another change or not.
+
+It is all worked out in Rust, a frame at a time. Lisp is not asked, so a slow command does
+not make it stutter. A drawing with nothing moving in it costs nothing, one that is out of
+sight does not move, and with =(set-motion "none")= everything is where it would end.
+
+* Shaders
+
+A fill can be a program that answers the colour of each pixel, run by the graphics card.
+It is one function, in Metal's language, which is C++ without its library:
+
+#+begin_src lisp
+(canvas :width :fill :height (points 200)
+  '(rect 0 0 600 200 :fill
+     (shader :source "
+float4 paint(float2 at, thread const Env& e) {
+    float wave = sin(at.x / 40 + e.time) * 20 + e.size.y / 2;
+    float near = smoothstep(3, 0, abs(at.y - wave));
+    return mix(e.page, e.accent, near);
+}" :fps 30 :else page)))
+#+end_src
+
+=at= is in points from the top left; what it answers is red, green, blue and how solid,
+each 0 to 1. =e= has:
+
+| =e.time=                 | seconds, times =:speed= |
+| =e.size=                 | of the shape, in points |
+| =e.pointer=              | where the pointer is, in points; less than 0 when it is not over it |
+| =e.scale=, =e.light=     | pixels to a point; 1 under a light theme and 0 under a dark one |
+| =e.page=, =e.text=, =e.accent=, =e.function=, =e.string=, =e.keyword= | the theme's |
+| =e.arg[0]= to =e.arg[15]=, =e.ink[0]= to =e.ink[7]= | =:args= and =:inks=, numbers and colours of your own, which can be animated |
+
+and =hash(p)=, =noise(p)=, =fbm(p, octaves)= (clouds) and =luma(colour)= are there to call.
+
+=(shader "NAME" ...)= is =NAME.metal= in =~/.zemacs.d/shaders/=, or one that ships in
+=runtime/shaders/=. A file is read again when it is saved.
+
+| =:fps=     | how often it is run, 30 unless it says; 0 for once |
+| =:detail=  | percent of the pixels it is run for: 25 is a sixteenth of the work, and enough for anything soft |
+| =:speed=   | how fast =e.time= goes |
+| =:else=    | what to fill with where there is no graphics card. Always give one: it is also what is seen if the program is wrong |
+
+A program that will not compile is a message with the line it stops at. It runs only
+while its window is on the screen and has the keyboard, and stops a minute and a half
+after the last key, click or movement, so an editor left alone does not use the battery.
+
+* Behind the text
+
+#+begin_src lisp
+(backdrop-paint '(linear 160 "accent 14%" page))
+(backdrop-paint '(shader "embers" :fps 20 :detail 50 :else (linear page "accent 10%")))
+(backdrop-paint)                                   ; none
+#+end_src
+
+=(set-backdrop WORD)= has the ones that ship. Six of its words are shaders: =crt=,
+=grain=, =haze=, =stars=, =aurora= and =water=. Each has a plain relation it becomes on a
+machine without a graphics card. Keep one of your own quiet: words are read on it.
+
+* With and without a graphics card
+
+Everything but a shader is drawn the same either way, within what an eye can see, and the
+tests hold the two to it. =ZEMACS_RENDERER=software= draws without one, and
+=ZEMACS_RENDERER=gpu= with one where the editor would not have asked, as in =--control=.
+
+* What it does not do
+
+- =:backdrop= is for a =rect=, a =circle= and a box, not for a path.
+- A shadow's SPREAD is for the same ones. Around anything else, use a wider blur.
+- =:clip= takes one shape. A group of them is a =:mask=.
+- Words do not follow a path, and a =text= is one line.
+- Shaders are Metal's, so on another system =:else= is what is drawn.
+- There is no 3D, and no canvas that Lisp draws on pixel by pixel.

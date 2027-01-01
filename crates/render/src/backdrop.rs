@@ -14,9 +14,10 @@
 //! fraction that eight bits have no room for can be spread as noise, one level
 //! high, which the eye takes for a smooth fall.
 //!
-//! Two kinds, neither of them more than a few blits a frame: light that falls
-//! across the whole sheet, in one texture stretched over it, and a pattern, in a
-//! tile that repeats.
+//! Three kinds, none of them more than a few dozen blits a frame: light that falls
+//! across the whole sheet, in one texture stretched over it, a pattern, in a tile
+//! that repeats, and light put down in marks of one size, which is a tile across and
+//! the whole of the sheet down.
 
 use super::*;
 use std::time::{Duration, Instant};
@@ -67,13 +68,21 @@ pub(crate) struct Grounds {
     pub fg: [f32; 3],
     pub accent: [f32; 3],
     plates: Vec<Plate>,
+    /// What is drawn there in place of a picture of ours: an author's paint or a
+    /// shader, `art.rs`'s business, and the colours of this frame for it.
+    pub paint: Option<(std::sync::Arc<zemacs_paint::Paint>, art::Around<'static>)>,
     /// The size a sheet has just changed to, and when.
     changed: Option<((i32, i32), Instant)>,
 }
 
 /// Whether a backdrop is a tile that repeats, and so the same on every sheet.
 fn is_pattern(kind: Backdrop) -> bool {
-    matches!(kind, Backdrop::Dots | Backdrop::Grid | Backdrop::Scanlines | Backdrop::Paper)
+    matches!(kind, Backdrop::Dots | Backdrop::Grid | Backdrop::Scanlines | Backdrop::Paper | Backdrop::Pixels) || is_printed(kind)
+}
+
+/// Whether it is a pattern that changes down the sheet, whose tile is as tall as that.
+fn is_printed(kind: Backdrop) -> bool {
+    matches!(kind, Backdrop::Dither | Backdrop::Halftone)
 }
 
 impl Renderer {
@@ -84,6 +93,11 @@ impl Renderer {
     /// these pictures without a caller knowing.
     pub(crate) fn draw_ground(&mut self, at: Area, sheet: Area) {
         if at.w <= 0 || at.h <= 0 {
+            return;
+        }
+        if let Some((paint, around)) = self.grounds.paint.take() {
+            self.draw_ground_paint(at, sheet, &paint, &around);
+            self.grounds.paint = Some((paint, around));
             return;
         }
         let Some((recipe, i)) = self.recipe(sheet).and_then(|r| Some((r, self.plate(r)?))) else {
@@ -129,7 +143,10 @@ impl Renderer {
 
     /// What the look puts on `sheet`, or `None` for a plain page.
     fn recipe(&self, sheet: Area) -> Option<Recipe> {
-        let (kind, strength) = (self.look.backdrop, self.look.backdrop_strength);
+        // One that a graphics card draws, without one, is the nearest of ours.
+        let kind = self.look.backdrop.shader().map_or(self.look.backdrop, |(_, near)| near);
+        let kind = if kind == Backdrop::Paint { Backdrop::Plain } else { kind };
+        let strength = self.look.backdrop_strength;
         (kind != Backdrop::Plain && strength > 0 && sheet.w > 0 && sheet.h > 0).then(|| Recipe {
             kind,
             strength,
@@ -137,7 +154,11 @@ impl Renderer {
             fg: self.grounds.fg,
             accent: self.grounds.accent,
             density: self.density,
-            sheet: if is_pattern(kind) { (0, 0) } else { (sheet.w, sheet.h) },
+            sheet: match kind {
+                k if is_printed(k) => (0, sheet.h),
+                k if is_pattern(k) => (0, 0),
+                _ => (sheet.w, sheet.h),
+            },
         })
     }
 
@@ -148,6 +169,19 @@ impl Renderer {
             Some(r) => light_at(&r, (x - sheet.x, y - sheet.y)),
             None => self.grounds.bg,
         }
+    }
+
+    /// The ground under a round corner of radius `r`, in the square it leaves:
+    /// [`Renderer::notch`], for something that was painted square over the page.
+    pub(crate) fn notch_ground(&mut self, (x, y): (i32, i32), r: i32, (h, v): (i32, i32), sheet: Area) {
+        if let Some((paint, around)) = self.grounds.paint.take() {
+            self.notch_ground_paint((x, y), r, (h, v), sheet, &paint, &around);
+            self.grounds.paint = Some((paint, around));
+            return;
+        }
+        let tip = (x + h * (r - 1), y + v * (r - 1));
+        let color = rgb(self.ground_at(tip, sheet));
+        self.notch(x, y, r, (h, v), color);
     }
 
     /// Which of the plates has `recipe`, made if there is none.
@@ -179,7 +213,7 @@ impl Renderer {
         tex.set_blend_mode(BlendMode::Blend);
         // Nearest, so that the noise stays noise. Smoothed out, it would be the
         // rings it is there to hide.
-        tex.set_scale_mode(sdl3::render::ScaleMode::Nearest);
+        tex.set_nearest();
         let plates = &mut self.grounds.plates;
         if plates.len() >= KEEP {
             plates.remove(0);
@@ -332,7 +366,48 @@ fn pattern(r: &Recipe) -> ((i32, i32), Paint) {
     let pt = |n: f32| ((n * r.density).round() as i32).max(1);
     // Many periods to a tile, so that a window is a dozen blits.
     let tile = |period: i32| period * (480 / period).max(1);
+    // How much of the other colour there is at a share `v` of the way down a printed
+    // one: none for a third of it, or the squares would be under the first lines too,
+    // and never so much that they are the ground and the page is the marks.
+    let share = |v: f32| smooth((v - 0.3) / 0.7) * 0.5;
+    let foot = if dark { mix(bg, mix(fg, accent, 0.5), 0.085 * k) } else { mix(bg, mix(fg, accent, 0.3), 0.10 * k) };
+    let tall = r.sheet.1.max(1);
     match r.kind {
+        Backdrop::Dither => {
+            let cell = pt(2.0);
+            const ORDER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+            (
+                (tile(cell * 4), tall),
+                Box::new(move |x, y| {
+                    let (cx, cy) = (x / cell, y / cell);
+                    let due = (f32::from(ORDER[((cy & 3) * 4 + (cx & 3)) as usize]) + 0.5) / 16.0;
+                    if share((cy * cell) as f32 / tall as f32) > due { foot } else { bg }
+                }),
+            )
+        }
+        Backdrop::Halftone => {
+            let period = pt(7.0);
+            let turn = std::f32::consts::TAU / period as f32;
+            (
+                (tile(period), tall),
+                Box::new(move |x, y| {
+                    let (u, v) = ((x as f32 + 0.5) * turn, (y as f32 + 0.5) * turn);
+                    // Two lattices, one in the gaps of the other: the lines slope.
+                    let high = 0.5 + 0.5 * u.cos() * v.cos();
+                    let want = share(y as f32 / tall as f32);
+                    let soft = 2.2 / period as f32;
+                    mix(bg, foot, if want <= 0.0 { 0.0 } else { ((high - (1.0 - want)) / soft + 0.5).clamp(0.0, 1.0) })
+                }),
+            )
+        }
+        Backdrop::Pixels => {
+            let period = pt(3.0).max(3);
+            let line = (r.density * 0.5).round().max(1.0) as i32;
+            let gone = if dark { mix(bg, BLACK, 0.36 * k) } else { mix(bg, fg, 0.05 * k) };
+            let lit = if dark { mix(bg, mix(fg, accent, 0.5), 0.03 * k) } else { bg };
+            let side = tile(period);
+            ((side, side), Box::new(move |x, y| if x % period < line || y % period < line { gone } else { lit }))
+        }
         Backdrop::Dots => {
             let period = pt(16.0);
             let ink = mix(bg, fg, 0.13 * k);
@@ -417,10 +492,13 @@ mod tests {
     fn recipe(kind: Backdrop, strength: i32, light: bool) -> Recipe {
         let (bg, fg) = ([0.04, 0.035, 0.07], [0.93, 0.91, 0.98]);
         let (bg, fg) = if light { (fg, bg) } else { (bg, fg) };
-        Recipe { kind, strength, bg, fg, accent: [1.0, 0.42, 0.8], density: 2.0, sheet: if is_pattern(kind) { (0, 0) } else { (300, 200) } }
+        Recipe { kind, strength, bg, fg, accent: [1.0, 0.42, 0.8], density: 2.0, sheet: if is_pattern(kind) && !is_printed(kind) { (0, 0) } else { (300, 200) } }
     }
 
-    const ALL: [Backdrop; 7] = [
+    const ALL: [Backdrop; 10] = [
+        Backdrop::Dither,
+        Backdrop::Halftone,
+        Backdrop::Pixels,
         Backdrop::Gradient,
         Backdrop::Vignette,
         Backdrop::Glow,
@@ -524,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_tile_meets_itself_and_a_big_window_costs_no_more_than_a_small_one() {
-        for kind in [Backdrop::Dots, Backdrop::Grid, Backdrop::Scanlines] {
+        for kind in [Backdrop::Dots, Backdrop::Grid, Backdrop::Scanlines, Backdrop::Pixels] {
             let r = recipe(kind, 100, false);
             let ((w, h), colour) = pattern(&r);
             assert!((0..w.min(h)).all(|i| colour(i, 0) == colour(i, h) && colour(0, i % h) == colour(w, i % h)), "{kind:?}");

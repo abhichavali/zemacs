@@ -385,6 +385,8 @@ pub enum EditorCommand {
     /// raw, as a swap writes it: the draw clamps it against the laid-out height
     /// before the frame is painted, because only the renderer can measure one.
     SceneScroll(i32),
+    /// What to draw behind the text, or nothing: the setting `backdrop` follows it.
+    BackdropPaint(Option<std::sync::Arc<zemacs_paint::Paint>>),
     /// Something the reader does to the live buffer's page: choose an item, type in
     /// its field.
     SceneEdit(crate::scene::SceneEdit),

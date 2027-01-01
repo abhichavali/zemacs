@@ -28,10 +28,11 @@ Package names are the ones in each =Cargo.toml=; the workspace is the root
 |------------------+------------------------------+-----------------------------------------------------------------------+-----------------------------------------------------|
 | =zemacs-app=     | =crates/app/src/main.rs=     | The =zemacs= binary: SDL3 loop, windows, =App::dispatch=, file IO, auto-save, revert, =--control= (=control.rs=), dired/magit/terminal/project glue (=dired.rs=, =magit/=, =term.rs=, =project.rs=); one file per concern, mapped in =main.rs='s header | all but latex and figure, which only =zemacs-lisp= uses |
 | =zemacs-core=    | =crates/core/src/lib.rs=     | The pure model: =Buffer= (ropey), =Editor=, =EditorCommand=, =Editor::apply=; =evil/= (keys → commands; =run_action= in =evil/actions.rs=); =query.rs= (readers); =rows.rs= (display rows a line occupies, and the scroll arithmetic over them — shared with the renderer); frames, markers, overlays, minibuffer, modeline; one file per concern, mapped in =lib.rs='s header | =zemacs-gui=                                        |
-| =zemacs-render=  | =crates/render/src/lib.rs=   | Drawing a frame: glyph cache, panes, gutter, modeline, overlays, scenes, terminal grids, =save_png=; one file per surface (=frame.rs= has =Renderer::render=), mapped in =lib.rs='s header | =zemacs-core=, =zemacs-term=, =zemacs-gui=, =zemacs-video= |
+| =zemacs-render=  | =crates/render/src/lib.rs=   | Drawing a frame: glyph cache, panes, gutter, modeline, overlays, scenes, terminal grids, =save_png=; one file per surface, and =art.rs= for drawings (=frame.rs= has =Renderer::render=), mapped in =lib.rs='s header; what they draw on is =engine/= | =zemacs-core=, =zemacs-term=, =zemacs-gui=, =zemacs-paint=, =zemacs-video= |
 | =zemacs-lisp=    | =crates/lisp/src/lib.rs=, =shim.c= | The ECL image: boot, the Lisp thread, every primitive's Rust half, =command_for=, =ask_here=; =scene.rs= reads a printed scene | core, rpc, latex, syntax, figure, gui, project, git, tramp |
 | =zemacs-syntax=  | =crates/syntax/src/lib.rs=   | tree-sitter highlighting on a worker thread; =org.rs= scans org by hand; =*.scm= queries | =zemacs-core=                                       |
 | =zemacs-gui=     | =crates/gui/src/lib.rs=      | Scene tree and pixel layout (=layout.rs=, =wrap.rs=), the tables its lists show (=rows.rs=); no dependencies at all | —                                                   |
+| =zemacs-paint=   | =crates/paint/src/lib.rs=    | What a drawing is: shapes, paints, shadows, filters, transforms, animation; no dependencies at all | —                                                   |
 | =zemacs-term=    | =crates/term/src/lib.rs=     | A PTY-backed terminal grid (=alacritty_terminal=)                      | —                                                   |
 | =zemacs-rpc=     | =crates/rpc/src/lib.rs=      | JSON-RPC over a child's stdio: spawn, framing, reader/writer threads  | —                                                   |
 | =zemacs-git=     | =crates/git/src/lib.rs=      | git via the =git= binary: magit's pages as trees of sections (=pages.rs=, =tree.rs=), diffs and hunks, running a command and being its editor (=exec.rs=), what loses work (=danger.rs=); unsaved text against the index (=gutter.rs=) | =zemacs-tramp=                                      |
@@ -166,6 +167,32 @@ a new primitive written with =with_editor= is on the safe side whatever it does.
 
 =crates/lisp/tests/prompt.rs= reproduces steps 2–3 without a window (its =feed=
 helper), which is the quickest way to see the path in code.
+
+* What a frame is drawn on
+
+Every file of =crates/render= draws on one canvas, =crates/render/src/engine/=. What is
+asked of it — text and rectangles as before, and now shapes, layers, blurs — is written
+down in order, and carried out in one go when the frame is finished:
+
+- *On a graphics card* (=gpu.rs=), which is what a window gets on macOS: SDL's =gpu=
+  renderer with shaders of ours (=shapes.metal=). All the shapes of a frame are one table
+  of numbers in a texture, so that a hundred boxes are one draw. A path is filled in once
+  on the processor, kept, and stamped.
+- *Without one* (=soft.rs=): the same table read by the same arithmetic in Rust, onto
+  SDL's software renderer. This is what a bare =--control= and the tests have.
+
+When a theme asks for an old screen (=screen-scanlines= and its three siblings, =tube.rs=)
+there is one pass more, over the finished frame: it is drawn once into a second texture
+through a shader, and that one is shown. It is why the rows and the curve go over the tabs,
+the panels and the menus as evenly as over the text. With the four at 0 there is no such
+pass and no such texture. The pointer is put through the same curve before anything is
+looked for under it (=Renderer::to_pixels=).
+
+=Renderer::mark= still decides whether a frame is presented at all: a frame's drawing is
+summed up in one number, and one that adds up to the last is dropped.
+
+A shader an author wrote is run onto a texture of its own, at its own rate, and that is
+what the frame shows: typing over one that runs 20 times a second does not run it more.
 
 * How Lisp reaches the editor
 

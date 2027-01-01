@@ -17,7 +17,7 @@
 //!
 //! # This crate cannot see a font, a window, or an editor
 //!
-//! It has no dependencies at all. Text is measured through [`Measure`], which
+//! It has no dependencies but the model of a drawing, which has none. Text is measured through [`Measure`], which
 //! the renderer implements over the `Face` cache it already owns and the tests
 //! implement as "every character is eight pixels wide" — so the whole engine
 //! runs, and fails loudly, with nothing open. Depending on `zemacs-core` would
@@ -28,9 +28,9 @@
 //!
 //! A [`Scene`] is an arena of [`Node`]s and a root. A node is one of five
 //! things: everything a page needs is these composed, and the widgets a page is
-//! made of (a button, a tab, a card) are Lisp's, in `runtime/gui.lisp`. The
-//! fifth, [`List`], earned its place by not being composable: ten thousand rows
-//! of which forty are looked at.
+//! made of (a button, a tab, a card) are Lisp's, in `runtime/gui.lisp`. Two
+//! earned their places by not being composable: a [`List`], which is ten thousand rows
+//! of which forty are looked at, and a drawing, for all that a box of boxes cannot say.
 //!
 //! [`layout`] turns a scene into a flat list of [`Frame`]s in paint order, and
 //! [`hit`] turns a click back into a node. How a box looks is one value,
@@ -547,11 +547,27 @@ pub struct Skin {
     /// takes no part in layout: `pad` is what keeps the children clear of it.
     pub border: Option<FaceId>,
     pub corners: Corners,
+    /// Edges lit on one side and dark on the other, whatever the look's lines are.
+    pub bevel: Option<Bevel>,
     /// How far off the page it stands, in points, which is what its shadow says.
     pub lift: u8,
     /// This is a strip of tabs or segments, and the child by this number is the
     /// current one. The mark slides from one to the next.
     pub strip: Option<(Strip, u16)>,
+    /// The rest of what CSS can say of a box: gradients, shadows, glass, a turn, a
+    /// change that takes its time. A box that has one has its ground and its line in
+    /// it too, and not above, so that a hover may change any of them. The renderer's
+    /// `art.rs` draws it.
+    pub style: Option<Arc<zemacs_paint::Style>>,
+}
+
+/// Which way a box with two-toned edges goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Bevel {
+    /// Out of the page, as something to press does.
+    Raised,
+    /// Into it, as something to write in does.
+    Sunken,
 }
 
 /// How round a box is, by what it is: the theme's look has the number.
@@ -635,6 +651,9 @@ pub enum Node {
     /// paragraph, which would be a paragraph of no lines and therefore of no
     /// height at all.
     Rect { w: Length, h: Length, fill: Option<FaceId> },
+    /// A drawing, in a box of a stated size as a rule is. What is in it, and what the
+    /// pointer does there, is `zemacs_paint`'s and the renderer's.
+    Canvas { w: Length, h: Length, canvas: Arc<zemacs_paint::Canvas> },
     List(List),
     /// Where the text of the buffer that shows the page is drawn, and edited with every
     /// key an editor has: what a chat application calls its input. As tall as the text is,

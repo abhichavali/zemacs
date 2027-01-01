@@ -3,6 +3,8 @@
 //! textures (glyphs, corner masks, images) they draw from.
 
 use super::*;
+use engine::{Fill, Form, Stamp};
+use zemacs_paint::Affine;
 use crate::cursor::Ink;
 
 impl Renderer {
@@ -159,19 +161,8 @@ impl Renderer {
         self.draws += 1;
     }
 
-    /// [`Renderer::fill`] with its corners taken off.
-    ///
-    /// Three rectangles and four blits. The rectangles are the box minus its
-    /// corner squares — a full-width band through the middle, and a narrowed
-    /// band at the top and at the bottom — and the four blits are the quadrants
-    /// of one cached alpha mask, tinted to `color` on the way down. The mask is
-    /// the only antialiased thing in this renderer that is not a glyph, and it
-    /// is antialiased for the same reason: a stair-stepped curve at this size is
-    /// not a rounded corner, it is a chipped one.
-    ///
-    /// Falls back to a square [`Renderer::fill`] when the radius is zero, when
-    /// the box is too small to hold one, or when the mask will not upload. A
-    /// panel that draws square is a panel that draws.
+    /// [`Renderer::fill`] with its corners rounded: a shape of `engine/`, and a
+    /// plain rectangle where there is nothing to round.
     pub(crate) fn fill_rounded(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32, color: Color) {
         self.fill_round_ends(x, y, w, h, radius, color, (true, true));
     }
@@ -189,67 +180,24 @@ impl Renderer {
         color: Color,
         (top, bottom): (bool, bool),
     ) {
-        // Tinted by `fill`, for the parts that go through it, and here for the
-        // corners, which do not.
-        let ink = self.tint(color);
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        if !top && !bottom {
-            return self.fill(x, y, w, h, color);
-        }
-        // Never more than half the shorter side, or the two corners on that side
-        // would overlap and the bands between them would have negative width.
+        // Never more than half the shorter side: a strip has round ends and not
+        // corners that meet past its middle.
         let r = radius.min(w / 2).min(h / 2);
-        if r <= 0 {
+        if w <= 0 || h <= 0 || r <= 0 || !(top || bottom) {
             return self.fill(x, y, w, h, color);
         }
-
-        // Split borrows, as `blit_image` does: the cache needs `&mut corners`
-        // and the blit needs `&mut canvas`.
-        let Renderer {
-            corners,
-            textures,
-            canvas,
-            ..
-        } = self;
-        let Some(tex) = corners.entry(r).or_insert_with(|| corner_texture(textures, r)) else {
-            return self.fill(x, y, w, h, color);
-        };
-        tex.set_color_mod(ink.r, ink.g, ink.b);
-        tex.set_alpha_mod(ink.a);
-        let rw = r as u32;
-        for (on, sx, sy, dx, dy) in [
-            (top, 0, 0, x, y),                       // top-left
-            (top, r, 0, x + w - r, y),               // top-right
-            (bottom, 0, r, x, y + h - r),            // bottom-left
-            (bottom, r, r, x + w - r, y + h - r),    // bottom-right
-        ] {
-            if !on {
-                continue;
-            }
-            let _ = canvas.copy(tex, Rect::new(sx, sy, rw, rw), Rect::new(dx, dy, rw, rw));
-        }
-        self.draws += 4;
-        // The colour goes in the digest by hand. `fill` folds its own in, but
-        // these four blits do not go through `fill` — and a parameter that
-        // reaches the canvas without reaching `mark` does not produce a wrong
-        // pixel, it produces a frame that is never presented. See `mark`.
-        self.mark([
-            pack(x, y),
-            pack(w, h),
-            r as u64,
-            bits(ink),
-        ]);
-
-        // The three bands, after the corners so their own `mark` calls fold in
-        // too — and it does not matter which order the pixels land in, since
-        // none of these four regions overlaps another.
-        self.fill(x, y + r, w, h - 2 * r, color);
-        for (round, y) in [(top, y), (bottom, y + h - r)] {
-            let inset = if round { r } else { 0 };
-            self.fill(x + inset, y, w - 2 * inset, r, color);
-        }
+        let color = self.tint(color);
+        let at = [x, y, w, h].map(|v| v as f32);
+        let round = |on: bool| if on { r as f32 } else { 0.0 };
+        let radii = [round(top), round(top), round(bottom), round(bottom)];
+        self.canvas.stamp(&Stamp { form: Form::full(at, radii), fill: Fill::Ink(ink(color)), out: Affine::ID, alpha: 1.0 });
+        self.draws += 1;
+        // The colour goes in the digest by hand, like everything that does not go
+        // through `fill`: a parameter that reaches the canvas without reaching
+        // `mark` does not produce a wrong pixel, it produces a frame that is never
+        // presented. See `mark`.
+        let ends = u64::from(top) << 32 | u64::from(bottom) << 33;
+        self.mark([pack(x, y), pack(w, h), r as u64 | ends, bits(color)]);
     }
 
     pub(crate) fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: Color) {
@@ -258,17 +206,7 @@ impl Renderer {
         }
         let color = self.tint(color);
         self.canvas.set_draw_color(color);
-        // A big one with nothing to see through it is written and not mixed. To a
-        // graphics card they are the same, and where there is none (a machine driven
-        // from elsewhere, a test) the cards of a page took longer than a frame.
-        let whole = color.a == 255 && w.saturating_mul(h) > 1 << 14;
-        if whole {
-            self.canvas.set_blend_mode(BlendMode::None);
-        }
         let _ = self.canvas.fill_rect(Rect::new(x, y, w as u32, h as u32));
-        if whole {
-            self.canvas.set_blend_mode(BlendMode::Blend);
-        }
         self.mark([TAG_FILL, pack(x, y), pack(w, h), bits(color)]);
         self.draws += 1;
     }
@@ -530,7 +468,7 @@ pub(crate) const TAG_CLEAR: u64 = 1 << 26;
 
 const TAG_FILL: u64 = 1 << 27;
 
-const TAG_CLIP: u64 = 1 << 28;
+pub(crate) const TAG_CLIP: u64 = 1 << 28;
 
 pub(crate) const TAG_RUN: u64 = 1 << 29;
 
@@ -539,12 +477,14 @@ pub(crate) const TAG_SCENE: u64 = 1 << 30;
 pub(crate) const TAG_FILM: u64 = 1 << 31;
 
 pub(crate) const TAG_BLUR: u64 = 1 << 32;
-/// One of the shapes chrome is cut from: [`Stamp`].
-pub(crate) const TAG_STAMP: u64 = 1 << 33;
+/// Drawings, and the digest the engine keeps of its shapes: `art.rs`.
+pub(crate) const TAG_ART: u64 = 1 << 33;
 
 pub(crate) const TAG_GROUND: u64 = 1 << 34;
 
 pub(crate) const TAG_SHAPE: u64 = 1 << 35;
+pub(crate) const TAG_WAVE: u64 = 1 << 36;
+pub(crate) const TAG_TUBE: u64 = 1 << 37;
 
 /// Two coordinates in one word, so a draw call is four folds rather than six.
 #[inline]
@@ -619,61 +559,7 @@ pub(crate) fn text_texture(
 /// layout `zemacs_latex::Preview` documents. No `widen_strokes`: dvipng already
 /// antialiased against the colour it was given, and a gamma meant for a font
 /// rasteriser's linear coverage would only smear an equation.
-/// The alpha mask a rounded corner is cut with: a white disc of radius `r`,
-/// centred in a `2r × 2r` square.
-///
-/// One texture holds all four corners, because the four corners of a rounded
-/// box *are* the four quadrants of one circle — so `fill_rounded` blits four
-/// sub-rects of this rather than needing four masks or a rotation the canvas
-/// does not offer. White so that `set_color_mod` supplies the colour, exactly as
-/// it does for a glyph; the shape lives in the alpha channel alone.
-///
-/// Coverage is the distance from the centre, clamped across one pixel: a pixel
-/// whose centre is a full pixel inside the disc is opaque, one a full pixel
-/// outside is clear, and the band between them ramps. Not an exact area
-/// integral — the error is a fraction of one pixel on a curve four to eight
-/// pixels long — and visibly better than the alternative, which is a staircase.
-/// No [`widen_strokes`]: that is tuned for a font rasteriser's stem
-/// coverage and would fatten a curve that is already the right weight.
-fn corner_texture(
-    textures: &'static TextureCreator<WindowContext>,
-    r: i32,
-) -> Option<Texture<'static>> {
-    let side = (r * 2) as u32;
-    let mut pixels = corner_mask(r);
-    let surface = Surface::from_data(&mut pixels, side, side, side * 4, PixelFormat::ABGR8888).ok()?;
-    let mut tex = textures.create_texture_from_surface(&surface).ok()?;
-    tex.set_blend_mode(BlendMode::Blend);
-    Some(tex)
-}
-
-/// The pixels of [`corner_texture`], as `RGBA` rows of a `2r × 2r` square.
-///
-/// Split out from the upload so it can be tested: a mask whose quadrants come
-/// out mirrored uploads perfectly happily and draws a panel with four bites
-/// taken out of it, which is a bug you can only find by looking at a screen —
-/// and only if you happen to have a panel on it.
-pub(crate) fn corner_mask(r: i32) -> Vec<u8> {
-    let side = (r * 2) as u32;
-    let mut pixels = vec![0u8; (side * side * 4) as usize];
-    let rf = r as f32;
-    for py in 0..side {
-        for px in 0..side {
-            // Pixel *centres*, which is what puts the disc's edge between
-            // samples rather than on one and keeps the ramp symmetric.
-            let (dx, dy) = (px as f32 + 0.5 - rf, py as f32 + 0.5 - rf);
-            let coverage = (rf - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
-            let i = ((py * side + px) * 4) as usize;
-            pixels[i] = 255;
-            pixels[i + 1] = 255;
-            pixels[i + 2] = 255;
-            pixels[i + 3] = (coverage * 255.0).round() as u8;
-        }
-    }
-    pixels
-}
-
-fn image_texture(
+pub(crate) fn image_texture(
     textures: &'static TextureCreator<WindowContext>,
     image: &zemacs_core::Image,
 ) -> Option<Texture<'static>> {

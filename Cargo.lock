@@ -1224,6 +1224,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "libc",
+ "png",
  "sdl3",
  "serde_json",
  "zemacs-core",
@@ -1249,6 +1250,7 @@ dependencies = [
  "ropey",
  "unicode-width",
  "zemacs-gui",
+ "zemacs-paint",
 ]
 
 [[package]]
@@ -1289,6 +1291,9 @@ dependencies = [
 [[package]]
 name = "zemacs-gui"
 version = "0.0.0"
+dependencies = [
+ "zemacs-paint",
+]
 
 [[package]]
 name = "zemacs-latex"
@@ -1310,11 +1315,16 @@ dependencies = [
  "zemacs-git",
  "zemacs-gui",
  "zemacs-latex",
+ "zemacs-paint",
  "zemacs-project",
  "zemacs-rpc",
  "zemacs-syntax",
  "zemacs-tramp",
 ]
+
+[[package]]
+name = "zemacs-paint"
+version = "0.0.0"
 
 [[package]]
 name = "zemacs-project"
@@ -1332,10 +1342,12 @@ dependencies = [
  "cc",
  "png",
  "sdl3",
+ "tiny-skia",
  "unicode-width",
  "zemacs-core",
  "zemacs-figure",
  "zemacs-gui",
+ "zemacs-paint",
  "zemacs-term",
  "zemacs-video",
 ]

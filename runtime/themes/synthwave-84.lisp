@@ -227,4 +227,4 @@
 ;;; page, and the cursor is a slow light.
 (theme-look :shadow-strength 95 :shadow-style "glow" :tab-style "underline"
             :cursor-animation 100 :cursor-blink "fade" :current-line-style "outline"
-            :backdrop "glow" :backdrop-strength 45)
+            :backdrop "glow" :backdrop-strength 45 :screen-glow 50 :screen-vignette 25)

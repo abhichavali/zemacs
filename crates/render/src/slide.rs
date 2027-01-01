@@ -179,6 +179,7 @@ impl Renderer {
     /// End every slide where it was going.
     pub fn finish_slides(&mut self) {
         self.motions.settle();
+        self.studio.settle();
         self.scenes.settle();
         self.settle_cursor();
         self.slides.values_mut().for_each(Slide::settle);

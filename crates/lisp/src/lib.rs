@@ -61,6 +61,7 @@
 // A scene arrives from the image as printed source, the way every other
 // structure does, so reading one is this crate's job rather than the GUI
 // crate's — `crates/gui` has no idea Lisp exists and is not about to learn.
+pub mod graphics;
 pub mod scene;
 
 use std::ffi::{c_char, c_double, c_int, c_long, CStr, CString};
@@ -1537,6 +1538,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         )),
         "overlay-underline" => EditorCommand::Overlay(OverlayEdit::Underline(a.max(0) as u64, b != 0)),
         "overlay-strike" => EditorCommand::Overlay(OverlayEdit::Strike(a.max(0) as u64, b != 0)),
+        "overlay-wave" => EditorCommand::Overlay(OverlayEdit::Wave(a.max(0) as u64, HlKind::from_name(&arg))),
         "overlay-badge" => {
             EditorCommand::Overlay(OverlayEdit::Badge(a.max(0) as u64, HlKind::from_name(&arg)))
         }
@@ -1625,6 +1627,11 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         "theme-frames" => EditorCommand::AddThemeFrames { text: arg, first: n, count: b.max(0) as usize },
         // The game a picture can be: started, a frame of it, over. `%play-theme-art`.
         "theme-play" => EditorCommand::PlayTheme { on: a != 0, frame: arg },
+        "backdrop-paint" if arg.is_empty() => EditorCommand::BackdropPaint(None),
+        "backdrop-paint" => match graphics::paint(&arg) {
+            Ok(paint) => EditorCommand::BackdropPaint(Some(paint.into())),
+            Err(e) => EditorCommand::Message(format!("backdrop: {e}")),
+        },
         "scene-scroll" => EditorCommand::SceneScroll(a.clamp(0, i32::MAX as i64) as i32),
         // What the reader does to a page, for a command of a mode's to do for them:
         // choose item `a`, or the one `a` further; type in its field, or go into it.

@@ -1661,6 +1661,8 @@ static const char *OVERLAY_FORM =
     "                           (t 1))))"
     "       (:underline (zemacs::%do \"overlay-underline\" nil ov (if value 1 0)))"
     "       (:strike (zemacs::%do \"overlay-strike\" nil ov (if value 1 0)))"
+    /* A wavy line under the text in the colour of a face: an error, a warning. */
+    "       (:wave (zemacs::%do \"overlay-wave\" (zemacs::%overlay-face value) ov 0))"
     /* The text on a rounded tab tinted with a face. */
     "       (:badge (zemacs::%do \"overlay-badge\" (zemacs::%overlay-face value) ov 0))"
     /* How a run of a page's line is set, where the page says how its lines are

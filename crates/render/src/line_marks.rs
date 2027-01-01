@@ -114,7 +114,7 @@ impl Renderer {
             ]) {
                 let (Turn::In(r), (quarter, left, top)) = (t, which) else { continue };
                 let x = if left { a - r } else { b };
-                self.stamp(Stamp::Outside(r), Some(quarter), x, if top { row.y } else { foot - r }, color);
+                self.notch(x, if top { row.y } else { foot - r }, r, quarter, color);
             }
         }
     }

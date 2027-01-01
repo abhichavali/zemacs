@@ -345,7 +345,7 @@ impl Renderer {
             if hover.is_some() || (here && !tab.unsaved) {
                 let px = self.pt(8);
                 let ink = if hover.is_some_and(|(_, close)| close) { strong } else { quiet };
-                self.stamp(Stamp::Cross(px), None, c.x + (cross - px) / 2, c.y + (cross - px) / 2, rgb(ink));
+                self.chrome_sign(Sign::Cross, c.x + (cross - px) / 2, c.y + (cross - px) / 2, px, rgb(ink));
             } else if tab.unsaved {
                 let d = self.pt(6);
                 self.draw_dot(c.x + (cross - d) / 2, a, rgb(letters.unsaved(editor)));
@@ -396,8 +396,8 @@ impl Renderer {
                 // It widens into the page at its foot, where there is a page to.
                 if joined && radius > 0 {
                     let y = a.y + a.h - radius;
-                    self.stamp(Stamp::Outside(radius), Some((1, 1)), a.x - radius, y, c);
-                    self.stamp(Stamp::Outside(radius), Some((0, 1)), a.x + a.w, y, c);
+                    self.notch(a.x - radius, y, radius, (1, 1), c);
+                    self.notch(a.x + a.w, y, radius, (0, 1), c);
                 }
             }
         }

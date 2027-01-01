@@ -30,6 +30,8 @@
 //!   is and closing one, and which terminal cell a pixel lands on.
 //! - `sheet.rs` — the mouse on a page whose lines are things: what a click
 //!   presses, and the row under the pointer.
+//! - `drawings.rs` — the pointer on a `canvas`: what a press, a drag and a hover
+//!   tell the Lisp that asked.
 //! - `carry.rs` — files dragged out of a listing, and what a drop on each part
 //!   of a window does.
 //! - `floating.rs` — the mouse on what floats over the page: the palette,
@@ -85,6 +87,7 @@ mod carry;
 mod clipboard;
 mod control;
 mod dired;
+mod drawings;
 #[cfg(target_os = "macos")]
 mod dock;
 mod events;
@@ -336,7 +339,15 @@ fn main() -> anyhow::Result<()> {
     // `term.sync`, the present — runs exactly as it does with a display
     // attached; the dummy driver just has nowhere to put the pixels. That is
     // what makes this a headless *editor* rather than a stub of one.
-    if args.control && !args.show {
+    //
+    // Except that the dummy driver has no graphics card either. Asked for that by
+    // name, the window is a real one that is never shown, of an application that
+    // is not in the dock: the way to a picture of what the card draws.
+    let headless = args.control && !args.show;
+    let unseen = headless && std::env::var("ZEMACS_RENDERER").is_ok_and(|r| r == "gpu");
+    if unseen {
+        sdl3::hint::set("SDL_MAC_BACKGROUND_APP", "1");
+    } else if headless {
         std::env::set_var("SDL_VIDEODRIVER", "dummy");
         sdl3::hint::set("SDL_VIDEO_DRIVER", "dummy");
     }
@@ -360,8 +371,15 @@ fn main() -> anyhow::Result<()> {
         .as_ref()
         .and_then(|a| a.windows.first())
         .map_or_else(first_size, |g| (g.w, g.h));
-    let hidden = arriving.as_ref().is_some_and(|a| a.ready.is_some());
+    let hidden = unseen || arriving.as_ref().is_some_and(|a| a.ready.is_some());
     let mut renderers = vec![Renderer::open(&sdl, "zemacs", first_w, first_h, hidden)?];
+    if unseen {
+        // As many pixels as the dummy driver's would have, so that the two can be
+        // laid one on the other.
+        let window = renderers[0].window_mut();
+        let n = window.size_in_pixels().0 as f32 / window.size().0.max(1) as f32;
+        let _ = window.set_size((first_w as f32 / n) as u32, (first_h as f32 / n) as u32);
+    }
     if let Some(g) = arriving.as_ref().and_then(|a| a.windows.first()) {
         g.apply(renderers[0].window_mut());
     }
@@ -724,6 +742,7 @@ fn main() -> anyhow::Result<()> {
         }
 
         app.tell_readers(&mut editor, &highlighter);
+        app.tell_hand();
         app.housekeep(&mut editor, &highlighter)?;
 
         // Park the live cursor and scroll on the focused window, once, so every
@@ -781,7 +800,7 @@ fn main() -> anyhow::Result<()> {
                 let screens = app.term.screens(&editor);
                 let mut n = app.draw(&mut editor, &screens)?;
                 // A picture is of where the view is, not of a frame on the way.
-                if control.shooting_settled() && app.renderers.iter().any(Renderer::moving) {
+                if control.shooting_settled() && app.renderers.iter().any(Renderer::lively) {
                     app.renderers.iter_mut().for_each(Renderer::finish_slides);
                     n += app.draw(&mut editor, &screens)?;
                 }
@@ -928,6 +947,8 @@ struct App {
     videos: Videos,
     project: Project,
     mouse: Mouse,
+    /// The pointer on a drawing, as Lisp is told of it.
+    hand: drawings::Hand,
     /// A window to go to once the listing that was left has been drawn. See
     /// [`App::follow_drop`].
     follow_drop: Option<carry::Follow>,
@@ -1079,6 +1100,7 @@ impl App {
             videos: Videos::new(video.current_video_driver()),
             project: Project::default(),
             mouse: Mouse::default(),
+            hand: Default::default(),
             follow_drop: None,
             hovered: Default::default(),
             cursors: Cursors::new(),

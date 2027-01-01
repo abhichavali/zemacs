@@ -825,6 +825,7 @@ impl App {
                     WindowEvent::MouseLeave => {
                         editor.tooltip = None;
                         self.renderers.iter_mut().for_each(|r| r.point_at(None));
+                        self.leave_drawing();
                         editor.dashboard.hover = None;
                         if let Some(frame) = frame.and_then(|i| editor.frames.get_mut(i)) {
                             (frame.hover, frame.hover_divider, frame.hover_tab) = (None, None, None);
@@ -1030,6 +1031,10 @@ impl App {
                         }
                         return ControlFlow::Continue(());
                     }
+                    // A shape in a drawing, before the page it is on.
+                    if self.press_drawing(editor, i, (x, y)) {
+                        return ControlFlow::Continue(());
+                    }
                     // A pane showing a scene has no character to land
                     // on: there is no point in a scene and no offset a
                     // click could name, so the gesture is a hit test and
@@ -1162,6 +1167,10 @@ impl App {
                 let selecting = self.mouse.release();
                 if let Some((i, x, y)) = self.pointer(window_id, x as i32, y as i32) {
                     self.point(i, x, y);
+                    if let Some(tag) = self.release_drawing(i, (x, y)) {
+                        self.call_lisp("%SCENE-CLICK", &tag.to_string());
+                        return ControlFlow::Continue(());
+                    }
                     let clicked = self.renderers[i].press_scene(editor, i, false);
                     if let Some((_, zemacs_gui::Hit { tag: Some(tag), row, .. })) = clicked {
                         // To another part of the page, which takes nobody but the page.
@@ -1250,6 +1259,7 @@ impl App {
                         if !mousestate.left() {
                             self.hover(editor, i, x, y);
                         }
+                        self.move_on_drawing(editor, i, (x, y));
                         // Held-button motion is a drag, which is how a
                         // selection is made in `vim` or a pane resized in
                         // `tmux`. The terminal drops it unless the child

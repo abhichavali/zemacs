@@ -374,6 +374,20 @@ impl Editor {
     // re-rendered from state. These two make and unmake ordinary ones, which is
     // what a Lisp author needs and what `*scratch*` already is.
 
+    /// See [`EditorCommand::RenameBuffer`](crate::EditorCommand::RenameBuffer).
+    pub fn rename_buffer(&mut self, name: String) {
+        if name.is_empty() || self.buffer.name() == name {
+            return;
+        }
+        if self.buffer.path.is_some() || self.buffer.kind != BufferKind::Text {
+            self.status = format!("{} has the name of what it shows", self.buffer.name());
+        } else if self.others.iter().any(|b| b.name() == name) {
+            self.status = format!("there is a buffer {name} already");
+        } else {
+            self.buffer.given_name = Some(name);
+        }
+    }
+
     /// Show a buffer called `name`, making it if it is not open yet.
     ///
     /// Idempotent by *name*, which is the contract every caller wants: a
@@ -702,6 +716,26 @@ mod tests {
         }];
         ed.show_special(BufferKind::Dired, "a listing");
         assert!(ed.buffer.highlights.is_empty());
+    }
+
+    /// Help shows one topic after another in one buffer, named after each.
+    #[test]
+    fn a_created_buffer_can_be_renamed_but_not_to_a_name_that_is_taken() {
+        let mut ed = Editor::new();
+        ed.apply(EditorCommand::CreateBuffer("*one*".into()));
+        ed.apply(EditorCommand::InsertText("words".into()));
+        ed.apply(EditorCommand::CreateBuffer("*two*".into()));
+        ed.apply(EditorCommand::RenameBuffer("*one*".into()));
+        assert_eq!(ed.buffer.name(), "*two*");
+        ed.apply(EditorCommand::RenameBuffer("*three*".into()));
+        assert_eq!(ed.buffer.name(), "*three*");
+        // It is the same buffer, and the old name is nobody's.
+        ed.apply(EditorCommand::CreateBuffer("*two*".into()));
+        assert_eq!(ed.buffer.text.to_string(), "");
+        // A file is called what it is called.
+        ed.load("text", Some("/tmp/a-file.txt".into()), None);
+        ed.apply(EditorCommand::RenameBuffer("*four*".into()));
+        assert_eq!(ed.buffer.name(), "a-file.txt");
     }
 
     /// A buffer with no file behind it, which is what `*Messages*` and every

@@ -389,6 +389,7 @@ impl Editor {
 
             // --- lisp-api ----------------------------------------------------
             EditorCommand::CreateBuffer(name) => self.create_buffer(name),
+            EditorCommand::RenameBuffer(name) => self.rename_buffer(name),
             EditorCommand::KillBuffer(index) => self.kill_buffer(index),
             EditorCommand::SetLanguage(lang) => {
                 self.buffer.language = lang;

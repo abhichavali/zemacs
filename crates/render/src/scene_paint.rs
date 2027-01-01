@@ -911,12 +911,17 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut g = Glide { stamp: 1, to: 0, off: 0.0, vel: 0.0, at: start };
-        let first = g.step(1, 100, 500, 150, at(0));
+        let first = g.step(1, 100, 500, 150, at(0), false);
         assert!(first > 0 && first < 30, "it has set out: {first}");
-        let next = g.step(1, 100, 500, 150, at(40));
+        let next = g.step(1, 100, 500, 150, at(40), false);
         assert!(next > first && next < 100);
-        assert_eq!((g.step(1, 100, 500, 150, at(2000)), g.off), (100, 0.0));
-        assert_eq!(g.step(2, 0, 500, 150, at(2010)), 0, "a page with other things on it is there at once");
-        assert_eq!(g.step(2, 80, 500, 0, at(2020)), 80, "and so is everything with no animation");
+        assert_eq!((g.step(1, 100, 500, 150, at(2000), false), g.off), (100, 0.0));
+        assert_eq!(g.step(2, 0, 500, 150, at(2010), false), 0, "a page with other things on it is there at once");
+        assert_eq!(g.step(2, 80, 500, 0, at(2020), false), 80, "and so is everything with no animation");
+        // More at the end of what was being read there, as an answer that is arriving:
+        // it comes up, and is not there at once.
+        let up = g.step(3, 120, 500, 150, at(2030), true);
+        assert!(up > 80 && up < 120, "it has set out: {up}");
+        assert_eq!(g.step(4, 900, 500, 150, at(2040), true), 900, "but not a whole page of it");
     }
 }

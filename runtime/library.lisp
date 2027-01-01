@@ -1128,6 +1128,12 @@ key binding or a dashboard item."
     (goto-char (point-max))
     (message (format nil "~a message~:p" (length log)))))
 
+(defun rename-buffer (name)
+  "Call this buffer NAME, if it has no file and nothing else is called that."
+  (%do "rename-buffer" name 0 0))
+
+(interactive rename-buffer ("Call this buffer: " (list (buffer-name))))
+
 ;;; `M-x help' reads docs/guide.org and docs/reference.org rather than copies
 ;;; of them, so the help a user sees is the documentation the code is held to
 ;;; and cannot drift from it. The guide comes first: it is the user's half (one
@@ -2212,6 +2218,9 @@ buffer."
 ;;;                   `block' back from Common Lisp, which is the one symbol the
 ;;;                   runtime shadows; the file says why.
 ;;;
+;;;   document.lisp   Markdown and org text as blocks, and blocks as the widgets of a
+;;;                   page: what help and Claude's answers are drawn with. After
+;;;                   `gui.lisp', whose widgets they are.
 ;;;   rpc.lisp        JSON-RPC over a child's stdin and stdout, knowing nothing
 ;;;                   about language servers.
 ;;;   lsp.lisp        the whole client written on top of it: the handshake,
@@ -2384,7 +2393,7 @@ buffer."
 
 (defparameter *runtime-modules*
   '("plugins/project.lisp"
-    "gui.lisp" "rpc.lisp" "lsp.lisp"
+    "gui.lisp" "document.lisp" "rpc.lisp" "lsp.lisp"
     ;; Above `lsp.lisp' would be tidier and is wrong: `xref-show' is called from
     ;; there and `xref.lisp' calls nothing back, so the only ordering that
     ;; matters is that both are loaded before a key is pressed.

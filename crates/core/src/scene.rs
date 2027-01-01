@@ -465,6 +465,7 @@ mod tests {
             align: Align::Start,
             lines: 0,
             leading: 0,
+            fit: false,
         });
         // A block and a spacer name no image and must not invent one.
         scene.push(Node::Block(zemacs_gui::Block::default()));
@@ -493,6 +494,7 @@ mod tests {
             align: zemacs_gui::Align::Start,
             lines: 0,
             leading: 0,
+            fit: false,
         });
         scene.set_root(node);
         scene
@@ -607,6 +609,7 @@ mod tests {
             align: zemacs_gui::Align::Start,
             lines: 0,
             leading: 0,
+            fit: false,
         });
         // A figure somebody scaled on purpose keeps the number they chose.
         let scaled = scene.push(zemacs_gui::Node::Image {

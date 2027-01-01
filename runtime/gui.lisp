@@ -142,6 +142,10 @@ rather than reading it as bold, and generalised truth here would put that
 mistake back."
   (if x "t" "nil"))
 
+(defun %scene-scroll (x)
+  "T, NIL, or `:end' for what stays at its end as more arrives under it."
+  (if (eq x :end) "end" (%scene-bool x)))
+
 (defun %scene-length (x)
   "A length in the four spellings the grammar gives it: a number is pixels,
 `(pct N)' is a percentage, and `fill' and `auto' are themselves."
@@ -280,7 +284,13 @@ the room left over with `:grow N' and gives some up with `:shrink', between
 `:min-width' and `:max-width'. `:place (TOP RIGHT BOTTOM LEFT)' takes it out of the
 flow, over its parent, NIL being an edge it is not held to. `:above N' and
 `:below N' are for a column that a narrow window has no room for. `:scroll' makes
-the children scroll inside it and is how a header stays put. `:when-empty' is for what
+the children scroll inside it and is how a header stays put; `:scroll :end' stays at
+the end of them as more arrive, until the reader goes up. The first of these on the
+page is what the keys scroll, so a row with its first child at the right, `:reverse t',
+is for a list drawn to the left of what is read. `:table t' gives all the rows in it
+the same columns, each as wide as what is in it where there is room. `:name' is what
+this part of the page is called, and `:goto NAME' what a click brings to the top: that
+box is marked while the part is the one being read. `:when-empty' is for what
 a page says when its lists have no row left to show.
 
 How it looks: `:corners' is `:card', `:control' or `:pill', and the theme says how
@@ -293,9 +303,10 @@ one of the things `j', `k' and `RET' go between: see `ui-item'."
                  :width %scene-length :height %scene-length :align %scene-word
                  :min-width %scene-int :max-width %scene-int
                  :min-height %scene-int :max-height %scene-int
-                 :wrap %scene-bool :justify %scene-word
+                 :wrap %scene-bool :reverse %scene-bool :table %scene-bool :justify %scene-word
+                 :name %scene-string :goto %scene-string
                  :grow %scene-int :shrink %scene-bool :place %scene-ints
-                 :above %scene-int :below %scene-int :when-empty %scene-bool :scroll %scene-bool
+                 :above %scene-int :below %scene-int :when-empty %scene-bool :scroll %scene-scroll
                  :background %scene-face :tint %scene-int :border %scene-face
                  :corners %scene-word :lift %scene-int :strip %scene-strip
                  :item %scene-bool :help %scene-string :tag %scene-tag-id)
@@ -305,7 +316,8 @@ one of the things `j', `k' and `RET' go between: see `ui-item'."
   "A paragraph: one or more runs wrapped as a *single* flow. With `:lines N' it is
 cut short after N of them with an ellipsis, and in a row it gives way to what is
 beside it: a title next to its buttons. `:leading 40' makes its lines two fifths
-taller, which a paragraph to be read wants and a label does not.
+taller, which a paragraph to be read wants and a label does not. `:fit t' sets it smaller
+where its longest word would have to be broken, as a heading in a narrow window.
 
   (text (run \"For a linear map \") (run \"T : V → W\" :italic t))
 
@@ -318,7 +330,15 @@ There are no hard breaks — every space is a break opportunity and nothing forc
 one — so a code listing is one `text' per line, which is what a listing wants
 anyway: each line carries its own syntax runs. Set those runs `:family :mono',
 or the columns of the listing will not line up — see `run'."
-  (%scene-form "text" '(:align %scene-word :lines %scene-int :leading %scene-int) nil args))
+  (%scene-form "text" '(:align %scene-word :lines %scene-int :leading %scene-int :fit %scene-bool)
+               nil args))
+
+(defun text-area (&rest args)
+  "The part of a page that the buffer's own text is in: a buffer showing a page with one
+can still be typed in, with every key it has otherwise. It is as wide as the box it is
+in and as tall as the text, from `:rows' to `:most' of them, and past that the text
+scrolls in it. `:placeholder' is what it says while the buffer is empty. One to a page."
+  (%scene-form "text-area" '(:rows %scene-int :most %scene-int :placeholder %scene-string) nil args))
 
 (defparameter *scene-run-keys*
   '(:size %scene-int :bold %scene-bool :italic %scene-bool
@@ -424,8 +444,10 @@ row round its line of text, and `:tag' a function of the row's number in the tab
 
 (defun cell (column &rest args)
   "In the template of `rows', the text of COLUMN, counted from 0. It is set as a `run'
-is, but where the text is one of the values given with `cell-when' that is drawn."
-  (%scene-form "cell" *scene-run-keys* (%scene-int column) args))
+is, but where the text is one of the values given with `cell-when' that is drawn.
+`:around FACE' is for a text too long to show: the part of it about the words typed in
+the page's field is, with those words in that colour."
+  (%scene-form "cell" (list* :around '%scene-face *scene-run-keys*) (%scene-int column) args))
 
 (defun cell-when (value run)
   "In a `cell': draw RUN, a `run' or an `icon', where the cell's text is VALUE."
@@ -604,6 +626,16 @@ them in the place of those it named."
 (defun scene-select (n)
   "Put the keyboard on item N of the live buffer's page, counted from 0."
   (%do "scene-select" "" n 0) nil)
+
+(defun scene-goto (name)
+  "Bring the part of the live buffer's page that is called NAME, a `block''s `:name', to
+the top of the window."
+  (%do "scene-goto" name 0 0) nil)
+
+(defun scene-words ()
+  "Every word on the live buffer's page, a paragraph to a line, or NIL when it shows
+text."
+  (%query "scene-words" 0 0))
 
 (defun scene-activate ()
   "Do what clicking the item the keyboard is on does."
@@ -926,6 +958,18 @@ make the row an item that does it, or NIL. COLUMNS as for `ui-list', with no con
                               :corners :control :item (and tag t) :tag tag
                               (%ui-columns columns contents)))))
 
+(defun ui-cells (rows &key head)
+  "A table to be read: ROWS, each a list of cells and a cell a list of `run's, in columns as
+wide as what is in them. Where there is no room for that a short column still has what it
+needs and the long ones share the rest. HEAD is the rows of titles, if it has any."
+  (flet ((lines (rows)
+           (loop for cells in rows
+                 collect (apply #'block :dir :row :gap 24 :width (pct 100) :pad '(5 2)
+                                (loop for runs in cells
+                                      collect (block (if runs (apply #'text :leading 20 runs) (rect :height 1)))))
+                 collect (ui-divider))))
+    (apply #'block :table t :width :fill (append (lines head) (butlast (lines rows))))))
+
 ;;; --- code ----------------------------------------------------------------------
 
 (defun ui-highlight (code language)
@@ -1011,7 +1055,7 @@ the air round it. The rest, `:placeholder', `:select' and so on, is `page''s."
 ;;; the page down, which is exactly what you want from `M-x' when a mode has left
 ;;; one up and you would like the text back.
 (when (boundp '*hidden-commands*)
-  (dolist (n '("block" "text" "run" "rect" "page" "field-run" "tally-run" "scene-scroll" "window-pixel-size"
+  (dolist (n '("text-area" "scene-words" "block" "text" "run" "rect" "page" "field-run" "tally-run" "scene-scroll" "window-pixel-size"
                "scene-text" "scene-next" "scene-previous" "scene-down" "scene-up" "scene-top"
                "scene-bottom" "scene-activate" "scene-search" "ui-row" "ui-column" "ui-text" "ui-card"
                "ui-item" "ui-divider" "ui-field" "ui-spinner" "ui-page" "ui-bar" "ui-chips"))

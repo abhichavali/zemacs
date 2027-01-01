@@ -1565,6 +1565,7 @@ fn command_for(verb: &str, arg: String, a: i64, b: i64) -> Option<EditorCommand>
         // A buffer with no file behind it. Idempotent by name, so calling it
         // twice shows one buffer rather than stacking a second.
         "create-buffer" => EditorCommand::CreateBuffer(arg),
+        "rename-buffer" => EditorCommand::RenameBuffer(arg),
         // Index into `buffer-list`; 0 is the live buffer, which is the useful
         // default and the opposite of `switch-buffer`'s.
         "kill-buffer" => EditorCommand::KillBuffer(n),
